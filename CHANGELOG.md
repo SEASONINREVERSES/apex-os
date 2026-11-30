@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.2.7] - 2026-11-29
+### Fixed
+- Enforced system-wide W^X across `SYSCALL64_ALLOC_VM` and `Mm64AllocUserRegion` (ordinary allocations map `RW+NX`, and any simultaneous `PAGE64_RW` without `PAGE64_NX` request is rejected).
+- Replaced generic access-violation checks in `main64.c` with exact hardware fault oracles via `Ps64GetLastUserFault` (verifying Vector 14, exact `ErrCode` P/W/U/I-D bits, exact `RIP` and `CR2`, plus explicit `0xDEAD` exit sentinels if a forbidden write/exec ever succeeds).
+- Fixed `MmAllocateGuarded` to free the newly allocated physical frame when `Mm64MapPage` fails.
+- Upgraded `SYSCALL64_WRITE_CONSOLE` to a single-capture copy into a kernel-owned buffer before emitting output.
+
+
 ## [0.2.6] - 2026-11-29
 ### Added & Fixed
 - Enforced strict W^X in `Pe64LoadImage`: images map RW+NX initially, RWX sections are rejected, pairwise page-rounded section/header overlaps are rejected, and `Mm64ProtectUserRegion` errors are propagated; switched `tools/mkpe64.py` to pure RX (`0x60000020`).

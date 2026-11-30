@@ -136,6 +136,14 @@ typedef struct _PE64_LOADED_IMAGE {
 } PE64_LOADED_IMAGE;
 
 NTSTATUS Pe64LoadImage(const uint8_t *raw_pe, SIZE_T raw_size, PE64_LOADED_IMAGE *out_info);
+typedef struct _APEX_USER_FAULT_INFO {
+    BOOLEAN  Faulted;
+    uint64_t Vector;
+    uint64_t ErrCode;
+    uint64_t Rip;
+    uint64_t Cr2;
+} APEX_USER_FAULT_INFO;
+void     Ps64GetLastUserFault(APEX_USER_FAULT_INFO *out_info);
 NTSTATUS Ps64RunNativePeImage(const uint8_t *raw_pe, SIZE_T raw_size, PCSTR name, NTSTATUS *out_exit);
 void __attribute__((noreturn)) Ps64TerminateCurrentNative(NTSTATUS exit_status);
 

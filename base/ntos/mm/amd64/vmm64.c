@@ -181,9 +181,13 @@ NTSTATUS Mm64AllocUserRegion(uint64_t va, SIZE_T size, uint64_t flags) {
     }
     uint64_t pages = (end - start) >> PAGE_SHIFT;
     uint64_t active_cr3 = read_cr3_64();
-    uint64_t leaf_flags = (flags & PAGE64_NX) | (flags & PAGE64_RW) | PAGE64_USER | PAGE64_PRESENT;
-    if ((flags & (PAGE64_RW | PAGE64_USER | PAGE64_PRESENT)) == 0) {
-        leaf_flags |= PAGE64_RW;
+    /* System-wide W^X: reject any request for writable AND executable user pages */
+    if ((flags & PAGE64_RW) != 0 && (flags & PAGE64_NX) == 0) {
+        return STATUS_INVALID_PARAMETER;
+    }
+    uint64_t leaf_flags = (flags & (PAGE64_NX | PAGE64_RW)) | PAGE64_USER | PAGE64_PRESENT;
+    if ((flags & (PAGE64_RW | PAGE64_NX)) == 0) {
+        leaf_flags |= PAGE64_NX;
     }
 
     for (uint64_t i = 0; i < pages; ++i) {
@@ -538,7 +542,12 @@ PVOID MmAllocateGuarded(SIZE_T size) {
 
     for (uint64_t p = 0; p < data_pages; ++p) {
         uint64_t phys = Mm64AllocPhysPage();
-        if (phys == 0 || !NT_SUCCESS(Mm64MapPage(base_va + (p << PAGE_SHIFT), phys, 0x03ULL))) {
+        if (phys == 0) {
+            for (uint64_t u = 0; u < p; ++u) mm64_unmap_page(base_va + (u << PAGE_SHIFT));
+            return NULL;
+        }
+        if (!NT_SUCCESS(Mm64MapPage(base_va + (p << PAGE_SHIFT), phys, PAGE64_RW | PAGE64_NX))) {
+            Mm64FreePhysPage(phys);
             for (uint64_t u = 0; u < p; ++u) mm64_unmap_page(base_va + (u << PAGE_SHIFT));
             return NULL;
         }

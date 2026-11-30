@@ -105,19 +105,42 @@ static void mount_hive_and_exec_disk64(void) {
 
     NTSTATUS r1 = launch_disk_pe64_ex("\\APEX\\WIN32HEL.EXE", &ex1);
 
-    static const uint8_t code_null[] = { 0x31, 0xC0, 0x8B, 0x00, 0xC3 };
-    static const uint8_t code_ro[]   = { 0x48, 0x8D, 0x05, 0x00, 0x00, 0x00, 0x00, 0xC6, 0x00, 0x90, 0xC3 };
-    static const uint8_t code_nx[]   = { 0x48, 0x8D, 0x44, 0x24, 0xF8, 0xC6, 0x00, 0xC3, 0xFF, 0xE0 };
+    static const uint8_t code_null[] = {
+        0x31, 0xC0,
+        0x8B, 0x00,
+        0xB8, 0x03, 0x00, 0x00, 0x00,
+        0xBA, 0xAD, 0xDE, 0x00, 0x00,
+        0x0F, 0x05
+    };
+    static const uint8_t code_ro[] = {
+        0x48, 0x8D, 0x05, 0x00, 0x00, 0x00, 0x00,
+        0xC6, 0x00, 0x90,
+        0xB8, 0x03, 0x00, 0x00, 0x00,
+        0xBA, 0xAD, 0xDE, 0x00, 0x00,
+        0x0F, 0x05
+    };
+    static const uint8_t code_nx[] = {
+        0x48, 0x8D, 0x44, 0x24, 0xE0,
+        0xC7, 0x00, 0xB8, 0x03, 0x00, 0x00,
+        0xC7, 0x40, 0x04, 0x00, 0xBA, 0xAD, 0xDE,
+        0xC7, 0x40, 0x08, 0x00, 0x00, 0x0F, 0x05,
+        0xFF, 0xE0
+    };
 
     uint8_t test_pe[1024];
+    APEX_USER_FAULT_INFO fi_null, fi_ro, fi_nx;
+
     build_ring3_test_pe64(test_pe, code_null, sizeof(code_null));
     NTSTATUS rf_null = Ps64RunNativePeImage(test_pe, sizeof(test_pe), "fault_null64.exe", &fex_null);
+    Ps64GetLastUserFault(&fi_null);
 
     build_ring3_test_pe64(test_pe, code_ro, sizeof(code_ro));
     NTSTATUS rf_ro = Ps64RunNativePeImage(test_pe, sizeof(test_pe), "fault_ro64.exe", &fex_ro);
+    Ps64GetLastUserFault(&fi_ro);
 
     build_ring3_test_pe64(test_pe, code_nx, sizeof(code_nx));
     NTSTATUS rf_nx = Ps64RunNativePeImage(test_pe, sizeof(test_pe), "fault_nx64.exe", &fex_nx);
+    Ps64GetLastUserFault(&fi_nx);
 
     *(uint32_t *)(test_pe + 0x1AC) = 0xE0000020U;
     NTSTATUS rf_rwx = Ps64RunNativePeImage(test_pe, sizeof(test_pe), "reject_rwx64.exe", NULL);
@@ -130,19 +153,29 @@ static void mount_hive_and_exec_disk64(void) {
     extern NTSTATUS KiDispatchSyscall64(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
     BOOLEAN sec_ok = TRUE;
     if (!NT_SUCCESS(r1) || ex1 != STATUS_SUCCESS) sec_ok = FALSE;
-    if (!NT_SUCCESS(rf_null) || fex_null != STATUS_ACCESS_VIOLATION) sec_ok = FALSE;
-    if (!NT_SUCCESS(rf_ro)   || fex_ro   != STATUS_ACCESS_VIOLATION) sec_ok = FALSE;
-    if (!NT_SUCCESS(rf_nx)   || fex_nx   != STATUS_ACCESS_VIOLATION) sec_ok = FALSE;
+    if (!NT_SUCCESS(rf_null) || fex_null != STATUS_ACCESS_VIOLATION ||
+        !fi_null.Faulted || fi_null.Vector != 14ULL || fi_null.Cr2 != 0ULL ||
+        (fi_null.ErrCode & 0x05ULL) != 0x04ULL) sec_ok = FALSE;
+    if (!NT_SUCCESS(rf_ro) || fex_ro != STATUS_ACCESS_VIOLATION ||
+        !fi_ro.Faulted || fi_ro.Vector != 14ULL ||
+        (fi_ro.ErrCode & 0x07ULL) != 0x07ULL ||
+        fi_ro.Rip != 0x0000000150001007ULL || fi_ro.Cr2 != 0x0000000150001007ULL) sec_ok = FALSE;
+    if (!NT_SUCCESS(rf_nx) || fex_nx != STATUS_ACCESS_VIOLATION ||
+        !fi_nx.Faulted || fi_nx.Vector != 14ULL ||
+        (fi_nx.ErrCode & 0x15ULL) != 0x15ULL ||
+        fi_nx.Cr2 < 0x00000000007FC000ULL || fi_nx.Cr2 >= 0x0000000000800000ULL ||
+        fi_nx.Rip != fi_nx.Cr2) sec_ok = FALSE;
     if (NT_SUCCESS(rf_rwx)) sec_ok = FALSE;
     if (!NT_SUCCESS(r2) || ex2 != STATUS_SUCCESS) sec_ok = FALSE;
     if (pages_after > pages_before) sec_ok = FALSE;
     if (NT_SUCCESS(Pe64LoadImage(bad_pe, sizeof(bad_pe), &dummy_pe))) sec_ok = FALSE;
+    if (NT_SUCCESS(Mm64AllocUserRegion(0x0000000020000000ULL, PAGE_SIZE, PAGE64_USER | PAGE64_RW))) sec_ok = FALSE;
     if (NT_SUCCESS(KiDispatchSyscall64(SYSCALL64_DISPLAY_STRING, 0xFFFF800000000000ULL, 0, 0, 0))) sec_ok = FALSE;
     if (NT_SUCCESS(KiDispatchSyscall64(SYSCALL64_WRITE_CONSOLE, 0xFFFF800000000000ULL, 16ULL, 0, 0))) sec_ok = FALSE;
     if (NT_SUCCESS(KiDispatchSyscall64(SYSCALL64_ALLOC_VM, 0x00007FFFFFFEF000ULL, 0x20000ULL, 0, 0))) sec_ok = FALSE;
 
     if (sec_ok) {
-        Hal64Puts("[SEC64] Security & W^X/NX tests PASS (reclaimed pages, Ring3 NULL/RO/NX #PF contained, RWX rejected, 2x WIN32HEL OK)\n");
+        Hal64Puts("[SEC64] Security & W^X/NX tests PASS (exact RO/NX/NULL RIP+CR2+ErrCode verified, RWX blocked, 2x WIN32HEL OK)\n");
     } else {
         Hal64Puts("[SEC64] Security & W^X/NX tests FAIL (pages ");
         Hal64PrintDec(pages_before); Hal64Puts("->"); Hal64PrintDec(pages_after); Hal64Puts(")\n");

@@ -180,6 +180,12 @@ static IDTR64      g_Idtr64;
 static KPCR64      g_BspPcr64;
 static uint64_t    g_NativeReturnCtx64[8];
 static BOOLEAN     g_InUser64 = FALSE;
+static APEX_USER_FAULT_INFO g_LastUserFault64;
+static char        g_ConsoleCopyBuf64[4096];
+
+void Ps64GetLastUserFault(APEX_USER_FAULT_INFO *out_info) {
+    if (out_info) *out_info = g_LastUserFault64;
+}
 
 static void set_idt64_gate(uint8_t vec, void (*fn)(void)) {
     uint64_t addr = (uint64_t)(uintptr_t)fn;
@@ -281,6 +287,11 @@ void KiTrapHandler64(PKTRAP_FRAME64 frame) {
 
     /* Phase 16B: Contain Ring 3 user-mode exceptions to the faulting process */
     if ((frame->Cs & 0x3ULL) == 3ULL && g_InUser64) {
+        g_LastUserFault64.Faulted = TRUE;
+        g_LastUserFault64.Vector  = frame->Vector;
+        g_LastUserFault64.ErrCode = frame->ErrCode;
+        g_LastUserFault64.Rip     = frame->Rip;
+        g_LastUserFault64.Cr2     = cr2;
         NTSTATUS fault_st = STATUS_UNSUCCESSFUL;
         if (frame->Vector == 14ULL)      fault_st = STATUS_ACCESS_VIOLATION;
         else if (frame->Vector == 0ULL)  fault_st = (NTSTATUS)0xC0000094L;
@@ -375,43 +386,29 @@ NTSTATUS KiDispatchSyscall64(uint64_t ordinal, uint64_t a0, uint64_t a1, uint64_
 
         case SYSCALL64_WRITE_CONSOLE: {
             if (a1 == 0) return STATUS_SUCCESS;
-            if (a0 == 0 || a0 >= MM_USER_PROBE_ADDRESS64 || a1 > 4096ULL) {
+            if (a0 == 0 || a0 >= MM_USER_PROBE_ADDRESS64 || a1 > sizeof(g_ConsoleCopyBuf64)) {
                 return STATUS_INVALID_PARAMETER;
             }
             if (a1 > MM_USER_PROBE_ADDRESS64 - a0) {
                 return STATUS_ACCESS_VIOLATION;
             }
-            /* Pass 1: Probe & touch every byte atomically before emitting any output */
+            /* Single-capture copy into kernel-owned buffer before emitting any output */
             volatile NTSTATUS st = STATUS_SUCCESS;
             APEX_TRY {
-                const volatile char *src = (const volatile char *)(uintptr_t)a0;
-                ProbeForRead((const void *)(uintptr_t)a0, (SIZE_T)a1, 1U);
+                const char *src = (const char *)(uintptr_t)a0;
+                ProbeForRead(src, (SIZE_T)a1, 1U);
                 for (SIZE_T i = 0; i < (SIZE_T)a1; ++i) {
-                    (void)src[i];
+                    g_ConsoleCopyBuf64[i] = src[i];
                 }
             } APEX_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
                 st = ApexGetExceptionCode();
             } APEX_END;
             if (!NT_SUCCESS(st)) return st;
 
-            SIZE_T remaining = (SIZE_T)a1;
-            SIZE_T offset = 0;
-            while (remaining > 0 && NT_SUCCESS(st)) {
-                char kbuf[256];
-                SIZE_T chunk = (remaining < sizeof(kbuf)) ? remaining : sizeof(kbuf);
-                APEX_TRY {
-                    const char *src = (const char *)(uintptr_t)(a0 + offset);
-                    for (SIZE_T i = 0; i < chunk; ++i) kbuf[i] = src[i];
-                } APEX_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
-                    st = ApexGetExceptionCode();
-                } APEX_END;
-                if (NT_SUCCESS(st)) {
-                    for (SIZE_T i = 0; i < chunk; ++i) Hal64PutChar(kbuf[i]);
-                    offset += chunk;
-                    remaining -= chunk;
-                }
+            for (SIZE_T i = 0; i < (SIZE_T)a1; ++i) {
+                Hal64PutChar(g_ConsoleCopyBuf64[i]);
             }
-            return st;
+            return STATUS_SUCCESS;
         }
 
         case SYSCALL64_QUERY_SYSTEM_TIME: {
@@ -438,7 +435,7 @@ NTSTATUS KiDispatchSyscall64(uint64_t ordinal, uint64_t a0, uint64_t a1, uint64_
             if (aligned_end <= aligned_start || aligned_end > MM_USER_PROBE_ADDRESS64) {
                 return STATUS_INVALID_PARAMETER;
             }
-            return Mm64AllocUserRegion(a0, (SIZE_T)a1, 0x07ULL);
+            return Mm64AllocUserRegion(a0, (SIZE_T)a1, PAGE64_USER | PAGE64_RW | PAGE64_NX);
         }
 
         case SYSCALL64_TERMINATE_PROCESS:
@@ -559,6 +556,11 @@ NTSTATUS Ps64RunNativePeImage(const uint8_t *raw_pe, SIZE_T raw_size, PCSTR name
     Hal64Puts(name ? name : "native64.exe");
     Hal64Puts("' Entry="); Hal64PrintHex(pe.EntryPoint); Hal64Puts("\n");
 
+    g_LastUserFault64.Faulted = FALSE;
+    g_LastUserFault64.Vector  = 0;
+    g_LastUserFault64.ErrCode = 0;
+    g_LastUserFault64.Rip     = 0;
+    g_LastUserFault64.Cr2     = 0;
     g_InUser64 = TRUE;
     exit_st = KiEnterUserMode64(pe.EntryPoint, user_stack_base - 32ULL, g_NativeReturnCtx64);
     g_InUser64 = FALSE;
