@@ -120,6 +120,31 @@ int main(void) {
         return 1;
     }
 
+    APEX_HGDIOBJ brush = GdiCreateSolidBrush(0x00112233U);
+    APEX_LOGFONTW lf;
+    lf.lfHeight = -20;
+    lf.lfWeight = 700;
+    APEX_HGDIOBJ font = GdiCreateFontIndirectW(&lf);
+    if (!brush || !font) {
+        fprintf(stderr, "[HOST_W32TEST] FAIL: GdiCreateSolidBrush/CreateFontIndirectW failed\n");
+        return 1;
+    }
+    GdiSelectObject(dst_dc, brush);
+    GdiSelectObject(dst_dc, font);
+    APEX_TEXTMETRICW tm;
+    if (!GdiGetTextMetricsW(dst_dc, &tm) || tm.tmHeight != 20 || tm.tmWeight != 700) {
+        fprintf(stderr, "[HOST_W32TEST] FAIL: GdiGetTextMetricsW did not reflect selected font\n");
+        return 1;
+    }
+    if (GdiDeleteObject(GdiGetStockObject(0)) || !GdiDeleteObject(brush) || !GdiDeleteObject(font)) {
+        fprintf(stderr, "[HOST_W32TEST] FAIL: GdiDeleteObject brush/font/stock semantics failed\n");
+        return 1;
+    }
+    if (!U32ShowWindow(hwnd, 0) || U32ShowWindow(hwnd, 5)) {
+        fprintf(stderr, "[HOST_W32TEST] FAIL: U32ShowWindow hide/show state transition failed\n");
+        return 1;
+    }
+
     GdiDeleteObject(src_dib);
     GdiDeleteObject(dst_dib);
     GdiDeleteDC(src_dc);

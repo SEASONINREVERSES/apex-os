@@ -115,7 +115,9 @@ PKPCR64  KeGetPcr64(void);
 
 void     Mm64Initialize(uint64_t total_ram_bytes);
 uint64_t Mm64AllocPhysPage(void);
+NTSTATUS Mm64MapPageInSpace(uint64_t cr3_phys, uint64_t va, uint64_t phys, uint64_t flags);
 NTSTATUS Mm64MapPage(uint64_t va, uint64_t phys, uint64_t flags);
+void     Mm64DestroyAddressSpace(uint64_t pml4_phys);
 NTSTATUS Mm64AllocUserRegion(uint64_t va, SIZE_T size, uint64_t flags);
 void     Mm64DumpStats(void);
 
@@ -139,5 +141,6 @@ void __attribute__((noreturn)) Ps64TerminateCurrentNative(NTSTATUS exit_status);
 #define SYSCALL64_LIST_DIRECTORY     0x0005U
 #define SYSCALL64_READ_FILE_TEXT     0x0006U
 #define SYSCALL64_QUERY_REG_VALUE    0x0007U
+#define SYSCALL64_WRITE_CONSOLE      0x0008U
 
 #endif /* APEX_ARCH64_H */

@@ -1,15 +1,14 @@
-# Apex OS Component Maturity Matrix
+# Apex OS Component Maturity Matrix (v0.2.4)
 
-This matrix separates **implemented and verified code** from **partial foundations, test fixtures, and planned milestones**.
-
-| Component | Status | Honest Technical Reality |
-|---|---|---|
-| Dual-Arch Boot & HAL (`i386` + `amd64`) | **Implemented** | Multiboot v1 -> 32-bit higher-half / 64-bit 4-level PML4 Long Mode, GDT/TSS, IDT, PIC/PIT, COM1 serial, Ring 3 SSE/SSE2 (`CR4.OSFXSR\|OSXMMEXCPT`, `MXCSR=0x1F80`) + `FXSAVE`/`FXRSTOR`. |
-| Hardened `amd64` Syscall Boundary | **Implemented** | Centralized `copy_user_cstr64` + `ProbeForRead`/`ProbeForWrite` under `APEX_TRY`/`APEX_EXCEPT`, NUL-safe `SYSCALL64_READ_FILE_TEXT`, Ring 3 exception containment (terminates faulting process without halting kernel), per-process CR3 activation in `Ps64RunNativePeImage`. |
-| Ring 3 Demo PE32+ Executables | **Implemented** | `NATIVE.EXE`, `CMD.EXE`, and `GUIAPP.EXE` compile as standalone PE32+ images and execute in Ring 3 via `SYSCALL`. |
-| Desktop & 13 Built-In FOSS Apps | **Implemented (Kernel-Linked)** | Double-buffered BGA `800x600x32` compositor (`win32k.sys`), DejaVu fonts, Adwaita icons, OOBE, and 13 built-in apps currently link into the kernel ELF rather than running as isolated user processes. |
-| PE/DLL Loader & API-Set (`lib/apex_ldr`) | **Partial** | Parses PE32/PE32+, relocations, forwarders, and `api-ms-win-*` redirects; verified via host tests. End-to-end loading of an independently compiled external Windows PE importing real DLLs is the next milestone. |
-| Core Win32 `.spec` & Libraries (`kernel32`/`user32`/`gdi32`/`advapi32`/`ws2_32`) | **Partial** | Core `CP_UTF8`, `LastError`, `USER32` message loop, `GDI32` 32-bpp DIB/BitBlt, `ADVAPI32` RegW, and `WS2_32` socket bookkeeping are implemented and host-tested; `.def`/stub objects are not yet linked into standalone deployable PE DLLs. |
-| Networking (`net/ndis`, `net/tcpip`) | **Partial** | RTL8139 DMA, checksums, ARP, ICMP ping, and AFD socket table bookkeeping are implemented. Full TCP state machine (handshake, sequencing, retransmission, stream send/recv) is **Planned**. |
-| Qt 5.15 Software-Raster GDI32/USER32 Surface | **Implemented (Core API)** | Removed fake `mkqt5pack.py` placeholders; `gdi32.spec` now has 0 stubs (`StretchDIBits`, `CreateSolidBrush`, `GetStockObject`, `SetBkMode`, `SetTextColor`, `CreateFontIndirectW`, `GetTextMetricsW` all implemented) and `tools/stage_qt5_real.sh` stages genuine upstream Qt 5.15 DLLs. |
-| Upstream Wine / Qt 5.15 / VLC / Firefox | **Planned** | Fetched out-of-tree via `tools/fetch_upstream_sources.sh` into git-ignored `third_party/`. None are compiled or running on Apex yet. |
+| Component | Status | Verified Scope | Known Gaps |
+|---|---|---|---|
+| **AMD64 & i386 Boot / PML4 / GDT / IDT** | **Implemented & Boot-Tested (AMD64)** | Multiboot v1 boot, 4-level PML4, SSE/SSE2 + FXSAVE/FXRSTOR, PIT/PS2 IRQs | i386 boot not yet in CI; SMP on hold |
+| **Per-Process Address Space & VMM64** | **Implemented (Sequential)** | `Mm64MapPageInSpace` / active CR3 page-table mapping, unified CR3 restore + `Mm64DestroyAddressSpace` cleanup on all exit paths, unaligned page-span calculation | Physical allocator is bump-only; single active Ring 3 launch context |
+| **AMD64 Scheduler (`sched64.c`)** | **Cooperative Prototype** | Explicit `Ke64YieldToNextThread()` round-robin switching with 512-byte FXSAVE/FXRSTOR | Timer IRQ increments ticks only; timer-driven preemption not yet implemented |
+| **AMD64 Syscalls & User Boundary** | **Hardened (Bounded Copy + SEH)** | Bounded `copy_user_cstr64`, length-bounded `SYSCALL64_WRITE_CONSOLE`, full range/alignment validation on `SYSCALL64_ALLOC_VM`, Ring 3 exception termination | Expanded Win32/NT syscall coverage still in progress |
+| **PE32+ Loader & On-Demand DLLs** | **Validated Loader + Controlled Demo** | Bounds-checked headers/sections/entry-point/image range, relocation & import error propagation, on-demand `\APEX\KERNEL32.DLL` loading + IAT binding for `WIN32HEL.EXE` | Not yet tested against arbitrary unmodified external Windows binaries |
+| **Deployable `KERNEL32.DLL` (PE32+)** | **Minimal Core Exports** | `GetLastError`, `SetLastError`, `GetTickCount64`, length-honoring `WriteConsoleA`, `ExitProcess` | Small subset of full Win32 Kernel32 API |
+| **Win32/GDI32 Host & Kernel Subsys** | **Partial API Semantics** | Typed `GdiSelectObject` & `GdiDeleteObject` (DIB/Brush/Font/Stock), font-aware `GdiGetTextMetricsW`, `U32ShowWindow` visibility/state tracking, 32-bpp DIB/BitBlt/StretchDIBits | Kernel-linked desktop apps; not yet deployed as standalone `USER32.DLL`/`GDI32.DLL` |
+| **Storage & Registry (`FAT32`, `TJF`, `CM`)** | **Implemented & Tested** | ATA PIO, FAT32 read/list, TJF WAL + USA fixups, binary `SYSTEM.HIV` mount | No AHCI/NVMe; FAT32 is read-focused |
+| **Networking (`NDIS`, `TCP/IP`, `WS2_32`)** | **Partial (ARP/ICMP/UDP)** | RTL8139/e1000 framing, ARP, ICMP ping, UDP sockets | Full TCP state machine planned |
+| **Qt 5.15 / Wine / VLC / Firefox** | **Planned / Out-of-Tree Staging** | `tools/stage_qt5_real.sh` downloads upstream MSYS2 Qt 5.15 DLLs; no fake stub DLLs remain | Genuine Qt5/Wine application execution not yet achieved |

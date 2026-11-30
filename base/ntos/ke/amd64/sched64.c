@@ -48,6 +48,15 @@ uint64_t Mm64CreateAddressSpace(void) {
     return pml4_phys;
 }
 
+void Mm64DestroyAddressSpace(uint64_t pml4_phys) {
+    uint64_t boot_phys = (uint64_t)(uintptr_t)boot64_pml4;
+    if (pml4_phys == 0 || (pml4_phys & ~0xFFFULL) == (boot_phys & ~0xFFFULL)) {
+        return;
+    }
+    uint64_t *dst = (uint64_t *)(uintptr_t)(DIRECT_PHYS_MAP_BASE + (pml4_phys & ~0xFFFULL));
+    for (int i = 0; i < 256; ++i) dst[i] = 0;
+}
+
 void Ke64YieldToNextThread(void);
 
 static void worker_a_entry(void) {
@@ -114,7 +123,7 @@ void Ke64YieldToNextThread(void) {
 }
 
 void Ke64DumpThreads(void) {
-    Hal64Puts("amd64 Preemptive Thread Table (ContextSwitches=");
+    Hal64Puts("amd64 Cooperative Thread Table (ContextSwitches=");
     Hal64PrintDec(g_CtxSwitches64);
     Hal64Puts("):\n");
     for (ULONG i = 0; i < g_ThreadCount; ++i) {

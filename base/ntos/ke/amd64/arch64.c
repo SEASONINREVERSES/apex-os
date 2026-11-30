@@ -365,13 +365,41 @@ NTSTATUS KiDispatchSyscall64(uint64_t ordinal, uint64_t a0, uint64_t a1, uint64_
     /* Primary SSDT Table 0 (Executive) */
     switch (ordinal & 0x0FFFULL) {
         case SYSCALL64_DISPLAY_STRING: {
+            char kbuf[256];
+            if (!copy_user_cstr64(a0, kbuf, sizeof(kbuf))) {
+                return STATUS_ACCESS_VIOLATION;
+            }
+            Hal64Puts(kbuf);
+            return STATUS_SUCCESS;
+        }
+
+        case SYSCALL64_WRITE_CONSOLE: {
+            if (a1 == 0) return STATUS_SUCCESS;
+            if (a0 == 0 || a0 >= MM_USER_PROBE_ADDRESS64 || a1 > 4096ULL) {
+                return STATUS_INVALID_PARAMETER;
+            }
+            if (a1 > MM_USER_PROBE_ADDRESS64 - a0) {
+                return STATUS_ACCESS_VIOLATION;
+            }
             volatile NTSTATUS st = STATUS_SUCCESS;
-            APEX_TRY {
-                ProbeForRead((const void *)(uintptr_t)a0, 1U, 1U);
-                Hal64Puts((PCSTR)(uintptr_t)a0);
-            } APEX_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
-                st = ApexGetExceptionCode();
-            } APEX_END;
+            SIZE_T remaining = (SIZE_T)a1;
+            SIZE_T offset = 0;
+            while (remaining > 0 && NT_SUCCESS(st)) {
+                char kbuf[256];
+                SIZE_T chunk = (remaining < sizeof(kbuf)) ? remaining : sizeof(kbuf);
+                APEX_TRY {
+                    const char *src = (const char *)(uintptr_t)(a0 + offset);
+                    ProbeForRead(src, chunk, 1U);
+                    for (SIZE_T i = 0; i < chunk; ++i) kbuf[i] = src[i];
+                } APEX_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
+                    st = ApexGetExceptionCode();
+                } APEX_END;
+                if (NT_SUCCESS(st)) {
+                    for (SIZE_T i = 0; i < chunk; ++i) Hal64PutChar(kbuf[i]);
+                    offset += chunk;
+                    remaining -= chunk;
+                }
+            }
             return st;
         }
 
@@ -386,11 +414,21 @@ NTSTATUS KiDispatchSyscall64(uint64_t ordinal, uint64_t a0, uint64_t a1, uint64_
             return st;
         }
 
-        case SYSCALL64_ALLOC_VM:
-            if (a0 == 0 || a0 >= MM_USER_PROBE_ADDRESS64 || a1 == 0 || a1 > (16ULL * 1024ULL * 1024ULL)) {
+        case SYSCALL64_ALLOC_VM: {
+            if (a0 < 0x10000ULL || a0 >= MM_USER_PROBE_ADDRESS64 ||
+                a1 == 0 || a1 > (16ULL * 1024ULL * 1024ULL)) {
                 return STATUS_INVALID_PARAMETER;
             }
-            return Mm64AllocUserRegion(a0, a1, 0x07ULL);
+            if (a1 > MM_USER_PROBE_ADDRESS64 - a0) {
+                return STATUS_INVALID_PARAMETER;
+            }
+            uint64_t aligned_start = a0 & ~(PAGE_SIZE - 1ULL);
+            uint64_t aligned_end   = (a0 + a1 + PAGE_SIZE - 1ULL) & ~(PAGE_SIZE - 1ULL);
+            if (aligned_end <= aligned_start || aligned_end > MM_USER_PROBE_ADDRESS64) {
+                return STATUS_INVALID_PARAMETER;
+            }
+            return Mm64AllocUserRegion(a0, (SIZE_T)a1, 0x07ULL);
+        }
 
         case SYSCALL64_TERMINATE_PROCESS:
             Ps64TerminateCurrentNative((NTSTATUS)a1);
@@ -470,14 +508,13 @@ NTSTATUS Ps64RunNativePeImage(const uint8_t *raw_pe, SIZE_T raw_size, PCSTR name
     uint64_t proc_cr3 = Mm64CreateAddressSpace();
     if (proc_cr3 == 0) return STATUS_NO_MEMORY;
     __asm__ __volatile__ ("movq %0, %%cr3" : : "r"(proc_cr3) : "memory");
+
     LdrInitialize();
 
+    NTSTATUS exit_st = STATUS_UNSUCCESSFUL;
     PE64_LOADED_IMAGE pe;
     NTSTATUS st = Pe64LoadImage(raw_pe, raw_size, &pe);
-    if (!NT_SUCCESS(st)) {
-        __asm__ __volatile__ ("movq %0, %%cr3" : : "r"(saved_cr3) : "memory");
-        return st;
-    }
+    if (!NT_SUCCESS(st)) goto cleanup;
 
     const uint64_t user_stack_base = 0x0000000000800000ULL;
     const uint64_t user_stack_size = 0x0000000000004000ULL;
@@ -485,11 +522,11 @@ NTSTATUS Ps64RunNativePeImage(const uint8_t *raw_pe, SIZE_T raw_size, PCSTR name
     const uint64_t user_teb_va     = 0x000000007FFDF000ULL;
 
     st = Mm64AllocUserRegion(user_stack_base - user_stack_size, user_stack_size, 0x07ULL);
-    if (!NT_SUCCESS(st)) return st;
+    if (!NT_SUCCESS(st)) goto cleanup;
     st = Mm64AllocUserRegion(user_peb_va, PAGE_SIZE, 0x07ULL);
-    if (!NT_SUCCESS(st)) return st;
+    if (!NT_SUCCESS(st)) goto cleanup;
     st = Mm64AllocUserRegion(user_teb_va, PAGE_SIZE, 0x07ULL);
-    if (!NT_SUCCESS(st)) return st;
+    if (!NT_SUCCESS(st)) goto cleanup;
 
     PPEB64 peb = (PPEB64)(uintptr_t)user_peb_va;
     peb->BeingDebugged    = 0;
@@ -512,12 +549,16 @@ NTSTATUS Ps64RunNativePeImage(const uint8_t *raw_pe, SIZE_T raw_size, PCSTR name
     Hal64Puts("' Entry="); Hal64PrintHex(pe.EntryPoint); Hal64Puts("\n");
 
     g_InUser64 = TRUE;
-    NTSTATUS exit_st = KiEnterUserMode64(pe.EntryPoint, user_stack_base - 32ULL, g_NativeReturnCtx64);
+    exit_st = KiEnterUserMode64(pe.EntryPoint, user_stack_base - 32ULL, g_NativeReturnCtx64);
     g_InUser64 = FALSE;
+    st = STATUS_SUCCESS;
 
+cleanup:
+    g_InUser64 = FALSE;
     __asm__ __volatile__ ("movq %0, %%cr3" : : "r"(saved_cr3) : "memory");
-    if (out_exit) *out_exit = exit_st;
-    return STATUS_SUCCESS;
+    Mm64DestroyAddressSpace(proc_cr3);
+    if (NT_SUCCESS(st) && out_exit) *out_exit = exit_st;
+    return st;
 }
 
 void __attribute__((noreturn)) Ps64TerminateCurrentNative(NTSTATUS exit_status) {

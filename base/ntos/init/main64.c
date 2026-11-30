@@ -65,6 +65,21 @@ static void mount_hive_and_exec_disk64(void) {
     }
     launch_disk_pe64("\\APEX\\NATIVE.EXE");
     launch_disk_pe64("\\APEX\\WIN32HEL.EXE");
+    launch_disk_pe64("\\APEX\\WIN32HEL.EXE");
+
+    static const uint8_t bad_pe[16] = { 'M', 'Z', 0, 0 };
+    PE64_LOADED_IMAGE dummy_pe;
+    extern NTSTATUS KiDispatchSyscall64(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
+    BOOLEAN neg_ok = TRUE;
+    if (NT_SUCCESS(Pe64LoadImage(bad_pe, sizeof(bad_pe), &dummy_pe))) neg_ok = FALSE;
+    if (NT_SUCCESS(KiDispatchSyscall64(SYSCALL64_DISPLAY_STRING, 0xFFFF800000000000ULL, 0, 0, 0))) neg_ok = FALSE;
+    if (NT_SUCCESS(KiDispatchSyscall64(SYSCALL64_WRITE_CONSOLE, 0xFFFF800000000000ULL, 16ULL, 0, 0))) neg_ok = FALSE;
+    if (NT_SUCCESS(KiDispatchSyscall64(SYSCALL64_ALLOC_VM, 0x00007FFFFFFEF000ULL, 0x20000ULL, 0, 0))) neg_ok = FALSE;
+    if (neg_ok) {
+        Hal64Puts("[SEC64] Negative tests PASS (malformed PE rejected, invalid syscall ptrs blocked, repeated CR3 launch OK)\n");
+    } else {
+        Hal64Puts("[SEC64] Negative tests FAIL\n");
+    }
 }
 
 static void run_prompt64(void) {

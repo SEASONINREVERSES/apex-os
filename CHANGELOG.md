@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.2.4] - 2026-11-29
+### Fixed
+- Fixed CR3 / page-table root mismatch: `Mm64MapPage` now targets the active CR3 via `Mm64MapPageInSpace` instead of hardcoded `boot64_pml4`, syncing new upper-half kernel entries.
+- Unified `Ps64RunNativePeImage` failure cleanup so every post-switch exit reliably restores CR3, clears `g_InUser64`, and tears down the process address space via `Mm64DestroyAddressSpace`.
+- Hardened `Pe64LoadImage` with full header, section-table, section-destination, image-base/range, and entry-point bounds validation, and propagated relocation and import-resolution failures.
+- Replaced unbounded `SYSCALL64_DISPLAY_STRING` with bounded `copy_user_cstr64`, added length-bounded `SYSCALL64_WRITE_CONSOLE`, fixed `WriteConsoleA` length/error semantics, and validated full rounded ranges in `SYSCALL64_ALLOC_VM` and `Mm64AllocUserRegion`.
+- Completed typed `GdiSelectObject` / `GdiDeleteObject` (DIB, brush, font, stock), font-aware `GdiGetTextMetricsW`, and `U32ShowWindow` visibility/state semantics.
+- Fixed literal `grep -Fq` assertions and added `qemu_serial.log` artifact upload + automated negative/repeated-launch boot checks in `.github/workflows/ci.yml`.
+- Relabeled `sched64.c` diagnostic output accurately as Cooperative and hardened `tools/stage_qt5_real.sh` with pinned version and presence verification.
+
+
 ## [0.2.0] - 2026-11-29
 ### Added
 - **Phase 14A–14E:** FOSS DejaVu font pack (`FONTS.PAK`), 14 GNOME Adwaita icons (`ICONS.PAK`), 4 procedural wallpapers, 5-tab Control Panel, interactive File Explorer, Notepad, Calculator, Regedit, Paint, Web Browser, Media Player, and Classic Games Suite (Minesweeper, Snake, Tic-Tac-Toe).

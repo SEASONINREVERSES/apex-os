@@ -1,8 +1,14 @@
+/*
+ * Project Monolith: Apex — Phase 17 Deployable Ring 3 PE32+ KERNEL32.DLL
+ * Implements real Win32 x64 (MS ABI: RCX, RDX, R8, R9) exported functions
+ * backed by TEB64 (GS:[0x68]) and Apex amd64 SYSCALLs.
+ */
 #include <stdint.h>
 
 #define SYSCALL64_DISPLAY_STRING     0x0000ULL
 #define SYSCALL64_QUERY_SYSTEM_TIME  0x0001ULL
 #define SYSCALL64_TERMINATE_PROCESS  0x0003ULL
+#define SYSCALL64_WRITE_CONSOLE      0x0008ULL
 
 static inline int64_t apex_syscall4(uint64_t ord, uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3) {
     int64_t ret;
@@ -47,11 +53,17 @@ uint64_t GetTickCount64(void) {
 __attribute__((ms_abi))
 int32_t WriteConsoleA(uint64_t handle, const char *buf, uint32_t len, uint32_t *written, void *reserved) {
     (void)handle; (void)reserved;
-    if (!buf) {
+    if (!buf && len > 0U) {
+        if (written) *written = 0U;
         SetLastError(87U);
         return 0;
     }
-    apex_syscall4(SYSCALL64_DISPLAY_STRING, (uint64_t)(uintptr_t)buf, 0, 0, 0);
+    int64_t st = apex_syscall4(SYSCALL64_WRITE_CONSOLE, (uint64_t)(uintptr_t)buf, (uint64_t)len, 0, 0);
+    if (st < 0) {
+        if (written) *written = 0U;
+        SetLastError(998U);
+        return 0;
+    }
     if (written) *written = len;
     SetLastError(0U);
     return 1;

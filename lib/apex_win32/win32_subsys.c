@@ -69,10 +69,30 @@ static ULONG      g_MsgCount = 0;
 static APEX_ATOM  g_NextAtom = 0xC001U;
 static APEX_HWND  g_NextHwnd = 0x00010001U;
 
-static GDI_DC     g_Dcs[APEX_GDI_MAX_DCS];
-static GDI_DIB    g_Dibs[APEX_GDI_MAX_DIBS];
-static APEX_HDC   g_NextDc   = 0x00020001U;
-static APEX_HGDIOBJ g_NextDib = 0x00030001U;
+#define APEX_GDI_MAX_BRUSHES 32U
+#define APEX_GDI_MAX_FONTS   32U
+
+typedef struct _GDI_BRUSH {
+    BOOLEAN      InUse;
+    APEX_HGDIOBJ Handle;
+    uint32_t     ColorRef;
+} GDI_BRUSH;
+
+typedef struct _GDI_FONT {
+    BOOLEAN      InUse;
+    APEX_HGDIOBJ Handle;
+    LONG         Height;
+    LONG         Weight;
+} GDI_FONT;
+
+static GDI_DC       g_Dcs[APEX_GDI_MAX_DCS];
+static GDI_DIB      g_Dibs[APEX_GDI_MAX_DIBS];
+static GDI_BRUSH    g_Brushes[APEX_GDI_MAX_BRUSHES];
+static GDI_FONT     g_Fonts[APEX_GDI_MAX_FONTS];
+static APEX_HDC     g_NextDc    = 0x00020001U;
+static APEX_HGDIOBJ g_NextDib   = 0x00030001U;
+static APEX_HGDIOBJ g_NextBrush = 0x00060001U;
+static APEX_HGDIOBJ g_NextFont  = 0x00070001U;
 
 void Win32SubsysInitialize(void) {
     for (ULONG i = 0; i < APEX_U32_MAX_CLASSES; ++i) g_Classes[i].InUse = FALSE;
@@ -82,13 +102,17 @@ void Win32SubsysInitialize(void) {
         g_Dibs[i].InUse  = FALSE;
         g_Dibs[i].Pixels = NULL;
     }
-    g_MsgHead  = 0;
-    g_MsgTail  = 0;
-    g_MsgCount = 0;
-    g_NextAtom = 0xC001U;
-    g_NextHwnd = 0x00010001U;
-    g_NextDc   = 0x00020001U;
-    g_NextDib  = 0x00030001U;
+    for (ULONG i = 0; i < APEX_GDI_MAX_BRUSHES; ++i) g_Brushes[i].InUse = FALSE;
+    for (ULONG i = 0; i < APEX_GDI_MAX_FONTS; ++i)   g_Fonts[i].InUse   = FALSE;
+    g_MsgHead   = 0;
+    g_MsgTail   = 0;
+    g_MsgCount  = 0;
+    g_NextAtom  = 0xC001U;
+    g_NextHwnd  = 0x00010001U;
+    g_NextDc    = 0x00020001U;
+    g_NextDib   = 0x00030001U;
+    g_NextBrush = 0x00060001U;
+    g_NextFont  = 0x00070001U;
 }
 
 static U32_CLASS *find_class_w(const uint16_t *name) {
@@ -126,6 +150,26 @@ static GDI_DIB *find_dib(APEX_HGDIOBJ h) {
     for (ULONG i = 0; i < APEX_GDI_MAX_DIBS; ++i) {
         if (g_Dibs[i].InUse && g_Dibs[i].Handle == h) {
             return &g_Dibs[i];
+        }
+    }
+    return NULL;
+}
+
+static GDI_BRUSH *find_brush(APEX_HGDIOBJ h) {
+    if (!h) return NULL;
+    for (ULONG i = 0; i < APEX_GDI_MAX_BRUSHES; ++i) {
+        if (g_Brushes[i].InUse && g_Brushes[i].Handle == h) {
+            return &g_Brushes[i];
+        }
+    }
+    return NULL;
+}
+
+static GDI_FONT *find_font(APEX_HGDIOBJ h) {
+    if (!h) return NULL;
+    for (ULONG i = 0; i < APEX_GDI_MAX_FONTS; ++i) {
+        if (g_Fonts[i].InUse && g_Fonts[i].Handle == h) {
+            return &g_Fonts[i];
         }
     }
     return NULL;
@@ -409,21 +453,53 @@ APEX_HGDIOBJ GdiCreateDIBSection(APEX_HDC hdc,
 
 APEX_HGDIOBJ GdiSelectObject(APEX_HDC hdc, APEX_HGDIOBJ obj) {
     GDI_DC *dc = find_dc(hdc);
-    if (!dc) return 0;
-    APEX_HGDIOBJ prev = dc->SelectedDib;
-    dc->SelectedDib   = obj;
-    return prev;
+    if (!dc || !obj) {
+        K32SetLastError(APEX_ERROR_INVALID_HANDLE);
+        return 0;
+    }
+    if (find_dib(obj)) {
+        APEX_HGDIOBJ prev = dc->SelectedDib;
+        dc->SelectedDib   = obj;
+        return prev;
+    }
+    if (find_brush(obj) || ((obj & 0x80000000U) && (obj & 0xFFU) <= 5U)) {
+        APEX_HGDIOBJ prev = dc->SelectedBrush;
+        dc->SelectedBrush = obj;
+        return prev;
+    }
+    if (find_font(obj) || ((obj & 0x80000000U) && (obj & 0xFFU) >= 10U)) {
+        APEX_HGDIOBJ prev = dc->SelectedFont;
+        dc->SelectedFont  = obj;
+        return prev;
+    }
+    K32SetLastError(APEX_ERROR_INVALID_HANDLE);
+    return 0;
 }
 
 BOOLEAN GdiDeleteObject(APEX_HGDIOBJ obj) {
-    GDI_DIB *dib = find_dib(obj);
-    if (!dib) return FALSE;
-    if (dib->Pixels) {
-        subsys_free(dib->Pixels);
-        dib->Pixels = NULL;
+    if (!obj || (obj & 0x80000000U)) {
+        return FALSE;
     }
-    dib->InUse = FALSE;
-    return TRUE;
+    GDI_DIB *dib = find_dib(obj);
+    if (dib) {
+        if (dib->Pixels) {
+            subsys_free(dib->Pixels);
+            dib->Pixels = NULL;
+        }
+        dib->InUse = FALSE;
+        return TRUE;
+    }
+    GDI_BRUSH *brush = find_brush(obj);
+    if (brush) {
+        brush->InUse = FALSE;
+        return TRUE;
+    }
+    GDI_FONT *font = find_font(obj);
+    if (font) {
+        font->InUse = FALSE;
+        return TRUE;
+    }
+    return FALSE;
 }
 
 BOOLEAN GdiBitBlt(APEX_HDC dst_dc, LONG dx, LONG dy, LONG w, LONG h,
@@ -503,33 +579,25 @@ int32_t GdiGetDeviceCaps(APEX_HDC hdc, ULONG index) {
     }
 }
 
-#define APEX_GDI_MAX_BRUSHES 32U
-#define APEX_GDI_MAX_FONTS   32U
-
-typedef struct _GDI_BRUSH {
-    BOOLEAN      InUse;
-    APEX_HGDIOBJ Handle;
-    uint32_t     ColorRef;
-} GDI_BRUSH;
-
-typedef struct _GDI_FONT {
-    BOOLEAN      InUse;
-    APEX_HGDIOBJ Handle;
-    LONG         Height;
-    LONG         Weight;
-} GDI_FONT;
-
-static GDI_BRUSH    g_Brushes[APEX_GDI_MAX_BRUSHES];
-static GDI_FONT     g_Fonts[APEX_GDI_MAX_FONTS];
-static APEX_HGDIOBJ g_NextBrush = 0x00060001U;
-static APEX_HGDIOBJ g_NextFont  = 0x00070001U;
-
 BOOLEAN U32ShowWindow(APEX_HWND hwnd, int32_t cmd_show) {
-    UNUSED(cmd_show);
     U32_WINDOW *win = find_window(hwnd);
     if (!win) { K32SetLastError(APEX_ERROR_INVALID_HANDLE); return FALSE; }
-    win->Style |= 0x10000000U;
-    return TRUE;
+    BOOLEAN was_visible = ((win->Style & 0x10000000U) != 0) ? TRUE : FALSE;
+    if (cmd_show == 0) {
+        win->Style &= ~0x10000000U;
+    } else {
+        win->Style |= 0x10000000U;
+        if (cmd_show == 2 || cmd_show == 6) {
+            win->Style |= 0x20000000U;
+            win->Style &= ~0x01000000U;
+        } else if (cmd_show == 3) {
+            win->Style |= 0x01000000U;
+            win->Style &= ~0x20000000U;
+        } else {
+            win->Style &= ~(0x20000000U | 0x01000000U);
+        }
+    }
+    return was_visible;
 }
 
 BOOLEAN U32UpdateWindow(APEX_HWND hwnd) {
@@ -695,8 +763,24 @@ APEX_HGDIOBJ GdiCreateFontIndirectW(const APEX_LOGFONTW *lf) {
 }
 
 BOOLEAN GdiGetTextMetricsW(APEX_HDC hdc, APEX_TEXTMETRICW *out_tm) {
-    UNUSED(hdc);
     if (!out_tm) { K32SetLastError(APEX_ERROR_INVALID_PARAMETER); return FALSE; }
+    GDI_DC *dc = find_dc(hdc);
+    if (hdc != 0 && !dc) { K32SetLastError(APEX_ERROR_INVALID_HANDLE); return FALSE; }
+    GDI_FONT *f = dc ? find_font(dc->SelectedFont) : NULL;
+    if (f) {
+        LONG h = (f->Height > 0) ? f->Height : 16;
+        LONG ascent = (h * 4) / 5;
+        if (ascent < 1) ascent = 1;
+        out_tm->tmHeight          = h;
+        out_tm->tmAscent          = ascent;
+        out_tm->tmDescent         = h - ascent;
+        out_tm->tmInternalLeading = (h >= 8) ? 2 : 0;
+        out_tm->tmExternalLeading = 0;
+        out_tm->tmAveCharWidth    = (h / 2 > 0) ? (h / 2) : 1;
+        out_tm->tmMaxCharWidth    = h;
+        out_tm->tmWeight          = f->Weight;
+        return TRUE;
+    }
     out_tm->tmHeight          = 16;
     out_tm->tmAscent          = 13;
     out_tm->tmDescent         = 3;
