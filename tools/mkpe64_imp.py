@@ -49,7 +49,7 @@ def build_pe64_with_iat(code_bytes: bytes) -> bytes:
                      image_size, headers_size, 0, 3, 0,
                      0x10000, 0x1000, 0x10000, 0x1000, 0, 16)
     struct.pack_into("<II", opt, 120, IDATA_RVA + desc_off, 40)
-    sec_text = struct.pack("<8sIIIIIIHHI", b".text\x00\x00\x00", text_vsz, TEXT_RVA, text_raw, headers_size, 0, 0, 0, 0, 0xE0000020)
+    sec_text = struct.pack("<8sIIIIIIHHI", b".text\x00\x00\x00", text_vsz, TEXT_RVA, text_raw, headers_size, 0, 0, 0, 0, 0x60000020)
     sec_idata = struct.pack("<8sIIIIIIHHI", b".idata\x00\x00", cur, IDATA_RVA, idata_raw, headers_size + text_raw, 0, 0, 0, 0, 0xC0000040)
     hdrs = (bytes(dos) + b"PE\x00\x00" + coff + bytes(opt) + sec_text + sec_idata).ljust(headers_size, b"\x00")
     return hdrs + code_bytes.ljust(text_raw, b"\x00") + idata_bytes

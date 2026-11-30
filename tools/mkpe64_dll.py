@@ -84,7 +84,7 @@ def build_pe64_dll(dll_name: str, elf_bytes: bytes, code_bytes: bytes, export_na
                      image_size, headers_size, 0, 3, 0x0160,
                      0x10000, 0x1000, 0x10000, 0x1000, 0, 16)
     struct.pack_into("<II", opt, 112, edata_rva, cur)
-    sec_text = struct.pack("<8sIIIIIIHHI", b".text\x00\x00\x00", text_vsz, TEXT_RVA, text_raw, headers_size, 0, 0, 0, 0, 0xE0000020)
+    sec_text = struct.pack("<8sIIIIIIHHI", b".text\x00\x00\x00", text_vsz, TEXT_RVA, text_raw, headers_size, 0, 0, 0, 0, 0x60000020)
     sec_edata = struct.pack("<8sIIIIIIHHI", b".edata\x00\x00", cur, edata_rva, edata_raw, headers_size + text_raw, 0, 0, 0, 0, 0x40000040)
     hdrs = (bytes(dos) + b"PE\x00\x00" + coff + bytes(opt) + sec_text + sec_edata).ljust(headers_size, b"\x00")
     return hdrs + code_bytes.ljust(text_raw, b"\x00") + edata_bytes

@@ -521,11 +521,11 @@ NTSTATUS Ps64RunNativePeImage(const uint8_t *raw_pe, SIZE_T raw_size, PCSTR name
     const uint64_t user_peb_va     = 0x000000007FFE0000ULL;
     const uint64_t user_teb_va     = 0x000000007FFDF000ULL;
 
-    st = Mm64AllocUserRegion(user_stack_base - user_stack_size, user_stack_size, 0x07ULL);
+    st = Mm64AllocUserRegion(user_stack_base - user_stack_size, user_stack_size, PAGE64_USER | PAGE64_RW | PAGE64_NX);
     if (!NT_SUCCESS(st)) goto cleanup;
-    st = Mm64AllocUserRegion(user_peb_va, PAGE_SIZE, 0x07ULL);
+    st = Mm64AllocUserRegion(user_peb_va, PAGE_SIZE, PAGE64_USER | PAGE64_RW | PAGE64_NX);
     if (!NT_SUCCESS(st)) goto cleanup;
-    st = Mm64AllocUserRegion(user_teb_va, PAGE_SIZE, 0x07ULL);
+    st = Mm64AllocUserRegion(user_teb_va, PAGE_SIZE, PAGE64_USER | PAGE64_RW | PAGE64_NX);
     if (!NT_SUCCESS(st)) goto cleanup;
 
     PPEB64 peb = (PPEB64)(uintptr_t)user_peb_va;

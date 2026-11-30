@@ -5,9 +5,11 @@
 
 extern uint64_t boot64_pml4[512];
 
-static uint64_t  g_NextFreePhys   = 0x00800000ULL; /* Start dynamic allocs at 4 MiB */
-static uint64_t  g_MaxPhysRam     = 0x10000000ULL; /* 256 MiB default */
+static uint64_t  g_NextFreePhys   = 0x00800000ULL;
+static uint64_t  g_MaxPhysRam     = 0x10000000ULL;
 static uint64_t  g_PagesAllocated = 0;
+static uint64_t  g_PagesFreed     = 0;
+static uint64_t  g_FreePhysHead   = 0; /* Intrusive physical frame free-list */
 
 static inline void *phys_to_virt(uint64_t phys) {
     return (void *)(uintptr_t)(DIRECT_PHYS_MAP_BASE + phys);
@@ -17,28 +19,59 @@ static inline void invlpg64(uint64_t va) {
     __asm__ __volatile__ ("invlpg (%0)" : : "r"(va) : "memory");
 }
 
+static inline uint64_t read_cr3_64(void) {
+    uint64_t cr3 = 0;
+    __asm__ __volatile__ ("movq %%cr3, %0" : "=r"(cr3));
+    return cr3 & ~0xFFFULL;
+}
+
 void Mm64Initialize(uint64_t total_ram_bytes) {
     if (total_ram_bytes >= 0x01000000ULL) {
         g_MaxPhysRam = total_ram_bytes;
     }
     if (g_MaxPhysRam > 0x40000000ULL) {
-        g_MaxPhysRam = 0x40000000ULL; /* Clamped to 1 GiB direct map window */
+        g_MaxPhysRam = 0x40000000ULL;
     }
     g_NextFreePhys   = 0x00800000ULL;
     g_PagesAllocated = 0;
+    g_PagesFreed     = 0;
+    g_FreePhysHead   = 0;
 }
 
 uint64_t Mm64AllocPhysPage(void) {
-    if (g_NextFreePhys + PAGE_SIZE > g_MaxPhysRam) {
-        return 0;
+    uint64_t phys = 0;
+    if (g_FreePhysHead != 0) {
+        phys = g_FreePhysHead;
+        uint64_t *slot = (uint64_t *)phys_to_virt(phys);
+        g_FreePhysHead = *slot;
+        g_PagesAllocated++;
+    } else {
+        if (g_NextFreePhys + PAGE_SIZE > g_MaxPhysRam) {
+            return 0;
+        }
+        phys = g_NextFreePhys;
+        g_NextFreePhys += PAGE_SIZE;
+        g_PagesAllocated++;
     }
-    uint64_t phys = g_NextFreePhys;
-    g_NextFreePhys += PAGE_SIZE;
-    g_PagesAllocated++;
 
     uint8_t *p = (uint8_t *)phys_to_virt(phys);
     for (SIZE_T i = 0; i < PAGE_SIZE; ++i) p[i] = 0;
     return phys;
+}
+
+void Mm64FreePhysPage(uint64_t phys) {
+    phys &= ~0xFFFULL;
+    if (phys < 0x00800000ULL || phys >= g_MaxPhysRam) {
+        return;
+    }
+    uint64_t *slot = (uint64_t *)phys_to_virt(phys);
+    *slot = g_FreePhysHead;
+    g_FreePhysHead = phys;
+    g_PagesFreed++;
+}
+
+uint64_t Mm64GetActivePages(void) {
+    return (g_PagesAllocated >= g_PagesFreed) ? (g_PagesAllocated - g_PagesFreed) : 0ULL;
 }
 
 static uint64_t *ensure_table(uint64_t *parent, uint64_t idx, uint64_t flags) {
@@ -49,13 +82,7 @@ static uint64_t *ensure_table(uint64_t *parent, uint64_t idx, uint64_t flags) {
     } else if ((flags & 0x04ULL) && ((parent[idx] & 0x04ULL) == 0)) {
         parent[idx] |= 0x04ULL;
     }
-    return (uint64_t *)phys_to_virt(parent[idx] & ~0xFFFULL);
-}
-
-static inline uint64_t read_cr3_64(void) {
-    uint64_t cr3 = 0;
-    __asm__ __volatile__ ("movq %%cr3, %0" : "=r"(cr3));
-    return cr3 & ~0xFFFULL;
+    return (uint64_t *)phys_to_virt(parent[idx] & 0x000FFFFFFFFFF000ULL);
 }
 
 NTSTATUS Mm64MapPageInSpace(uint64_t cr3_phys, uint64_t va, uint64_t phys, uint64_t flags) {
@@ -74,7 +101,12 @@ NTSTATUS Mm64MapPageInSpace(uint64_t cr3_phys, uint64_t va, uint64_t phys, uint6
     uint64_t *pt   = ensure_table(pd,   pd_i,   flags);
     if (!pt)   return STATUS_NO_MEMORY;
 
-    pt[pt_i] = (phys & ~0xFFFULL) | (flags & 0xFFFULL) | 0x01ULL;
+    if ((pt[pt_i] & 1ULL) != 0) {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    uint64_t pte_flags = (flags & (0xFFFULL | PAGE64_NX)) | PAGE64_PRESENT;
+    pt[pt_i] = (phys & 0x000FFFFFFFFFF000ULL) | pte_flags;
 
     if (pml4_i >= 256ULL) {
         uint64_t *boot_pml4 = (uint64_t *)phys_to_virt((uint64_t)(uintptr_t)boot64_pml4);
@@ -85,6 +117,28 @@ NTSTATUS Mm64MapPageInSpace(uint64_t cr3_phys, uint64_t va, uint64_t phys, uint6
 
     invlpg64(va);
     return STATUS_SUCCESS;
+}
+
+static void unmap_and_free_page_in_space(uint64_t cr3_phys, uint64_t va) {
+    uint64_t root_phys = cr3_phys & ~0xFFFULL;
+    if (root_phys == 0) return;
+    uint64_t *pml4 = (uint64_t *)phys_to_virt(root_phys);
+    uint64_t pml4_i = (va >> 39) & 0x1FFULL;
+    uint64_t pdpt_i = (va >> 30) & 0x1FFULL;
+    uint64_t pd_i   = (va >> 21) & 0x1FFULL;
+    uint64_t pt_i   = (va >> 12) & 0x1FFULL;
+    if ((pml4[pml4_i] & 1ULL) == 0) return;
+    uint64_t *pdpt = (uint64_t *)phys_to_virt(pml4[pml4_i] & 0x000FFFFFFFFFF000ULL);
+    if ((pdpt[pdpt_i] & 1ULL) == 0 || (pdpt[pdpt_i] & 0x80ULL) != 0) return;
+    uint64_t *pd = (uint64_t *)phys_to_virt(pdpt[pdpt_i] & 0x000FFFFFFFFFF000ULL);
+    if ((pd[pd_i] & 1ULL) == 0 || (pd[pd_i] & 0x80ULL) != 0) return;
+    uint64_t *pt = (uint64_t *)phys_to_virt(pd[pd_i] & 0x000FFFFFFFFFF000ULL);
+    if ((pt[pt_i] & 1ULL) != 0) {
+        uint64_t phys = pt[pt_i] & 0x000FFFFFFFFFF000ULL;
+        pt[pt_i] = 0ULL;
+        invlpg64(va);
+        Mm64FreePhysPage(phys);
+    }
 }
 
 NTSTATUS Mm64MapPage(uint64_t va, uint64_t phys, uint64_t flags) {
@@ -105,11 +159,58 @@ NTSTATUS Mm64AllocUserRegion(uint64_t va, SIZE_T size, uint64_t flags) {
     }
     uint64_t pages = (end - start) >> PAGE_SHIFT;
     uint64_t active_cr3 = read_cr3_64();
+    uint64_t leaf_flags = (flags & PAGE64_NX) | (flags & PAGE64_RW) | PAGE64_USER | PAGE64_PRESENT;
+    if ((flags & (PAGE64_RW | PAGE64_USER | PAGE64_PRESENT)) == 0) {
+        leaf_flags |= PAGE64_RW;
+    }
+
     for (uint64_t i = 0; i < pages; ++i) {
         uint64_t phys = Mm64AllocPhysPage();
-        if (phys == 0) return STATUS_NO_MEMORY;
-        NTSTATUS st = Mm64MapPageInSpace(active_cr3, start + (i << PAGE_SHIFT), phys, flags | 0x07ULL);
-        if (!NT_SUCCESS(st)) return st;
+        if (phys == 0) {
+            for (uint64_t j = 0; j < i; ++j) {
+                unmap_and_free_page_in_space(active_cr3, start + (j << PAGE_SHIFT));
+            }
+            return STATUS_NO_MEMORY;
+        }
+        NTSTATUS st = Mm64MapPageInSpace(active_cr3, start + (i << PAGE_SHIFT), phys, leaf_flags);
+        if (!NT_SUCCESS(st)) {
+            Mm64FreePhysPage(phys);
+            for (uint64_t j = 0; j < i; ++j) {
+                unmap_and_free_page_in_space(active_cr3, start + (j << PAGE_SHIFT));
+            }
+            return st;
+        }
+    }
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS Mm64ProtectUserRegion(uint64_t va, SIZE_T size, uint64_t flags) {
+    if (size == 0 || va < 0x10000ULL || va >= MM_USER_PROBE_ADDRESS64 ||
+        (uint64_t)size > MM_USER_PROBE_ADDRESS64 - va) {
+        return STATUS_INVALID_PARAMETER;
+    }
+    uint64_t start = va & ~(PAGE_SIZE - 1ULL);
+    uint64_t end   = (va + (uint64_t)size + PAGE_SIZE - 1ULL) & ~(PAGE_SIZE - 1ULL);
+    if (end <= start || end > MM_USER_PROBE_ADDRESS64) {
+        return STATUS_INVALID_PARAMETER;
+    }
+    uint64_t *pml4 = (uint64_t *)phys_to_virt(read_cr3_64());
+    uint64_t pte_flags = (flags & (0xFFFULL | PAGE64_NX)) | PAGE64_USER | PAGE64_PRESENT;
+    for (uint64_t cur = start; cur < end; cur += PAGE_SIZE) {
+        uint64_t pml4_i = (cur >> 39) & 0x1FFULL;
+        uint64_t pdpt_i = (cur >> 30) & 0x1FFULL;
+        uint64_t pd_i   = (cur >> 21) & 0x1FFULL;
+        uint64_t pt_i   = (cur >> 12) & 0x1FFULL;
+        if ((pml4[pml4_i] & 1ULL) == 0) return STATUS_INVALID_PARAMETER;
+        uint64_t *pdpt = (uint64_t *)phys_to_virt(pml4[pml4_i] & 0x000FFFFFFFFFF000ULL);
+        if ((pdpt[pdpt_i] & 1ULL) == 0 || (pdpt[pdpt_i] & 0x80ULL) != 0) return STATUS_INVALID_PARAMETER;
+        uint64_t *pd = (uint64_t *)phys_to_virt(pdpt[pdpt_i] & 0x000FFFFFFFFFF000ULL);
+        if ((pd[pd_i] & 1ULL) == 0 || (pd[pd_i] & 0x80ULL) != 0) return STATUS_INVALID_PARAMETER;
+        uint64_t *pt = (uint64_t *)phys_to_virt(pd[pd_i] & 0x000FFFFFFFFFF000ULL);
+        if ((pt[pt_i] & 1ULL) == 0) return STATUS_INVALID_PARAMETER;
+        uint64_t phys = pt[pt_i] & 0x000FFFFFFFFFF000ULL;
+        pt[pt_i] = phys | pte_flags;
+        invlpg64(cur);
     }
     return STATUS_SUCCESS;
 }
@@ -117,7 +218,8 @@ NTSTATUS Mm64AllocUserRegion(uint64_t va, SIZE_T size, uint64_t flags) {
 void Mm64DumpStats(void) {
     Hal64Puts("amd64 4-Level Virtual Memory (PML4 -> PDPT -> PD -> PT):\n");
     Hal64Puts("  Direct Physical Window : "); Hal64PrintHex(DIRECT_PHYS_MAP_BASE); Hal64Puts("\n");
-    Hal64Puts("  Pages Allocated        : "); Hal64PrintDec(g_PagesAllocated); Hal64Puts(" (4 KiB frames)\n");
+    Hal64Puts("  Pages Active / Freed   : "); Hal64PrintDec(Mm64GetActivePages());
+    Hal64Puts(" / "); Hal64PrintDec(g_PagesFreed); Hal64Puts(" (4 KiB frames)\n");
 }
 
 /* =========================================================================
@@ -266,18 +368,26 @@ NTSTATUS Pe64LoadImage(const uint8_t *raw_pe, SIZE_T raw_size, PE64_LOADED_IMAGE
 
     /* Validate every section table entry before mapping or copying */
     const SEC_HDR *sec = (const SEC_HDR *)(raw_pe + sec_off);
+    BOOLEAN entry_in_exec = FALSE;
     for (uint16_t s = 0; s < coff->NumberOfSections; ++s) {
         uint64_t va   = sec[s].VirtualAddress;
         uint64_t vsz  = sec[s].VirtualSize;
         uint64_t rsz  = sec[s].SizeOfRawData;
         uint64_t rptr = sec[s].PointerToRawData;
         uint64_t span = (vsz > rsz) ? vsz : rsz;
-        if (va > opt->SizeOfImage || span > (uint64_t)opt->SizeOfImage - va) {
+        if (va < opt->SizeOfHeaders || va > opt->SizeOfImage || span > (uint64_t)opt->SizeOfImage - va) {
             return STATUS_INVALID_PARAMETER;
         }
         if (rsz > 0 && (rptr > raw_size || rsz > (uint64_t)raw_size - rptr)) {
             return STATUS_INVALID_PARAMETER;
         }
+        if (opt->AddressOfEntryPoint >= va && opt->AddressOfEntryPoint < va + span &&
+            (sec[s].Characteristics & 0x20000000U) != 0) {
+            entry_in_exec = TRUE;
+        }
+    }
+    if ((!is_dll || opt->AddressOfEntryPoint != 0) && !entry_in_exec) {
+        return STATUS_INVALID_PARAMETER;
     }
 
     NTSTATUS st = Mm64AllocUserRegion(opt->ImageBase, opt->SizeOfImage, 0x07ULL);
@@ -312,6 +422,17 @@ NTSTATUS Pe64LoadImage(const uint8_t *raw_pe, SIZE_T raw_size, PE64_LOADED_IMAGE
     }
     if (bound_cnt > 0) {
         Hal64Puts("[LDR64] Bound "); Hal64PrintDec(bound_cnt); Hal64Puts(" PE32+ IAT imports.\n");
+    }
+
+    /* Apply final per-section W^X / NX page protections after relocations & IAT binding */
+    (void)Mm64ProtectUserRegion(opt->ImageBase, opt->SizeOfHeaders, PAGE64_USER | PAGE64_NX);
+    for (uint16_t s = 0; s < coff->NumberOfSections; ++s) {
+        uint64_t span = (sec[s].VirtualSize > sec[s].SizeOfRawData) ? sec[s].VirtualSize : sec[s].SizeOfRawData;
+        if (span == 0) continue;
+        uint64_t prot = PAGE64_USER;
+        if ((sec[s].Characteristics & 0x80000000U) != 0) prot |= PAGE64_RW;
+        if ((sec[s].Characteristics & 0x20000000U) == 0) prot |= PAGE64_NX;
+        (void)Mm64ProtectUserRegion(opt->ImageBase + sec[s].VirtualAddress, (SIZE_T)span, prot);
     }
 
     out_info->ImageBase   = opt->ImageBase;

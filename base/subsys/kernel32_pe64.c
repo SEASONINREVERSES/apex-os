@@ -58,13 +58,21 @@ int32_t WriteConsoleA(uint64_t handle, const char *buf, uint32_t len, uint32_t *
         SetLastError(87U);
         return 0;
     }
-    int64_t st = apex_syscall4(SYSCALL64_WRITE_CONSOLE, (uint64_t)(uintptr_t)buf, (uint64_t)len, 0, 0);
-    if (st < 0) {
-        if (written) *written = 0U;
-        SetLastError(998U);
-        return 0;
+    uint32_t total = 0U;
+    while (total < len) {
+        uint32_t chunk = len - total;
+        if (chunk > 4096U) chunk = 4096U;
+        int64_t st = apex_syscall4(SYSCALL64_WRITE_CONSOLE,
+                                   (uint64_t)(uintptr_t)(buf + total),
+                                   (uint64_t)chunk, 0, 0);
+        if (st < 0) {
+            if (written) *written = total;
+            SetLastError(998U);
+            return 0;
+        }
+        total += chunk;
     }
-    if (written) *written = len;
+    if (written) *written = total;
     SetLastError(0U);
     return 1;
 }

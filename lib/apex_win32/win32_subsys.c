@@ -395,10 +395,14 @@ APEX_HDC GdiCreateCompatibleDC(APEX_HDC hdc) {
     UNUSED(hdc);
     for (ULONG i = 0; i < APEX_GDI_MAX_DCS; ++i) {
         if (!g_Dcs[i].InUse) {
-            g_Dcs[i].InUse       = TRUE;
-            g_Dcs[i].Handle      = g_NextDc++;
-            g_Dcs[i].BoundHwnd   = 0;
-            g_Dcs[i].SelectedDib = 0;
+            g_Dcs[i].InUse         = TRUE;
+            g_Dcs[i].Handle        = g_NextDc++;
+            g_Dcs[i].BoundHwnd     = 0;
+            g_Dcs[i].SelectedDib   = 0;
+            g_Dcs[i].SelectedBrush = 0;
+            g_Dcs[i].SelectedFont  = 0;
+            g_Dcs[i].BkMode        = APEX_OPAQUE;
+            g_Dcs[i].TextColor     = 0;
             return g_Dcs[i].Handle;
         }
     }

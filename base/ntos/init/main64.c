@@ -36,22 +36,58 @@ static int str_eq(const char *a, const char *b) {
     return (*a == '\0' && *b == '\0');
 }
 
-static void launch_disk_pe64(PCSTR path) {
+static NTSTATUS launch_disk_pe64_ex(PCSTR path, NTSTATUS *out_exit) {
     uint8_t *pe_buf = NULL;
     SIZE_T   pe_sz  = 0;
-    if (!NT_SUCCESS(Fat32ReadWholeFile(path, &pe_buf, &pe_sz))) {
+    NTSTATUS fs_st = Fat32ReadWholeFile(path, &pe_buf, &pe_sz);
+    if (!NT_SUCCESS(fs_st)) {
         Hal64Puts("[FS64] Could not load ");
         Hal64Puts(path);
         Hal64Puts(" from FAT32 disk.\n");
-        return;
+        return fs_st;
     }
     NTSTATUS exit_st = STATUS_UNSUCCESSFUL;
-    Ps64RunNativePeImage(pe_buf, pe_sz, path, &exit_st);
+    NTSTATUS run_st = Ps64RunNativePeImage(pe_buf, pe_sz, path, &exit_st);
     ExFreePoolWithTag(pe_buf, FAT_POOL_TAG);
     Hal64Puts("[PS64] "); Hal64Puts(path);
     Hal64Puts(" exited with NTSTATUS=");
     Hal64PrintHex((uint64_t)(uint32_t)exit_st);
     Hal64Puts("\n");
+    if (out_exit) *out_exit = exit_st;
+    return run_st;
+}
+
+static void launch_disk_pe64(PCSTR path) {
+    (void)launch_disk_pe64_ex(path, NULL);
+}
+
+static void build_ring3_fault_pe64(uint8_t buf[1024]) {
+    for (SIZE_T i = 0; i < 1024U; ++i) buf[i] = 0;
+    buf[0] = 'M'; buf[1] = 'Z';
+    *(uint32_t *)(buf + 0x3C) = 0x80U;
+    buf[0x80] = 'P'; buf[0x81] = 'E';
+    *(uint16_t *)(buf + 0x84) = 0x8664U;
+    *(uint16_t *)(buf + 0x86) = 1U;
+    *(uint16_t *)(buf + 0x94) = 0x00F0U;
+    *(uint16_t *)(buf + 0x96) = 0x0022U;
+    *(uint16_t *)(buf + 0x98) = 0x020BU;
+    *(uint32_t *)(buf + 0xA8) = 0x1000U;
+    *(uint64_t *)(buf + 0xB0) = 0x0000000150000000ULL;
+    *(uint32_t *)(buf + 0xB8) = 0x1000U;
+    *(uint32_t *)(buf + 0xBC) = 0x0200U;
+    *(uint32_t *)(buf + 0xD0) = 0x2000U;
+    *(uint32_t *)(buf + 0xD4) = 0x0200U;
+    *(uint16_t *)(buf + 0xDC) = 3U;
+    *(uint32_t *)(buf + 0x104) = 16U;
+    buf[0x188] = '.'; buf[0x189] = 't'; buf[0x18A] = 'e'; buf[0x18B] = 'x'; buf[0x18C] = 't';
+    *(uint32_t *)(buf + 0x190) = 0x0200U;
+    *(uint32_t *)(buf + 0x194) = 0x1000U;
+    *(uint32_t *)(buf + 0x198) = 0x0200U;
+    *(uint32_t *)(buf + 0x19C) = 0x0200U;
+    *(uint32_t *)(buf + 0x1AC) = 0x60000020U;
+    buf[0x200] = 0x31U; buf[0x201] = 0xC0U;
+    buf[0x202] = 0x8BU; buf[0x203] = 0x00U;
+    buf[0x204] = 0xC3U;
 }
 
 static void mount_hive_and_exec_disk64(void) {
@@ -64,21 +100,36 @@ static void mount_hive_and_exec_disk64(void) {
         ExFreePoolWithTag(hiv_buf, FAT_POOL_TAG);
     }
     launch_disk_pe64("\\APEX\\NATIVE.EXE");
-    launch_disk_pe64("\\APEX\\WIN32HEL.EXE");
-    launch_disk_pe64("\\APEX\\WIN32HEL.EXE");
+
+    uint64_t pages_before = Mm64GetActivePages();
+    NTSTATUS ex1 = STATUS_UNSUCCESSFUL, ex2 = STATUS_UNSUCCESSFUL, fex = STATUS_SUCCESS;
+    NTSTATUS r1 = launch_disk_pe64_ex("\\APEX\\WIN32HEL.EXE", &ex1);
+
+    uint8_t fault_pe[1024];
+    build_ring3_fault_pe64(fault_pe);
+    NTSTATUS rf = Ps64RunNativePeImage(fault_pe, sizeof(fault_pe), "fault_test64.exe", &fex);
+
+    NTSTATUS r2 = launch_disk_pe64_ex("\\APEX\\WIN32HEL.EXE", &ex2);
+    uint64_t pages_after = Mm64GetActivePages();
 
     static const uint8_t bad_pe[16] = { 'M', 'Z', 0, 0 };
     PE64_LOADED_IMAGE dummy_pe;
     extern NTSTATUS KiDispatchSyscall64(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
-    BOOLEAN neg_ok = TRUE;
-    if (NT_SUCCESS(Pe64LoadImage(bad_pe, sizeof(bad_pe), &dummy_pe))) neg_ok = FALSE;
-    if (NT_SUCCESS(KiDispatchSyscall64(SYSCALL64_DISPLAY_STRING, 0xFFFF800000000000ULL, 0, 0, 0))) neg_ok = FALSE;
-    if (NT_SUCCESS(KiDispatchSyscall64(SYSCALL64_WRITE_CONSOLE, 0xFFFF800000000000ULL, 16ULL, 0, 0))) neg_ok = FALSE;
-    if (NT_SUCCESS(KiDispatchSyscall64(SYSCALL64_ALLOC_VM, 0x00007FFFFFFEF000ULL, 0x20000ULL, 0, 0))) neg_ok = FALSE;
-    if (neg_ok) {
-        Hal64Puts("[SEC64] Negative tests PASS (malformed PE rejected, invalid syscall ptrs blocked, repeated CR3 launch OK)\n");
+    BOOLEAN sec_ok = TRUE;
+    if (!NT_SUCCESS(r1) || ex1 != STATUS_SUCCESS) sec_ok = FALSE;
+    if (!NT_SUCCESS(rf) || fex != STATUS_ACCESS_VIOLATION) sec_ok = FALSE;
+    if (!NT_SUCCESS(r2) || ex2 != STATUS_SUCCESS) sec_ok = FALSE;
+    if (pages_after > pages_before) sec_ok = FALSE;
+    if (NT_SUCCESS(Pe64LoadImage(bad_pe, sizeof(bad_pe), &dummy_pe))) sec_ok = FALSE;
+    if (NT_SUCCESS(KiDispatchSyscall64(SYSCALL64_DISPLAY_STRING, 0xFFFF800000000000ULL, 0, 0, 0))) sec_ok = FALSE;
+    if (NT_SUCCESS(KiDispatchSyscall64(SYSCALL64_WRITE_CONSOLE, 0xFFFF800000000000ULL, 16ULL, 0, 0))) sec_ok = FALSE;
+    if (NT_SUCCESS(KiDispatchSyscall64(SYSCALL64_ALLOC_VM, 0x00007FFFFFFEF000ULL, 0x20000ULL, 0, 0))) sec_ok = FALSE;
+
+    if (sec_ok) {
+        Hal64Puts("[SEC64] Security & fault-containment tests PASS (reclaimed pages, Ring3 #PF contained, 2x WIN32HEL OK)\n");
     } else {
-        Hal64Puts("[SEC64] Negative tests FAIL\n");
+        Hal64Puts("[SEC64] Security & fault-containment tests FAIL (pages ");
+        Hal64PrintDec(pages_before); Hal64Puts("->"); Hal64PrintDec(pages_after); Hal64Puts(")\n");
     }
 }
 

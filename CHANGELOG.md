@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.2.5] - 2026-11-29
+### Added & Fixed
+- Added intrusive physical frame free-list (`Mm64FreePhysPage` / `Mm64GetActivePages`) and full 4-level user page-table walk & frame reclamation in `Mm64DestroyAddressSpace`.
+- Added mapping-collision rejection in `Mm64MapPageInSpace`, mid-region rollback in `Mm64AllocUserRegion`, and per-section W^X + NX (`PAGE64_NX`) protection in `Pe64LoadImage` plus NX on user stack, PEB, and TEB.
+- Added header-overlap and executable-entry-point validation in `Pe64LoadImage` and switched `KERNEL32.DLL`/`WIN32HEL.EXE` `.text` sections to pure RX (`0x60000020`).
+- Added chunked `WriteConsoleA` with accurate partial-write accounting and full DC slot reset in `GdiCreateCompatibleDC`.
+- Added real Ring 3 `#PF` fault-containment test (`fault_test64.exe`), zero-leak physical page assertion, and asserted 2x `WIN32HEL.EXE` launch/exit status in `main64.c` and CI (plus clean `RELAY=1` rebuild).
+
+
 ## [0.2.4] - 2026-11-29
 ### Fixed
 - Fixed CR3 / page-table root mismatch: `Mm64MapPage` now targets the active CR3 via `Mm64MapPageInSpace` instead of hardcoded `boot64_pml4`, syncing new upper-half kernel entries.

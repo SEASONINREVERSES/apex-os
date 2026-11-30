@@ -5,6 +5,10 @@
 #define DIRECT_PHYS_MAP_BASE          0xFFFF800000000000ULL
 #define KERNEL_TEXT_BASE              0xFFFFFFFF80000000ULL
 #define MM_USER_PROBE_ADDRESS64       0x00007FFFFFFF0000ULL
+#define PAGE64_PRESENT                0x0000000000000001ULL
+#define PAGE64_RW                     0x0000000000000002ULL
+#define PAGE64_USER                   0x0000000000000004ULL
+#define PAGE64_NX                     0x8000000000000000ULL
 
 /* GDT Selectors matching IA32_STAR (STAR[47:32]=0x08, STAR[63:48]=0x10) */
 #define KGDT64_NULL     0x00U
@@ -115,10 +119,13 @@ PKPCR64  KeGetPcr64(void);
 
 void     Mm64Initialize(uint64_t total_ram_bytes);
 uint64_t Mm64AllocPhysPage(void);
+void     Mm64FreePhysPage(uint64_t phys);
+uint64_t Mm64GetActivePages(void);
 NTSTATUS Mm64MapPageInSpace(uint64_t cr3_phys, uint64_t va, uint64_t phys, uint64_t flags);
 NTSTATUS Mm64MapPage(uint64_t va, uint64_t phys, uint64_t flags);
 void     Mm64DestroyAddressSpace(uint64_t pml4_phys);
 NTSTATUS Mm64AllocUserRegion(uint64_t va, SIZE_T size, uint64_t flags);
+NTSTATUS Mm64ProtectUserRegion(uint64_t va, SIZE_T size, uint64_t flags);
 void     Mm64DumpStats(void);
 
 typedef struct _PE64_LOADED_IMAGE {

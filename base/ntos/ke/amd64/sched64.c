@@ -50,11 +50,38 @@ uint64_t Mm64CreateAddressSpace(void) {
 
 void Mm64DestroyAddressSpace(uint64_t pml4_phys) {
     uint64_t boot_phys = (uint64_t)(uintptr_t)boot64_pml4;
-    if (pml4_phys == 0 || (pml4_phys & ~0xFFFULL) == (boot_phys & ~0xFFFULL)) {
+    pml4_phys &= ~0xFFFULL;
+    if (pml4_phys == 0 || pml4_phys == (boot_phys & ~0xFFFULL)) {
         return;
     }
-    uint64_t *dst = (uint64_t *)(uintptr_t)(DIRECT_PHYS_MAP_BASE + (pml4_phys & ~0xFFFULL));
-    for (int i = 0; i < 256; ++i) dst[i] = 0;
+    uint64_t *pml4 = (uint64_t *)(uintptr_t)(DIRECT_PHYS_MAP_BASE + pml4_phys);
+    for (int p4 = 0; p4 < 256; ++p4) {
+        if ((pml4[p4] & 1ULL) == 0) continue;
+        uint64_t pdpt_phys = pml4[p4] & 0x000FFFFFFFFFF000ULL;
+        uint64_t *pdpt = (uint64_t *)(uintptr_t)(DIRECT_PHYS_MAP_BASE + pdpt_phys);
+        for (int p3 = 0; p3 < 512; ++p3) {
+            if ((pdpt[p3] & 1ULL) == 0 || (pdpt[p3] & 0x80ULL) != 0) continue;
+            uint64_t pd_phys = pdpt[p3] & 0x000FFFFFFFFFF000ULL;
+            uint64_t *pd = (uint64_t *)(uintptr_t)(DIRECT_PHYS_MAP_BASE + pd_phys);
+            for (int p2 = 0; p2 < 512; ++p2) {
+                if ((pd[p2] & 1ULL) == 0 || (pd[p2] & 0x80ULL) != 0) continue;
+                uint64_t pt_phys = pd[p2] & 0x000FFFFFFFFFF000ULL;
+                uint64_t *pt = (uint64_t *)(uintptr_t)(DIRECT_PHYS_MAP_BASE + pt_phys);
+                for (int p1 = 0; p1 < 512; ++p1) {
+                    if ((pt[p1] & 1ULL) == 0) continue;
+                    Mm64FreePhysPage(pt[p1] & 0x000FFFFFFFFFF000ULL);
+                    pt[p1] = 0;
+                }
+                Mm64FreePhysPage(pt_phys);
+                pd[p2] = 0;
+            }
+            Mm64FreePhysPage(pd_phys);
+            pdpt[p3] = 0;
+        }
+        Mm64FreePhysPage(pdpt_phys);
+        pml4[p4] = 0;
+    }
+    Mm64FreePhysPage(pml4_phys);
 }
 
 void Ke64YieldToNextThread(void);
