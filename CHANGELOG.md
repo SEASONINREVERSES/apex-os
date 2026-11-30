@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.13] - 2026-11-30
+### Fixed
+- Preserved user `%r10` across `KiDispatchSyscall64` in `KiSystemCall64Entry` (`arch64_asm.S`), fixing the Ring 3 `#GP` in `NATIVE.EXE` after `syscall`.
+- Narrowed `WriteConsoleA` syscall status check to signed 32-bit `int32_t` in `kernel32_pe64.c` so zero-extended `NTSTATUS` error codes (e.g. `0xC000000D`) are recognized as failures.
+- Assigned a dedicated 16 KiB `g_Ring0TrapStack64` to `g_Tss64.Rsp0` and restored kernel `GSBASE` via `swapgs` before `Ps64TerminateCurrentNative` in `KiTrapHandler64` (`arch64.c`), preventing Ring 3 traps from clobbering the live kernel stack frame or leaving user `GSBASE` active.
+
+
 ## [0.2.12] - 2026-11-30
 ### Fixed
 - Fixed `#UD` crash on baseline `qemu64` CPUs (Ubuntu 24.04 GCC 13 emitted BMI2 `shrx` in `Hal64PrintHex` and kernel code): locked `tools/toolchain-gcc.mk` and `tools/toolchain-clang.mk` to `-march=x86-64 -mno-avx -mno-bmi -mno-bmi2` for amd64 and `-march=i686` for i386.

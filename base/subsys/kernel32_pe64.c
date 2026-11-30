@@ -62,7 +62,7 @@ int32_t WriteConsoleA(uint64_t handle, const char *buf, uint32_t len, uint32_t *
     while (total < len) {
         uint32_t chunk = len - total;
         if (chunk > 4096U) chunk = 4096U;
-        int64_t st = apex_syscall4(SYSCALL64_WRITE_CONSOLE,
+        int32_t st = (int32_t)apex_syscall4(SYSCALL64_WRITE_CONSOLE,
                                    (uint64_t)(uintptr_t)(buf + total),
                                    (uint64_t)chunk, 0, 0);
         if (st < 0) {

@@ -176,6 +176,7 @@ typedef struct __attribute__((packed)) _IDTR64 { uint16_t Limit; uint64_t Base; 
 static uint64_t    g_Gdt64[7];
 static GDTR64      g_Gdtr64;
 static TSS64       g_Tss64;
+static uint8_t     g_Ring0TrapStack64[16384] __attribute__((aligned(16)));
 static IDT_ENTRY64 g_Idt64[256];
 static IDTR64      g_Idtr64;
 static KPCR64      g_BspPcr64;
@@ -208,7 +209,7 @@ void KiInitializeArch64(uint64_t kernel_stack_top) {
 
     uint8_t *p = (uint8_t *)&g_Tss64;
     for (size_t i = 0; i < sizeof(g_Tss64); ++i) p[i] = 0;
-    g_Tss64.Rsp0      = kernel_stack_top;
+    g_Tss64.Rsp0      = (uint64_t)(uintptr_t)(g_Ring0TrapStack64 + sizeof(g_Ring0TrapStack64));
     g_Tss64.IoMapBase = (uint16_t)sizeof(TSS64);
 
     uint64_t tss_base = (uint64_t)(uintptr_t)&g_Tss64;
@@ -302,6 +303,7 @@ void KiTrapHandler64(PKTRAP_FRAME64 frame) {
         Hal64Puts(" RIP="); Hal64PrintHex(frame->Rip);
         Hal64Puts(" CR2="); Hal64PrintHex(cr2);
         Hal64Puts(") — terminating faulting process safely.\n");
+        __asm__ __volatile__ ("swapgs" ::: "memory");
         Ps64TerminateCurrentNative(fault_st);
     }
 
