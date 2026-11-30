@@ -58,7 +58,7 @@ jobs:
           cat qemu_serial.log
           if ! grep -Fq 'apex64-krnl>' qemu_serial.log; then
             echo "=== QEMU EXCEPTION TRACE (first 80 lines) ==="
-            head -n 80 qemu_int.log || true
+            tail -n 60 qemu_int.log || true
             echo "=== Hal64PrintHex DISASSEMBLY ==="
             objdump -d build/amd64/apex_krnl64.elf | awk '/<Hal64PrintHex>:/,/^$/' || true
           fi

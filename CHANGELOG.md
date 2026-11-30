@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.2.12] - 2026-11-30
+### Fixed
+- Fixed `#UD` crash on baseline `qemu64` CPUs (Ubuntu 24.04 GCC 13 emitted BMI2 `shrx` in `Hal64PrintHex` and kernel code): locked `tools/toolchain-gcc.mk` and `tools/toolchain-clang.mk` to `-march=x86-64 -mno-avx -mno-bmi -mno-bmi2` for amd64 and `-march=i686` for i386.
+
+
 ## [0.2.9] - 2026-11-30
 ### Fixed
 - Fixed QEMU CI boot failure (empty `qemu_serial.log`): added `-boot d` and `index=0` so QEMU boots `apex_os64.iso` instead of attempting to boot the raw FAT32 data disk `apex_disk64.img`, enabled GRUB serial output in `grub.cfg`, and added `-vga std`.
