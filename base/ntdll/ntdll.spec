@@ -1,0 +1,23 @@
+# Project Monolith: Apex — Declarative Export Specification for ntdll.dll
+# Format: <ordinal|@> <stdcall|cdecl|stub> [-arch=i386|amd64] <Name>(<arg_types>)
+
+1  stdcall NtYieldExecution()
+2  stdcall NtQuerySystemTime(ptr)
+3  stdcall NtDisplayString(str)
+4  stdcall NtAllocateVirtualMemory(ptr ptr ulong ulong)
+5  stdcall NtFreeVirtualMemory(ptr)
+6  stdcall NtCreateSection(ptr size ulong ulong)
+7  stdcall NtClose(handle)
+8  stdcall NtCreateEvent(ptr ulong ulong)
+9  stdcall NtTerminateProcess(handle long)
+10 stdcall NtRaiseException(long ptr)
+11 stdcall -arch=amd64 NtReadConsoleChar(ptr)
+12 stdcall -arch=amd64 NtListDirectory(str)
+13 stdcall -arch=amd64 NtReadFileText(str ptr size)
+14 stdcall -arch=amd64 NtQueryRegistryValue(str str ptr ptr)
+
+# Forward-declared NT5/2003 Native API stubs (auto-generated with COM1 stub logging)
+@  stub NtOpenFile(ptr ulong ptr ptr ulong ulong)
+@  stub NtQuerySystemInformation(ulong ptr ulong ptr)
+@  stub RtlAllocateHeap(ptr ulong size)
+@  stub RtlFreeHeap(ptr ulong ptr)

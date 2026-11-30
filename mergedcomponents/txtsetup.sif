@@ -1,0 +1,23 @@
+; Project Monolith: Apex — Stage-1 Text-Mode Setup Manifest (Contract Section 22.1)
+
+[Version]
+Signature = "$APEX$"
+Architecture = "x86/amd64"
+
+[Hal.Load]
+hal = hal.sys
+
+[SCSI.Load]
+atapi = atapi.sys
+
+[WinntDirectories]
+1 = "\"
+2 = "\APEX"
+3 = "\APEX\SYSTEM32"
+4 = "\APEX\SYSTEM32\DRIVERS"
+
+[SourceDisksFiles]
+NATIVE.EXE = 1,,,,,,2
+CMD.EXE    = 1,,,,,,2
+GUIAPP.EXE = 1,,,,,,2
+SYSTEM.HIV = 1,,,,,,2

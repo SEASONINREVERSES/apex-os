@@ -1,0 +1,36 @@
+name: Apex OS Dual-Arch CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Apex OS
+        uses: actions/checkout@v4
+
+      - name: Install GCC, Clang/LLD, Pillow, and FOSS Font/Icon Assets
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y --no-install-recommends \
+            build-essential gcc-multilib clang lld llvm make \
+            python3 python3-pil fonts-dejavu-core adwaita-icon-theme
+          sudo apt-get install -y --no-install-recommends adwaita-icon-theme-legacy || true
+
+      - name: Stage 1 Host Regression Suite (make host-check)
+        run: make host-check
+
+      - name: Stage 2 GCC Build (i386 + amd64)
+        run: |
+          make ARCH=i386
+          make ARCH=amd64
+
+      - name: Stage 2 Clang/LLD Cross-Build + RELAY=1 Tracing Check
+        run: |
+          make clean
+          make ARCH=i386 TOOLCHAIN=clang RELAY=1
+          make ARCH=amd64 TOOLCHAIN=clang RELAY=1

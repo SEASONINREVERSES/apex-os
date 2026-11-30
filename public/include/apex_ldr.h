@@ -1,0 +1,71 @@
+#ifndef APEX_LDR_H
+#define APEX_LDR_H
+
+#include "apex_types.h"
+#include "apex_pe.h"
+
+#define APEX_LDR_MAX_MODULES    32U
+#define APEX_LDR_MAX_NAME_LEN   64U
+
+#define IMAGE_REL_BASED_ABSOLUTE 0U
+#define IMAGE_REL_BASED_HIGHLOW  3U
+#define IMAGE_REL_BASED_DIR64    10U
+
+typedef struct __attribute__((packed)) _IMAGE_IMPORT_DESCRIPTOR {
+    uint32_t OriginalFirstThunk;
+    uint32_t TimeDateStamp;
+    uint32_t ForwarderChain;
+    uint32_t Name;
+    uint32_t FirstThunk;
+} IMAGE_IMPORT_DESCRIPTOR, *PIMAGE_IMPORT_DESCRIPTOR;
+
+typedef struct __attribute__((packed)) _IMAGE_IMPORT_BY_NAME {
+    uint16_t Hint;
+    char     Name[1];
+} IMAGE_IMPORT_BY_NAME;
+
+typedef struct _APEX_LDR_MODULE {
+    BOOLEAN   InUse;
+    BOOLEAN   Is64Bit;
+    BOOLEAN   DllMainCalled;
+    uintptr_t ImageBase;
+    uintptr_t EntryPoint;
+    ULONG     SizeOfImage;
+    ULONG     RefCount;
+    char      Name[APEX_LDR_MAX_NAME_LEN];
+} APEX_LDR_MODULE, *PAPEX_LDR_MODULE;
+
+typedef NTSTATUS (*APEX_LDR_RESOLVE_CB)(PCSTR dll_name, PAPEX_LDR_MODULE *out_mod);
+
+/* Module registry (PEB->Ldr kernel/host backing store) */
+void             LdrInitialize(void);
+NTSTATUS         LdrRegisterModule(PCSTR name,
+                                   uintptr_t image_base,
+                                   uintptr_t entry_point,
+                                   ULONG size_of_image,
+                                   BOOLEAN is_64bit,
+                                   PAPEX_LDR_MODULE *out_mod);
+PAPEX_LDR_MODULE LdrFindModuleByName(PCSTR name);
+ULONG            LdrGetLoadedModuleCount(void);
+
+/* Phase 15C DLL Provenance & Selective Wine LGPL-2.1 Load Policy */
+typedef enum _APEX_DLL_POLICY {
+    APEX_DLL_UNKNOWN     = 0,
+    APEX_DLL_NATIVE      = 1, /* Apex clean-room core (ntdll/kernel32/user32/gdi32/advapi32) */
+    APEX_DLL_WINE_LGPL   = 2, /* Selective LGPL-2.1 Wine upper-layer DLL */
+    APEX_DLL_QT5_RUNTIME = 3  /* Locked-in Qt 5.15 LTS software-raster GUI runtime */
+} APEX_DLL_POLICY;
+
+/* Windows 10/11 API-Set virtual contract redirection (api-ms-win-* / ext-ms-win-*) */
+PCSTR            LdrResolveApiSet(PCSTR dll_name);
+APEX_DLL_POLICY  LdrGetDllLoadPolicy(PCSTR dll_name);
+
+/* Dual-arch (PE32 + PE32+) Base Relocations, Exports (incl. forwarders), and IAT Binding */
+NTSTATUS         LdrApplyRelocations(uintptr_t image_base, uintptr_t preferred_base);
+NTSTATUS         LdrGetExportByName(uintptr_t image_base, PCSTR func_name, uintptr_t *out_va);
+NTSTATUS         LdrGetExportByOrdinal(uintptr_t image_base, uint16_t ordinal, uintptr_t *out_va);
+NTSTATUS         LdrResolveImports(uintptr_t image_base,
+                                   APEX_LDR_RESOLVE_CB on_demand_loader,
+                                   ULONG *out_resolved_count);
+
+#endif /* APEX_LDR_H */

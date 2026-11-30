@@ -1,0 +1,100 @@
+#ifndef APEX_WIN32K_H
+#define APEX_WIN32K_H
+
+#include "apex_types.h"
+
+/* Shadow SSDT (Table 1) Syscall Ordinals */
+#define SYSCALL_USER_CREATE_WINDOW   0x1000U
+#define SYSCALL_USER_DESTROY_WINDOW  0x1001U
+#define SYSCALL_USER_POST_MESSAGE    0x1002U
+#define SYSCALL_USER_GET_MESSAGE     0x1003U
+#define SYSCALL_GDI_PAT_BLT          0x1004U
+#define SYSCALL_GDI_TEXT_OUT         0x1005U
+
+/* Window Messages */
+#define WM_NULL                      0x0000U
+#define WM_CREATE                    0x0001U
+#define WM_DESTROY                   0x0002U
+#define WM_PAINT                     0x000FU
+#define WM_KEYDOWN                   0x0100U
+#define WM_TIMER                     0x0113U
+#define WM_MOUSEMOVE                 0x0200U
+#define WM_LBUTTONDOWN               0x0201U
+#define WM_LBUTTONUP                 0x0202U
+
+/* Window Style Flags */
+#define WS_VISIBLE                   0x10000000U
+#define WS_CAPTION                   0x00C00000U
+#define WS_BORDER                    0x00800000U
+
+typedef ULONG HWND;
+typedef ULONG HWINSTA;
+typedef ULONG HDESK;
+
+typedef struct _MSG {
+    HWND  Hwnd;
+    ULONG Message;
+    ULONG WParam;
+    ULONG LParam;
+    ULONG Time;
+} MSG, *PMSG;
+
+typedef struct _VIDEO_MODE_INFO {
+    ULONG     Width;
+    ULONG     Height;
+    ULONG     PitchBytes;
+    ULONG     Bpp;
+    ULONG     PhysBase;
+    uint32_t *Framebuffer;
+    BOOLEAN   HardwareBacked;
+} VIDEO_MODE_INFO, *PVIDEO_MODE_INFO;
+
+/* BGA / VBE Video Miniport */
+NTSTATUS         VideoMiniportInitialize(ULONG width, ULONG height);
+PVIDEO_MODE_INFO VideoGetModeInfo(void);
+
+/* PS/2 Keyboard & Mouse Input Driver */
+typedef struct _INPUT_STATE {
+    LONG    MouseX;
+    LONG    MouseY;
+    UCHAR   MouseButtons;
+    char    LastKeyAscii;
+    BOOLEAN KeyPending;
+} INPUT_STATE, *PINPUT_STATE;
+
+void         Ps2InitializeInput(ULONG screen_w, ULONG screen_h);
+void         Ps2HandleKeyboardIrq(void);
+void         Ps2HandleMouseIrq(void);
+PINPUT_STATE Ps2GetInputState(void);
+
+/* Kernel Graphics Engine & Interactive Window Manager (Phase 9) */
+#define HIT_NONE        0
+#define HIT_CLIENT      1
+#define HIT_TITLEBAR    2
+#define HIT_CLOSE_BTN   3
+
+NTSTATUS Win32kInitialize(void);
+HWND     Win32kCreateWindow(PCSTR title, LONG x, LONG y, LONG w, LONG h, ULONG style);
+void     Win32kDestroyWindow(HWND hwnd);
+void     Win32kSetWindowTextLines(HWND hwnd, PCSTR l1, PCSTR l2, PCSTR l3);
+void     Win32kMoveWindow(HWND hwnd, LONG new_x, LONG new_y);
+void     Win32kBringToFront(HWND hwnd);
+HWND     Win32kHitTest(LONG mx, LONG my, int *out_region, LONG *out_rel_x, LONG *out_rel_y);
+void     Win32kSetStartMenuOpen(BOOLEAN open);
+BOOLEAN  Win32kIsStartMenuOpen(void);
+void     Win32kPostMessage(HWND hwnd, ULONG msg, ULONG wparam, ULONG lparam);
+BOOLEAN  Win32kPeekMessage(PMSG out_msg);
+void     Win32kCompositeDesktop(void);
+void     Win32kDumpState(void);
+
+/* Eng* 2D Software Rasterizer */
+void     EngFillRect(LONG x, LONG y, LONG w, LONG h, uint32_t argb);
+void     EngDrawRect(LONG x, LONG y, LONG w, LONG h, uint32_t argb);
+void     EngDrawText(LONG x, LONG y, PCSTR text, uint32_t fg_argb, uint32_t bg_argb);
+
+/* Desktop Shell & Service Control Manager */
+void     ScmInitializeServices(void);
+void     ScmDumpServices(void);
+void     ShellRunInteractiveDesktop(void);
+
+#endif /* APEX_WIN32K_H */

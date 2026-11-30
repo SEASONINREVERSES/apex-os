@@ -1,0 +1,143 @@
+#ifndef APEX_ARCH64_H
+#define APEX_ARCH64_H
+#include "apex_types.h"
+
+#define DIRECT_PHYS_MAP_BASE          0xFFFF800000000000ULL
+#define KERNEL_TEXT_BASE              0xFFFFFFFF80000000ULL
+#define MM_USER_PROBE_ADDRESS64       0x00007FFFFFFF0000ULL
+
+/* GDT Selectors matching IA32_STAR (STAR[47:32]=0x08, STAR[63:48]=0x10) */
+#define KGDT64_NULL     0x00U
+#define KGDT64_R0_CODE  0x08U
+#define KGDT64_R0_DATA  0x10U
+#define KGDT64_R3_DATA  0x18U /* RPL3 = 0x1B */
+#define KGDT64_R3_CODE  0x20U /* RPL3 = 0x23 */
+#define KGDT64_TSS      0x28U /* 16-byte system descriptor */
+
+/* 64-bit Trap Frame */
+typedef struct __attribute__((packed)) _KTRAP_FRAME64 {
+    uint64_t R15, R14, R13, R12, R11, R10, R9, R8;
+    uint64_t Rdi, Rsi, Rbp, Rbx, Rdx, Rcx, Rax;
+    uint64_t Vector, ErrCode;
+    uint64_t Rip, Cs, Rflags, Rsp, Ss;
+} KTRAP_FRAME64, *PKTRAP_FRAME64;
+
+/* 64-bit KPCR anchored at IA32_KERNEL_GS_BASE (Ring 0 GS:[0x00]) */
+typedef struct _KPCR64 {
+    uint64_t ExceptionList;       /* 0x00 */
+    uint64_t StackBase;           /* 0x08 */
+    uint64_t StackLimit;          /* 0x10 */
+    uint64_t Self;                /* 0x18 */
+    uint64_t KernelRsp;           /* 0x20: scratch RSP for SYSCALL entry */
+    uint64_t UserRspScratch;      /* 0x28: scratch user RSP on SYSCALL */
+    uint64_t InterruptCount;      /* 0x30 */
+    uint64_t SystemCalls;         /* 0x38 */
+    uint64_t TickCount;           /* 0x40 */
+    uint8_t  Irql;                /* 0x48 */
+    uint8_t  CpuNumber;           /* 0x49 */
+    uint8_t  Pad[6];
+} KPCR64, *PKPCR64;
+
+/* Mandatory amd64 PEB64 binary layout */
+typedef struct _PEB64 {
+    UCHAR    InheritedAddressSpace;    /* 0x00 */
+    UCHAR    ReadImageFileExecOptions; /* 0x01 */
+    UCHAR    BeingDebugged;            /* 0x02 */
+    UCHAR    BitField;                 /* 0x03 */
+    UCHAR    Pad0[4];                  /* 0x04 */
+    uint64_t Mutant;                   /* 0x08 */
+    uint64_t ImageBaseAddress;         /* 0x10 */
+    uint64_t Ldr;                      /* 0x18 */
+    uint64_t ProcessParameters;        /* 0x20 */
+    uint64_t SubSystemData;            /* 0x28 */
+    uint64_t ProcessHeap;              /* 0x30 */
+    uint64_t FastPebLock;              /* 0x38 */
+    uint64_t AtlThunkSListPtr;         /* 0x40 */
+    uint64_t IFEOKey;                  /* 0x48 */
+    uint64_t CrossProcessFlags;        /* 0x50 */
+    uint64_t KernelCallbackTable;      /* 0x58 */
+} PEB64, *PPEB64;
+
+/* Mandatory amd64 TEB64 binary layout anchored at Ring 3 GS:[0x00] */
+typedef struct _TEB64 {
+    uint64_t ExceptionList;             /* 0x00 */
+    uint64_t StackBase;                 /* 0x08 */
+    uint64_t StackLimit;                /* 0x10 */
+    uint64_t SubSystemTib;              /* 0x18 */
+    uint64_t FiberData;                 /* 0x20 */
+    uint64_t ArbitraryUserPointer;      /* 0x28 */
+    uint64_t Self;                      /* 0x30 */
+    uint64_t EnvironmentPointer;        /* 0x38 */
+    uint64_t UniqueProcess;             /* 0x40 */
+    uint64_t UniqueThread;              /* 0x48 */
+    uint64_t ActiveRpcHandle;           /* 0x50 */
+    uint64_t ThreadLocalStoragePointer; /* 0x58 */
+    uint64_t ProcessEnvironmentBlock;   /* 0x60 */
+    uint32_t LastErrorValue;            /* 0x68 */
+    uint8_t  ReservedPad[0x1480 - 0x6C];/* 0x6C .. 0x147F */
+    uint64_t TlsSlots[64];              /* 0x1480 .. 0x167F */
+} TEB64, *PTEB64;
+
+/* Compile-time amd64 ABI assertions */
+_Static_assert(offsetof(TEB64, ExceptionList)             == 0x00,   "TEB64.ExceptionList must be GS:[0x00]");
+_Static_assert(offsetof(TEB64, StackBase)                 == 0x08,   "TEB64.StackBase must be GS:[0x08]");
+_Static_assert(offsetof(TEB64, StackLimit)                == 0x10,   "TEB64.StackLimit must be GS:[0x10]");
+_Static_assert(offsetof(TEB64, Self)                      == 0x30,   "TEB64.Self must be GS:[0x30]");
+_Static_assert(offsetof(TEB64, UniqueProcess)             == 0x40,   "TEB64.UniqueProcess must be GS:[0x40]");
+_Static_assert(offsetof(TEB64, UniqueThread)              == 0x48,   "TEB64.UniqueThread must be GS:[0x48]");
+_Static_assert(offsetof(TEB64, ThreadLocalStoragePointer) == 0x58,   "TEB64.TLS must be GS:[0x58]");
+_Static_assert(offsetof(TEB64, ProcessEnvironmentBlock)   == 0x60,   "TEB64.PEB must be GS:[0x60]");
+_Static_assert(offsetof(TEB64, LastErrorValue)            == 0x68,   "TEB64.LastErrorValue must be GS:[0x68]");
+_Static_assert(offsetof(TEB64, TlsSlots)                  == 0x1480, "TEB64.TlsSlots must be GS:[0x1480]");
+
+_Static_assert(offsetof(PEB64, BeingDebugged)             == 0x02,   "PEB64.BeingDebugged must be +0x02");
+_Static_assert(offsetof(PEB64, ImageBaseAddress)          == 0x10,   "PEB64.ImageBaseAddress must be +0x10");
+_Static_assert(offsetof(PEB64, Ldr)                       == 0x18,   "PEB64.Ldr must be +0x18");
+_Static_assert(offsetof(PEB64, ProcessParameters)         == 0x20,   "PEB64.ProcessParameters must be +0x20");
+_Static_assert(offsetof(PEB64, ProcessHeap)               == 0x30,   "PEB64.ProcessHeap must be +0x30");
+_Static_assert(offsetof(PEB64, KernelCallbackTable)       == 0x58,   "PEB64.KernelCallbackTable must be +0x58");
+
+/* 64-bit Kernel Subsystems */
+void     Hal64InitSerial(void);
+void     Hal64Puts(PCSTR s);
+void     Hal64PutChar(char c);
+void     Hal64PrintHex(uint64_t val);
+void     Hal64PrintDec(uint64_t val);
+char     Hal64ReadSerialChar(void);
+void     Hal64InitPicAndPit(ULONG hz);
+void     Hal64EndInterrupt(ULONG irq);
+KIRQL    KeRaiseIrql64(KIRQL new_irql);
+void     KeLowerIrql64(KIRQL old_irql);
+
+void     KiInitializeArch64(uint64_t kernel_stack_top);
+void     KiSetUserTebGs64(uint64_t teb64_va);
+PKPCR64  KeGetPcr64(void);
+
+void     Mm64Initialize(uint64_t total_ram_bytes);
+uint64_t Mm64AllocPhysPage(void);
+NTSTATUS Mm64MapPage(uint64_t va, uint64_t phys, uint64_t flags);
+NTSTATUS Mm64AllocUserRegion(uint64_t va, SIZE_T size, uint64_t flags);
+void     Mm64DumpStats(void);
+
+typedef struct _PE64_LOADED_IMAGE {
+    uint64_t ImageBase;
+    uint64_t EntryPoint;
+    uint32_t SizeOfImage;
+    uint16_t Subsystem;
+} PE64_LOADED_IMAGE;
+
+NTSTATUS Pe64LoadImage(const uint8_t *raw_pe, SIZE_T raw_size, PE64_LOADED_IMAGE *out_info);
+NTSTATUS Ps64RunNativePeImage(const uint8_t *raw_pe, SIZE_T raw_size, PCSTR name, NTSTATUS *out_exit);
+void __attribute__((noreturn)) Ps64TerminateCurrentNative(NTSTATUS exit_status);
+
+/* 64-bit SSDT Syscall Ordinals (Phases 6-7) */
+#define SYSCALL64_DISPLAY_STRING     0x0000U
+#define SYSCALL64_QUERY_SYSTEM_TIME  0x0001U
+#define SYSCALL64_ALLOC_VM           0x0002U
+#define SYSCALL64_TERMINATE_PROCESS  0x0003U
+#define SYSCALL64_READ_CONSOLE_CHAR  0x0004U
+#define SYSCALL64_LIST_DIRECTORY     0x0005U
+#define SYSCALL64_READ_FILE_TEXT     0x0006U
+#define SYSCALL64_QUERY_REG_VALUE    0x0007U
+
+#endif /* APEX_ARCH64_H */

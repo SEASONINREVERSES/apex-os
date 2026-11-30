@@ -1,0 +1,179 @@
+#include "apex_types.h"
+#include "apex_win32k.h"
+#include "apex_theme.h"
+#include "apex_font.h"
+#include "apex_icon.h"
+#include "apex_wallpaper.h"
+#include "apex_apps.h"
+
+typedef struct _EXPLORER_ITEM {
+    PCSTR        Name;
+    PCSTR        Type;
+    PCSTR        SizeText;
+    APEX_ICON_ID Icon;
+    PCSTR        PreviewText;
+} EXPLORER_ITEM;
+
+static const EXPLORER_ITEM g_RootFiles[] = {
+    { "APEX",       "Directory",  "<DIR>",   ApexIconFolder,   "System directory containing kernel, hives, and Ring 3 apps." },
+    { "README.TXT", "Text File",  "1.2 KiB", ApexIconEditor,   "Welcome to Project Monolith: Apex.\nClean-room dual-arch NT OS." },
+    { "SYSTEM.HIV", "Hive File",  "1.1 KiB", ApexIconRegedit,  "Binary APXH v1 Registry Hive (5 keys, 14 values)." },
+    { "FONTS.PAK",  "Font Pack",  "23 KiB",  ApexIconPaint,    "FOSS DejaVu Sans / Bold / Mono 8-bit anti-aliased glyph pack." },
+    { "ICONS.PAK",  "Icon Pack",  "46 KiB",  ApexIconPaint,    "FOSS GNOME Adwaita 24x24 + 16x16 ARGB icon pack." }
+};
+
+static const EXPLORER_ITEM g_ApexFiles[] = {
+    { "NATIVE.EXE", "PE Binary",  "2.5 KiB", ApexIconTerminal, "Standalone Ring 3 Native-Mode executable (INT 2Eh / SYSCALL)." },
+    { "CMD.EXE",    "PE32+ App",  "5.5 KiB", ApexIconTerminal, "64-bit Ring 3 Command Interpreter with FAT32 and Registry access." },
+    { "GUIAPP.EXE", "PE32+ App",  "1.5 KiB", ApexIconComputer, "64-bit Ring 3 Win32 GUI app via Shadow SSDT Table 1." },
+    { "NTDLL.DEF",  "Export Def", "483 B",   ApexIconEditor,   "Auto-generated declarative .spec export table for ntdll.dll." },
+    { "USER32.DEF", "Export Def", "299 B",   ApexIconEditor,   "Auto-generated declarative .spec export table for user32.dll." }
+};
+
+static BOOLEAN pt_in(LONG px, LONG py, LONG x, LONG y, LONG w, LONG h) {
+    return (BOOLEAN)(px >= x && px < x + w && py >= y && py < y + h);
+}
+
+static void draw_cursor_exp(LONG mx, LONG my, uint32_t accent) {
+    static const uint8_t cur[10] = { 0x80,0xC0,0xE0,0xF0,0xF8,0xFC,0xF0,0xD8,0x8C,0x0C };
+    for (LONG r = 0; r < 10; ++r) {
+        for (LONG c = 0; c < 8; ++c) {
+            if (cur[r] & (0x80U >> c)) {
+                EngFillRect(mx + c + 1, my + r + 1, 1, 1, 0xFF000000U);
+                EngFillRect(mx + c, my + r, 1, 1, (c == 0) ? accent : 0xFFFFFFFFU);
+            }
+        }
+    }
+}
+
+void AppRunFileExplorer(void) {
+    PVIDEO_MODE_INFO vm = VideoGetModeInfo();
+    if (!vm->HardwareBacked || !vm->Framebuffer) return;
+
+    int cur_dir = 0; /* 0 = C:\, 1 = C:\APEX */
+    int sel_idx = 0;
+    PINPUT_STATE in = Ps2GetInputState();
+    UCHAR prev_btn = in->MouseButtons;
+
+    for (;;) {
+        const APEX_THEME *th = ThemeGetActive();
+        LONG sw = (LONG)vm->Width;
+        LONG sh = (LONG)vm->Height;
+
+        WallpaperRenderBackground(sw, sh);
+
+        LONG wx = 70, wy = 50, ww = 660, wh = 468;
+        EngFillRect(wx + 6, wy + 6, ww, wh, th->WindowShadow);
+        EngFillRect(wx, wy, ww, wh, th->WindowFrameBg);
+        EngDrawRect(wx, wy, ww, wh, th->WindowBorderDark);
+
+        EngFillGradientH(wx + 2, wy + 2, ww - 4, 24, th->TitleActiveLeft, th->TitleActiveRight);
+        EngDrawIcon16(wx + 8, wy + 6, ApexIconFolder);
+        EngDrawTextFont(wx + 28, wy + 8, "Apex File Explorer", ApexFontUiBold, th->TitleText);
+
+        LONG cx = wx + ww - 24, cy = wy + 5;
+        EngFillRect(cx, cy, 18, 18, th->ButtonBg);
+        EngDrawRect(cx, cy, 18, 18, th->WindowBorderDark);
+        EngDrawTextFont(cx + 5, cy + 2, "X", ApexFontUiBold, th->ButtonText);
+
+        /* Address Bar */
+        EngFillRect(wx + 8, wy + 32, ww - 16, 24, th->ClientBg);
+        EngDrawRect(wx + 8, wy + 32, ww - 16, 24, th->WindowBorderDark);
+        EngDrawTextFont(wx + 16, wy + 37,
+                        (cur_dir == 0) ? "Location: C:\\ (FAT32 / Device\\Harddisk0)"
+                                       : "Location: C:\\APEX\\ (System Binaries)",
+                        ApexFontMono, th->ClientText);
+
+        /* Left Navigation Pane */
+        LONG sx = wx + 8, sy = wy + 62, s_w = 148, s_h = wh - 70;
+        EngFillRect(sx, sy, s_w, s_h, th->ClientBg);
+        EngDrawRect(sx, sy, s_w, s_h, th->WindowBorderDark);
+
+        static const char *const kPlaces[2] = { "Local Disk (C:)", "C:\\APEX" };
+        for (int i = 0; i < 2; ++i) {
+            LONG py = sy + 10 + i * 36;
+            BOOLEAN act = (i == cur_dir);
+            EngFillRect(sx + 6, py, s_w - 12, 28, act ? th->TitleActiveLeft : th->ButtonBg);
+            EngDrawRect(sx + 6, py, s_w - 12, 28, act ? th->AccentColor : th->WindowBorderLight);
+            EngDrawIcon16(sx + 10, py + 6, (i == 0) ? ApexIconComputer : ApexIconFolder);
+            EngDrawTextFont(sx + 30, py + 7, kPlaces[i], ApexFontUiRegular,
+                            act ? th->TitleText : th->ButtonText);
+        }
+
+        /* File List Pane */
+        LONG fx = sx + s_w + 8, fy = sy, fw = ww - s_w - 24, fh = s_h - 86;
+        EngFillRect(fx, fy, fw, fh, th->ClientBg);
+        EngDrawRect(fx, fy, fw, fh, th->WindowBorderDark);
+
+        EngFillRect(fx + 1, fy + 1, fw - 2, 24, th->ButtonBg);
+        EngDrawTextFont(fx + 30, fy + 6, "Name", ApexFontUiBold, th->ButtonText);
+        EngDrawTextFont(fx + 210, fy + 6, "Type", ApexFontUiBold, th->ButtonText);
+        EngDrawTextFont(fx + 340, fy + 6, "Size", ApexFontUiBold, th->ButtonText);
+
+        const EXPLORER_ITEM *items = (cur_dir == 0) ? g_RootFiles : g_ApexFiles;
+        int item_count = 5;
+
+        for (int i = 0; i < item_count; ++i) {
+            LONG ry = fy + 28 + i * 30;
+            BOOLEAN sel = (i == sel_idx);
+            if (sel) {
+                EngFillRect(fx + 4, ry, fw - 8, 26, th->TitleActiveLeft);
+            }
+            EngDrawIcon16(fx + 10, ry + 5, items[i].Icon);
+            uint32_t tc = sel ? th->TitleText : th->ClientText;
+            EngDrawTextFont(fx + 32, ry + 6, items[i].Name, ApexFontUiRegular, tc);
+            EngDrawTextFont(fx + 210, ry + 6, items[i].Type, ApexFontUiRegular, tc);
+            EngDrawTextFont(fx + 340, ry + 6, items[i].SizeText, ApexFontMono, tc);
+        }
+
+        /* Bottom Details & Open Action Bar */
+        LONG dx = fx, dy = fy + fh + 6, dw = fw, dh = 80;
+        EngFillRect(dx, dy, dw, dh, th->ClientBg);
+        EngDrawRect(dx, dy, dw, dh, th->WindowBorderDark);
+        EngDrawTextFont(dx + 10, dy + 8, items[sel_idx].Name, ApexFontUiBold, th->ClientText);
+        EngDrawTextFont(dx + 10, dy + 28, items[sel_idx].PreviewText, ApexFontUiRegular, th->ClientText);
+
+        LONG bx = dx + dw - 146, by = dy + 44;
+        EngFillRect(bx, by, 136, 26, th->ButtonBg);
+        EngDrawRect(bx, by, 136, 26, th->AccentColor);
+        EngDrawTextFont(bx + 14, by + 6, "Open in Notepad", ApexFontUiBold, th->ButtonText);
+
+        draw_cursor_exp(in->MouseX, in->MouseY, th->AccentColor);
+
+        if (in->KeyPending) {
+            char k = in->LastKeyAscii;
+            in->KeyPending = FALSE;
+            if (k == 27) break;
+        }
+
+        BOOLEAN ldown = (in->MouseButtons & 1U) != 0;
+        BOOLEAN prev_ldown = (prev_btn & 1U) != 0;
+        if (ldown && !prev_ldown) {
+            if (pt_in(in->MouseX, in->MouseY, cx, cy, 18, 18)) break;
+
+            for (int i = 0; i < 2; ++i) {
+                LONG py = sy + 10 + i * 36;
+                if (pt_in(in->MouseX, in->MouseY, sx + 6, py, s_w - 12, 28)) {
+                    cur_dir = i;
+                    sel_idx = 0;
+                }
+            }
+            for (int i = 0; i < item_count; ++i) {
+                LONG ry = fy + 28 + i * 30;
+                if (pt_in(in->MouseX, in->MouseY, fx + 4, ry, fw - 8, 26)) {
+                    if (cur_dir == 0 && i == 0 && sel_idx == 0) {
+                        cur_dir = 1;
+                        sel_idx = 0;
+                    } else {
+                        sel_idx = i;
+                    }
+                }
+            }
+            if (pt_in(in->MouseX, in->MouseY, bx, by, 136, 26)) {
+                AppRunNotepad(items[sel_idx].Name, items[sel_idx].PreviewText);
+            }
+        }
+        prev_btn = in->MouseButtons;
+        __asm__ __volatile__ ("hlt");
+    }
+}

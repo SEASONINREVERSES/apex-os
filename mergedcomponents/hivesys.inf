@@ -1,0 +1,35 @@
+; Project Monolith: Apex — Seed SYSTEM Registry Hive Manifest (Contract Section 22.3)
+
+[\Registry\Machine\System\CurrentControlSet\Control]
+SystemStartOptions = SZ:"/DEBUG /SERIAL=COM1"
+CurrentUser = SZ:"SYSTEM"
+
+[\Registry\Machine\System\CurrentControlSet\Control\Session Manager]
+BootExecute = SZ:"autocheck autochk *"
+ObjectDirectories = SZ:"\Windows;\RPC Control"
+
+[\Registry\Machine\System\CurrentControlSet\Services\atapi]
+ImagePath = SZ:"\SystemRoot\System32\drivers\atapi.sys"
+Type = DWORD:1
+Start = DWORD:0
+Group = SZ:"SCSI miniport"
+
+[\Registry\Machine\System\CurrentControlSet\Services\fastfat]
+ImagePath = SZ:"\SystemRoot\System32\drivers\fastfat.sys"
+Type = DWORD:2
+Start = DWORD:0
+Group = SZ:"Boot File System"
+
+[\Registry\Machine\System\Setup]
+SetupType = DWORD:0
+OsLoaderPath = SZ:"\APEX\"
+
+[\Registry\Machine\Software\Microsoft\Windows NT\CurrentVersion]
+ProductName = SZ:"Apex OS"
+CurrentVersion = SZ:"6.1"
+CurrentBuildNumber = SZ:"7601"
+
+[\Registry\Machine\Software\Apex\Compat]
+WineDllRoot = SZ:"\APEX\SYSTEM32"
+Qt5PluginPath = SZ:"\APEX\QT5\platforms"
+Qt5Platform = SZ:"windows:fontengine=gdi"

@@ -1,0 +1,267 @@
+#include "arch/amd64/apex_arch64.h"
+#include "apex_ldr.h"
+
+extern uint64_t boot64_pml4[512];
+
+static uint64_t  g_NextFreePhys   = 0x00800000ULL; /* Start dynamic allocs at 4 MiB */
+static uint64_t  g_MaxPhysRam     = 0x10000000ULL; /* 256 MiB default */
+static uint64_t  g_PagesAllocated = 0;
+
+static inline void *phys_to_virt(uint64_t phys) {
+    return (void *)(uintptr_t)(DIRECT_PHYS_MAP_BASE + phys);
+}
+
+static inline void invlpg64(uint64_t va) {
+    __asm__ __volatile__ ("invlpg (%0)" : : "r"(va) : "memory");
+}
+
+void Mm64Initialize(uint64_t total_ram_bytes) {
+    if (total_ram_bytes >= 0x01000000ULL) {
+        g_MaxPhysRam = total_ram_bytes;
+    }
+    if (g_MaxPhysRam > 0x40000000ULL) {
+        g_MaxPhysRam = 0x40000000ULL; /* Clamped to 1 GiB direct map window */
+    }
+    g_NextFreePhys   = 0x00800000ULL;
+    g_PagesAllocated = 0;
+}
+
+uint64_t Mm64AllocPhysPage(void) {
+    if (g_NextFreePhys + PAGE_SIZE > g_MaxPhysRam) {
+        return 0;
+    }
+    uint64_t phys = g_NextFreePhys;
+    g_NextFreePhys += PAGE_SIZE;
+    g_PagesAllocated++;
+
+    uint8_t *p = (uint8_t *)phys_to_virt(phys);
+    for (SIZE_T i = 0; i < PAGE_SIZE; ++i) p[i] = 0;
+    return phys;
+}
+
+static uint64_t *ensure_table(uint64_t *parent, uint64_t idx, uint64_t flags) {
+    if ((parent[idx] & 1ULL) == 0 || (parent[idx] & 0x80ULL) != 0) {
+        uint64_t child_phys = Mm64AllocPhysPage();
+        if (child_phys == 0) return NULL;
+        parent[idx] = child_phys | (flags & 0x07ULL) | 0x03ULL;
+    } else if ((flags & 0x04ULL) && ((parent[idx] & 0x04ULL) == 0)) {
+        parent[idx] |= 0x04ULL;
+    }
+    return (uint64_t *)phys_to_virt(parent[idx] & ~0xFFFULL);
+}
+
+NTSTATUS Mm64MapPage(uint64_t va, uint64_t phys, uint64_t flags) {
+    uint64_t *pml4 = (uint64_t *)phys_to_virt((uint64_t)(uintptr_t)boot64_pml4);
+    uint64_t pml4_i = (va >> 39) & 0x1FFULL;
+    uint64_t pdpt_i = (va >> 30) & 0x1FFULL;
+    uint64_t pd_i   = (va >> 21) & 0x1FFULL;
+    uint64_t pt_i   = (va >> 12) & 0x1FFULL;
+
+    uint64_t *pdpt = ensure_table(pml4, pml4_i, flags);
+    if (!pdpt) return STATUS_NO_MEMORY;
+    uint64_t *pd   = ensure_table(pdpt, pdpt_i, flags);
+    if (!pd)   return STATUS_NO_MEMORY;
+    uint64_t *pt   = ensure_table(pd,   pd_i,   flags);
+    if (!pt)   return STATUS_NO_MEMORY;
+
+    pt[pt_i] = (phys & ~0xFFFULL) | (flags & 0xFFFULL) | 0x01ULL;
+    invlpg64(va);
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS Mm64AllocUserRegion(uint64_t va, SIZE_T size, uint64_t flags) {
+    uint64_t start = va & ~(PAGE_SIZE - 1ULL);
+    uint64_t pages = (size + PAGE_SIZE - 1ULL) >> PAGE_SHIFT;
+    for (uint64_t i = 0; i < pages; ++i) {
+        uint64_t phys = Mm64AllocPhysPage();
+        if (phys == 0) return STATUS_NO_MEMORY;
+        NTSTATUS st = Mm64MapPage(start + (i << PAGE_SHIFT), phys, flags | 0x07ULL);
+        if (!NT_SUCCESS(st)) return st;
+    }
+    return STATUS_SUCCESS;
+}
+
+void Mm64DumpStats(void) {
+    Hal64Puts("amd64 4-Level Virtual Memory (PML4 -> PDPT -> PD -> PT):\n");
+    Hal64Puts("  Direct Physical Window : "); Hal64PrintHex(DIRECT_PHYS_MAP_BASE); Hal64Puts("\n");
+    Hal64Puts("  Pages Allocated        : "); Hal64PrintDec(g_PagesAllocated); Hal64Puts(" (4 KiB frames)\n");
+}
+
+/* =========================================================================
+ * PE32+ (Magic = 0x020B, Machine = 0x8664) Loader
+ * ========================================================================= */
+typedef struct __attribute__((packed)) _DOS_HDR {
+    uint16_t e_magic;
+    uint8_t  pad[58];
+    int32_t  e_lfanew;
+} DOS_HDR;
+
+typedef struct __attribute__((packed)) _COFF_HDR {
+    uint16_t Machine;
+    uint16_t NumberOfSections;
+    uint32_t TimeDateStamp;
+    uint32_t PointerToSymbolTable;
+    uint32_t NumberOfSymbols;
+    uint16_t SizeOfOptionalHeader;
+    uint16_t Characteristics;
+} COFF_HDR;
+
+typedef struct __attribute__((packed)) _OPT_HDR64 {
+    uint16_t Magic;
+    uint8_t  MajorLinkerVersion;
+    uint8_t  MinorLinkerVersion;
+    uint32_t SizeOfCode;
+    uint32_t SizeOfInitializedData;
+    uint32_t SizeOfUninitializedData;
+    uint32_t AddressOfEntryPoint;
+    uint32_t BaseOfCode;
+    uint64_t ImageBase;
+    uint32_t SectionAlignment;
+    uint32_t FileAlignment;
+    uint16_t MajorOs, MinorOs, MajorImg, MinorImg, MajorSub, MinorSub;
+    uint32_t Win32VersionValue;
+    uint32_t SizeOfImage;
+    uint32_t SizeOfHeaders;
+    uint32_t CheckSum;
+    uint16_t Subsystem;
+    uint16_t DllCharacteristics;
+    uint64_t SizeOfStackReserve;
+    uint64_t SizeOfStackCommit;
+    uint64_t SizeOfHeapReserve;
+    uint64_t SizeOfHeapCommit;
+    uint32_t LoaderFlags;
+    uint32_t NumberOfRvaAndSizes;
+} OPT_HDR64;
+
+typedef struct __attribute__((packed)) _SEC_HDR {
+    uint8_t  Name[8];
+    uint32_t VirtualSize;
+    uint32_t VirtualAddress;
+    uint32_t SizeOfRawData;
+    uint32_t PointerToRawData;
+    uint32_t PointerToRelocations;
+    uint32_t PointerToLinenumbers;
+    uint16_t NumberOfRelocations;
+    uint16_t NumberOfLinenumbers;
+    uint32_t Characteristics;
+} SEC_HDR;
+
+NTSTATUS Pe64LoadImage(const uint8_t *raw_pe, SIZE_T raw_size, PE64_LOADED_IMAGE *out_info) {
+    if (!raw_pe || !out_info || raw_size < sizeof(DOS_HDR)) {
+        return STATUS_INVALID_PARAMETER;
+    }
+    const DOS_HDR *dos = (const DOS_HDR *)raw_pe;
+    if (dos->e_magic != 0x5A4DU || dos->e_lfanew <= 0) {
+        return STATUS_INVALID_PARAMETER;
+    }
+    SIZE_T nt_off = (SIZE_T)dos->e_lfanew;
+    if (nt_off + 4 + sizeof(COFF_HDR) + sizeof(OPT_HDR64) > raw_size) {
+        return STATUS_INVALID_PARAMETER;
+    }
+    uint32_t sig = *(const uint32_t *)(raw_pe + nt_off);
+    const COFF_HDR  *coff = (const COFF_HDR  *)(raw_pe + nt_off + 4);
+    const OPT_HDR64 *opt  = (const OPT_HDR64 *)(raw_pe + nt_off + 4 + sizeof(COFF_HDR));
+
+    if (sig != 0x00004550U || coff->Machine != 0x8664U || opt->Magic != 0x020BU) {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    NTSTATUS st = Mm64AllocUserRegion(opt->ImageBase, opt->SizeOfImage, 0x07ULL);
+    if (!NT_SUCCESS(st)) return st;
+
+    uint8_t *dst_base = (uint8_t *)(uintptr_t)opt->ImageBase;
+    for (SIZE_T i = 0; i < opt->SizeOfHeaders && i < raw_size; ++i) {
+        dst_base[i] = raw_pe[i];
+    }
+
+    const SEC_HDR *sec = (const SEC_HDR *)(raw_pe + nt_off + 4 + sizeof(COFF_HDR) + coff->SizeOfOptionalHeader);
+    for (uint16_t s = 0; s < coff->NumberOfSections; ++s) {
+        for (uint32_t b = 0; b < sec[s].SizeOfRawData && sec[s].PointerToRawData + b < raw_size; ++b) {
+            dst_base[sec[s].VirtualAddress + b] = raw_pe[sec[s].PointerToRawData + b];
+        }
+    }
+
+    /* Phase 15A: Apply PE32+ DIR64 relocations & resolve IAT imports if present */
+    (void)LdrApplyRelocations((uintptr_t)dst_base, (uintptr_t)opt->ImageBase);
+    (void)LdrResolveImports((uintptr_t)dst_base, NULL, NULL);
+
+    out_info->ImageBase   = opt->ImageBase;
+    out_info->EntryPoint  = opt->ImageBase + opt->AddressOfEntryPoint;
+    out_info->SizeOfImage = opt->SizeOfImage;
+    out_info->Subsystem   = opt->Subsystem;
+    return STATUS_SUCCESS;
+}
+
+/* Phase 13D: amd64 Guarded Page Allocations (right-aligned against trailing non-present guard page) */
+#define MM64_GUARDED_VA_BASE   0xFFFFA00000000000ULL
+#define MM64_MAX_GUARDED_SLOTS 16U
+
+typedef struct _MM64_GUARDED_SLOT {
+    BOOLEAN  InUse;
+    uint64_t BaseVa;
+    uint64_t DataPages;
+    PVOID    ReturnedPtr;
+} MM64_GUARDED_SLOT;
+
+static MM64_GUARDED_SLOT g_GuardedSlots64[MM64_MAX_GUARDED_SLOTS];
+static uint64_t          g_NextGuardedVa64 = MM64_GUARDED_VA_BASE;
+
+static void mm64_unmap_page(uint64_t va) {
+    uint64_t *pml4 = (uint64_t *)phys_to_virt((uint64_t)(uintptr_t)boot64_pml4);
+    uint64_t pml4_i = (va >> 39) & 0x1FFULL;
+    uint64_t pdpt_i = (va >> 30) & 0x1FFULL;
+    uint64_t pd_i   = (va >> 21) & 0x1FFULL;
+    uint64_t pt_i   = (va >> 12) & 0x1FFULL;
+    if ((pml4[pml4_i] & 1ULL) == 0) return;
+    uint64_t *pdpt = (uint64_t *)phys_to_virt(pml4[pml4_i] & ~0xFFFULL);
+    if ((pdpt[pdpt_i] & 1ULL) == 0 || (pdpt[pdpt_i] & 0x80ULL) != 0) return;
+    uint64_t *pd   = (uint64_t *)phys_to_virt(pdpt[pdpt_i] & ~0xFFFULL);
+    if ((pd[pd_i] & 1ULL) == 0 || (pd[pd_i] & 0x80ULL) != 0) return;
+    uint64_t *pt   = (uint64_t *)phys_to_virt(pd[pd_i] & ~0xFFFULL);
+    pt[pt_i] = 0ULL;
+    invlpg64(va);
+}
+
+PVOID MmAllocateGuarded(SIZE_T size) {
+    if (size == 0 || size > (64U * 1024U)) return NULL;
+    ULONG slot_idx = MM64_MAX_GUARDED_SLOTS;
+    for (ULONG i = 0; i < MM64_MAX_GUARDED_SLOTS; ++i) {
+        if (!g_GuardedSlots64[i].InUse) { slot_idx = i; break; }
+    }
+    if (slot_idx == MM64_MAX_GUARDED_SLOTS) return NULL;
+
+    uint64_t data_pages = (uint64_t)((size + PAGE_SIZE - 1U) >> PAGE_SHIFT);
+    uint64_t base_va    = g_NextGuardedVa64;
+    uint64_t guard_va   = base_va + (data_pages << PAGE_SHIFT);
+    g_NextGuardedVa64   = guard_va + PAGE_SIZE;
+
+    for (uint64_t p = 0; p < data_pages; ++p) {
+        uint64_t phys = Mm64AllocPhysPage();
+        if (phys == 0 || !NT_SUCCESS(Mm64MapPage(base_va + (p << PAGE_SHIFT), phys, 0x03ULL))) {
+            for (uint64_t u = 0; u < p; ++u) mm64_unmap_page(base_va + (u << PAGE_SHIFT));
+            return NULL;
+        }
+    }
+
+    mm64_unmap_page(guard_va);
+
+    PVOID ret_ptr = (PVOID)(uintptr_t)(guard_va - (uint64_t)size);
+    g_GuardedSlots64[slot_idx].InUse       = TRUE;
+    g_GuardedSlots64[slot_idx].BaseVa      = base_va;
+    g_GuardedSlots64[slot_idx].DataPages   = data_pages;
+    g_GuardedSlots64[slot_idx].ReturnedPtr = ret_ptr;
+    return ret_ptr;
+}
+
+void MmFreeGuarded(PVOID ptr) {
+    if (!ptr) return;
+    for (ULONG i = 0; i < MM64_MAX_GUARDED_SLOTS; ++i) {
+        if (g_GuardedSlots64[i].InUse && g_GuardedSlots64[i].ReturnedPtr == ptr) {
+            for (uint64_t p = 0; p < g_GuardedSlots64[i].DataPages; ++p) {
+                mm64_unmap_page(g_GuardedSlots64[i].BaseVa + (p << PAGE_SHIFT));
+            }
+            g_GuardedSlots64[i].InUse = FALSE;
+            return;
+        }
+    }
+}

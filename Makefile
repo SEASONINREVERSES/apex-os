@@ -1,0 +1,475 @@
+# Project Monolith: Apex — Phase 13A Two-Stage Host/Target Dual-Arch Build System
+.DEFAULT_GOAL := all
+# Stage 1: Native host tools (build/host/*) sharing freestanding C libraries
+# Stage 2: Target OS binaries (ARCH=i386 | ARCH=amd64) using Stage 1 host tools
+
+ARCH      ?= i386
+TOOLCHAIN ?= gcc
+RELAY     ?= 0
+
+HOST_DIR      := build/host
+HOST_MKHIVE   := $(HOST_DIR)/host_mkhive
+HOST_TJFUTIL  := $(HOST_DIR)/host_tjfutil
+HOST_SEHTEST  := $(HOST_DIR)/host_sehtest
+HOST_SPECGEN  := $(HOST_DIR)/host_specgen
+HOST_APEXTEST := $(HOST_DIR)/host_apextest
+HOST_LDRTEST  := $(HOST_DIR)/host_ldrtest
+HOST_K32TEST  := $(HOST_DIR)/host_k32test
+HOST_W32TEST  := $(HOST_DIR)/host_w32test
+HOST_COMPAT15D := $(HOST_DIR)/host_compat15d
+HOST_TOOLS    := $(HOST_MKHIVE) $(HOST_TJFUTIL) $(HOST_SEHTEST) $(HOST_SPECGEN) $(HOST_APEXTEST) $(HOST_LDRTEST) $(HOST_K32TEST) $(HOST_W32TEST) $(HOST_COMPAT15D)
+
+ifeq ($(RELAY),1)
+SPECGEN_RELAY_FLAG := --relay
+else
+SPECGEN_RELAY_FLAG :=
+endif
+
+ifeq ($(ARCH),amd64)
+BUILD_DIR  := build/amd64
+else
+BUILD_DIR  := build
+endif
+
+GEN_DIR    := $(BUILD_DIR)/generated
+INCLUDES   := -Ipublic/include -I$(GEN_DIR)
+
+include tools/toolchain-$(TOOLCHAIN).mk
+
+# ============================================================================
+# Stage 1: Native Host Tools (compiled with HOST_CC using shared C libraries)
+# ============================================================================
+.PHONY: host-tools host-check all clean
+
+host-tools: $(HOST_TOOLS)
+
+$(HOST_MKHIVE): tools/host_mkhive.c lib/apex_cmlib/cmlib.c public/include/apex_cmlib.h public/include/apex_cm.h
+	@mkdir -p $(HOST_DIR)
+	$(HOST_CC) $(HOST_CFLAGS) tools/host_mkhive.c lib/apex_cmlib/cmlib.c -o $@
+	@echo "[HOST STAGE 1 OK] Built native host_mkhive (shared apex_cmlib)"
+
+$(HOST_TJFUTIL): tools/host_tjfutil.c lib/apex_tjflib/tjflib.c public/include/apex_tjflib.h public/include/apex_tjf.h
+	@mkdir -p $(HOST_DIR)
+	$(HOST_CC) $(HOST_CFLAGS) tools/host_tjfutil.c lib/apex_tjflib/tjflib.c -o $@
+	@echo "[HOST STAGE 1 OK] Built native host_tjfutil (shared apex_tjflib)"
+
+$(HOST_SEHTEST): tools/host_sehtest.c lib/apex_seh/seh.c lib/apex_seh/seh64_asm.S public/include/apex_seh.h
+	@mkdir -p $(HOST_DIR)
+	$(HOST_CC) $(HOST_CFLAGS) -DAPEX_HOST_BUILD tools/host_sehtest.c lib/apex_seh/seh.c lib/apex_seh/seh64_asm.S -o $@
+	@echo "[HOST STAGE 1 OK] Built native host_sehtest (shared apex_seh)"
+
+$(HOST_SPECGEN): tools/host_specgen.c
+	@mkdir -p $(HOST_DIR)
+	$(HOST_CC) $(HOST_CFLAGS) tools/host_specgen.c -o $@
+	@echo "[HOST STAGE 1 OK] Built native host_specgen (declarative .spec compiler)"
+
+$(HOST_APEXTEST): tools/host_apextest.c lib/apex_test/apex_test.c lib/apex_cmlib/cmlib.c lib/apex_tjflib/tjflib.c lib/apex_seh/seh.c lib/apex_seh/seh64_asm.S public/include/apex_test.h
+	@mkdir -p $(HOST_DIR)
+	$(HOST_CC) $(HOST_CFLAGS) -DAPEX_HOST_BUILD tools/host_apextest.c lib/apex_test/apex_test.c lib/apex_cmlib/cmlib.c lib/apex_tjflib/tjflib.c lib/apex_seh/seh.c lib/apex_seh/seh64_asm.S -o $@
+	@echo "[HOST STAGE 1 OK] Built native host_apextest (dual-mode regression suite)"
+
+$(HOST_LDRTEST): tools/host_ldrtest.c lib/apex_ldr/ldr.c public/include/apex_ldr.h
+	@mkdir -p $(HOST_DIR)
+	$(HOST_CC) $(HOST_CFLAGS) tools/host_ldrtest.c lib/apex_ldr/ldr.c -o $@
+	@echo "[HOST STAGE 1 OK] Built native host_ldrtest (PE/DLL IAT + API-Set)"
+
+$(HOST_K32TEST): tools/host_k32test.c lib/apex_k32/k32.c public/include/apex_k32.h
+	@mkdir -p $(HOST_DIR)
+	$(HOST_CC) $(HOST_CFLAGS) -DAPEX_HOST_BUILD tools/host_k32test.c lib/apex_k32/k32.c -o $@
+	@echo "[HOST STAGE 1 OK] Built native host_k32test (CP_UTF8 + LastError + Compat IOCTL)"
+
+$(HOST_W32TEST): tools/host_w32test.c lib/apex_win32/win32_subsys.c lib/apex_k32/k32.c lib/apex_ldr/ldr.c public/include/apex_win32_subsys.h
+	@mkdir -p $(HOST_DIR)
+	$(HOST_CC) $(HOST_CFLAGS) -DAPEX_HOST_BUILD tools/host_w32test.c lib/apex_win32/win32_subsys.c lib/apex_k32/k32.c lib/apex_ldr/ldr.c -o $@
+	@echo "[HOST STAGE 1 OK] Built native host_w32test (USER32 + GDI32 DIB/BitBlt + Wine/Qt5 Policy)"
+
+$(HOST_COMPAT15D): tools/host_compat15d.c lib/apex_compat/compat_net_reg.c lib/apex_win32/win32_subsys.c lib/apex_k32/k32.c lib/apex_ldr/ldr.c public/include/apex_compat_net_reg.h
+	@mkdir -p $(HOST_DIR)
+	$(HOST_CC) $(HOST_CFLAGS) -DAPEX_HOST_BUILD tools/host_compat15d.c lib/apex_compat/compat_net_reg.c lib/apex_win32/win32_subsys.c lib/apex_k32/k32.c lib/apex_ldr/ldr.c -o $@
+	@echo "[HOST STAGE 1 OK] Built native host_compat15d (Phase 15D End-to-End Compat Harness)"
+
+host-check: $(HOST_TOOLS)
+	$(HOST_TJFUTIL) --self-test
+	$(HOST_SEHTEST)
+	$(HOST_APEXTEST)
+	$(HOST_LDRTEST)
+	$(HOST_K32TEST)
+	$(HOST_W32TEST)
+	$(HOST_COMPAT15D)
+	python3 tools/stage_compat_runtime.py --manifest mergedcomponents/wine_tier_manifest.inf --out-json build/compat_stage_manifest.json --out-header build/generated/apex_compat_manifest.h
+
+
+NTDLL_DEF    := $(GEN_DIR)/ntdll.def
+NTDLL_STUBS  := $(GEN_DIR)/ntdll_stubs.c
+NTDLL_EXPHDR := $(GEN_DIR)/ntdll_exports.h
+NTDLL_STUB_O := $(BUILD_DIR)/ntdll_stubs.o
+
+USER32_DEF    := $(GEN_DIR)/user32.def
+USER32_STUBS  := $(GEN_DIR)/user32_stubs.c
+USER32_EXPHDR := $(GEN_DIR)/user32_exports.h
+USER32_STUB_O := $(BUILD_DIR)/user32_stubs.o
+
+KERNEL32_DEF    := $(GEN_DIR)/kernel32.def
+KERNEL32_STUBS  := $(GEN_DIR)/kernel32_stubs.c
+KERNEL32_EXPHDR := $(GEN_DIR)/kernel32_exports.h
+KERNEL32_STUB_O := $(BUILD_DIR)/kernel32_stubs.o
+
+GDI32_DEF    := $(GEN_DIR)/gdi32.def
+GDI32_STUBS  := $(GEN_DIR)/gdi32_stubs.c
+GDI32_EXPHDR := $(GEN_DIR)/gdi32_exports.h
+GDI32_STUB_O := $(BUILD_DIR)/gdi32_stubs.o
+
+ADVAPI32_DEF    := $(GEN_DIR)/advapi32.def
+ADVAPI32_STUBS  := $(GEN_DIR)/advapi32_stubs.c
+ADVAPI32_EXPHDR := $(GEN_DIR)/advapi32_exports.h
+ADVAPI32_STUB_O := $(BUILD_DIR)/advapi32_stubs.o
+
+WS2_DEF    := $(GEN_DIR)/ws2_32.def
+WS2_STUBS  := $(GEN_DIR)/ws2_32_stubs.c
+WS2_EXPHDR := $(GEN_DIR)/ws2_32_exports.h
+WS2_STUB_O := $(BUILD_DIR)/ws2_32_stubs.o
+
+SPEC_ARTIFACTS := $(NTDLL_DEF) $(NTDLL_STUB_O) $(USER32_DEF) $(USER32_STUB_O) $(KERNEL32_DEF) $(KERNEL32_STUB_O) $(GDI32_DEF) $(GDI32_STUB_O) $(ADVAPI32_DEF) $(ADVAPI32_STUB_O) $(WS2_DEF) $(WS2_STUB_O)
+FONTS_PAK    := $(BUILD_DIR)/FONTS.PAK
+FONTS_HDR    := $(GEN_DIR)/apex_fonts_data.h
+
+$(FONTS_PAK) $(FONTS_HDR): tools/mkfontpack.py
+	@mkdir -p $(GEN_DIR)
+	python3 tools/mkfontpack.py $(FONTS_PAK) $(FONTS_HDR)
+
+$(BUILD_DIR)/windows/core/font.o: windows/core/font.c $(FONTS_HDR)
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c windows/core/font.c -o $@
+ICONS_PAK    := $(BUILD_DIR)/ICONS.PAK
+ICONS_HDR    := $(GEN_DIR)/apex_icons_data.h
+
+$(ICONS_PAK) $(ICONS_HDR): tools/mkiconpack.py
+	@mkdir -p $(GEN_DIR)
+	python3 tools/mkiconpack.py $(ICONS_PAK) $(ICONS_HDR)
+
+$(BUILD_DIR)/windows/core/icon.o: windows/core/icon.c $(ICONS_HDR)
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c windows/core/icon.c -o $@
+
+
+
+$(NTDLL_DEF) $(NTDLL_STUBS) $(NTDLL_EXPHDR): base/ntdll/ntdll.spec $(HOST_SPECGEN)
+	@mkdir -p $(GEN_DIR)
+	$(HOST_SPECGEN) --spec base/ntdll/ntdll.spec --module ntdll.dll --arch $(ARCH) \
+	  --def $(NTDLL_DEF) --stubs $(NTDLL_STUBS) --header $(NTDLL_EXPHDR) $(SPECGEN_RELAY_FLAG)
+
+$(USER32_DEF) $(USER32_STUBS) $(USER32_EXPHDR): base/subsys/user32.spec $(HOST_SPECGEN)
+	@mkdir -p $(GEN_DIR)
+	$(HOST_SPECGEN) --spec base/subsys/user32.spec --module user32.dll --arch $(ARCH) \
+	  --def $(USER32_DEF) --stubs $(USER32_STUBS) --header $(USER32_EXPHDR) $(SPECGEN_RELAY_FLAG)
+
+$(NTDLL_STUB_O): $(NTDLL_STUBS) $(NTDLL_EXPHDR)
+	$(CC) $(CFLAGS) -c $(NTDLL_STUBS) -o $@
+
+$(USER32_STUB_O): $(USER32_STUBS) $(USER32_EXPHDR)
+	$(CC) $(CFLAGS) -c $(USER32_STUBS) -o $@
+
+$(KERNEL32_DEF) $(KERNEL32_STUBS) $(KERNEL32_EXPHDR): base/subsys/kernel32.spec $(HOST_SPECGEN)
+	@mkdir -p $(GEN_DIR)
+	$(HOST_SPECGEN) --spec base/subsys/kernel32.spec --module kernel32.dll --arch $(ARCH) \
+	  --def $(KERNEL32_DEF) --stubs $(KERNEL32_STUBS) --header $(KERNEL32_EXPHDR) $(SPECGEN_RELAY_FLAG)
+
+$(KERNEL32_STUB_O): $(KERNEL32_STUBS) $(KERNEL32_EXPHDR)
+	$(CC) $(CFLAGS) -c $(KERNEL32_STUBS) -o $@
+
+$(GDI32_DEF) $(GDI32_STUBS) $(GDI32_EXPHDR): base/subsys/gdi32.spec $(HOST_SPECGEN)
+	@mkdir -p $(GEN_DIR)
+	$(HOST_SPECGEN) --spec base/subsys/gdi32.spec --module gdi32.dll --arch $(ARCH) \
+	  --def $(GDI32_DEF) --stubs $(GDI32_STUBS) --header $(GDI32_EXPHDR) $(SPECGEN_RELAY_FLAG)
+
+$(GDI32_STUB_O): $(GDI32_STUBS) $(GDI32_EXPHDR)
+	$(CC) $(CFLAGS) -c $(GDI32_STUBS) -o $@
+
+$(ADVAPI32_DEF) $(ADVAPI32_STUBS) $(ADVAPI32_EXPHDR): base/subsys/advapi32.spec $(HOST_SPECGEN)
+	@mkdir -p $(GEN_DIR)
+	$(HOST_SPECGEN) --spec base/subsys/advapi32.spec --module advapi32.dll --arch $(ARCH) \
+	  --def $(ADVAPI32_DEF) --stubs $(ADVAPI32_STUBS) --header $(ADVAPI32_EXPHDR) $(SPECGEN_RELAY_FLAG)
+
+$(ADVAPI32_STUB_O): $(ADVAPI32_STUBS) $(ADVAPI32_EXPHDR)
+	$(CC) $(CFLAGS) -c $(ADVAPI32_STUBS) -o $@
+
+$(WS2_DEF) $(WS2_STUBS) $(WS2_EXPHDR): base/subsys/ws2_32.spec $(HOST_SPECGEN)
+	@mkdir -p $(GEN_DIR)
+	$(HOST_SPECGEN) --spec base/subsys/ws2_32.spec --module ws2_32.dll --arch $(ARCH) \
+	  --def $(WS2_DEF) --stubs $(WS2_STUBS) --header $(WS2_EXPHDR) $(SPECGEN_RELAY_FLAG)
+
+$(WS2_STUB_O): $(WS2_STUBS) $(WS2_EXPHDR)
+	$(CC) $(CFLAGS) -c $(WS2_STUBS) -o $@
+
+# ============================================================================
+# Stage 2: Target OS Build (ARCH=amd64 vs ARCH=i386)
+# ============================================================================
+ifeq ($(ARCH),amd64)
+KERNEL     := $(BUILD_DIR)/apex_krnl64.elf
+NATIVE_ELF := $(BUILD_DIR)/native_hello64.elf
+NATIVE_BIN := $(BUILD_DIR)/native_hello64.bin
+NATIVE_EXE := $(BUILD_DIR)/native_hello64.exe
+NATIVE_HDR := $(GEN_DIR)/native_pe64_image.h
+CMD_ELF    := $(BUILD_DIR)/cmd64.elf
+CMD_BIN    := $(BUILD_DIR)/cmd64.bin
+CMD_EXE    := $(BUILD_DIR)/cmd64.exe
+CMD_HDR    := $(GEN_DIR)/cmd64_image.h
+GUI_ELF    := $(BUILD_DIR)/guiapp64.elf
+GUI_BIN    := $(BUILD_DIR)/guiapp64.bin
+GUI_EXE    := $(BUILD_DIR)/guiapp64.exe
+GUI_HDR    := $(GEN_DIR)/guiapp64_image.h
+SYSTEM_HIV := $(BUILD_DIR)/SYSTEM.HIV
+TJF_IMG    := $(BUILD_DIR)/apex_tjf64.img
+DISK_IMG   := $(BUILD_DIR)/apex_disk64.img
+
+ASM_SRCS := \
+    base/boot/amd64/boot64.S \
+    base/ntos/ke/amd64/arch64_asm.S \
+    base/ntos/ke/amd64/ctx64.S \
+    lib/apex_seh/seh64_asm.S
+
+C_SRCS := \
+    lib/apex_cmlib/cmlib.c \
+    lib/apex_tjflib/tjflib.c \
+    lib/apex_seh/seh.c \
+    lib/apex_test/apex_test.c \
+    lib/apex_ldr/ldr.c \
+    lib/apex_k32/k32.c \
+    lib/apex_win32/win32_subsys.c \
+    lib/apex_compat/compat_net_reg.c \
+    base/ntos/ke/amd64/arch64.c \
+    base/ntos/ke/amd64/sched64.c \
+    base/ntos/ke/amd64/hal64_bridge.c \
+    base/ntos/mm/amd64/vmm64.c \
+    base/ntos/ob/ob.c \
+    base/ntos/io/io.c \
+    base/ntos/cm/cm.c \
+    base/ntos/lpc/lpc.c \
+    base/ntos/se/se.c \
+    base/ntos/se/eventlog.c \
+    drivers/storage/ata_pio.c \
+    drivers/fs/fat32.c \
+    drivers/fs/tjf.c \
+    drivers/acpi/acpi_pm.c \
+    base/setup/setup_sif.c \
+    base/setup/oobe_gui.c \
+    drivers/video/bga_fb.c \
+    drivers/input/ps2_input.c \
+    windows/core/win32k.c \
+    windows/core/font.c \
+    windows/core/icon.c \
+    windows/core/theme.c \
+    windows/core/wallpaper.c \
+    windows/core/splash.c \
+    shell/desktop.c \
+    apps/settings_app.c \
+    apps/explorer_app.c \
+    apps/productivity_apps.c \
+    apps/browser_app.c \
+    apps/media_player_app.c \
+    apps/games_app.c \
+    apps/foss_suite_app.c \
+    net/ndis/ndis.c \
+    net/tcpip/tcpip.c \
+    termsrv/session.c \
+    base/ntos/init/main64.c
+
+OBJS := $(patsubst %.S,$(BUILD_DIR)/%.o,$(ASM_SRCS)) \
+        $(patsubst %.c,$(BUILD_DIR)/%.o,$(C_SRCS))
+
+all: host-tools $(SPEC_ARTIFACTS) $(FONTS_PAK) $(ICONS_PAK) $(KERNEL) $(DISK_IMG) $(TJF_IMG)
+
+$(BUILD_DIR)/base/ntdll/ntdll_native64.o: base/ntdll/ntdll_native64.c
+	@mkdir -p $(dir $@)
+	$(CC) $(USER_CFLAGS) -c $< -o $@
+
+$(NATIVE_ELF): $(BUILD_DIR)/base/ntdll/ntdll_native64.o tools/native_amd64.ld
+	$(LD) $(USER_LD) $< -o $@
+
+$(NATIVE_BIN): $(NATIVE_ELF)
+	$(OBJCOPY) -O binary $< $@
+
+$(NATIVE_HDR) $(NATIVE_EXE): $(NATIVE_BIN) tools/mkpe64.py
+	python3 tools/mkpe64.py $(NATIVE_BIN) $(NATIVE_EXE) $(NATIVE_HDR)
+	@echo "[AMD64 STAGE 2 OK] Generated PE32+ Native image: $(NATIVE_EXE)"
+
+$(BUILD_DIR)/base/cmd/cmd64.o: base/cmd/cmd64.c base/subsys/win32_user64.h
+	@mkdir -p $(dir $@)
+	$(CC) $(USER_CFLAGS) -c $< -o $@
+
+$(CMD_ELF): $(BUILD_DIR)/base/cmd/cmd64.o tools/native_amd64.ld
+	$(LD) $(USER_LD) $< -o $@
+
+$(CMD_BIN): $(CMD_ELF)
+	$(OBJCOPY) -O binary $< $@
+
+$(CMD_EXE): $(CMD_BIN) tools/mkpe64.py
+	python3 tools/mkpe64.py $(CMD_BIN) $(CMD_EXE) $(CMD_HDR)
+	@echo "[AMD64 STAGE 2 OK] Generated PE32+ Ring 3 CMD.EXE: $(CMD_EXE)"
+
+$(BUILD_DIR)/base/guiapp/guiapp64.o: base/guiapp/guiapp64.c base/subsys/win32_user64.h
+	@mkdir -p $(dir $@)
+	$(CC) $(USER_CFLAGS) -c $< -o $@
+
+$(GUI_ELF): $(BUILD_DIR)/base/guiapp/guiapp64.o tools/native_amd64.ld
+	$(LD) $(USER_LD) $< -o $@
+
+$(GUI_BIN): $(GUI_ELF)
+	$(OBJCOPY) -O binary $< $@
+
+$(GUI_EXE): $(GUI_BIN) tools/mkpe64.py
+	python3 tools/mkpe64.py $(GUI_BIN) $(GUI_EXE) $(GUI_HDR)
+	@echo "[AMD64 STAGE 2 OK] Generated PE32+ Ring 3 GUIAPP.EXE: $(GUI_EXE)"
+
+$(SYSTEM_HIV): mergedcomponents/hivesys.inf $(HOST_MKHIVE)
+	@mkdir -p $(dir $@)
+	$(HOST_MKHIVE) mergedcomponents/hivesys.inf $(SYSTEM_HIV) --verify
+
+$(TJF_IMG): $(HOST_TJFUTIL)
+	@mkdir -p $(dir $@)
+	$(HOST_TJFUTIL) --format $(TJF_IMG)
+
+$(DISK_IMG): $(NATIVE_EXE) $(SYSTEM_HIV) $(CMD_EXE) $(GUI_EXE) $(FONTS_PAK) $(ICONS_PAK) tools/mkdisk.py tools/mkqt5pack.py
+	python3 tools/mkqt5pack.py --arch amd64 --out-dir $(BUILD_DIR)/stage
+	python3 tools/mkdisk.py $(NATIVE_EXE) $(SYSTEM_HIV) $(DISK_IMG) $(CMD_EXE) $(GUI_EXE) --stage-dir $(BUILD_DIR)/stage --fonts-pak $(FONTS_PAK) --icons-pak $(ICONS_PAK)
+	@echo "[AMD64 STAGE 2 OK] Mastered 16 MiB FAT32 Disk Image (NATIVE+CMD+GUIAPP+QT5+FOSS): $(DISK_IMG)"
+
+$(BUILD_DIR)/%.o: %.S
+	@mkdir -p $(dir $@)
+	$(AS) $(ASFLAGS) $< -o $@
+
+$(BUILD_DIR)/base/ntos/init/main64.o: base/ntos/init/main64.c $(NATIVE_HDR)
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/%.o: %.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(KERNEL): $(OBJS) tools/apex_amd64.ld
+	$(LD) $(LDFLAGS) $(OBJS) -o $@
+	@echo "[AMD64 STAGE 2 OK] Linked $(KERNEL)"
+
+else
+KERNEL     := $(BUILD_DIR)/apex_krnl.elf
+NATIVE_ELF := $(BUILD_DIR)/native_hello.elf
+NATIVE_BIN := $(BUILD_DIR)/native_hello.bin
+NATIVE_EXE := $(BUILD_DIR)/native_hello.exe
+NATIVE_HDR := $(GEN_DIR)/native_pe_image.h
+SYSTEM_HIV := $(BUILD_DIR)/SYSTEM.HIV
+TJF_IMG    := $(BUILD_DIR)/apex_tjf.img
+DISK_IMG   := $(BUILD_DIR)/apex_disk.img
+
+ASM_SRCS := \
+    base/boot/boot.S \
+    base/ntos/ke/gdt_flush.S \
+    base/ntos/ke/isr.S \
+    base/ntos/ke/usermode.S \
+    lib/apex_seh/seh32_asm.S
+
+C_SRCS := \
+    lib/apex_cmlib/cmlib.c \
+    lib/apex_tjflib/tjflib.c \
+    lib/apex_seh/seh.c \
+    lib/apex_test/apex_test.c \
+    lib/apex_ldr/ldr.c \
+    lib/apex_k32/k32.c \
+    lib/apex_win32/win32_subsys.c \
+    lib/apex_compat/compat_net_reg.c \
+    base/boot/loader_block.c \
+    base/hal/hal_serial.c \
+    base/hal/hal_pic.c \
+    base/hal/hal_pit.c \
+    base/ntos/ke/gdt.c \
+    base/ntos/ke/idt.c \
+    base/ntos/ke/ssdt.c \
+    base/ntos/ke/sched.c \
+    base/ntos/mm/pfn.c \
+    base/ntos/mm/vmm.c \
+    base/ntos/mm/pe.c \
+    base/ntos/ob/ob.c \
+    base/ntos/ps/ps.c \
+    base/ntos/io/io.c \
+    base/ntos/cm/cm.c \
+    base/ntos/lpc/lpc.c \
+    base/ntos/se/se.c \
+    base/ntos/se/eventlog.c \
+    drivers/storage/ata_pio.c \
+    drivers/fs/fat32.c \
+    drivers/fs/tjf.c \
+    drivers/acpi/acpi_pm.c \
+    base/setup/setup_sif.c \
+    base/setup/oobe_gui.c \
+    drivers/video/bga_fb.c \
+    drivers/input/ps2_input.c \
+    windows/core/win32k.c \
+    windows/core/font.c \
+    windows/core/icon.c \
+    windows/core/theme.c \
+    windows/core/wallpaper.c \
+    windows/core/splash.c \
+    shell/desktop.c \
+    apps/settings_app.c \
+    apps/explorer_app.c \
+    apps/productivity_apps.c \
+    apps/browser_app.c \
+    apps/media_player_app.c \
+    apps/games_app.c \
+    apps/foss_suite_app.c \
+    net/ndis/ndis.c \
+    net/tcpip/tcpip.c \
+    com/com_abi.c \
+    termsrv/session.c \
+    base/ntos/init/main.c
+
+OBJS := $(patsubst %.S,$(BUILD_DIR)/%.o,$(ASM_SRCS)) \
+        $(patsubst %.c,$(BUILD_DIR)/%.o,$(C_SRCS))
+
+all: host-tools $(SPEC_ARTIFACTS) $(FONTS_PAK) $(ICONS_PAK) $(KERNEL) $(DISK_IMG) $(TJF_IMG)
+
+$(BUILD_DIR)/base/ntdll/ntdll_native.o: base/ntdll/ntdll_native.c
+	@mkdir -p $(dir $@)
+	$(CC) $(USER_CFLAGS) -c $< -o $@
+
+$(NATIVE_ELF): $(BUILD_DIR)/base/ntdll/ntdll_native.o tools/native_i386.ld
+	$(LD) $(USER_LD) $< -o $@
+
+$(NATIVE_BIN): $(NATIVE_ELF)
+	$(OBJCOPY) -O binary $< $@
+
+$(NATIVE_HDR) $(NATIVE_EXE): $(NATIVE_BIN) tools/mkpe32.py
+	python3 tools/mkpe32.py $(NATIVE_BIN) $(NATIVE_EXE) $(NATIVE_HDR)
+	@echo "[I386 STAGE 2 OK] Generated PE32 Native image: $(NATIVE_EXE)"
+
+$(SYSTEM_HIV): mergedcomponents/hivesys.inf $(HOST_MKHIVE)
+	@mkdir -p $(dir $@)
+	$(HOST_MKHIVE) mergedcomponents/hivesys.inf $(SYSTEM_HIV) --verify
+
+$(TJF_IMG): $(HOST_TJFUTIL)
+	@mkdir -p $(dir $@)
+	$(HOST_TJFUTIL) --format $(TJF_IMG)
+
+$(DISK_IMG): $(NATIVE_EXE) $(SYSTEM_HIV) $(FONTS_PAK) $(ICONS_PAK) tools/mkdisk.py tools/mkqt5pack.py
+	python3 tools/mkqt5pack.py --arch i386 --out-dir $(BUILD_DIR)/stage
+	python3 tools/mkdisk.py $(NATIVE_EXE) $(SYSTEM_HIV) $(DISK_IMG) --stage-dir $(BUILD_DIR)/stage --fonts-pak $(FONTS_PAK) --icons-pak $(ICONS_PAK)
+	@echo "[I386 STAGE 2 OK] Mastered 16 MiB FAT32 Disk Image (NATIVE+QT5+FOSS): $(DISK_IMG)"
+
+$(BUILD_DIR)/%.o: %.S
+	@mkdir -p $(dir $@)
+	$(AS) $(ASFLAGS) $< -o $@
+
+$(BUILD_DIR)/base/ntos/init/main.o: base/ntos/init/main.c $(NATIVE_HDR)
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/%.o: %.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(KERNEL): $(OBJS) tools/apex_i386.ld
+	$(LD) $(LDFLAGS) $(OBJS) -o $@
+	@echo "[I386 STAGE 2 OK] Linked $(KERNEL)"
+endif
+
+clean:
+	rm -rf build
