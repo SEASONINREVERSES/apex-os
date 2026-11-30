@@ -96,10 +96,11 @@ void Hal64Puts(PCSTR s) {
 }
 
 void Hal64PrintHex(uint64_t val) {
-    static const char hex[] = "0123456789ABCDEF";
-    Hal64Puts("0x");
+    Hal64PutChar('0');
+    Hal64PutChar('x');
     for (int sh = 60; sh >= 0; sh -= 4) {
-        Hal64PutChar(hex[(val >> sh) & 0xFU]);
+        int nib = (int)((val >> sh) & 0xFU);
+        Hal64PutChar((char)(nib < 10 ? ('0' + nib) : ('A' + (nib - 10))));
     }
 }
 
@@ -316,6 +317,13 @@ void KiTrapHandler64(PKTRAP_FRAME64 frame) {
         }
     }
 
+    static volatile BOOLEAN s_InBugcheck64 = FALSE;
+    __asm__ __volatile__ ("cli");
+    if (s_InBugcheck64) {
+        Hal64Puts("\n*** DOUBLE KERNEL EXCEPTION — HALTING ***\n");
+        for (;;) __asm__ __volatile__ ("hlt");
+    }
+    s_InBugcheck64 = TRUE;
     ULONG stop_code = g_InUser64 ? BUGCHECK_KERNEL_MODE_EXCEPTION : BUGCHECK_SYSTEM_THREAD_EXCEPTION;
     Hal64Puts("\n*** STOP: AMD64 KERNEL EXCEPTION (Code=");
     Hal64PrintHex(stop_code);
@@ -324,7 +332,6 @@ void KiTrapHandler64(PKTRAP_FRAME64 frame) {
     Hal64Puts(" RIP="); Hal64PrintHex(frame->Rip);
     Hal64Puts(" Err="); Hal64PrintHex(frame->ErrCode);
     Hal64Puts(" CR2="); Hal64PrintHex(cr2); Hal64Puts("\n");
-    __asm__ __volatile__ ("cli");
     for (;;) __asm__ __volatile__ ("hlt");
 }
 
