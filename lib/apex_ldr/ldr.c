@@ -1,6 +1,15 @@
 #include "apex_ldr.h"
 
+#define APEX_LDR_MAX_FWD_DEPTH  8U
+#define APEX_LDR_MAX_IMAGE_SIZE (64U * 1024U * 1024U)
+#define APEX_LDR_MAX_STR_LEN    256U
+
 static APEX_LDR_MODULE g_LdrModules[APEX_LDR_MAX_MODULES];
+
+typedef struct _PE_IMAGE_VIEW {
+    uintptr_t Base;
+    SIZE_T    Size;
+} PE_IMAGE_VIEW;
 
 static char to_lower_ascii(char c) {
     if (c >= 'A' && c <= 'Z') return (char)(c + ('a' - 'A'));
@@ -42,9 +51,56 @@ static void str_copy_safe(char *dst, PCSTR src, SIZE_T max_len) {
     dst[i] = '\0';
 }
 
-/* =========================================================================
- * Windows 10/11 API-Set Schema Resolver (api-ms-win-* / ext-ms-win-*)
- * ========================================================================= */
+/* Checked RVA-to-range validation against trusted image view */
+static BOOLEAN pe_view_range_ok(const PE_IMAGE_VIEW *v, uint64_t rva, SIZE_T len) {
+    if (!v || v->Base == 0 || v->Size == 0) return FALSE;
+    if (rva > (uint64_t)v->Size) return FALSE;
+    if ((uint64_t)len > (uint64_t)v->Size - rva) return FALSE;
+    return TRUE;
+}
+
+static BOOLEAN pe_view_cstr_ok(const PE_IMAGE_VIEW *v, uint64_t rva, SIZE_T max_len, PCSTR *out_str) {
+    if (!v || v->Base == 0 || rva >= (uint64_t)v->Size || max_len == 0) return FALSE;
+    SIZE_T avail = (SIZE_T)((uint64_t)v->Size - rva);
+    SIZE_T limit = (avail < max_len) ? avail : max_len;
+    const char *s = (const char *)(v->Base + (uintptr_t)rva);
+    for (SIZE_T i = 0; i < limit; ++i) {
+        if (s[i] == '\0') {
+            if (out_str) *out_str = s;
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+static PAPEX_LDR_MODULE find_module_by_base(uintptr_t image_base) {
+    for (ULONG i = 0; i < APEX_LDR_MAX_MODULES; ++i) {
+        if (g_LdrModules[i].InUse && g_LdrModules[i].ImageBase == image_base) {
+            return &g_LdrModules[i];
+        }
+    }
+    return NULL;
+}
+
+static SIZE_T infer_image_size(uintptr_t image_base) {
+    PAPEX_LDR_MODULE mod = find_module_by_base(image_base);
+    if (mod && mod->SizeOfImage > 0) return (SIZE_T)mod->SizeOfImage;
+    if (image_base == 0) return 0;
+    const IMAGE_DOS_HEADER *dos = (const IMAGE_DOS_HEADER *)image_base;
+    if (dos->e_magic != IMAGE_DOS_SIGNATURE || dos->e_lfanew < (int32_t)sizeof(IMAGE_DOS_HEADER) ||
+        dos->e_lfanew > 0x10000) {
+        return 0;
+    }
+    const uint8_t *nt = (const uint8_t *)(image_base + (uintptr_t)dos->e_lfanew);
+    if (*(const uint32_t *)nt != IMAGE_NT_SIGNATURE) return 0;
+    const uint8_t *opt = nt + 4U + sizeof(IMAGE_FILE_HEADER);
+    uint16_t magic = *(const uint16_t *)opt;
+    if (magic != 0x010BU && magic != 0x020BU) return 0;
+    uint32_t sz_img = *(const uint32_t *)(opt + 56U);
+    if (sz_img < 0x1000U || sz_img > APEX_LDR_MAX_IMAGE_SIZE) return 0;
+    return (SIZE_T)sz_img;
+}
+
 PCSTR LdrResolveApiSet(PCSTR dll_name) {
     if (!dll_name) return NULL;
     if (str_istarts_with(dll_name, "api-ms-win-crt-"))      return "ucrtbase.dll";
@@ -71,7 +127,7 @@ APEX_DLL_POLICY LdrGetDllLoadPolicy(PCSTR dll_name) {
     static const PCSTR wine_dlls[] = {
         "msvcrt.dll", "ucrtbase.dll", "comctl32.dll", "comdlg32.dll",
         "shell32.dll", "shlwapi.dll", "ole32.dll", "oleaut32.dll",
-        "ws2_32.dll", "winmm.dll", "imm32.dll", "dwmapi.dll",
+        "winmm.dll", "imm32.dll", "dwmapi.dll",
         "uxtheme.dll", "version.dll", "crypt32.dll", "bcrypt.dll"
     };
     for (ULONG i = 0; i < (ULONG)(sizeof(wine_dlls) / sizeof(wine_dlls[0])); ++i) {
@@ -84,9 +140,6 @@ APEX_DLL_POLICY LdrGetDllLoadPolicy(PCSTR dll_name) {
     return APEX_DLL_UNKNOWN;
 }
 
-/* =========================================================================
- * Loaded Module Registry (PEB->Ldr Backing Store)
- * ========================================================================= */
 void LdrInitialize(void) {
     for (ULONG i = 0; i < APEX_LDR_MAX_MODULES; ++i) {
         g_LdrModules[i].InUse         = FALSE;
@@ -117,7 +170,7 @@ NTSTATUS LdrRegisterModule(PCSTR name,
                            ULONG size_of_image,
                            BOOLEAN is_64bit,
                            PAPEX_LDR_MODULE *out_mod) {
-    if (!name || image_base == 0) return STATUS_INVALID_PARAMETER;
+    if (!name || image_base == 0 || size_of_image == 0) return STATUS_INVALID_PARAMETER;
 
     PAPEX_LDR_MODULE existing = LdrFindModuleByName(name);
     if (existing) {
@@ -151,62 +204,99 @@ ULONG LdrGetLoadedModuleCount(void) {
     return n;
 }
 
-/* =========================================================================
- * PE32 / PE32+ Data Directory Helper
- * ========================================================================= */
-static BOOLEAN pe_get_data_dir(uintptr_t image_base,
+static BOOLEAN pe_get_data_dir(const PE_IMAGE_VIEW *v,
                                ULONG dir_index,
                                BOOLEAN *out_is64,
                                uint32_t *out_rva,
                                uint32_t *out_size) {
-    if (image_base == 0 || dir_index >= IMAGE_NUMBEROF_DIRECTORY_ENTRIES) return FALSE;
-    const IMAGE_DOS_HEADER *dos = (const IMAGE_DOS_HEADER *)image_base;
-    if (dos->e_magic != IMAGE_DOS_SIGNATURE) return FALSE;
+    if (!v || v->Base == 0 || dir_index >= IMAGE_NUMBEROF_DIRECTORY_ENTRIES) return FALSE;
+    if (!pe_view_range_ok(v, 0, sizeof(IMAGE_DOS_HEADER))) return FALSE;
 
-    const uint8_t *nt = (const uint8_t *)(image_base + (uintptr_t)dos->e_lfanew);
-    uint32_t sig = *(const uint32_t *)nt;
-    if (sig != IMAGE_NT_SIGNATURE) return FALSE;
+    const IMAGE_DOS_HEADER *dos = (const IMAGE_DOS_HEADER *)v->Base;
+    if (dos->e_magic != IMAGE_DOS_SIGNATURE || dos->e_lfanew < (int32_t)sizeof(IMAGE_DOS_HEADER)) {
+        return FALSE;
+    }
+    uint64_t nt_off = (uint64_t)(uint32_t)dos->e_lfanew;
+    if (!pe_view_range_ok(v, nt_off, 4U + sizeof(IMAGE_FILE_HEADER))) return FALSE;
 
-    const uint8_t *opt = nt + 4U + sizeof(IMAGE_FILE_HEADER);
+    const uint8_t *nt = (const uint8_t *)(v->Base + (uintptr_t)nt_off);
+    if (*(const uint32_t *)nt != IMAGE_NT_SIGNATURE) return FALSE;
+
+    const IMAGE_FILE_HEADER *fh = (const IMAGE_FILE_HEADER *)(nt + 4U);
+    uint64_t opt_off = nt_off + 4U + sizeof(IMAGE_FILE_HEADER);
+    if (!pe_view_range_ok(v, opt_off, fh->SizeOfOptionalHeader)) return FALSE;
+    if (fh->SizeOfOptionalHeader < 2U) return FALSE;
+
+    const uint8_t *opt = (const uint8_t *)(v->Base + (uintptr_t)opt_off);
     uint16_t magic = *(const uint16_t *)opt;
 
-    const IMAGE_DATA_DIRECTORY *dirs = NULL;
+    uint32_t dd_off_in_opt = 0;
+    uint32_t num_rva_off   = 0;
     if (magic == 0x010BU) {
         if (out_is64) *out_is64 = FALSE;
-        /* DataDirectory starts at offset 96 in PE32 OptionalHeader */
-        dirs = (const IMAGE_DATA_DIRECTORY *)(opt + 96U);
+        num_rva_off   = 92U;
+        dd_off_in_opt = 96U;
     } else if (magic == 0x020BU) {
         if (out_is64) *out_is64 = TRUE;
-        /* DataDirectory starts at offset 112 in PE32+ OptionalHeader */
-        dirs = (const IMAGE_DATA_DIRECTORY *)(opt + 112U);
+        num_rva_off   = 108U;
+        dd_off_in_opt = 112U;
     } else {
         return FALSE;
     }
 
-    if (out_rva)  *out_rva  = dirs[dir_index].VirtualAddress;
-    if (out_size) *out_size = dirs[dir_index].Size;
+    if (fh->SizeOfOptionalHeader < dd_off_in_opt) return FALSE;
+    uint32_t num_rva_and_sizes = *(const uint32_t *)(opt + num_rva_off);
+    if (num_rva_and_sizes > IMAGE_NUMBEROF_DIRECTORY_ENTRIES) {
+        num_rva_and_sizes = IMAGE_NUMBEROF_DIRECTORY_ENTRIES;
+    }
+    if (dir_index >= num_rva_and_sizes) {
+        if (out_rva)  *out_rva  = 0;
+        if (out_size) *out_size = 0;
+        return TRUE;
+    }
+
+    uint64_t entry_end = (uint64_t)dd_off_in_opt + (uint64_t)(dir_index + 1U) * sizeof(IMAGE_DATA_DIRECTORY);
+    if (entry_end > (uint64_t)fh->SizeOfOptionalHeader) return FALSE;
+
+    const IMAGE_DATA_DIRECTORY *dirs = (const IMAGE_DATA_DIRECTORY *)(opt + dd_off_in_opt);
+    uint32_t rva  = dirs[dir_index].VirtualAddress;
+    uint32_t size = dirs[dir_index].Size;
+    if (rva != 0 || size != 0) {
+        if (rva == 0 || !pe_view_range_ok(v, rva, size)) return FALSE;
+    }
+
+    if (out_rva)  *out_rva  = rva;
+    if (out_size) *out_size = size;
     return TRUE;
 }
 
-/* =========================================================================
- * Dual-Arch Base Relocations (HIGHLOW for i386, DIR64 for amd64)
- * ========================================================================= */
-NTSTATUS LdrApplyRelocations(uintptr_t image_base, uintptr_t preferred_base) {
+NTSTATUS LdrApplyRelocationsEx(uintptr_t image_base, SIZE_T image_size, uintptr_t preferred_base) {
+    if (image_base == 0 || image_size == 0) return STATUS_INVALID_PARAMETER;
     if (image_base == preferred_base) return STATUS_SUCCESS;
 
+    PE_IMAGE_VIEW v = { image_base, image_size };
     uint32_t reloc_rva = 0, reloc_size = 0;
-    if (!pe_get_data_dir(image_base, IMAGE_DIRECTORY_ENTRY_BASERELOC, NULL, &reloc_rva, &reloc_size)) {
+    if (!pe_get_data_dir(&v, IMAGE_DIRECTORY_ENTRY_BASERELOC, NULL, &reloc_rva, &reloc_size)) {
         return STATUS_INVALID_PARAMETER;
     }
-    if (reloc_rva == 0 || reloc_size == 0) return STATUS_SUCCESS;
+    if (reloc_rva == 0 || reloc_size == 0) {
+        return STATUS_INVALID_PARAMETER;
+    }
 
     intptr_t delta = (intptr_t)(image_base - preferred_base);
     uint32_t offset = 0;
 
-    while (offset + sizeof(IMAGE_BASE_RELOCATION) <= reloc_size) {
+    while (offset < reloc_size) {
+        if (reloc_size - offset < (uint32_t)sizeof(IMAGE_BASE_RELOCATION)) {
+            return STATUS_INVALID_PARAMETER;
+        }
         const IMAGE_BASE_RELOCATION *blk =
-            (const IMAGE_BASE_RELOCATION *)(image_base + reloc_rva + offset);
-        if (blk->SizeOfBlock < sizeof(IMAGE_BASE_RELOCATION)) break;
+            (const IMAGE_BASE_RELOCATION *)(v.Base + reloc_rva + offset);
+        if (blk->SizeOfBlock < (uint32_t)sizeof(IMAGE_BASE_RELOCATION) ||
+            (blk->SizeOfBlock & 1U) != 0 ||
+            blk->SizeOfBlock > reloc_size - offset) {
+            return STATUS_INVALID_PARAMETER;
+        }
 
         uint32_t count = (blk->SizeOfBlock - (uint32_t)sizeof(IMAGE_BASE_RELOCATION)) / 2U;
         const uint16_t *entries = (const uint16_t *)(blk + 1);
@@ -214,14 +304,24 @@ NTSTATUS LdrApplyRelocations(uintptr_t image_base, uintptr_t preferred_base) {
         for (uint32_t i = 0; i < count; ++i) {
             uint16_t type = (uint16_t)(entries[i] >> 12);
             uint16_t off  = (uint16_t)(entries[i] & 0x0FFFU);
-            uintptr_t target = image_base + blk->VirtualAddress + off;
+            uint64_t target_rva = (uint64_t)blk->VirtualAddress + (uint64_t)off;
 
-            if (type == IMAGE_REL_BASED_HIGHLOW) {
-                uint32_t *patch32 = (uint32_t *)target;
+            if (type == IMAGE_REL_BASED_ABSOLUTE) {
+                continue;
+            } else if (type == IMAGE_REL_BASED_HIGHLOW) {
+                if (!pe_view_range_ok(&v, target_rva, sizeof(uint32_t))) {
+                    return STATUS_INVALID_PARAMETER;
+                }
+                uint32_t *patch32 = (uint32_t *)(v.Base + (uintptr_t)target_rva);
                 *patch32 = (uint32_t)((intptr_t)(*patch32) + delta);
             } else if (type == IMAGE_REL_BASED_DIR64) {
-                uint64_t *patch64 = (uint64_t *)target;
+                if (!pe_view_range_ok(&v, target_rva, sizeof(uint64_t))) {
+                    return STATUS_INVALID_PARAMETER;
+                }
+                uint64_t *patch64 = (uint64_t *)(v.Base + (uintptr_t)target_rva);
                 *patch64 = (uint64_t)((int64_t)(*patch64) + (int64_t)delta);
+            } else {
+                return STATUS_INVALID_PARAMETER;
             }
         }
         offset += blk->SizeOfBlock;
@@ -229,90 +329,134 @@ NTSTATUS LdrApplyRelocations(uintptr_t image_base, uintptr_t preferred_base) {
     return STATUS_SUCCESS;
 }
 
-/* =========================================================================
- * Export Lookup (By Name, By Ordinal, and Forwarded Exports "DLL.Func")
- * ========================================================================= */
-static NTSTATUS resolve_forwarder_string(PCSTR fwd, uintptr_t *out_va) {
-    if (!fwd || !out_va) return STATUS_INVALID_PARAMETER;
+NTSTATUS LdrApplyRelocations(uintptr_t image_base, uintptr_t preferred_base) {
+    if (image_base == preferred_base) return STATUS_SUCCESS;
+    SIZE_T sz = infer_image_size(image_base);
+    if (sz == 0) return STATUS_INVALID_PARAMETER;
+    return LdrApplyRelocationsEx(image_base, sz, preferred_base);
+}
+
+static NTSTATUS get_export_by_name_depth(const PE_IMAGE_VIEW *v, PCSTR func_name, uintptr_t *out_va, ULONG depth);
+
+static NTSTATUS resolve_forwarder_string(const PE_IMAGE_VIEW *v, uint32_t fwd_rva, uintptr_t *out_va, ULONG depth) {
+    if (depth >= APEX_LDR_MAX_FWD_DEPTH) return STATUS_UNSUCCESSFUL;
+    PCSTR fwd = NULL;
+    if (!pe_view_cstr_ok(v, fwd_rva, APEX_LDR_MAX_STR_LEN, &fwd) || !out_va) {
+        return STATUS_INVALID_PARAMETER;
+    }
     char dll_buf[APEX_LDR_MAX_NAME_LEN];
     SIZE_T i = 0;
     while (fwd[i] && fwd[i] != '.' && i + 5U < APEX_LDR_MAX_NAME_LEN) {
         dll_buf[i] = fwd[i];
         i++;
     }
-    if (fwd[i] != '.') return STATUS_UNSUCCESSFUL;
+    if (fwd[i] != '.' || i == 0 || fwd[i + 1U] == '\0') return STATUS_UNSUCCESSFUL;
+    PCSTR target_func = fwd + i + 1U;
     dll_buf[i++] = '.';
     dll_buf[i++] = 'd';
     dll_buf[i++] = 'l';
     dll_buf[i++] = 'l';
     dll_buf[i]   = '\0';
 
-    PCSTR target_func = fwd + (i - 3U); /* points right after '.' */
     PAPEX_LDR_MODULE mod = LdrFindModuleByName(dll_buf);
-    if (!mod) return STATUS_UNSUCCESSFUL;
-    return LdrGetExportByName(mod->ImageBase, target_func, out_va);
+    if (!mod || mod->SizeOfImage == 0) return STATUS_UNSUCCESSFUL;
+    PE_IMAGE_VIEW target_v = { mod->ImageBase, (SIZE_T)mod->SizeOfImage };
+    return get_export_by_name_depth(&target_v, target_func, out_va, depth + 1U);
 }
 
-NTSTATUS LdrGetExportByName(uintptr_t image_base, PCSTR func_name, uintptr_t *out_va) {
-    if (!func_name || !out_va) return STATUS_INVALID_PARAMETER;
+static NTSTATUS get_export_by_name_depth(const PE_IMAGE_VIEW *v, PCSTR func_name, uintptr_t *out_va, ULONG depth) {
+    if (!v || !func_name || !out_va || depth > APEX_LDR_MAX_FWD_DEPTH) return STATUS_INVALID_PARAMETER;
     uint32_t exp_rva = 0, exp_size = 0;
-    if (!pe_get_data_dir(image_base, IMAGE_DIRECTORY_ENTRY_EXPORT, NULL, &exp_rva, &exp_size) ||
-        exp_rva == 0) {
+    if (!pe_get_data_dir(v, IMAGE_DIRECTORY_ENTRY_EXPORT, NULL, &exp_rva, &exp_size) ||
+        exp_rva == 0 || exp_size < sizeof(IMAGE_EXPORT_DIRECTORY)) {
         return STATUS_UNSUCCESSFUL;
     }
 
-    const IMAGE_EXPORT_DIRECTORY *exp = (const IMAGE_EXPORT_DIRECTORY *)(image_base + exp_rva);
-    const uint32_t *names = (const uint32_t *)(image_base + exp->AddressOfNames);
-    const uint16_t *ords  = (const uint16_t *)(image_base + exp->AddressOfNameOrdinals);
-    const uint32_t *funcs = (const uint32_t *)(image_base + exp->AddressOfFunctions);
+    const IMAGE_EXPORT_DIRECTORY *exp = (const IMAGE_EXPORT_DIRECTORY *)(v->Base + exp_rva);
+    if (!pe_view_range_ok(v, exp->AddressOfFunctions, (SIZE_T)exp->NumberOfFunctions * sizeof(uint32_t)) ||
+        !pe_view_range_ok(v, exp->AddressOfNames, (SIZE_T)exp->NumberOfNames * sizeof(uint32_t)) ||
+        !pe_view_range_ok(v, exp->AddressOfNameOrdinals, (SIZE_T)exp->NumberOfNames * sizeof(uint16_t))) {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    const uint32_t *names = (const uint32_t *)(v->Base + exp->AddressOfNames);
+    const uint16_t *ords  = (const uint16_t *)(v->Base + exp->AddressOfNameOrdinals);
+    const uint32_t *funcs = (const uint32_t *)(v->Base + exp->AddressOfFunctions);
 
     for (uint32_t i = 0; i < exp->NumberOfNames; ++i) {
-        PCSTR ename = (PCSTR)(image_base + names[i]);
+        PCSTR ename = NULL;
+        if (!pe_view_cstr_ok(v, names[i], APEX_LDR_MAX_STR_LEN, &ename)) {
+            return STATUS_INVALID_PARAMETER;
+        }
         if (str_eq(ename, func_name)) {
             uint16_t ord_idx = ords[i];
-            if (ord_idx >= exp->NumberOfFunctions) return STATUS_UNSUCCESSFUL;
+            if (ord_idx >= exp->NumberOfFunctions) return STATUS_INVALID_PARAMETER;
             uint32_t fn_rva = funcs[ord_idx];
             if (fn_rva >= exp_rva && fn_rva < exp_rva + exp_size) {
-                return resolve_forwarder_string((PCSTR)(image_base + fn_rva), out_va);
+                return resolve_forwarder_string(v, fn_rva, out_va, depth);
             }
-            *out_va = image_base + fn_rva;
+            if (!pe_view_range_ok(v, fn_rva, 1U)) return STATUS_INVALID_PARAMETER;
+            *out_va = v->Base + fn_rva;
             return STATUS_SUCCESS;
         }
     }
     return STATUS_UNSUCCESSFUL;
 }
 
-NTSTATUS LdrGetExportByOrdinal(uintptr_t image_base, uint16_t ordinal, uintptr_t *out_va) {
-    if (!out_va) return STATUS_INVALID_PARAMETER;
+NTSTATUS LdrGetExportByNameEx(uintptr_t image_base, SIZE_T image_size, PCSTR func_name, uintptr_t *out_va) {
+    PE_IMAGE_VIEW v = { image_base, image_size };
+    return get_export_by_name_depth(&v, func_name, out_va, 0U);
+}
+
+NTSTATUS LdrGetExportByName(uintptr_t image_base, PCSTR func_name, uintptr_t *out_va) {
+    SIZE_T sz = infer_image_size(image_base);
+    if (sz == 0) return STATUS_INVALID_PARAMETER;
+    return LdrGetExportByNameEx(image_base, sz, func_name, out_va);
+}
+
+NTSTATUS LdrGetExportByOrdinalEx(uintptr_t image_base, SIZE_T image_size, uint16_t ordinal, uintptr_t *out_va) {
+    if (!out_va || image_base == 0 || image_size == 0) return STATUS_INVALID_PARAMETER;
+    PE_IMAGE_VIEW v = { image_base, image_size };
     uint32_t exp_rva = 0, exp_size = 0;
-    if (!pe_get_data_dir(image_base, IMAGE_DIRECTORY_ENTRY_EXPORT, NULL, &exp_rva, &exp_size) ||
-        exp_rva == 0) {
+    if (!pe_get_data_dir(&v, IMAGE_DIRECTORY_ENTRY_EXPORT, NULL, &exp_rva, &exp_size) ||
+        exp_rva == 0 || exp_size < sizeof(IMAGE_EXPORT_DIRECTORY)) {
         return STATUS_UNSUCCESSFUL;
     }
 
-    const IMAGE_EXPORT_DIRECTORY *exp = (const IMAGE_EXPORT_DIRECTORY *)(image_base + exp_rva);
+    const IMAGE_EXPORT_DIRECTORY *exp = (const IMAGE_EXPORT_DIRECTORY *)(v.Base + exp_rva);
+    if (!pe_view_range_ok(&v, exp->AddressOfFunctions, (SIZE_T)exp->NumberOfFunctions * sizeof(uint32_t))) {
+        return STATUS_INVALID_PARAMETER;
+    }
     if ((uint32_t)ordinal < exp->Base) return STATUS_UNSUCCESSFUL;
     uint32_t idx = (uint32_t)ordinal - exp->Base;
     if (idx >= exp->NumberOfFunctions) return STATUS_UNSUCCESSFUL;
 
-    const uint32_t *funcs = (const uint32_t *)(image_base + exp->AddressOfFunctions);
+    const uint32_t *funcs = (const uint32_t *)(v.Base + exp->AddressOfFunctions);
     uint32_t fn_rva = funcs[idx];
     if (fn_rva >= exp_rva && fn_rva < exp_rva + exp_size) {
-        return resolve_forwarder_string((PCSTR)(image_base + fn_rva), out_va);
+        return resolve_forwarder_string(&v, fn_rva, out_va, 0U);
     }
-    *out_va = image_base + fn_rva;
+    if (!pe_view_range_ok(&v, fn_rva, 1U)) return STATUS_INVALID_PARAMETER;
+    *out_va = v.Base + fn_rva;
     return STATUS_SUCCESS;
 }
 
-/* =========================================================================
- * Dual-Arch Import Directory (IAT) Binder
- * ========================================================================= */
-NTSTATUS LdrResolveImports(uintptr_t image_base,
-                           APEX_LDR_RESOLVE_CB on_demand_loader,
-                           ULONG *out_resolved_count) {
+NTSTATUS LdrGetExportByOrdinal(uintptr_t image_base, uint16_t ordinal, uintptr_t *out_va) {
+    SIZE_T sz = infer_image_size(image_base);
+    if (sz == 0) return STATUS_INVALID_PARAMETER;
+    return LdrGetExportByOrdinalEx(image_base, sz, ordinal, out_va);
+}
+
+NTSTATUS LdrResolveImportsEx(uintptr_t image_base,
+                             SIZE_T image_size,
+                             APEX_LDR_RESOLVE_CB on_demand_loader,
+                             ULONG *out_resolved_count) {
+    if (image_base == 0 || image_size == 0) return STATUS_INVALID_PARAMETER;
+    PE_IMAGE_VIEW v = { image_base, image_size };
+
     BOOLEAN is64 = FALSE;
     uint32_t imp_rva = 0, imp_size = 0;
-    if (!pe_get_data_dir(image_base, IMAGE_DIRECTORY_ENTRY_IMPORT, &is64, &imp_rva, &imp_size)) {
+    if (!pe_get_data_dir(&v, IMAGE_DIRECTORY_ENTRY_IMPORT, &is64, &imp_rva, &imp_size)) {
         return STATUS_INVALID_PARAMETER;
     }
     if (imp_rva == 0 || imp_size == 0) {
@@ -321,10 +465,22 @@ NTSTATUS LdrResolveImports(uintptr_t image_base,
     }
 
     ULONG resolved_total = 0;
-    const IMAGE_IMPORT_DESCRIPTOR *desc = (const IMAGE_IMPORT_DESCRIPTOR *)(image_base + imp_rva);
+    uint32_t desc_off = 0;
 
-    while (desc->Name != 0U) {
-        PCSTR raw_dll = (PCSTR)(image_base + desc->Name);
+    while (desc_off + (uint32_t)sizeof(IMAGE_IMPORT_DESCRIPTOR) <= imp_size) {
+        const IMAGE_IMPORT_DESCRIPTOR *desc =
+            (const IMAGE_IMPORT_DESCRIPTOR *)(v.Base + imp_rva + desc_off);
+        if (desc->Name == 0U && desc->FirstThunk == 0U && desc->OriginalFirstThunk == 0U) {
+            break;
+        }
+        if (desc->Name == 0U || desc->FirstThunk == 0U) {
+            return STATUS_INVALID_PARAMETER;
+        }
+
+        PCSTR raw_dll = NULL;
+        if (!pe_view_cstr_ok(&v, desc->Name, APEX_LDR_MAX_NAME_LEN, &raw_dll)) {
+            return STATUS_INVALID_PARAMETER;
+        }
         PCSTR dll_name = LdrResolveApiSet(raw_dll);
 
         PAPEX_LDR_MODULE mod = LdrFindModuleByName(dll_name);
@@ -332,49 +488,77 @@ NTSTATUS LdrResolveImports(uintptr_t image_base,
             NTSTATUS lst = on_demand_loader(dll_name, &mod);
             if (!NT_SUCCESS(lst)) return lst;
         }
-        if (!mod) return STATUS_UNSUCCESSFUL;
+        if (!mod || mod->SizeOfImage == 0) return STATUS_UNSUCCESSFUL;
 
         uint32_t int_rva = desc->OriginalFirstThunk ? desc->OriginalFirstThunk : desc->FirstThunk;
         uint32_t iat_rva = desc->FirstThunk;
 
         if (is64) {
-            const uint64_t *thunk_in = (const uint64_t *)(image_base + int_rva);
-            uint64_t       *iat_out  = (uint64_t *)(image_base + iat_rva);
-            for (ULONG i = 0; thunk_in[i] != 0ULL; ++i) {
+            for (ULONG i = 0; ; ++i) {
+                uint64_t in_rva  = (uint64_t)int_rva + (uint64_t)i * sizeof(uint64_t);
+                uint64_t out_rva = (uint64_t)iat_rva + (uint64_t)i * sizeof(uint64_t);
+                if (!pe_view_range_ok(&v, in_rva, sizeof(uint64_t)) ||
+                    !pe_view_range_ok(&v, out_rva, sizeof(uint64_t))) {
+                    return STATUS_INVALID_PARAMETER;
+                }
+                uint64_t thunk = *(const uint64_t *)(v.Base + (uintptr_t)in_rva);
+                if (thunk == 0ULL) break;
+
                 uintptr_t fn_va = 0;
                 NTSTATUS st;
-                if (thunk_in[i] & 0x8000000000000000ULL) {
-                    st = LdrGetExportByOrdinal(mod->ImageBase, (uint16_t)(thunk_in[i] & 0xFFFFULL), &fn_va);
+                if (thunk & 0x8000000000000000ULL) {
+                    st = LdrGetExportByOrdinalEx(mod->ImageBase, mod->SizeOfImage, (uint16_t)(thunk & 0xFFFFULL), &fn_va);
                 } else {
-                    const IMAGE_IMPORT_BY_NAME *ibn =
-                        (const IMAGE_IMPORT_BY_NAME *)(image_base + (uintptr_t)thunk_in[i]);
-                    st = LdrGetExportByName(mod->ImageBase, ibn->Name, &fn_va);
+                    PCSTR sym_name = NULL;
+                    if (!pe_view_range_ok(&v, thunk, 2U) ||
+                        !pe_view_cstr_ok(&v, thunk + 2ULL, APEX_LDR_MAX_STR_LEN, &sym_name)) {
+                        return STATUS_INVALID_PARAMETER;
+                    }
+                    st = LdrGetExportByNameEx(mod->ImageBase, mod->SizeOfImage, sym_name, &fn_va);
                 }
                 if (!NT_SUCCESS(st)) return st;
-                iat_out[i] = (uint64_t)fn_va;
+                *(uint64_t *)(v.Base + (uintptr_t)out_rva) = (uint64_t)fn_va;
                 resolved_total++;
             }
         } else {
-            const uint32_t *thunk_in = (const uint32_t *)(image_base + int_rva);
-            uint32_t       *iat_out  = (uint32_t *)(image_base + iat_rva);
-            for (ULONG i = 0; thunk_in[i] != 0U; ++i) {
+            for (ULONG i = 0; ; ++i) {
+                uint64_t in_rva  = (uint64_t)int_rva + (uint64_t)i * sizeof(uint32_t);
+                uint64_t out_rva = (uint64_t)iat_rva + (uint64_t)i * sizeof(uint32_t);
+                if (!pe_view_range_ok(&v, in_rva, sizeof(uint32_t)) ||
+                    !pe_view_range_ok(&v, out_rva, sizeof(uint32_t))) {
+                    return STATUS_INVALID_PARAMETER;
+                }
+                uint32_t thunk = *(const uint32_t *)(v.Base + (uintptr_t)in_rva);
+                if (thunk == 0U) break;
+
                 uintptr_t fn_va = 0;
                 NTSTATUS st;
-                if (thunk_in[i] & 0x80000000U) {
-                    st = LdrGetExportByOrdinal(mod->ImageBase, (uint16_t)(thunk_in[i] & 0xFFFFU), &fn_va);
+                if (thunk & 0x80000000U) {
+                    st = LdrGetExportByOrdinalEx(mod->ImageBase, mod->SizeOfImage, (uint16_t)(thunk & 0xFFFFU), &fn_va);
                 } else {
-                    const IMAGE_IMPORT_BY_NAME *ibn =
-                        (const IMAGE_IMPORT_BY_NAME *)(image_base + (uintptr_t)thunk_in[i]);
-                    st = LdrGetExportByName(mod->ImageBase, ibn->Name, &fn_va);
+                    PCSTR sym_name = NULL;
+                    if (!pe_view_range_ok(&v, thunk, 2U) ||
+                        !pe_view_cstr_ok(&v, thunk + 2ULL, APEX_LDR_MAX_STR_LEN, &sym_name)) {
+                        return STATUS_INVALID_PARAMETER;
+                    }
+                    st = LdrGetExportByNameEx(mod->ImageBase, mod->SizeOfImage, sym_name, &fn_va);
                 }
                 if (!NT_SUCCESS(st)) return st;
-                iat_out[i] = (uint32_t)fn_va;
+                *(uint32_t *)(v.Base + (uintptr_t)out_rva) = (uint32_t)fn_va;
                 resolved_total++;
             }
         }
-        desc++;
+        desc_off += (uint32_t)sizeof(IMAGE_IMPORT_DESCRIPTOR);
     }
 
     if (out_resolved_count) *out_resolved_count = resolved_total;
     return STATUS_SUCCESS;
+}
+
+NTSTATUS LdrResolveImports(uintptr_t image_base,
+                           APEX_LDR_RESOLVE_CB on_demand_loader,
+                           ULONG *out_resolved_count) {
+    SIZE_T sz = infer_image_size(image_base);
+    if (sz == 0) return STATUS_INVALID_PARAMETER;
+    return LdrResolveImportsEx(image_base, sz, on_demand_loader, out_resolved_count);
 }

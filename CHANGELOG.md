@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.2.8] - 2026-11-29
+### Added & Fixed
+- Hardened `lib/apex_ldr/ldr.c` with a validated `PE_IMAGE_VIEW` abstraction (`pe_view_range_ok`, `pe_view_cstr_ok`): bounds-checked data directories against `NumberOfRvaAndSizes` and `SizeOfOptionalHeader`, bounded import descriptor/INT/IAT/ImportByName traversal and writes, bounded export tables and strings, capped forwarder recursion depth (`8`) against cycles, and validated relocation block and patch-target extents.
+- Added malformed nested-PE regression tests (OOB relocation target, OOB IAT write, self-forwarding cycle) to `tools/host_ldrtest.c`.
+- Enforced uniform W^X across `Mm64MapPageInSpace` and `Mm64ProtectUserRegion`, guarded `ensure_table` against overwriting existing large-page entries, and added alternate-base fallback placement + `LdrApplyRelocationsEx`/`LdrResolveImportsEx` in `Pe64LoadImage`.
+- Added exact `RIP` assertion to the NULL fault oracle in `main64.c` and aligned PASS wording with the assertions.
+
+
 ## [0.2.7] - 2026-11-29
 ### Fixed
 - Enforced system-wide W^X across `SYSCALL64_ALLOC_VM` and `Mm64AllocUserRegion` (ordinary allocations map `RW+NX`, and any simultaneous `PAGE64_RW` without `PAGE64_NX` request is rejected).

@@ -15,9 +15,13 @@ static void init_pe64_skeleton(uint8_t *buf, uint32_t exp_rva, uint32_t exp_sz,
 
     uint8_t *nt = buf + 0x40;
     *(uint32_t *)nt = IMAGE_NT_SIGNATURE;
+    IMAGE_FILE_HEADER *fh = (IMAGE_FILE_HEADER *)(nt + 4);
+    fh->SizeOfOptionalHeader = 0xF0;
 
     uint8_t *opt = nt + 4 + sizeof(IMAGE_FILE_HEADER);
-    *(uint16_t *)opt = 0x020B; /* PE32+ */
+    *(uint16_t *)opt = 0x020B;
+    *(uint32_t *)(opt + 56)  = 4096;
+    *(uint32_t *)(opt + 108) = 16;
 
     IMAGE_DATA_DIRECTORY *dirs = (IMAGE_DATA_DIRECTORY *)(opt + 112);
     dirs[IMAGE_DIRECTORY_ENTRY_EXPORT].VirtualAddress    = exp_rva;
@@ -127,7 +131,50 @@ int main(void) {
         return 1;
     }
 
-    printf("[HOST_LDRTEST] PASS (API-Set redirect, DIR64 reloc, Forwarded Export, PE32+ IAT bind = %u imports)\n",
+    /* 5. Malformed nested-PE negative tests (OOB reloc, OOB IAT, forwarder cycle) */
+    static uint8_t bad_rel[4096];
+    init_pe64_skeleton(bad_rel, 0, 0, 0, 0, 0x400, 12);
+    IMAGE_BASE_RELOCATION *brel = (IMAGE_BASE_RELOCATION *)(bad_rel + 0x400);
+    brel->VirtualAddress = 0x2000;
+    brel->SizeOfBlock    = 12;
+    *(uint16_t *)(bad_rel + 0x408) = (uint16_t)((IMAGE_REL_BASED_DIR64 << 12) | 0x000);
+    if (NT_SUCCESS(LdrApplyRelocationsEx((uintptr_t)bad_rel, sizeof(bad_rel), 0x140000000ULL))) {
+        fprintf(stderr, "[HOST_LDRTEST] FAIL: OOB relocation target was not rejected\n");
+        return 1;
+    }
+
+    static uint8_t bad_imp[4096];
+    init_pe64_skeleton(bad_imp, 0, 0, 0x300, 0x40, 0, 0);
+    IMAGE_IMPORT_DESCRIPTOR *bimp = (IMAGE_IMPORT_DESCRIPTOR *)(bad_imp + 0x300);
+    bimp[0].OriginalFirstThunk = 0x340;
+    bimp[0].Name               = 0x380;
+    bimp[0].FirstThunk         = 0x2000;
+    strcpy((char *)(bad_imp + 0x380), "kernel32.dll");
+    *(uint64_t *)(bad_imp + 0x340) = 0x3C0ULL;
+    strcpy((char *)(bad_imp + 0x3C2), "ExitProcess");
+    if (NT_SUCCESS(LdrResolveImportsEx((uintptr_t)bad_imp, sizeof(bad_imp), NULL, &resolved))) {
+        fprintf(stderr, "[HOST_LDRTEST] FAIL: OOB IAT write was not rejected\n");
+        return 1;
+    }
+
+    static uint8_t cyc_img[4096];
+    init_pe64_skeleton(cyc_img, 0x200, 0x100, 0, 0, 0, 0);
+    IMAGE_EXPORT_DIRECTORY *cexp = (IMAGE_EXPORT_DIRECTORY *)(cyc_img + 0x200);
+    cexp->Base = 1; cexp->NumberOfFunctions = 1; cexp->NumberOfNames = 1;
+    cexp->AddressOfFunctions = 0x240; cexp->AddressOfNames = 0x250; cexp->AddressOfNameOrdinals = 0x260;
+    *(uint32_t *)(cyc_img + 0x240) = 0x280U;
+    *(uint32_t *)(cyc_img + 0x250) = 0x270U;
+    *(uint16_t *)(cyc_img + 0x260) = 0U;
+    strcpy((char *)(cyc_img + 0x270), "LoopFn");
+    strcpy((char *)(cyc_img + 0x280), "CYCLIC.LoopFn");
+    LdrRegisterModule("cyclic.dll", (uintptr_t)cyc_img, 0, 4096, TRUE, NULL);
+    uintptr_t dummy_va = 0;
+    if (NT_SUCCESS(LdrGetExportByNameEx((uintptr_t)cyc_img, sizeof(cyc_img), "LoopFn", &dummy_va))) {
+        fprintf(stderr, "[HOST_LDRTEST] FAIL: Forwarder cycle was not rejected\n");
+        return 1;
+    }
+
+    printf("[HOST_LDRTEST] PASS (API-Set, DIR64 reloc, Forwarder, IAT bind=%u, OOB/cycle nested-PE rejected)\n",
            (unsigned)resolved);
     return 0;
 }

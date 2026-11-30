@@ -154,7 +154,7 @@ static void mount_hive_and_exec_disk64(void) {
     BOOLEAN sec_ok = TRUE;
     if (!NT_SUCCESS(r1) || ex1 != STATUS_SUCCESS) sec_ok = FALSE;
     if (!NT_SUCCESS(rf_null) || fex_null != STATUS_ACCESS_VIOLATION ||
-        !fi_null.Faulted || fi_null.Vector != 14ULL || fi_null.Cr2 != 0ULL ||
+        !fi_null.Faulted || fi_null.Vector != 14ULL || fi_null.Rip != 0x0000000150001002ULL || fi_null.Cr2 != 0ULL ||
         (fi_null.ErrCode & 0x05ULL) != 0x04ULL) sec_ok = FALSE;
     if (!NT_SUCCESS(rf_ro) || fex_ro != STATUS_ACCESS_VIOLATION ||
         !fi_ro.Faulted || fi_ro.Vector != 14ULL ||
@@ -175,7 +175,7 @@ static void mount_hive_and_exec_disk64(void) {
     if (NT_SUCCESS(KiDispatchSyscall64(SYSCALL64_ALLOC_VM, 0x00007FFFFFFEF000ULL, 0x20000ULL, 0, 0))) sec_ok = FALSE;
 
     if (sec_ok) {
-        Hal64Puts("[SEC64] Security & W^X/NX tests PASS (exact RO/NX/NULL RIP+CR2+ErrCode verified, RWX blocked, 2x WIN32HEL OK)\n");
+        Hal64Puts("[SEC64] Security & W^X/NX tests PASS (NULL/RO RIP+CR2+ErrCode & NX stack-range verified, RWX blocked, 2x WIN32HEL OK)\n");
     } else {
         Hal64Puts("[SEC64] Security & W^X/NX tests FAIL (pages ");
         Hal64PrintDec(pages_before); Hal64Puts("->"); Hal64PrintDec(pages_after); Hal64Puts(")\n");

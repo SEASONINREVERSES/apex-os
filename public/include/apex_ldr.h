@@ -67,5 +67,11 @@ NTSTATUS         LdrGetExportByOrdinal(uintptr_t image_base, uint16_t ordinal, u
 NTSTATUS         LdrResolveImports(uintptr_t image_base,
                                    APEX_LDR_RESOLVE_CB on_demand_loader,
                                    ULONG *out_resolved_count);
+NTSTATUS         LdrApplyRelocationsEx(uintptr_t image_base, SIZE_T image_size, uintptr_t preferred_base);
+NTSTATUS         LdrGetExportByNameEx(uintptr_t image_base, SIZE_T image_size, PCSTR func_name, uintptr_t *out_va);
+NTSTATUS         LdrGetExportByOrdinalEx(uintptr_t image_base, SIZE_T image_size, uint16_t ordinal, uintptr_t *out_va);
+NTSTATUS         LdrResolveImportsEx(uintptr_t image_base, SIZE_T image_size,
+                                     APEX_LDR_RESOLVE_CB on_demand_loader,
+                                     ULONG *out_resolved_count);
 
 #endif /* APEX_LDR_H */

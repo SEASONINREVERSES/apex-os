@@ -97,7 +97,10 @@ uint64_t Mm64GetActivePages(void) {
 }
 
 static uint64_t *ensure_table(uint64_t *parent, uint64_t idx, uint64_t flags) {
-    if ((parent[idx] & 1ULL) == 0 || (parent[idx] & 0x80ULL) != 0) {
+    if ((parent[idx] & 1ULL) != 0 && (parent[idx] & 0x80ULL) != 0) {
+        return NULL; /* Refuse to overwrite an existing large-page mapping */
+    }
+    if ((parent[idx] & 1ULL) == 0) {
         uint64_t child_phys = Mm64AllocPhysPage();
         if (child_phys == 0) return NULL;
         parent[idx] = child_phys | (flags & 0x07ULL) | 0x03ULL;
@@ -108,6 +111,9 @@ static uint64_t *ensure_table(uint64_t *parent, uint64_t idx, uint64_t flags) {
 }
 
 NTSTATUS Mm64MapPageInSpace(uint64_t cr3_phys, uint64_t va, uint64_t phys, uint64_t flags) {
+    if ((flags & PAGE64_USER) != 0 && (flags & PAGE64_RW) != 0 && (flags & PAGE64_NX) == 0) {
+        return STATUS_INVALID_PARAMETER; /* Enforce W^X at page-mapping layer */
+    }
     uint64_t root_phys = cr3_phys & ~0xFFFULL;
     if (root_phys == 0) root_phys = (uint64_t)(uintptr_t)boot64_pml4;
     uint64_t *pml4 = (uint64_t *)phys_to_virt(root_phys);
@@ -211,6 +217,9 @@ NTSTATUS Mm64AllocUserRegion(uint64_t va, SIZE_T size, uint64_t flags) {
 }
 
 NTSTATUS Mm64ProtectUserRegion(uint64_t va, SIZE_T size, uint64_t flags) {
+    if ((flags & PAGE64_RW) != 0 && (flags & PAGE64_NX) == 0) {
+        return STATUS_INVALID_PARAMETER; /* Enforce W^X at protection layer */
+    }
     if (size == 0 || va < 0x10000ULL || va >= MM_USER_PROBE_ADDRESS64 ||
         (uint64_t)size > MM_USER_PROBE_ADDRESS64 - va) {
         return STATUS_INVALID_PARAMETER;
@@ -434,10 +443,22 @@ NTSTATUS Pe64LoadImage(const uint8_t *raw_pe, SIZE_T raw_size, PE64_LOADED_IMAGE
         return STATUS_INVALID_PARAMETER;
     }
 
-    NTSTATUS st = Mm64AllocUserRegion(opt->ImageBase, opt->SizeOfImage, PAGE64_USER | PAGE64_RW | PAGE64_NX);
-    if (!NT_SUCCESS(st)) return st;
+    uint64_t load_base = opt->ImageBase;
+    NTSTATUS st = Mm64AllocUserRegion(load_base, opt->SizeOfImage, PAGE64_USER | PAGE64_RW | PAGE64_NX);
+    if (!NT_SUCCESS(st)) {
+        for (uint64_t slot = 0; slot < 8ULL; ++slot) {
+            uint64_t cand = 0x0000000160000000ULL + (slot * 0x00200000ULL);
+            if (cand + (uint64_t)opt->SizeOfImage > MM_USER_PROBE_ADDRESS64) break;
+            st = Mm64AllocUserRegion(cand, opt->SizeOfImage, PAGE64_USER | PAGE64_RW | PAGE64_NX);
+            if (NT_SUCCESS(st)) {
+                load_base = cand;
+                break;
+            }
+        }
+        if (!NT_SUCCESS(st)) return st;
+    }
 
-    uint8_t *dst_base = (uint8_t *)(uintptr_t)opt->ImageBase;
+    uint8_t *dst_base = (uint8_t *)(uintptr_t)load_base;
     for (SIZE_T i = 0; i < opt->SizeOfHeaders; ++i) {
         dst_base[i] = raw_pe[i];
     }
@@ -448,7 +469,7 @@ NTSTATUS Pe64LoadImage(const uint8_t *raw_pe, SIZE_T raw_size, PE64_LOADED_IMAGE
         }
     }
 
-    NTSTATUS rel_st = LdrApplyRelocations((uintptr_t)dst_base, (uintptr_t)opt->ImageBase);
+    NTSTATUS rel_st = LdrApplyRelocationsEx((uintptr_t)dst_base, (SIZE_T)opt->SizeOfImage, (uintptr_t)opt->ImageBase);
     if (!NT_SUCCESS(rel_st)) {
         Hal64Puts("[LDR64] Relocation failed: NTSTATUS=");
         Hal64PrintHex((uint64_t)(uint32_t)rel_st);
@@ -457,7 +478,7 @@ NTSTATUS Pe64LoadImage(const uint8_t *raw_pe, SIZE_T raw_size, PE64_LOADED_IMAGE
     }
 
     ULONG bound_cnt = 0;
-    NTSTATUS imp_st = LdrResolveImports((uintptr_t)dst_base, on_demand_load_dll64, &bound_cnt);
+    NTSTATUS imp_st = LdrResolveImportsEx((uintptr_t)dst_base, (SIZE_T)opt->SizeOfImage, on_demand_load_dll64, &bound_cnt);
     if (!NT_SUCCESS(imp_st)) {
         Hal64Puts("[LDR64] Import resolution failed: NTSTATUS=");
         Hal64PrintHex((uint64_t)(uint32_t)imp_st);
@@ -468,8 +489,7 @@ NTSTATUS Pe64LoadImage(const uint8_t *raw_pe, SIZE_T raw_size, PE64_LOADED_IMAGE
         Hal64Puts("[LDR64] Bound "); Hal64PrintDec(bound_cnt); Hal64Puts(" PE32+ IAT imports.\n");
     }
 
-    /* Apply final strict W^X / NX page protections and propagate any error */
-    st = Mm64ProtectUserRegion(opt->ImageBase, opt->SizeOfHeaders, PAGE64_USER | PAGE64_NX);
+    st = Mm64ProtectUserRegion(load_base, opt->SizeOfHeaders, PAGE64_USER | PAGE64_NX);
     if (!NT_SUCCESS(st)) return st;
     for (uint16_t s = 0; s < coff->NumberOfSections; ++s) {
         uint64_t span = (sec[s].VirtualSize > sec[s].SizeOfRawData) ? sec[s].VirtualSize : sec[s].SizeOfRawData;
@@ -482,12 +502,12 @@ NTSTATUS Pe64LoadImage(const uint8_t *raw_pe, SIZE_T raw_size, PE64_LOADED_IMAGE
         } else {
             prot = PAGE64_USER | PAGE64_NX;
         }
-        st = Mm64ProtectUserRegion(opt->ImageBase + sec[s].VirtualAddress, (SIZE_T)span, prot);
+        st = Mm64ProtectUserRegion(load_base + sec[s].VirtualAddress, (SIZE_T)span, prot);
         if (!NT_SUCCESS(st)) return st;
     }
 
-    out_info->ImageBase   = opt->ImageBase;
-    out_info->EntryPoint  = opt->ImageBase + opt->AddressOfEntryPoint;
+    out_info->ImageBase   = load_base;
+    out_info->EntryPoint  = load_base + opt->AddressOfEntryPoint;
     out_info->SizeOfImage = opt->SizeOfImage;
     out_info->Subsystem   = opt->Subsystem;
     return STATUS_SUCCESS;
