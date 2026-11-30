@@ -53,8 +53,15 @@ jobs:
             -boot d \
             -cdrom build/amd64/apex_os64.iso \
             -drive file=build/amd64/apex_disk64.img,format=raw,if=ide,index=0 \
-            -vga std -m 256M -display none -serial file:qemu_serial.log -no-reboot || true
+            -vga std -m 256M -display none -serial file:qemu_serial.log \
+            -d int -D qemu_int.log -no-reboot || true
           cat qemu_serial.log
+          if ! grep -Fq 'apex64-krnl>' qemu_serial.log; then
+            echo "=== QEMU EXCEPTION TRACE (first 80 lines) ==="
+            head -n 80 qemu_int.log || true
+            echo "=== Hal64PrintHex DISASSEMBLY ==="
+            objdump -d build/amd64/apex_krnl64.elf | awk '/<Hal64PrintHex>:/,/^$/' || true
+          fi
           grep -Fq '[BOOT64] Multiboot v1 -> 4-level PML4 Long Mode verified.' qemu_serial.log
           grep -Fq '[CPU64] Ring 3 SSE/SSE2 enabled' qemu_serial.log
           grep -Fq 'Dynamically loaded PE32+ DLL \APEX\KERNEL32.DLL' qemu_serial.log
@@ -69,5 +76,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: qemu-amd64-serial-log
-          path: qemu_serial.log
+          path: |
+            qemu_serial.log
+            qemu_int.log
           if-no-files-found: ignore
