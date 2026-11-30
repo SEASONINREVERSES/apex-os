@@ -10,3 +10,14 @@
 
 ## [0.1.0] - 2026-11-28
 - Initial dual-architecture (`i386` + `amd64`) NT-inspired kernel, Executive, HAL, FAT32/TJF filesystems, NDIS/RTL8139 + TCP/IP, BGA `800x600x32` desktop, OOBE, and clean-room SEH/specgen/dual-mode test framework (Phases 1–13D).
+
+## [0.2.1] - 2026-11-29
+### Security & Hardening
+- Hardened `KiDispatchSyscall64` with centralized `copy_user_cstr64` + `ProbeForRead`/`ProbeForWrite` under `APEX_TRY`/`APEX_EXCEPT`.
+- Fixed off-by-one NUL terminator write in `SYSCALL64_READ_FILE_TEXT`.
+- Contained Ring 3 user-mode exceptions in `KiTrapHandler64` to terminate only the faulting process instead of halting the kernel.
+- Activated isolated per-process CR3 address space switching in `Ps64RunNativePeImage`.
+### CI, Portability & Documentation
+- Added automated `qemu-system-x86_64` Multiboot ISO boot verification to `.github/workflows/ci.yml`.
+- Auto-gated x86_64-assembly host tests (`host_sehtest`/`host_apextest`) in `Makefile` for ARM64 host portability.
+- Explicitly labeled `tools/mkqt5pack.py` outputs as PE loader test fixtures and added `docs/STATUS.md` maturity matrix.

@@ -21,6 +21,32 @@ extern void KiSystemCall64Entry(void);
 extern NTSTATUS KiEnterUserMode64(uint64_t entry_rip, uint64_t user_rsp, uint64_t *return_ctx);
 extern void __attribute__((noreturn)) KiReturnFromUserMode64(const uint64_t *return_ctx, NTSTATUS exit_status);
 extern void Win32kSetWindowTextLines(HWND hwnd, PCSTR l1, PCSTR l2, PCSTR l3);
+extern uint64_t Mm64CreateAddressSpace(void);
+
+static BOOLEAN copy_user_cstr64(uint64_t user_ptr, char *kbuf, SIZE_T kbuf_sz) {
+    if (!kbuf || kbuf_sz == 0 || user_ptr == 0 || user_ptr >= MM_USER_PROBE_ADDRESS64) {
+        return FALSE;
+    }
+    volatile BOOLEAN ok = TRUE;
+    APEX_TRY {
+        const char *src = (const char *)(uintptr_t)user_ptr;
+        SIZE_T i = 0;
+        for (; i + 1U < kbuf_sz; ++i) {
+            ProbeForRead(src + i, 1U, 1U);
+            char c = src[i];
+            kbuf[i] = c;
+            if (c == '\0') break;
+        }
+        kbuf[kbuf_sz - 1U] = '\0';
+        if (i + 1U == kbuf_sz) {
+            ProbeForRead(src + i, 1U, 1U);
+            if (src[i] != '\0') ok = FALSE;
+        }
+    } APEX_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
+        ok = FALSE;
+    } APEX_END;
+    return ok;
+}
 
 #define DECL_ISR64(n) extern void isr64_stub_##n(void)
 DECL_ISR64(0);  DECL_ISR64(1);  DECL_ISR64(2);  DECL_ISR64(3);
@@ -252,6 +278,20 @@ void KiTrapHandler64(PKTRAP_FRAME64 frame) {
     uint64_t cr2 = 0;
     if (frame->Vector == 14ULL) __asm__ __volatile__ ("movq %%cr2, %0" : "=r"(cr2));
 
+    /* Phase 16B: Contain Ring 3 user-mode exceptions to the faulting process */
+    if ((frame->Cs & 0x3ULL) == 3ULL && g_InUser64) {
+        NTSTATUS fault_st = STATUS_UNSUCCESSFUL;
+        if (frame->Vector == 14ULL)      fault_st = STATUS_ACCESS_VIOLATION;
+        else if (frame->Vector == 0ULL)  fault_st = (NTSTATUS)0xC0000094L;
+        else if (frame->Vector == 6ULL)  fault_st = (NTSTATUS)0xC000001DL;
+        Hal64Puts("[PS64] User-mode exception caught (Vec=");
+        Hal64PrintHex(frame->Vector);
+        Hal64Puts(" RIP="); Hal64PrintHex(frame->Rip);
+        Hal64Puts(" CR2="); Hal64PrintHex(cr2);
+        Hal64Puts(") — terminating faulting process safely.\n");
+        Ps64TerminateCurrentNative(fault_st);
+    }
+
     /* Phase 13B: Attempt kernel SEH dispatch before bugcheck */
     if ((frame->Cs & 0x3ULL) == 0ULL) {
         uintptr_t resume_ip = 0, resume_arg = 0;
@@ -282,24 +322,26 @@ NTSTATUS KiDispatchSyscall64(uint64_t ordinal, uint64_t a0, uint64_t a1, uint64_
     /* Shadow SSDT Table 1 (0x1000+): Kernel Graphics & Windowing Engine */
     if ((ordinal & 0x3000ULL) == 0x1000ULL) {
         switch (ordinal) {
-            case 0x1000ULL: /* NtUserCreateWindowEx64 */
-                if (a0 == 0 || a0 >= MM_USER_PROBE_ADDRESS64) return STATUS_ACCESS_VIOLATION;
-                return (NTSTATUS)Win32kCreateWindow((PCSTR)(uintptr_t)a0,
+            case 0x1000ULL: { /* NtUserCreateWindowEx64 */
+                char title_k[64];
+                if (!copy_user_cstr64(a0, title_k, sizeof(title_k))) return STATUS_ACCESS_VIOLATION;
+                return (NTSTATUS)Win32kCreateWindow(title_k,
                                                     (LONG)(a1 & 0xFFFFU), (LONG)(a1 >> 16),
                                                     (LONG)(a2 & 0xFFFFU), (LONG)(a2 >> 16),
                                                     (ULONG)a3);
+            }
             case 0x1001ULL: /* NtUserDestroyWindow64 */
                 Win32kDestroyWindow((HWND)a0);
                 return STATUS_SUCCESS;
-            case 0x1002ULL: /* NtUserSetWindowLines64 */
-                if ((a1 && a1 >= MM_USER_PROBE_ADDRESS64) ||
-                    (a2 && a2 >= MM_USER_PROBE_ADDRESS64) ||
-                    (a3 && a3 >= MM_USER_PROBE_ADDRESS64)) return STATUS_ACCESS_VIOLATION;
-                Win32kSetWindowTextLines((HWND)a0,
-                                         (PCSTR)(uintptr_t)a1,
-                                         (PCSTR)(uintptr_t)a2,
-                                         (PCSTR)(uintptr_t)a3);
+            case 0x1002ULL: { /* NtUserSetWindowLines64 */
+                char l1[64], l2[64], l3[64];
+                PCSTR p1 = NULL, p2 = NULL, p3 = NULL;
+                if (a1) { if (!copy_user_cstr64(a1, l1, sizeof(l1))) return STATUS_ACCESS_VIOLATION; p1 = l1; }
+                if (a2) { if (!copy_user_cstr64(a2, l2, sizeof(l2))) return STATUS_ACCESS_VIOLATION; p2 = l2; }
+                if (a3) { if (!copy_user_cstr64(a3, l3, sizeof(l3))) return STATUS_ACCESS_VIOLATION; p3 = l3; }
+                Win32kSetWindowTextLines((HWND)a0, p1, p2, p3);
                 return STATUS_SUCCESS;
+            }
             case 0x1003ULL: /* NtUserCompositeDesktop64 */
                 Win32kCompositeDesktop();
                 return STATUS_SUCCESS;
@@ -307,11 +349,13 @@ NTSTATUS KiDispatchSyscall64(uint64_t ordinal, uint64_t a0, uint64_t a1, uint64_
                 EngFillRect((LONG)(a0 & 0xFFFFU), (LONG)(a0 >> 16),
                             (LONG)(a1 & 0xFFFFU), (LONG)(a1 >> 16), (uint32_t)a2);
                 return STATUS_SUCCESS;
-            case 0x1005ULL: /* NtGdiTextOut64 */
-                if (a1 == 0 || a1 >= MM_USER_PROBE_ADDRESS64) return STATUS_ACCESS_VIOLATION;
+            case 0x1005ULL: { /* NtGdiTextOut64 */
+                char text_k[128];
+                if (!copy_user_cstr64(a1, text_k, sizeof(text_k))) return STATUS_ACCESS_VIOLATION;
                 EngDrawText((LONG)(a0 & 0xFFFFU), (LONG)(a0 >> 16),
-                            (PCSTR)(uintptr_t)a1, (uint32_t)a2, (uint32_t)a3);
+                            text_k, (uint32_t)a2, (uint32_t)a3);
                 return STATUS_SUCCESS;
+            }
             default:
                 return STATUS_INVALID_SYSTEM_SERVICE;
         }
@@ -361,42 +405,56 @@ NTSTATUS KiDispatchSyscall64(uint64_t ordinal, uint64_t a0, uint64_t a1, uint64_
             return st;
         }
 
-        case SYSCALL64_LIST_DIRECTORY:
-            if (a0 == 0 || a0 >= MM_USER_PROBE_ADDRESS64) return STATUS_ACCESS_VIOLATION;
-            return Fat32ListDirectory((PCSTR)(uintptr_t)a0);
+        case SYSCALL64_LIST_DIRECTORY: {
+            char dir_k[128];
+            if (!copy_user_cstr64(a0, dir_k, sizeof(dir_k))) return STATUS_ACCESS_VIOLATION;
+            return Fat32ListDirectory(dir_k);
+        }
 
         case SYSCALL64_READ_FILE_TEXT: {
-            if (a0 == 0 || a0 >= MM_USER_PROBE_ADDRESS64 ||
-                a1 == 0 || a1 >= MM_USER_PROBE_ADDRESS64 || a2 == 0) {
-                return STATUS_ACCESS_VIOLATION;
-            }
+            char path_k[128];
+            if (!copy_user_cstr64(a0, path_k, sizeof(path_k))) return STATUS_ACCESS_VIOLATION;
+            if (a1 == 0 || a2 == 0 || a2 > (4ULL * 1024ULL * 1024ULL)) return STATUS_INVALID_PARAMETER;
             uint8_t *buf = NULL;
             SIZE_T   sz  = 0;
-            NTSTATUS st = Fat32ReadWholeFile((PCSTR)(uintptr_t)a0, &buf, &sz);
+            NTSTATUS st = Fat32ReadWholeFile(path_k, &buf, &sz);
             if (!NT_SUCCESS(st)) return st;
-            SIZE_T copy_len = (sz < a2) ? sz : a2;
-            char *dst = (char *)(uintptr_t)a1;
-            for (SIZE_T i = 0; i < copy_len; ++i) dst[i] = (char)buf[i];
-            dst[copy_len] = '\0';
+            SIZE_T copy_len = (sz < (a2 - 1U)) ? sz : (a2 - 1U);
+            volatile NTSTATUS copy_st = (NTSTATUS)copy_len;
+            APEX_TRY {
+                ProbeForWrite((void *)(uintptr_t)a1, a2, 1U);
+                char *dst = (char *)(uintptr_t)a1;
+                for (SIZE_T i = 0; i < copy_len; ++i) dst[i] = (char)buf[i];
+                dst[copy_len] = '\0';
+            } APEX_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
+                copy_st = ApexGetExceptionCode();
+            } APEX_END;
             ExFreePoolWithTag(buf, FAT_POOL_TAG);
-            return (NTSTATUS)copy_len;
+            return copy_st;
         }
 
         case SYSCALL64_QUERY_REG_VALUE: {
-            if (a0 == 0 || a0 >= MM_USER_PROBE_ADDRESS64 ||
-                a1 == 0 || a1 >= MM_USER_PROBE_ADDRESS64 ||
-                a2 == 0 || a2 >= MM_USER_PROBE_ADDRESS64 ||
-                a3 == 0 || a3 >= MM_USER_PROBE_ADDRESS64) {
+            char key_k[128], val_k[64];
+            if (!copy_user_cstr64(a0, key_k, sizeof(key_k)) ||
+                !copy_user_cstr64(a1, val_k, sizeof(val_k))) {
                 return STATUS_ACCESS_VIOLATION;
             }
-            ULONG type = 0;
-            ULONG len32 = (ULONG)(*(uint64_t *)(uintptr_t)a3);
-            NTSTATUS st = CmQueryValue((PCSTR)(uintptr_t)a0,
-                                       (PCSTR)(uintptr_t)a1,
-                                       &type,
-                                       (PVOID)(uintptr_t)a2,
-                                       &len32);
-            *(uint64_t *)(uintptr_t)a3 = (uint64_t)len32;
+            volatile NTSTATUS st = STATUS_SUCCESS;
+            APEX_TRY {
+                ProbeForWrite((void *)(uintptr_t)a3, sizeof(uint64_t), 8U);
+                uint64_t user_cap = *(uint64_t *)(uintptr_t)a3;
+                if (user_cap == 0 || user_cap > 4096ULL) {
+                    st = STATUS_INVALID_PARAMETER;
+                } else {
+                    ProbeForWrite((void *)(uintptr_t)a2, (SIZE_T)user_cap, 1U);
+                    ULONG type = 0;
+                    ULONG len32 = (ULONG)user_cap;
+                    st = CmQueryValue(key_k, val_k, &type, (PVOID)(uintptr_t)a2, &len32);
+                    *(uint64_t *)(uintptr_t)a3 = (uint64_t)len32;
+                }
+            } APEX_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
+                st = ApexGetExceptionCode();
+            } APEX_END;
             return st;
         }
 
@@ -406,9 +464,18 @@ NTSTATUS KiDispatchSyscall64(uint64_t ordinal, uint64_t a0, uint64_t a1, uint64_
 }
 
 NTSTATUS Ps64RunNativePeImage(const uint8_t *raw_pe, SIZE_T raw_size, PCSTR name, NTSTATUS *out_exit) {
+    uint64_t saved_cr3 = 0;
+    __asm__ __volatile__ ("movq %%cr3, %0" : "=r"(saved_cr3));
+    uint64_t proc_cr3 = Mm64CreateAddressSpace();
+    if (proc_cr3 == 0) return STATUS_NO_MEMORY;
+    __asm__ __volatile__ ("movq %0, %%cr3" : : "r"(proc_cr3) : "memory");
+
     PE64_LOADED_IMAGE pe;
     NTSTATUS st = Pe64LoadImage(raw_pe, raw_size, &pe);
-    if (!NT_SUCCESS(st)) return st;
+    if (!NT_SUCCESS(st)) {
+        __asm__ __volatile__ ("movq %0, %%cr3" : : "r"(saved_cr3) : "memory");
+        return st;
+    }
 
     const uint64_t user_stack_base = 0x0000000000800000ULL;
     const uint64_t user_stack_size = 0x0000000000004000ULL;
@@ -446,6 +513,7 @@ NTSTATUS Ps64RunNativePeImage(const uint8_t *raw_pe, SIZE_T raw_size, PCSTR name
     NTSTATUS exit_st = KiEnterUserMode64(pe.EntryPoint, user_stack_base - 32ULL, g_NativeReturnCtx64);
     g_InUser64 = FALSE;
 
+    __asm__ __volatile__ ("movq %0, %%cr3" : : "r"(saved_cr3) : "memory");
     if (out_exit) *out_exit = exit_st;
     return STATUS_SUCCESS;
 }

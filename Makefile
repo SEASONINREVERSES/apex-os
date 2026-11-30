@@ -17,7 +17,12 @@ HOST_LDRTEST  := $(HOST_DIR)/host_ldrtest
 HOST_K32TEST  := $(HOST_DIR)/host_k32test
 HOST_W32TEST  := $(HOST_DIR)/host_w32test
 HOST_COMPAT15D := $(HOST_DIR)/host_compat15d
+HOST_ARCH     := $(shell uname -m)
+ifeq ($(HOST_ARCH),x86_64)
 HOST_TOOLS    := $(HOST_MKHIVE) $(HOST_TJFUTIL) $(HOST_SEHTEST) $(HOST_SPECGEN) $(HOST_APEXTEST) $(HOST_LDRTEST) $(HOST_K32TEST) $(HOST_W32TEST) $(HOST_COMPAT15D)
+else
+HOST_TOOLS    := $(HOST_MKHIVE) $(HOST_TJFUTIL) $(HOST_SPECGEN) $(HOST_LDRTEST) $(HOST_K32TEST) $(HOST_W32TEST) $(HOST_COMPAT15D)
+endif
 
 ifeq ($(RELAY),1)
 SPECGEN_RELAY_FLAG := --relay
@@ -90,8 +95,12 @@ $(HOST_COMPAT15D): tools/host_compat15d.c lib/apex_compat/compat_net_reg.c lib/a
 
 host-check: $(HOST_TOOLS)
 	$(HOST_TJFUTIL) --self-test
+ifeq ($(HOST_ARCH),x86_64)
 	$(HOST_SEHTEST)
 	$(HOST_APEXTEST)
+else
+	@echo "[HOST_CHECK] Skipping x86_64-asm host_sehtest/host_apextest on $(HOST_ARCH) host"
+endif
 	$(HOST_LDRTEST)
 	$(HOST_K32TEST)
 	$(HOST_W32TEST)

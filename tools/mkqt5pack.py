@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Project Monolith: Apex — Phase 16 Qt 5.15 LTS Clean-Room ABI PE DLL Generator
+Project Monolith: Apex — Phase 16 Qt 5.15 PE Loader Test Fixture Generator (Stub Exports Only — Not a Live Qt Runtime)
 Builds valid PE32 (i386) or PE32+ (amd64) DLL binaries with real Export Tables
 for QT5CORE.DLL, QT5GUI.DLL, QT5WIDG.DLL, QT5NET.DLL, and QWINDOWS.DLL, plus
 a preinstalled FOSS App Suite manifest (SUITE.INF) staged into FAT32 images.
@@ -163,7 +163,7 @@ def main() -> None:
         (qt_dir / dll_name).write_bytes(payload)
 
     (apps_dir / "SUITE.INF").write_text(SUITE_INF, encoding="utf-8")
-    print(f"[MKQT5PACK] Generated {len(QT5_DLL_SPECS)} Qt 5.15 ABI PE{'32+' if is_64 else '32'} DLLs + SUITE.INF -> {out_dir}")
+    print(f"[MKQT5PACK] Generated {len(QT5_DLL_SPECS)} Qt 5.15 PE loader test fixtures (stub exports) PE{'32+' if is_64 else '32'} DLLs + SUITE.INF -> {out_dir}")
 
 
 if __name__ == "__main__":

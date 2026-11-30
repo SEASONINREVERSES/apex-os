@@ -1,4 +1,4 @@
-name: Apex OS Dual-Arch CI
+name: Apex OS Dual-Arch CI + QEMU Boot Test
 
 on:
   push:
@@ -7,18 +7,19 @@ on:
     branches: [ main ]
 
 jobs:
-  build-and-test:
+  build-and-boot-test:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Apex OS
         uses: actions/checkout@v4
 
-      - name: Install GCC, Clang/LLD, Pillow, and FOSS Font/Icon Assets
+      - name: Install Toolchain, Assets, GRUB, and QEMU
         run: |
           sudo apt-get update -y
           sudo apt-get install -y --no-install-recommends \
             build-essential gcc-multilib clang lld llvm make \
-            python3 python3-pil fonts-dejavu-core adwaita-icon-theme
+            python3 python3-pil fonts-dejavu-core adwaita-icon-theme \
+            grub-common grub-pc-bin xorriso mtools qemu-system-x86
           sudo apt-get install -y --no-install-recommends adwaita-icon-theme-legacy || true
 
       - name: Stage 1 Host Regression Suite (make host-check)
@@ -28,6 +29,29 @@ jobs:
         run: |
           make ARCH=i386
           make ARCH=amd64
+
+      - name: Automated QEMU Boot Verification (amd64 Multiboot ISO + FAT32 Disk)
+        run: |
+          mkdir -p /tmp/ci-iso/boot/grub
+          cp build/amd64/apex_krnl64.elf /tmp/ci-iso/boot/apex_krnl64.elf
+          cat > /tmp/ci-iso/boot/grub/grub.cfg <<'GRUBEOF'
+          set timeout=0
+          set default=0
+          menuentry "Apex amd64 CI" {
+              multiboot /boot/apex_krnl64.elf
+              boot
+          }
+          GRUBEOF
+          grub-mkrescue -d /usr/lib/grub/i386-pc -o /tmp/ci-apex64.iso /tmp/ci-iso
+          timeout 20 qemu-system-x86_64 \
+            -machine pc -cpu qemu64,+sse2 -m 256M -nographic -no-reboot \
+            -cdrom /tmp/ci-apex64.iso -boot order=d \
+            -drive file=build/amd64/apex_disk64.img,format=raw,if=ide,index=0 \
+            -serial stdio -monitor none > /tmp/qemu_boot64.log 2>&1 || true
+          cat /tmp/qemu_boot64.log
+          grep -q "4-level PML4 Long Mode verified" /tmp/qemu_boot64.log
+          grep -q "Ring 3 SSE/SSE2 enabled" /tmp/qemu_boot64.log
+          grep -q "apex64-krnl>" /tmp/qemu_boot64.log
 
       - name: Stage 2 Clang/LLD Cross-Build + RELAY=1 Tracing Check
         run: |
