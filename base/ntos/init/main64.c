@@ -61,7 +61,7 @@ static void launch_disk_pe64(PCSTR path) {
     (void)launch_disk_pe64_ex(path, NULL);
 }
 
-static void build_ring3_fault_pe64(uint8_t buf[1024]) {
+static void build_ring3_test_pe64(uint8_t buf[1024], const uint8_t *code, SIZE_T code_len) {
     for (SIZE_T i = 0; i < 1024U; ++i) buf[i] = 0;
     buf[0] = 'M'; buf[1] = 'Z';
     *(uint32_t *)(buf + 0x3C) = 0x80U;
@@ -85,9 +85,7 @@ static void build_ring3_fault_pe64(uint8_t buf[1024]) {
     *(uint32_t *)(buf + 0x198) = 0x0200U;
     *(uint32_t *)(buf + 0x19C) = 0x0200U;
     *(uint32_t *)(buf + 0x1AC) = 0x60000020U;
-    buf[0x200] = 0x31U; buf[0x201] = 0xC0U;
-    buf[0x202] = 0x8BU; buf[0x203] = 0x00U;
-    buf[0x204] = 0xC3U;
+    for (SIZE_T i = 0; i < code_len && i < 512U; ++i) buf[0x200U + i] = code[i];
 }
 
 static void mount_hive_and_exec_disk64(void) {
@@ -102,12 +100,27 @@ static void mount_hive_and_exec_disk64(void) {
     launch_disk_pe64("\\APEX\\NATIVE.EXE");
 
     uint64_t pages_before = Mm64GetActivePages();
-    NTSTATUS ex1 = STATUS_UNSUCCESSFUL, ex2 = STATUS_UNSUCCESSFUL, fex = STATUS_SUCCESS;
+    NTSTATUS ex1 = STATUS_UNSUCCESSFUL, ex2 = STATUS_UNSUCCESSFUL;
+    NTSTATUS fex_null = STATUS_SUCCESS, fex_ro = STATUS_SUCCESS, fex_nx = STATUS_SUCCESS;
+
     NTSTATUS r1 = launch_disk_pe64_ex("\\APEX\\WIN32HEL.EXE", &ex1);
 
-    uint8_t fault_pe[1024];
-    build_ring3_fault_pe64(fault_pe);
-    NTSTATUS rf = Ps64RunNativePeImage(fault_pe, sizeof(fault_pe), "fault_test64.exe", &fex);
+    static const uint8_t code_null[] = { 0x31, 0xC0, 0x8B, 0x00, 0xC3 };
+    static const uint8_t code_ro[]   = { 0x48, 0x8D, 0x05, 0x00, 0x00, 0x00, 0x00, 0xC6, 0x00, 0x90, 0xC3 };
+    static const uint8_t code_nx[]   = { 0x48, 0x8D, 0x44, 0x24, 0xF8, 0xC6, 0x00, 0xC3, 0xFF, 0xE0 };
+
+    uint8_t test_pe[1024];
+    build_ring3_test_pe64(test_pe, code_null, sizeof(code_null));
+    NTSTATUS rf_null = Ps64RunNativePeImage(test_pe, sizeof(test_pe), "fault_null64.exe", &fex_null);
+
+    build_ring3_test_pe64(test_pe, code_ro, sizeof(code_ro));
+    NTSTATUS rf_ro = Ps64RunNativePeImage(test_pe, sizeof(test_pe), "fault_ro64.exe", &fex_ro);
+
+    build_ring3_test_pe64(test_pe, code_nx, sizeof(code_nx));
+    NTSTATUS rf_nx = Ps64RunNativePeImage(test_pe, sizeof(test_pe), "fault_nx64.exe", &fex_nx);
+
+    *(uint32_t *)(test_pe + 0x1AC) = 0xE0000020U;
+    NTSTATUS rf_rwx = Ps64RunNativePeImage(test_pe, sizeof(test_pe), "reject_rwx64.exe", NULL);
 
     NTSTATUS r2 = launch_disk_pe64_ex("\\APEX\\WIN32HEL.EXE", &ex2);
     uint64_t pages_after = Mm64GetActivePages();
@@ -117,7 +130,10 @@ static void mount_hive_and_exec_disk64(void) {
     extern NTSTATUS KiDispatchSyscall64(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
     BOOLEAN sec_ok = TRUE;
     if (!NT_SUCCESS(r1) || ex1 != STATUS_SUCCESS) sec_ok = FALSE;
-    if (!NT_SUCCESS(rf) || fex != STATUS_ACCESS_VIOLATION) sec_ok = FALSE;
+    if (!NT_SUCCESS(rf_null) || fex_null != STATUS_ACCESS_VIOLATION) sec_ok = FALSE;
+    if (!NT_SUCCESS(rf_ro)   || fex_ro   != STATUS_ACCESS_VIOLATION) sec_ok = FALSE;
+    if (!NT_SUCCESS(rf_nx)   || fex_nx   != STATUS_ACCESS_VIOLATION) sec_ok = FALSE;
+    if (NT_SUCCESS(rf_rwx)) sec_ok = FALSE;
     if (!NT_SUCCESS(r2) || ex2 != STATUS_SUCCESS) sec_ok = FALSE;
     if (pages_after > pages_before) sec_ok = FALSE;
     if (NT_SUCCESS(Pe64LoadImage(bad_pe, sizeof(bad_pe), &dummy_pe))) sec_ok = FALSE;
@@ -126,9 +142,9 @@ static void mount_hive_and_exec_disk64(void) {
     if (NT_SUCCESS(KiDispatchSyscall64(SYSCALL64_ALLOC_VM, 0x00007FFFFFFEF000ULL, 0x20000ULL, 0, 0))) sec_ok = FALSE;
 
     if (sec_ok) {
-        Hal64Puts("[SEC64] Security & fault-containment tests PASS (reclaimed pages, Ring3 #PF contained, 2x WIN32HEL OK)\n");
+        Hal64Puts("[SEC64] Security & W^X/NX tests PASS (reclaimed pages, Ring3 NULL/RO/NX #PF contained, RWX rejected, 2x WIN32HEL OK)\n");
     } else {
-        Hal64Puts("[SEC64] Security & fault-containment tests FAIL (pages ");
+        Hal64Puts("[SEC64] Security & W^X/NX tests FAIL (pages ");
         Hal64PrintDec(pages_before); Hal64Puts("->"); Hal64PrintDec(pages_after); Hal64Puts(")\n");
     }
 }
@@ -256,9 +272,10 @@ void KiSystemStartup64(uint64_t multiboot_magic, uint64_t mbi_phys, uint64_t ker
     Ke64InitializeScheduler();
 
     uint64_t proc_cr3 = Mm64CreateAddressSpace();
-    Hal64Puts("[MM64] Created isolated per-process CR3 PML4 @ ");
+    Hal64Puts("[MM64] Created & reclaimed diagnostic CR3 PML4 @ ");
     Hal64PrintHex(proc_cr3);
     Hal64Puts("\n");
+    Mm64DestroyAddressSpace(proc_cr3);
 
     Hal64InitPicAndPit(100U);
     KeLowerIrql64(0);

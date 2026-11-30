@@ -51,7 +51,7 @@ jobs:
           test "$(grep -Fc '[WIN32HELLO] Dynamic IAT -> KERNEL32.DLL!WriteConsoleA OK (TEB LastError=0x1337 PASS)' qemu_serial.log)" -ge 2
           ! grep -Fq 'TRAILING_IGNORED' qemu_serial.log
           grep -Fq '[PS64] User-mode exception caught' qemu_serial.log
-          grep -Fq '[SEC64] Security & fault-containment tests PASS' qemu_serial.log
+          grep -Fq '[SEC64] Security & W^X/NX tests PASS' qemu_serial.log
           grep -Fq 'apex64-krnl>' qemu_serial.log
 
       - name: Upload QEMU serial boot log

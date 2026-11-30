@@ -381,7 +381,19 @@ NTSTATUS KiDispatchSyscall64(uint64_t ordinal, uint64_t a0, uint64_t a1, uint64_
             if (a1 > MM_USER_PROBE_ADDRESS64 - a0) {
                 return STATUS_ACCESS_VIOLATION;
             }
+            /* Pass 1: Probe & touch every byte atomically before emitting any output */
             volatile NTSTATUS st = STATUS_SUCCESS;
+            APEX_TRY {
+                const volatile char *src = (const volatile char *)(uintptr_t)a0;
+                ProbeForRead((const void *)(uintptr_t)a0, (SIZE_T)a1, 1U);
+                for (SIZE_T i = 0; i < (SIZE_T)a1; ++i) {
+                    (void)src[i];
+                }
+            } APEX_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
+                st = ApexGetExceptionCode();
+            } APEX_END;
+            if (!NT_SUCCESS(st)) return st;
+
             SIZE_T remaining = (SIZE_T)a1;
             SIZE_T offset = 0;
             while (remaining > 0 && NT_SUCCESS(st)) {
@@ -389,7 +401,6 @@ NTSTATUS KiDispatchSyscall64(uint64_t ordinal, uint64_t a0, uint64_t a1, uint64_
                 SIZE_T chunk = (remaining < sizeof(kbuf)) ? remaining : sizeof(kbuf);
                 APEX_TRY {
                     const char *src = (const char *)(uintptr_t)(a0 + offset);
-                    ProbeForRead(src, chunk, 1U);
                     for (SIZE_T i = 0; i < chunk; ++i) kbuf[i] = src[i];
                 } APEX_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
                     st = ApexGetExceptionCode();

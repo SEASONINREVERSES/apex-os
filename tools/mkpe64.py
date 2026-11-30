@@ -89,7 +89,7 @@ def build_pe64(code_bytes: bytes) -> bytes:
         raw_size,
         headers_size,
         0, 0, 0, 0,
-        0xE0000020,
+        0x60000020,
     )
 
     header_blob = bytearray(dos_header + pe_sig + coff_hdr + opt_hdr + sec_hdr)

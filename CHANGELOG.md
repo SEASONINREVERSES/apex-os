@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.2.6] - 2026-11-29
+### Added & Fixed
+- Enforced strict W^X in `Pe64LoadImage`: images map RW+NX initially, RWX sections are rejected, pairwise page-rounded section/header overlaps are rejected, and `Mm64ProtectUserRegion` errors are propagated; switched `tools/mkpe64.py` to pure RX (`0x60000020`).
+- Added 1-GiB physical frame allocation bitmap (`g_PhysUsedBitmap`) to guard against double-frees and invalid frees, closed guarded-page frame leaks in `mm64_unmap_page`, and reclaimed the diagnostic startup CR3 in `KiSystemStartup64`.
+- Made `SYSCALL64_WRITE_CONSOLE` atomic by validating/touching the full request buffer before emitting output.
+- Added live Ring 3 hardware protection fault tests in `main64.c` (`fault_ro64.exe` writing RX `.text`, `fault_nx64.exe` executing RW+NX stack, and `reject_rwx64.exe` RWX rejection) verified in CI.
+
+
 ## [0.2.5] - 2026-11-29
 ### Added & Fixed
 - Added intrusive physical frame free-list (`Mm64FreePhysPage` / `Mm64GetActivePages`) and full 4-level user page-table walk & frame reclamation in `Mm64DestroyAddressSpace`.
