@@ -338,10 +338,8 @@ $(TJF_IMG): $(HOST_TJFUTIL)
 	@mkdir -p $(dir $@)
 	$(HOST_TJFUTIL) --format $(TJF_IMG)
 
-$(DISK_IMG): $(NATIVE_EXE) $(SYSTEM_HIV) $(CMD_EXE) $(GUI_EXE) $(FONTS_PAK) $(ICONS_PAK) tools/mkdisk.py tools/mkqt5pack.py
-	python3 tools/mkqt5pack.py --arch amd64 --out-dir $(BUILD_DIR)/stage
-	python3 tools/mkdisk.py $(NATIVE_EXE) $(SYSTEM_HIV) $(DISK_IMG) $(CMD_EXE) $(GUI_EXE) --stage-dir $(BUILD_DIR)/stage --fonts-pak $(FONTS_PAK) --icons-pak $(ICONS_PAK)
-	@echo "[AMD64 STAGE 2 OK] Mastered 16 MiB FAT32 Disk Image (NATIVE+CMD+GUIAPP+QT5+FOSS): $(DISK_IMG)"
+	python3 tools/mkdisk.py $(NATIVE_EXE) $(SYSTEM_HIV) $(DISK_IMG) $(CMD_EXE) $(GUI_EXE) --fonts-pak $(FONTS_PAK) --icons-pak $(ICONS_PAK)
+	@echo "[AMD64 STAGE 2 OK] Mastered 16 MiB FAT32 Disk Image (NATIVE+CMD+GUIAPP+FOSS): $(DISK_IMG)"
 
 $(BUILD_DIR)/%.o: %.S
 	@mkdir -p $(dir $@)
@@ -458,10 +456,8 @@ $(TJF_IMG): $(HOST_TJFUTIL)
 	@mkdir -p $(dir $@)
 	$(HOST_TJFUTIL) --format $(TJF_IMG)
 
-$(DISK_IMG): $(NATIVE_EXE) $(SYSTEM_HIV) $(FONTS_PAK) $(ICONS_PAK) tools/mkdisk.py tools/mkqt5pack.py
-	python3 tools/mkqt5pack.py --arch i386 --out-dir $(BUILD_DIR)/stage
-	python3 tools/mkdisk.py $(NATIVE_EXE) $(SYSTEM_HIV) $(DISK_IMG) --stage-dir $(BUILD_DIR)/stage --fonts-pak $(FONTS_PAK) --icons-pak $(ICONS_PAK)
-	@echo "[I386 STAGE 2 OK] Mastered 16 MiB FAT32 Disk Image (NATIVE+QT5+FOSS): $(DISK_IMG)"
+	python3 tools/mkdisk.py $(NATIVE_EXE) $(SYSTEM_HIV) $(DISK_IMG) --fonts-pak $(FONTS_PAK) --icons-pak $(ICONS_PAK)
+	@echo "[I386 STAGE 2 OK] Mastered 16 MiB FAT32 Disk Image (NATIVE+FOSS): $(DISK_IMG)"
 
 $(BUILD_DIR)/%.o: %.S
 	@mkdir -p $(dir $@)

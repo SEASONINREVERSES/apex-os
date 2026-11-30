@@ -21,3 +21,10 @@
 - Added automated `qemu-system-x86_64` Multiboot ISO boot verification to `.github/workflows/ci.yml`.
 - Auto-gated x86_64-assembly host tests (`host_sehtest`/`host_apextest`) in `Makefile` for ARM64 host portability.
 - Explicitly labeled `tools/mkqt5pack.py` outputs as PE loader test fixtures and added `docs/STATUS.md` maturity matrix.
+
+## [0.2.2] - 2026-11-29
+### Removed
+- Deleted fake `tools/mkqt5pack.py` placeholder Qt DLL generator (`mov eax, 1; ret` stubs) from the source tree and `Makefile`.
+### Added
+- Replaced all remaining `gdi32.spec` stubs (`StretchDIBits`, `CreateSolidBrush`, `GetStockObject`, `SetBkMode`, `SetTextColor`, `CreateFontIndirectW`, `GetTextMetricsW`) and 6 `user32.spec` stubs (`TranslateMessage`, `BeginPaint`, `EndPaint`, `ShowWindow`, `UpdateWindow`, `GetSystemMetrics`) with real implementations in `lib/apex_win32/win32_subsys.c`.
+- Added `tools/stage_qt5_real.sh` to stage genuine upstream Qt 5.15 LTS DLLs out-of-tree.

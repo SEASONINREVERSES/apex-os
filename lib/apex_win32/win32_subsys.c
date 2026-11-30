@@ -54,6 +54,10 @@ typedef struct _GDI_DC {
     APEX_HDC     Handle;
     APEX_HWND    BoundHwnd;
     APEX_HGDIOBJ SelectedDib;
+    APEX_HGDIOBJ SelectedBrush;
+    APEX_HGDIOBJ SelectedFont;
+    ULONG        BkMode;
+    uint32_t     TextColor;
 } GDI_DC;
 
 static U32_CLASS  g_Classes[APEX_U32_MAX_CLASSES];
@@ -497,4 +501,209 @@ int32_t GdiGetDeviceCaps(APEX_HDC hdc, ULONG index) {
         case APEX_VERTRES:    return 600;
         default:              return 0;
     }
+}
+
+#define APEX_GDI_MAX_BRUSHES 32U
+#define APEX_GDI_MAX_FONTS   32U
+
+typedef struct _GDI_BRUSH {
+    BOOLEAN      InUse;
+    APEX_HGDIOBJ Handle;
+    uint32_t     ColorRef;
+} GDI_BRUSH;
+
+typedef struct _GDI_FONT {
+    BOOLEAN      InUse;
+    APEX_HGDIOBJ Handle;
+    LONG         Height;
+    LONG         Weight;
+} GDI_FONT;
+
+static GDI_BRUSH    g_Brushes[APEX_GDI_MAX_BRUSHES];
+static GDI_FONT     g_Fonts[APEX_GDI_MAX_FONTS];
+static APEX_HGDIOBJ g_NextBrush = 0x00060001U;
+static APEX_HGDIOBJ g_NextFont  = 0x00070001U;
+
+BOOLEAN U32ShowWindow(APEX_HWND hwnd, int32_t cmd_show) {
+    UNUSED(cmd_show);
+    U32_WINDOW *win = find_window(hwnd);
+    if (!win) { K32SetLastError(APEX_ERROR_INVALID_HANDLE); return FALSE; }
+    win->Style |= 0x10000000U;
+    return TRUE;
+}
+
+BOOLEAN U32UpdateWindow(APEX_HWND hwnd) {
+    U32_WINDOW *win = find_window(hwnd);
+    if (!win) { K32SetLastError(APEX_ERROR_INVALID_HANDLE); return FALSE; }
+    if (win->WndProc) win->WndProc(hwnd, APEX_WM_PAINT, 0, 0);
+    return TRUE;
+}
+
+BOOLEAN U32TranslateMessage(const APEX_MSGW *msg) {
+    if (!msg) return FALSE;
+    if (msg->message == APEX_WM_KEYDOWN && msg->wParam >= 0x20U && msg->wParam < 0x7FU) {
+        U32PostMessageW(msg->hwnd, APEX_WM_CHAR, msg->wParam, msg->lParam);
+        return TRUE;
+    }
+    return FALSE;
+}
+
+APEX_HDC U32BeginPaint(APEX_HWND hwnd, APEX_PAINTSTRUCT *ps) {
+    U32_WINDOW *win = find_window(hwnd);
+    if (!win || !ps) { K32SetLastError(APEX_ERROR_INVALID_PARAMETER); return 0; }
+    ps->hdc           = U32GetDC(hwnd);
+    ps->fErase        = TRUE;
+    ps->rcPaint.left  = 0;
+    ps->rcPaint.top   = 0;
+    ps->rcPaint.right = win->W;
+    ps->rcPaint.bottom = win->H;
+    return ps->hdc;
+}
+
+BOOLEAN U32EndPaint(APEX_HWND hwnd, const APEX_PAINTSTRUCT *ps) {
+    if (!ps) return FALSE;
+    return U32ReleaseDC(hwnd, ps->hdc);
+}
+
+int32_t U32GetSystemMetrics(int32_t index) {
+    switch (index) {
+        case APEX_SM_CXSCREEN:  return 800;
+        case APEX_SM_CYSCREEN:  return 600;
+        case APEX_SM_CYCAPTION: return 24;
+        case APEX_SM_CXICON:    return 24;
+        case APEX_SM_CYICON:    return 24;
+        case APEX_SM_CXFRAME:   return 4;
+        case APEX_SM_CYFRAME:   return 4;
+        default:                return 0;
+    }
+}
+
+int32_t GdiStretchDIBits(APEX_HDC dst_dc,
+                         LONG dx, LONG dy, LONG dw, LONG dh,
+                         LONG sx, LONG sy, LONG sw, LONG sh,
+                         const void *bits,
+                         const APEX_BITMAPINFOHEADER *bmi,
+                         ULONG usage,
+                         ULONG rop) {
+    UNUSED(usage);
+    if (rop != APEX_SRCCOPY || !bits || !bmi || dw <= 0 || dh <= 0 || sw <= 0 || sh <= 0 ||
+        bmi->biWidth <= 0 || bmi->biHeight == 0 || bmi->biBitCount != 32U) {
+        K32SetLastError(APEX_ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    GDI_DC *ddc = find_dc(dst_dc);
+    if (!ddc) { K32SetLastError(APEX_ERROR_INVALID_HANDLE); return 0; }
+
+    LONG src_w = bmi->biWidth;
+    LONG src_h = (bmi->biHeight < 0) ? -bmi->biHeight : bmi->biHeight;
+    BOOLEAN top_down = (bmi->biHeight < 0) ? TRUE : FALSE;
+    const uint32_t *src_pix = (const uint32_t *)bits;
+
+    GDI_DIB *ddib = find_dib(ddc->SelectedDib);
+    if (ddib && ddib->Pixels) {
+        for (LONG row = 0; row < dh; ++row) {
+            LONG dy_row = dy + row;
+            if (dy_row < 0 || dy_row >= ddib->Height) continue;
+            LONG sy_row = sy + (row * sh) / dh;
+            if (sy_row < 0 || sy_row >= src_h) continue;
+            LONG s_off = (top_down ? sy_row : (src_h - 1 - sy_row)) * src_w;
+            LONG d_off = (ddib->TopDown ? dy_row : (ddib->Height - 1 - dy_row)) * ddib->Width;
+            for (LONG col = 0; col < dw; ++col) {
+                LONG dx_col = dx + col;
+                if (dx_col < 0 || dx_col >= ddib->Width) continue;
+                LONG sx_col = sx + (col * sw) / dw;
+                if (sx_col < 0 || sx_col >= src_w) continue;
+                ddib->Pixels[d_off + dx_col] = src_pix[s_off + sx_col];
+            }
+        }
+        return dh;
+    }
+
+#ifndef APEX_HOST_BUILD
+    U32_WINDOW *win = find_window(ddc->BoundHwnd);
+    PVIDEO_MODE_INFO vm = VideoGetModeInfo();
+    if (win && vm && vm->Framebuffer) {
+        LONG base_x = win->X + dx;
+        LONG base_y = win->Y + 24 + dy;
+        for (LONG row = 0; row < dh; ++row) {
+            LONG fb_y = base_y + row;
+            if (fb_y < 0 || fb_y >= (LONG)vm->Height) continue;
+            LONG sy_row = sy + (row * sh) / dh;
+            if (sy_row < 0 || sy_row >= src_h) continue;
+            LONG s_off = (top_down ? sy_row : (src_h - 1 - sy_row)) * src_w;
+            for (LONG col = 0; col < dw; ++col) {
+                LONG fb_x = base_x + col;
+                if (fb_x < 0 || fb_x >= (LONG)vm->Width) continue;
+                LONG sx_col = sx + (col * sw) / dw;
+                if (sx_col < 0 || sx_col >= src_w) continue;
+                vm->Framebuffer[(ULONG)fb_y * vm->Width + (ULONG)fb_x] = src_pix[s_off + sx_col];
+            }
+        }
+        return dh;
+    }
+#endif
+    K32SetLastError(APEX_ERROR_INVALID_HANDLE);
+    return 0;
+}
+
+APEX_HGDIOBJ GdiCreateSolidBrush(uint32_t colorref) {
+    for (ULONG i = 0; i < APEX_GDI_MAX_BRUSHES; ++i) {
+        if (!g_Brushes[i].InUse) {
+            g_Brushes[i].InUse    = TRUE;
+            g_Brushes[i].Handle   = g_NextBrush++;
+            g_Brushes[i].ColorRef = colorref;
+            return g_Brushes[i].Handle;
+        }
+    }
+    K32SetLastError(APEX_ERROR_NOT_ENOUGH_MEMORY);
+    return 0;
+}
+
+APEX_HGDIOBJ GdiGetStockObject(ULONG index) {
+    return 0x80000000U | (index & 0xFFU);
+}
+
+ULONG GdiSetBkMode(APEX_HDC hdc, ULONG mode) {
+    GDI_DC *dc = find_dc(hdc);
+    if (!dc) return 0;
+    ULONG prev = dc->BkMode ? dc->BkMode : APEX_OPAQUE;
+    dc->BkMode = mode;
+    return prev;
+}
+
+uint32_t GdiSetTextColor(APEX_HDC hdc, uint32_t colorref) {
+    GDI_DC *dc = find_dc(hdc);
+    if (!dc) return 0xFFFFFFFFU;
+    uint32_t prev = dc->TextColor;
+    dc->TextColor = colorref;
+    return prev;
+}
+
+APEX_HGDIOBJ GdiCreateFontIndirectW(const APEX_LOGFONTW *lf) {
+    if (!lf) { K32SetLastError(APEX_ERROR_INVALID_PARAMETER); return 0; }
+    for (ULONG i = 0; i < APEX_GDI_MAX_FONTS; ++i) {
+        if (!g_Fonts[i].InUse) {
+            g_Fonts[i].InUse  = TRUE;
+            g_Fonts[i].Handle = g_NextFont++;
+            g_Fonts[i].Height = (lf->lfHeight < 0) ? -lf->lfHeight : (lf->lfHeight ? lf->lfHeight : 13);
+            g_Fonts[i].Weight = lf->lfWeight ? lf->lfWeight : 400;
+            return g_Fonts[i].Handle;
+        }
+    }
+    K32SetLastError(APEX_ERROR_NOT_ENOUGH_MEMORY);
+    return 0;
+}
+
+BOOLEAN GdiGetTextMetricsW(APEX_HDC hdc, APEX_TEXTMETRICW *out_tm) {
+    UNUSED(hdc);
+    if (!out_tm) { K32SetLastError(APEX_ERROR_INVALID_PARAMETER); return FALSE; }
+    out_tm->tmHeight          = 16;
+    out_tm->tmAscent          = 13;
+    out_tm->tmDescent         = 3;
+    out_tm->tmInternalLeading = 2;
+    out_tm->tmExternalLeading = 0;
+    out_tm->tmAveCharWidth    = 7;
+    out_tm->tmMaxCharWidth    = 14;
+    out_tm->tmWeight          = 400;
+    return TRUE;
 }

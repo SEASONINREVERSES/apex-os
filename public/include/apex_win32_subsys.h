@@ -118,4 +118,72 @@ BOOLEAN      GdiBitBlt(APEX_HDC dst_dc, LONG dx, LONG dy, LONG w, LONG h,
                        APEX_HDC src_dc, LONG sx, LONG sy, ULONG rop);
 int32_t      GdiGetDeviceCaps(APEX_HDC hdc, ULONG index);
 
+
+/* Stock GDI Objects & System Metrics (required by Qt 5.15 qwindows.dll) */
+#define APEX_WHITE_BRUSH        0U
+#define APEX_LTGRAY_BRUSH       1U
+#define APEX_GRAY_BRUSH         2U
+#define APEX_DKGRAY_BRUSH       3U
+#define APEX_BLACK_BRUSH        4U
+#define APEX_NULL_BRUSH         5U
+#define APEX_DEFAULT_GUI_FONT   17U
+
+#define APEX_TRANSPARENT        1U
+#define APEX_OPAQUE             2U
+
+#define APEX_SM_CXSCREEN        0
+#define APEX_SM_CYSCREEN        1
+#define APEX_SM_CYCAPTION       4
+#define APEX_SM_CXICON          11
+#define APEX_SM_CYICON          12
+#define APEX_SM_CXFRAME         32
+#define APEX_SM_CYFRAME         33
+
+typedef struct _APEX_PAINTSTRUCT {
+    APEX_HDC  hdc;
+    BOOLEAN   fErase;
+    APEX_RECT rcPaint;
+} APEX_PAINTSTRUCT;
+
+typedef struct _APEX_LOGFONTW {
+    LONG     lfHeight;
+    LONG     lfWidth;
+    LONG     lfWeight;
+    uint8_t  lfItalic;
+    uint8_t  lfUnderline;
+    uint16_t lfFaceName[32];
+} APEX_LOGFONTW;
+
+typedef struct _APEX_TEXTMETRICW {
+    LONG     tmHeight;
+    LONG     tmAscent;
+    LONG     tmDescent;
+    LONG     tmInternalLeading;
+    LONG     tmExternalLeading;
+    LONG     tmAveCharWidth;
+    LONG     tmMaxCharWidth;
+    LONG     tmWeight;
+} APEX_TEXTMETRICW;
+
+BOOLEAN      U32ShowWindow(APEX_HWND hwnd, int32_t cmd_show);
+BOOLEAN      U32UpdateWindow(APEX_HWND hwnd);
+BOOLEAN      U32TranslateMessage(const APEX_MSGW *msg);
+APEX_HDC     U32BeginPaint(APEX_HWND hwnd, APEX_PAINTSTRUCT *ps);
+BOOLEAN      U32EndPaint(APEX_HWND hwnd, const APEX_PAINTSTRUCT *ps);
+int32_t      U32GetSystemMetrics(int32_t index);
+
+int32_t      GdiStretchDIBits(APEX_HDC dst_dc,
+                              LONG dx, LONG dy, LONG dw, LONG dh,
+                              LONG sx, LONG sy, LONG sw, LONG sh,
+                              const void *bits,
+                              const APEX_BITMAPINFOHEADER *bmi,
+                              ULONG usage,
+                              ULONG rop);
+APEX_HGDIOBJ GdiCreateSolidBrush(uint32_t colorref);
+APEX_HGDIOBJ GdiGetStockObject(ULONG index);
+ULONG        GdiSetBkMode(APEX_HDC hdc, ULONG mode);
+uint32_t     GdiSetTextColor(APEX_HDC hdc, uint32_t colorref);
+APEX_HGDIOBJ GdiCreateFontIndirectW(const APEX_LOGFONTW *lf);
+BOOLEAN      GdiGetTextMetricsW(APEX_HDC hdc, APEX_TEXTMETRICW *out_tm);
+
 #endif /* APEX_WIN32_SUBSYS_H */

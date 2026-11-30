@@ -1,5 +1,4 @@
-# Project Monolith: Apex — Phase 15C Declarative Export Specification for user32.dll
-# Format: <ordinal|@> <stdcall|cdecl|stub> [-arch=i386|amd64] <Name>(<arg_types>)
+# Project Monolith: Apex — Declarative Export Spec for user32.dll
 
 1  stdcall CreateWindowExA(str ulong ulong ulong ulong ulong)
 2  stdcall DestroyWindow(handle)
@@ -18,14 +17,13 @@
 15 stdcall GetDC(handle)
 16 stdcall ReleaseDC(handle handle)
 17 stdcall GetClientRect(handle ptr)
+18 stdcall TranslateMessage(ptr)
+19 stdcall BeginPaint(handle ptr)
+20 stdcall EndPaint(handle ptr)
+21 stdcall ShowWindow(handle long)
+22 stdcall UpdateWindow(handle)
+23 stdcall GetSystemMetrics(long)
 
-# Forward-declared Win32 USER API stubs (auto-generated with COM1 stub logging)
 @  stub RegisterClassExA(ptr)
 @  stub GetMessageW(ptr handle ulong ulong)
-@  stub TranslateMessage(ptr)
-@  stub BeginPaint(handle ptr)
-@  stub EndPaint(handle ptr)
-@  stub ShowWindow(handle long)
-@  stub UpdateWindow(handle)
-@  stub GetSystemMetrics(long)
 @  stub MessageBoxW(handle wstr wstr ulong)

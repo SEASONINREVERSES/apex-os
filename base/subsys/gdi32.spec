@@ -1,5 +1,5 @@
-# Project Monolith: Apex — Phase 15C Declarative Export Spec for gdi32.dll
-# Core software-raster surface required by Win32 GUI apps & Qt 5.15 qwindows.dll
+# Project Monolith: Apex — Declarative Export Spec for gdi32.dll
+# All Qt 5.15 software-raster GDI32 APIs backed by lib/apex_win32/win32_subsys.c
 
 1  stdcall CreateCompatibleDC(handle)
 2  stdcall DeleteDC(handle)
@@ -10,12 +10,10 @@
 7  stdcall GetDeviceCaps(handle ulong)
 8  stdcall PatBlt(handle long long long long ulong)
 9  stdcall TextOutW(handle long long wstr long)
-
-# Selective GDI32 stubs (auto-logged if invoked by Qt5 / Wine upper-layer DLLs)
-@  stub StretchDIBits(handle long long long long long long long long ptr ptr ulong ulong)
-@  stub CreateSolidBrush(ulong)
-@  stub GetStockObject(ulong)
-@  stub SetBkMode(handle ulong)
-@  stub SetTextColor(handle ulong)
-@  stub CreateFontIndirectW(ptr)
-@  stub GetTextMetricsW(handle ptr)
+10 stdcall StretchDIBits(handle long long long long long long long long ptr ptr ulong ulong)
+11 stdcall CreateSolidBrush(ulong)
+12 stdcall GetStockObject(ulong)
+13 stdcall SetBkMode(handle ulong)
+14 stdcall SetTextColor(handle ulong)
+15 stdcall CreateFontIndirectW(ptr)
+16 stdcall GetTextMetricsW(handle ptr)

@@ -137,6 +137,37 @@ int main(void) {
         return 1;
     }
 
-    printf("[HOST_COMPAT15D] PASS: ADVAPI32 RegW (Win7 SP1/Qt5), WS2_32 AFD, Qt5.15 GDI Raster Harness\n");
+    if (U32GetSystemMetrics(APEX_SM_CXSCREEN) != 800 || U32GetSystemMetrics(APEX_SM_CYSCREEN) != 600) {
+        fprintf(stderr, "[HOST_COMPAT15D] FAIL: U32GetSystemMetrics mismatch\n");
+        return 1;
+    }
+    APEX_LOGFONTW lf;
+    memset(&lf, 0, sizeof(lf));
+    lf.lfHeight = -13; lf.lfWeight = 400;
+    APEX_HGDIOBJ fnt = GdiCreateFontIndirectW(&lf);
+    APEX_HGDIOBJ br  = GdiCreateSolidBrush(0x00224466U);
+    APEX_TEXTMETRICW tm;
+    if (!fnt || !br || !GdiGetStockObject(APEX_DEFAULT_GUI_FONT) ||
+        !GdiGetTextMetricsW(0, &tm) || tm.tmHeight != 16 || tm.tmAscent != 13) {
+        fprintf(stderr, "[HOST_COMPAT15D] FAIL: GDI font/brush/metrics verification failed\n");
+        return 1;
+    }
+    APEX_HDC sdc = GdiCreateCompatibleDC(0);
+    APEX_BITMAPINFOHEADER sbmi = { sizeof(sbmi), 4, -4, 1, 32, 0, 4U * 4U * 4U };
+    void *sbits = NULL;
+    APEX_HGDIOBJ sdib = GdiCreateDIBSection(sdc, &sbmi, &sbits);
+    GdiSelectObject(sdc, sdib);
+    uint32_t src2x2[4] = { 0xFF112233U, 0xFF445566U, 0xFF778899U, 0xFFAABBCCU };
+    APEX_BITMAPINFOHEADER src_hdr = { sizeof(src_hdr), 2, -2, 1, 32, 0, 16U };
+    if (GdiStretchDIBits(sdc, 0, 0, 4, 4, 0, 0, 2, 2, src2x2, &src_hdr, 0, APEX_SRCCOPY) != 4 ||
+        ((uint32_t *)sbits)[0] != 0xFF112233U ||
+        ((uint32_t *)sbits)[3 * 4 + 3] != 0xFFAABBCCU) {
+        fprintf(stderr, "[HOST_COMPAT15D] FAIL: GdiStretchDIBits 2x scale pixel mismatch\n");
+        return 1;
+    }
+    GdiDeleteObject(sdib);
+    GdiDeleteDC(sdc);
+
+    printf("[HOST_COMPAT15D] PASS: ADVAPI32 RegW, WS2_32 AFD, Full GDI32 (StretchDIBits/Fonts/Brushes) + USER32\n");
     return 0;
 }
