@@ -19,7 +19,10 @@ jobs:
           sudo apt-get install -y gcc-multilib nasm mtools grub-pc-bin xorriso qemu-system-x86 python3 python3-pil fonts-dejavu-core
 
       - name: Run host unit & compatibility test harnesses
-        run: make host-check
+        run: |
+          make host-check
+          gcc -m32 -O2 -Wall -Wextra -Werror -Ipublic/include tools/host_ldrtest.c lib/apex_ldr/ldr.c -o build/host/host_ldrtest32
+          ./build/host/host_ldrtest32
 
       - name: Build amd64 with clean Win32 RELAY=1 API tracing
         run: |

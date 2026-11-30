@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.2.15] - 2026-11-30
+### Security
+- Fixed 32-bit multiplication wraparound in `lib/apex_ldr/ldr.c` export table bounds checks by replacing `(SIZE_T)count * elem_size` with overflow-safe `pe_view_table_ok` (division-based 64-bit check) and 64-bit forwarder range arithmetic.
+- Required an explicit all-zero terminating `IMAGE_IMPORT_DESCRIPTOR` within `imp_size` in `LdrResolveImportsEx`, rejecting truncated, zero-size nonzero-RVA, and unterminated import chains.
+- Removed untrusted in-image `SizeOfImage` header inference from `infer_image_size` (only registered module sizes are trusted; callers must pass explicit buffer lengths via `*Ex` APIs).
+### Added
+- Extended `tools/host_ldrtest.c` with PE32 + PE32+ valid boundary cases, 32-bit overflowing export counts (`0x40000001`, `0x80000001`), boundary-crossing tables, truncated/unterminated import chains, and unregistered-buffer legacy rejection.
+- Added real 32-bit (`gcc -m32`) `host_ldrtest32` build and execution to `.github/workflows/ci.yml`.
+
+
 ## [0.2.14] - 2026-11-30
 ### Fixed
 - Preserved all SysV caller-saved user GPRs (`%rdi`, `%rsi`, `%rdx`, `%r8`, `%r9`, `%r10`) and exact 16-byte stack alignment across `KiDispatchSyscall64` in `KiSystemCall64Entry` (`arch64_asm.S`), fixing the `0x3F8` COM1 register leak into `NATIVE.EXE`'s exit status and restoring suppressed `NATIVE.EXE` TEB64/PEB64 and canonical-probe `PASS` logs.

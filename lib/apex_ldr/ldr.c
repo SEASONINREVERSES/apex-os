@@ -59,6 +59,15 @@ static BOOLEAN pe_view_range_ok(const PE_IMAGE_VIEW *v, uint64_t rva, SIZE_T len
     return TRUE;
 }
 
+/* Overflow-safe table validation (count * elem_size never wraps on 32-bit i386) */
+static BOOLEAN pe_view_table_ok(const PE_IMAGE_VIEW *v, uint64_t rva, uint64_t count, SIZE_T elem_size) {
+    if (!v || v->Base == 0 || v->Size == 0 || elem_size == 0) return FALSE;
+    if (rva > (uint64_t)v->Size) return FALSE;
+    uint64_t avail = (uint64_t)v->Size - rva;
+    if (count > avail / (uint64_t)elem_size) return FALSE;
+    return TRUE;
+}
+
 static BOOLEAN pe_view_cstr_ok(const PE_IMAGE_VIEW *v, uint64_t rva, SIZE_T max_len, PCSTR *out_str) {
     if (!v || v->Base == 0 || rva >= (uint64_t)v->Size || max_len == 0) return FALSE;
     SIZE_T avail = (SIZE_T)((uint64_t)v->Size - rva);
@@ -83,22 +92,10 @@ static PAPEX_LDR_MODULE find_module_by_base(uintptr_t image_base) {
 }
 
 static SIZE_T infer_image_size(uintptr_t image_base) {
+    /* Only trust registered module sizes; never infer buffer size from untrusted PE headers. */
     PAPEX_LDR_MODULE mod = find_module_by_base(image_base);
     if (mod && mod->SizeOfImage > 0) return (SIZE_T)mod->SizeOfImage;
-    if (image_base == 0) return 0;
-    const IMAGE_DOS_HEADER *dos = (const IMAGE_DOS_HEADER *)image_base;
-    if (dos->e_magic != IMAGE_DOS_SIGNATURE || dos->e_lfanew < (int32_t)sizeof(IMAGE_DOS_HEADER) ||
-        dos->e_lfanew > 0x10000) {
-        return 0;
-    }
-    const uint8_t *nt = (const uint8_t *)(image_base + (uintptr_t)dos->e_lfanew);
-    if (*(const uint32_t *)nt != IMAGE_NT_SIGNATURE) return 0;
-    const uint8_t *opt = nt + 4U + sizeof(IMAGE_FILE_HEADER);
-    uint16_t magic = *(const uint16_t *)opt;
-    if (magic != 0x010BU && magic != 0x020BU) return 0;
-    uint32_t sz_img = *(const uint32_t *)(opt + 56U);
-    if (sz_img < 0x1000U || sz_img > APEX_LDR_MAX_IMAGE_SIZE) return 0;
-    return (SIZE_T)sz_img;
+    return 0;
 }
 
 PCSTR LdrResolveApiSet(PCSTR dll_name) {
@@ -373,9 +370,9 @@ static NTSTATUS get_export_by_name_depth(const PE_IMAGE_VIEW *v, PCSTR func_name
     }
 
     const IMAGE_EXPORT_DIRECTORY *exp = (const IMAGE_EXPORT_DIRECTORY *)(v->Base + exp_rva);
-    if (!pe_view_range_ok(v, exp->AddressOfFunctions, (SIZE_T)exp->NumberOfFunctions * sizeof(uint32_t)) ||
-        !pe_view_range_ok(v, exp->AddressOfNames, (SIZE_T)exp->NumberOfNames * sizeof(uint32_t)) ||
-        !pe_view_range_ok(v, exp->AddressOfNameOrdinals, (SIZE_T)exp->NumberOfNames * sizeof(uint16_t))) {
+    if (!pe_view_table_ok(v, exp->AddressOfFunctions, exp->NumberOfFunctions, sizeof(uint32_t)) ||
+        !pe_view_table_ok(v, exp->AddressOfNames, exp->NumberOfNames, sizeof(uint32_t)) ||
+        !pe_view_table_ok(v, exp->AddressOfNameOrdinals, exp->NumberOfNames, sizeof(uint16_t))) {
         return STATUS_INVALID_PARAMETER;
     }
 
@@ -392,7 +389,7 @@ static NTSTATUS get_export_by_name_depth(const PE_IMAGE_VIEW *v, PCSTR func_name
             uint16_t ord_idx = ords[i];
             if (ord_idx >= exp->NumberOfFunctions) return STATUS_INVALID_PARAMETER;
             uint32_t fn_rva = funcs[ord_idx];
-            if (fn_rva >= exp_rva && fn_rva < exp_rva + exp_size) {
+            if ((uint64_t)fn_rva >= (uint64_t)exp_rva && (uint64_t)fn_rva < (uint64_t)exp_rva + (uint64_t)exp_size) {
                 return resolve_forwarder_string(v, fn_rva, out_va, depth);
             }
             if (!pe_view_range_ok(v, fn_rva, 1U)) return STATUS_INVALID_PARAMETER;
@@ -424,7 +421,7 @@ NTSTATUS LdrGetExportByOrdinalEx(uintptr_t image_base, SIZE_T image_size, uint16
     }
 
     const IMAGE_EXPORT_DIRECTORY *exp = (const IMAGE_EXPORT_DIRECTORY *)(v.Base + exp_rva);
-    if (!pe_view_range_ok(&v, exp->AddressOfFunctions, (SIZE_T)exp->NumberOfFunctions * sizeof(uint32_t))) {
+    if (!pe_view_table_ok(&v, exp->AddressOfFunctions, exp->NumberOfFunctions, sizeof(uint32_t))) {
         return STATUS_INVALID_PARAMETER;
     }
     if ((uint32_t)ordinal < exp->Base) return STATUS_UNSUCCESSFUL;
@@ -433,7 +430,7 @@ NTSTATUS LdrGetExportByOrdinalEx(uintptr_t image_base, SIZE_T image_size, uint16
 
     const uint32_t *funcs = (const uint32_t *)(v.Base + exp->AddressOfFunctions);
     uint32_t fn_rva = funcs[idx];
-    if (fn_rva >= exp_rva && fn_rva < exp_rva + exp_size) {
+    if ((uint64_t)fn_rva >= (uint64_t)exp_rva && (uint64_t)fn_rva < (uint64_t)exp_rva + (uint64_t)exp_size) {
         return resolve_forwarder_string(&v, fn_rva, out_va, 0U);
     }
     if (!pe_view_range_ok(&v, fn_rva, 1U)) return STATUS_INVALID_PARAMETER;
@@ -459,18 +456,24 @@ NTSTATUS LdrResolveImportsEx(uintptr_t image_base,
     if (!pe_get_data_dir(&v, IMAGE_DIRECTORY_ENTRY_IMPORT, &is64, &imp_rva, &imp_size)) {
         return STATUS_INVALID_PARAMETER;
     }
-    if (imp_rva == 0 || imp_size == 0) {
+    if (imp_rva == 0 && imp_size == 0) {
         if (out_resolved_count) *out_resolved_count = 0;
         return STATUS_SUCCESS;
+    }
+    if (imp_rva == 0 || imp_size < (uint32_t)sizeof(IMAGE_IMPORT_DESCRIPTOR)) {
+        return STATUS_INVALID_PARAMETER;
     }
 
     ULONG resolved_total = 0;
     uint32_t desc_off = 0;
+    BOOLEAN found_terminator = FALSE;
 
-    while (desc_off + (uint32_t)sizeof(IMAGE_IMPORT_DESCRIPTOR) <= imp_size) {
+    while (imp_size - desc_off >= (uint32_t)sizeof(IMAGE_IMPORT_DESCRIPTOR)) {
         const IMAGE_IMPORT_DESCRIPTOR *desc =
             (const IMAGE_IMPORT_DESCRIPTOR *)(v.Base + imp_rva + desc_off);
-        if (desc->Name == 0U && desc->FirstThunk == 0U && desc->OriginalFirstThunk == 0U) {
+        if (desc->OriginalFirstThunk == 0U && desc->TimeDateStamp == 0U &&
+            desc->ForwarderChain == 0U && desc->Name == 0U && desc->FirstThunk == 0U) {
+            found_terminator = TRUE;
             break;
         }
         if (desc->Name == 0U || desc->FirstThunk == 0U) {
@@ -549,6 +552,10 @@ NTSTATUS LdrResolveImportsEx(uintptr_t image_base,
             }
         }
         desc_off += (uint32_t)sizeof(IMAGE_IMPORT_DESCRIPTOR);
+    }
+
+    if (!found_terminator) {
+        return STATUS_INVALID_PARAMETER;
     }
 
     if (out_resolved_count) *out_resolved_count = resolved_total;
