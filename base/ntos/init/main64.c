@@ -64,6 +64,7 @@ static void mount_hive_and_exec_disk64(void) {
         ExFreePoolWithTag(hiv_buf, FAT_POOL_TAG);
     }
     launch_disk_pe64("\\APEX\\NATIVE.EXE");
+    launch_disk_pe64("\\APEX\\WIN32HEL.EXE");
 }
 
 static void run_prompt64(void) {
@@ -98,6 +99,8 @@ static void run_prompt64(void) {
             launch_disk_pe64("\\APEX\\CMD.EXE");
         } else if (str_eq(line, "guiapp")) {
             launch_disk_pe64("\\APEX\\GUIAPP.EXE");
+        } else if (str_eq(line, "win32hello")) {
+            launch_disk_pe64("\\APEX\\WIN32HEL.EXE");
         } else if (str_eq(line, "gui")) {
             ShellRunInteractiveDesktop();
         } else if (str_eq(line, "oobe")) {

@@ -1,5 +1,7 @@
 #include "arch/amd64/apex_arch64.h"
 #include "apex_ldr.h"
+#include "apex_io.h"
+#include "apex_ke.h"
 
 extern uint64_t boot64_pml4[512];
 
@@ -146,6 +148,46 @@ typedef struct __attribute__((packed)) _SEC_HDR {
     uint32_t Characteristics;
 } SEC_HDR;
 
+
+#define LDR64_FAT_TAG 0x33544146U
+
+static NTSTATUS on_demand_load_dll64(PCSTR dll_name, PAPEX_LDR_MODULE *out_mod) {
+    if (!dll_name || !out_mod) return STATUS_INVALID_PARAMETER;
+    PCSTR resolved = LdrResolveApiSet(dll_name);
+    PAPEX_LDR_MODULE existing = LdrFindModuleByName(resolved);
+    if (existing) { *out_mod = existing; return STATUS_SUCCESS; }
+
+    char path[64];
+    const char *prefix = "\\APEX\\";
+    SIZE_T idx = 0;
+    while (prefix[idx]) { path[idx] = prefix[idx]; idx++; }
+    for (SIZE_T i = 0; resolved[i] && idx + 1U < sizeof(path); ++i) {
+        char c = resolved[i];
+        if (c >= 'a' && c <= 'z') c = (char)(c - ('a' - 'A'));
+        path[idx++] = c;
+    }
+    path[idx] = '\0';
+
+    uint8_t *raw = NULL;
+    SIZE_T   sz  = 0;
+    NTSTATUS st  = Fat32ReadWholeFile(path, &raw, &sz);
+    if (!NT_SUCCESS(st)) return st;
+
+    PE64_LOADED_IMAGE dll_img;
+    st = Pe64LoadImage(raw, sz, &dll_img);
+    ExFreePoolWithTag(raw, LDR64_FAT_TAG);
+    if (!NT_SUCCESS(st)) return st;
+
+    st = LdrRegisterModule(resolved, (uintptr_t)dll_img.ImageBase,
+                           (uintptr_t)dll_img.EntryPoint, dll_img.SizeOfImage, TRUE, out_mod);
+    if (NT_SUCCESS(st)) {
+        Hal64Puts("[LDR64] Dynamically loaded PE32+ DLL ");
+        Hal64Puts(path);
+        Hal64Puts(" @ "); Hal64PrintHex(dll_img.ImageBase); Hal64Puts("\n");
+    }
+    return st;
+}
+
 NTSTATUS Pe64LoadImage(const uint8_t *raw_pe, SIZE_T raw_size, PE64_LOADED_IMAGE *out_info) {
     if (!raw_pe || !out_info || raw_size < sizeof(DOS_HDR)) {
         return STATUS_INVALID_PARAMETER;
@@ -183,7 +225,11 @@ NTSTATUS Pe64LoadImage(const uint8_t *raw_pe, SIZE_T raw_size, PE64_LOADED_IMAGE
 
     /* Phase 15A: Apply PE32+ DIR64 relocations & resolve IAT imports if present */
     (void)LdrApplyRelocations((uintptr_t)dst_base, (uintptr_t)opt->ImageBase);
-    (void)LdrResolveImports((uintptr_t)dst_base, NULL, NULL);
+    ULONG bound_cnt = 0;
+    NTSTATUS imp_st = LdrResolveImports((uintptr_t)dst_base, on_demand_load_dll64, &bound_cnt);
+    if (NT_SUCCESS(imp_st) && bound_cnt > 0) {
+        Hal64Puts("[LDR64] Bound "); Hal64PrintDec(bound_cnt); Hal64Puts(" PE32+ IAT imports.\n");
+    }
 
     out_info->ImageBase   = opt->ImageBase;
     out_info->EntryPoint  = opt->ImageBase + opt->AddressOfEntryPoint;

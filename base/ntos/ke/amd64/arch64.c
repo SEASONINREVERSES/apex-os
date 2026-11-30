@@ -4,6 +4,7 @@
 #include "apex_io.h"
 #include "apex_cm.h"
 #include "apex_win32k.h"
+#include "apex_ldr.h"
 #include "arch/amd64/apex_arch64.h"
 
 #define COM1_PORT           0x3F8U
@@ -469,6 +470,7 @@ NTSTATUS Ps64RunNativePeImage(const uint8_t *raw_pe, SIZE_T raw_size, PCSTR name
     uint64_t proc_cr3 = Mm64CreateAddressSpace();
     if (proc_cr3 == 0) return STATUS_NO_MEMORY;
     __asm__ __volatile__ ("movq %0, %%cr3" : : "r"(proc_cr3) : "memory");
+    LdrInitialize();
 
     PE64_LOADED_IMAGE pe;
     NTSTATUS st = Pe64LoadImage(raw_pe, raw_size, &pe);

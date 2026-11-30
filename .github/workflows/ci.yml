@@ -51,6 +51,8 @@ jobs:
           cat /tmp/qemu_boot64.log
           grep -q "4-level PML4 Long Mode verified" /tmp/qemu_boot64.log
           grep -q "Ring 3 SSE/SSE2 enabled" /tmp/qemu_boot64.log
+          grep -q "Dynamically loaded PE32+ DLL \\APEX\\KERNEL32.DLL" /tmp/qemu_boot64.log
+          grep -q "Dynamic IAT -> KERNEL32.DLL!WriteConsoleA OK" /tmp/qemu_boot64.log
           grep -q "apex64-krnl>" /tmp/qemu_boot64.log
 
       - name: Stage 2 Clang/LLD Cross-Build + RELAY=1 Tracing Check

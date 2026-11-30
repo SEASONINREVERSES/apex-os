@@ -28,3 +28,10 @@
 ### Added
 - Replaced all remaining `gdi32.spec` stubs (`StretchDIBits`, `CreateSolidBrush`, `GetStockObject`, `SetBkMode`, `SetTextColor`, `CreateFontIndirectW`, `GetTextMetricsW`) and 6 `user32.spec` stubs (`TranslateMessage`, `BeginPaint`, `EndPaint`, `ShowWindow`, `UpdateWindow`, `GetSystemMetrics`) with real implementations in `lib/apex_win32/win32_subsys.c`.
 - Added `tools/stage_qt5_real.sh` to stage genuine upstream Qt 5.15 LTS DLLs out-of-tree.
+
+## [0.2.3] - 2026-11-29
+### Added
+- Built deployable Ring 3 PE32+ `KERNEL32.DLL` (`base/subsys/kernel32_pe64.c` + `tools/mkpe64_dll.py`) exporting real MS x64 ABI `GetLastError`, `SetLastError`, `GetTickCount64`, `WriteConsoleA`, and `ExitProcess`.
+- Built IAT-importing Ring 3 console PE32+ executable `WIN32HEL.EXE` (`base/subsys/win32hello64.c` + `tools/mkpe64_imp.py`) with zero hardcoded Apex syscalls.
+- Wired on-demand FAT32 PE32+ DLL loading into `Pe64LoadImage` (`vmm64.c`) and per-process `LdrInitialize()` into `Ps64RunNativePeImage` (`arch64.c`).
+- Extended GitHub Actions QEMU Boot CI to verify live Ring 3 dynamic `KERNEL32.DLL` loading, IAT binding, `TEB64.LastErrorValue` roundtrip, and `WriteConsoleA` output on every commit.
