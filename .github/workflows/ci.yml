@@ -38,12 +38,22 @@ jobs:
         run: |
           mkdir -p iso_ci/boot/grub
           cp build/amd64/apex_krnl64.elf iso_ci/boot/apex_krnl64.elf
-          printf 'set timeout=0\nset default=0\nmenuentry "Apex OS amd64" {\n    multiboot /boot/apex_krnl64.elf\n    boot\n}\n' > iso_ci/boot/grub/grub.cfg
+          cat > iso_ci/boot/grub/grub.cfg << 'GRUBEOF'
+          serial --unit=0 --speed=115200
+          terminal_output serial
+          set timeout=0
+          set default=0
+          menuentry "Apex OS amd64" {
+              multiboot /boot/apex_krnl64.elf
+              boot
+          }
+          GRUBEOF
           grub-mkrescue -o build/amd64/apex_os64.iso iso_ci
           timeout 25s qemu-system-x86_64 \
+            -boot d \
             -cdrom build/amd64/apex_os64.iso \
-            -drive file=build/amd64/apex_disk64.img,format=raw,if=ide \
-            -m 256M -display none -serial file:qemu_serial.log -no-reboot || true
+            -drive file=build/amd64/apex_disk64.img,format=raw,if=ide,index=0 \
+            -vga std -m 256M -display none -serial file:qemu_serial.log -no-reboot || true
           cat qemu_serial.log
           grep -Fq '[BOOT64] Multiboot v1 -> 4-level PML4 Long Mode verified.' qemu_serial.log
           grep -Fq '[CPU64] Ring 3 SSE/SSE2 enabled' qemu_serial.log

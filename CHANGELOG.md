@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.2.9] - 2026-11-30
+### Fixed
+- Fixed QEMU CI boot failure (empty `qemu_serial.log`): added `-boot d` and `index=0` so QEMU boots `apex_os64.iso` instead of attempting to boot the raw FAT32 data disk `apex_disk64.img`, enabled GRUB serial output in `grub.cfg`, and added `-vga std`.
+
+
 ## [0.2.8] - 2026-11-29
 ### Added & Fixed
 - Hardened `lib/apex_ldr/ldr.c` with a validated `PE_IMAGE_VIEW` abstraction (`pe_view_range_ok`, `pe_view_cstr_ok`): bounds-checked data directories against `NumberOfRvaAndSizes` and `SizeOfOptionalHeader`, bounded import descriptor/INT/IAT/ImportByName traversal and writes, bounded export tables and strings, capped forwarder recursion depth (`8`) against cycles, and validated relocation block and patch-target extents.
