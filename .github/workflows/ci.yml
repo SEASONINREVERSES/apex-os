@@ -76,6 +76,7 @@ jobs:
           grep -Fq '[RING 3 AMD64] [PASS] Canonical user probe blocked kernel pointer.' qemu_serial.log
           grep -Fq '[PS64] \APEX\NATIVE.EXE exited with NTSTATUS=0x0000000000000000' qemu_serial.log
           grep -Fq '[EXIT64] Native/Zero/NonZero exit-status tests PASS (NATIVE=0x00000000 ZERO=0x00000000 NONZERO=0xC0001337)' qemu_serial.log
+          grep -Fq '[ROLLBACK64] Partial-failure rollback & PT reclamation PASS (alloc/map/import/protect x3, 0 leaked frames, post-fail WIN32HEL OK)' qemu_serial.log
           grep -Fq '[SEC64] Security & W^X/NX tests PASS' qemu_serial.log
           ! grep -Fq 'FAIL' qemu_serial.log
           ! grep -Fq '*** STOP:' qemu_serial.log

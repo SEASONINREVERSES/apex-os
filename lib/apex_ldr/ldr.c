@@ -201,6 +201,34 @@ ULONG LdrGetLoadedModuleCount(void) {
     return n;
 }
 
+uint32_t LdrSnapshotModuleMask(void) {
+    uint32_t mask = 0U;
+    for (ULONG i = 0; i < APEX_LDR_MAX_MODULES && i < 32U; ++i) {
+        if (g_LdrModules[i].InUse) mask |= (1U << i);
+    }
+    return mask;
+}
+
+void LdrRollbackModules(uint32_t pre_mask, APEX_LDR_EVICT_CB on_evict) {
+    for (ULONG i = 0; i < APEX_LDR_MAX_MODULES && i < 32U; ++i) {
+        if (g_LdrModules[i].InUse && ((pre_mask & (1U << i)) == 0U)) {
+            uintptr_t base = g_LdrModules[i].ImageBase;
+            ULONG     sz   = g_LdrModules[i].SizeOfImage;
+            g_LdrModules[i].InUse         = FALSE;
+            g_LdrModules[i].Is64Bit       = FALSE;
+            g_LdrModules[i].DllMainCalled = FALSE;
+            g_LdrModules[i].ImageBase     = 0;
+            g_LdrModules[i].EntryPoint    = 0;
+            g_LdrModules[i].SizeOfImage   = 0;
+            g_LdrModules[i].RefCount      = 0;
+            g_LdrModules[i].Name[0]       = '\0';
+            if (on_evict && base != 0 && sz > 0) {
+                on_evict(base, sz);
+            }
+        }
+    }
+}
+
 static BOOLEAN pe_get_data_dir(const PE_IMAGE_VIEW *v,
                                ULONG dir_index,
                                BOOLEAN *out_is64,

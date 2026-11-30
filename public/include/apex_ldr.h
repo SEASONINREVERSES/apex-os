@@ -47,6 +47,9 @@ NTSTATUS         LdrRegisterModule(PCSTR name,
                                    PAPEX_LDR_MODULE *out_mod);
 PAPEX_LDR_MODULE LdrFindModuleByName(PCSTR name);
 ULONG            LdrGetLoadedModuleCount(void);
+typedef void (*APEX_LDR_EVICT_CB)(uintptr_t image_base, ULONG size_of_image);
+uint32_t         LdrSnapshotModuleMask(void);
+void             LdrRollbackModules(uint32_t pre_mask, APEX_LDR_EVICT_CB on_evict);
 
 /* Phase 15C DLL Provenance & Selective Wine LGPL-2.1 Load Policy */
 typedef enum _APEX_DLL_POLICY {

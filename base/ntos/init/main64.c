@@ -88,6 +88,137 @@ static void build_ring3_test_pe64(uint8_t buf[1024], const uint8_t *code, SIZE_T
     for (SIZE_T i = 0; i < code_len && i < 512U; ++i) buf[0x200U + i] = code[i];
 }
 
+
+static void copy_ascii(uint8_t *dst, const char *s) {
+    while (*s) *dst++ = (uint8_t)*s++;
+    *dst = 0;
+}
+
+static void build_ring3_import_fail_pe64(uint8_t buf[1536]) {
+    for (SIZE_T i = 0; i < 1536U; ++i) buf[i] = 0;
+    buf[0] = 'M'; buf[1] = 'Z';
+    *(uint32_t *)(buf + 0x3C) = 0x80U;
+    buf[0x80] = 'P'; buf[0x81] = 'E';
+    *(uint16_t *)(buf + 0x84) = 0x8664U;
+    *(uint16_t *)(buf + 0x86) = 2U; /* .text + .idata */
+    *(uint16_t *)(buf + 0x94) = 0x00F0U;
+    *(uint16_t *)(buf + 0x96) = 0x0022U;
+    *(uint16_t *)(buf + 0x98) = 0x020BU;
+    *(uint32_t *)(buf + 0xA8) = 0x1000U;
+    *(uint64_t *)(buf + 0xB0) = 0x0000000152000000ULL;
+    *(uint32_t *)(buf + 0xB8) = 0x1000U;
+    *(uint32_t *)(buf + 0xBC) = 0x0200U;
+    *(uint32_t *)(buf + 0xD0) = 0x3000U;
+    *(uint32_t *)(buf + 0xD4) = 0x0200U;
+    *(uint16_t *)(buf + 0xDC) = 3U;
+    *(uint32_t *)(buf + 0x104) = 16U;
+    /* DataDirectory[1] = Import Directory at RVA 0x2000, Size 60 (2 descs + NULL terminator) */
+    *(uint32_t *)(buf + 0x110) = 0x2000U;
+    *(uint32_t *)(buf + 0x114) = 60U;
+
+    /* Section 0: .text (RX) */
+    buf[0x188] = '.'; buf[0x189] = 't'; buf[0x18A] = 'e'; buf[0x18B] = 'x'; buf[0x18C] = 't';
+    *(uint32_t *)(buf + 0x190) = 0x0200U;
+    *(uint32_t *)(buf + 0x194) = 0x1000U;
+    *(uint32_t *)(buf + 0x198) = 0x0200U;
+    *(uint32_t *)(buf + 0x19C) = 0x0200U;
+    *(uint32_t *)(buf + 0x1AC) = 0x60000020U;
+    buf[0x200] = 0xC3U;
+
+    /* Section 1: .idata (RW) */
+    buf[0x1B0] = '.'; buf[0x1B1] = 'i'; buf[0x1B2] = 'd'; buf[0x1B3] = 'a'; buf[0x1B4] = 't'; buf[0x1B5] = 'a';
+    *(uint32_t *)(buf + 0x1B8) = 0x0200U;
+    *(uint32_t *)(buf + 0x1BC) = 0x2000U;
+    *(uint32_t *)(buf + 0x1C0) = 0x0200U;
+    *(uint32_t *)(buf + 0x1C4) = 0x0400U;
+    *(uint32_t *)(buf + 0x1D4) = 0xC0000040U;
+
+    /* Import Descriptor 0: KERNEL32.DLL!ExitProcess (loads & registers KERNEL32.DLL) */
+    *(uint32_t *)(buf + 0x400) = 0x2060U;
+    *(uint32_t *)(buf + 0x40C) = 0x20A0U;
+    *(uint32_t *)(buf + 0x410) = 0x2080U;
+    /* Import Descriptor 1: NOEXIST.DLL!MissingFn (triggers partial-progress import failure) */
+    *(uint32_t *)(buf + 0x414) = 0x2070U;
+    *(uint32_t *)(buf + 0x420) = 0x20B0U;
+    *(uint32_t *)(buf + 0x424) = 0x2090U;
+
+    *(uint64_t *)(buf + 0x460) = 0x20C0ULL;
+    *(uint64_t *)(buf + 0x470) = 0x20D8ULL;
+    copy_ascii(buf + 0x4A0, "KERNEL32.DLL");
+    copy_ascii(buf + 0x4B0, "NOEXIST.DLL");
+    copy_ascii(buf + 0x4C2, "ExitProcess");
+    copy_ascii(buf + 0x4DA, "MissingFn");
+}
+
+static BOOLEAN run_rollback_tests64(void) {
+    uint64_t pages_0 = Mm64GetActivePages();
+    uint32_t fail_mask = 0U;
+
+    uint64_t saved_cr3 = 0;
+    __asm__ __volatile__ ("movq %%cr3, %0" : "=r"(saved_cr3));
+    uint64_t test_cr3 = Mm64CreateAddressSpace();
+    if (test_cr3 == 0) return FALSE;
+    __asm__ __volatile__ ("movq %0, %%cr3" : : "r"(test_cr3) : "memory");
+    LdrInitialize();
+
+    uint64_t cr3_base_pages = Mm64GetActivePages();
+    uint8_t imp_fail_pe[1536];
+    uint8_t prot_fail_pe[1024];
+    static const uint8_t ret_stub[] = { 0xC3 };
+    build_ring3_import_fail_pe64(imp_fail_pe);
+    build_ring3_test_pe64(prot_fail_pe, ret_stub, sizeof(ret_stub));
+    PE64_LOADED_IMAGE dummy;
+
+    for (uint32_t iter = 0; iter < 3U; ++iter) {
+        /* 1. Alloc failure after partial progress (2 leaf frames + 3 PT frames -> 6th alloc fails) */
+        Mm64InjectFault(MM64_FAIL_ALLOC, 5U);
+        NTSTATUS st = Mm64AllocUserRegion(0x0000000170000000ULL, 4U * PAGE_SIZE, PAGE64_USER | PAGE64_RW | PAGE64_NX);
+        Mm64InjectFault(MM64_FAIL_NONE, 0U);
+        if (NT_SUCCESS(st) || Mm64GetActivePages() != cr3_base_pages) fail_mask |= 0x01U;
+
+        /* 2. Map failure after partial progress (2 pages mapped -> 3rd map fails) */
+        Mm64InjectFault(MM64_FAIL_MAP, 2U);
+        st = Mm64AllocUserRegion(0x0000000170000000ULL, 4U * PAGE_SIZE, PAGE64_USER | PAGE64_RW | PAGE64_NX);
+        Mm64InjectFault(MM64_FAIL_NONE, 0U);
+        if (NT_SUCCESS(st) || Mm64GetActivePages() != cr3_base_pages) fail_mask |= 0x02U;
+
+        /* 3. Import-resolution failure after dynamically loading & registering KERNEL32.DLL */
+        st = Pe64LoadImage(imp_fail_pe, sizeof(imp_fail_pe), &dummy);
+        if (NT_SUCCESS(st) || Mm64GetActivePages() != cr3_base_pages || LdrGetLoadedModuleCount() != 0U) {
+            fail_mask |= 0x04U;
+        }
+
+        /* 4. Protection failure after headers succeed & .text protect fails */
+        Mm64InjectFault(MM64_FAIL_PROTECT, 1U);
+        st = Pe64LoadImage(prot_fail_pe, sizeof(prot_fail_pe), &dummy);
+        Mm64InjectFault(MM64_FAIL_NONE, 0U);
+        if (NT_SUCCESS(st) || Mm64GetActivePages() != cr3_base_pages || LdrGetLoadedModuleCount() != 0U) {
+            fail_mask |= 0x08U;
+        }
+    }
+
+    __asm__ __volatile__ ("movq %0, %%cr3" : : "r"(saved_cr3) : "memory");
+    Mm64DestroyAddressSpace(test_cr3);
+    if (Mm64GetActivePages() != pages_0) fail_mask |= 0x10U;
+
+    /* 5. Subsequent valid launch after repeated injected failures */
+    NTSTATUS post_ex = STATUS_UNSUCCESSFUL;
+    NTSTATUS post_r  = launch_disk_pe64_ex("\\APEX\\WIN32HEL.EXE", &post_ex);
+    if (!NT_SUCCESS(post_r) || post_ex != STATUS_SUCCESS || Mm64GetActivePages() != pages_0) {
+        fail_mask |= 0x20U;
+    }
+
+    if (fail_mask == 0U) {
+        Hal64Puts("[ROLLBACK64] Partial-failure rollback & PT reclamation PASS (alloc/map/import/protect x3, 0 leaked frames, post-fail WIN32HEL OK)\n");
+        return TRUE;
+    }
+    Hal64Puts("[ROLLBACK64] Partial-failure rollback & PT reclamation FAIL (mask=");
+    Hal64PrintHex(fail_mask);
+    Hal64Puts(" pages "); Hal64PrintDec(pages_0); Hal64Puts("->"); Hal64PrintDec(Mm64GetActivePages());
+    Hal64Puts(")\n");
+    return FALSE;
+}
+
 static void mount_hive_and_exec_disk64(void) {
     uint8_t *hiv_buf = NULL;
     SIZE_T   hiv_sz  = 0;
@@ -202,7 +333,8 @@ static void mount_hive_and_exec_disk64(void) {
     static const uint8_t bad_pe[16] = { 'M', 'Z', 0, 0 };
     PE64_LOADED_IMAGE dummy_pe;
     extern NTSTATUS KiDispatchSyscall64(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
-    BOOLEAN sec_ok = exit_ok;
+    BOOLEAN rb_ok = run_rollback_tests64();
+    BOOLEAN sec_ok = (exit_ok && rb_ok);
     if (!NT_SUCCESS(r1) || ex1 != STATUS_SUCCESS) sec_ok = FALSE;
     if (!NT_SUCCESS(rf_null) || fex_null != STATUS_ACCESS_VIOLATION ||
         !fi_null.Faulted || fi_null.Vector != 14ULL || fi_null.Rip != 0x0000000150001002ULL || fi_null.Cr2 != 0ULL ||

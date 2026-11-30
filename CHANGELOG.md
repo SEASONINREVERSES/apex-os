@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.16] - 2026-11-30
+### Added
+- Added lower-half empty page-table pruning (`prune_empty_user_tables`) and `Mm64FreeUserRegion` in `base/ntos/mm/amd64/vmm64.c` so failed allocations and unmaps reclaim empty user PT/PD/PDPT frames without touching shared kernel upper-half tables.
+- Added atomic partial-load rollback in `Pe64LoadImage` and `on_demand_load_dll64` using `LdrSnapshotModuleMask` / `LdrRollbackModules` (`lib/apex_ldr/ldr.c`) to unmap and unregister newly loaded dependency DLLs and image pages on relocation, import, or protection failure.
+- Added deterministic `Mm64InjectFault` hooks and a 3x repeated 4-stage partial-failure rollback verification suite (`[ROLLBACK64]`: alloc, map, partial-DLL import, protect + post-failure `WIN32HEL.EXE` launch) enforced in `.github/workflows/ci.yml`.
+
+
 ## [0.2.15] - 2026-11-30
 ### Security
 - Fixed 32-bit multiplication wraparound in `lib/apex_ldr/ldr.c` export table bounds checks by replacing `(SIZE_T)count * elem_size` with overflow-safe `pe_view_table_ok` (division-based 64-bit check) and 64-bit forwarder range arithmetic.

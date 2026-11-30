@@ -126,6 +126,14 @@ NTSTATUS Mm64MapPage(uint64_t va, uint64_t phys, uint64_t flags);
 void     Mm64DestroyAddressSpace(uint64_t pml4_phys);
 NTSTATUS Mm64AllocUserRegion(uint64_t va, SIZE_T size, uint64_t flags);
 NTSTATUS Mm64ProtectUserRegion(uint64_t va, SIZE_T size, uint64_t flags);
+void     Mm64FreeUserRegion(uint64_t va, SIZE_T size);
+typedef enum _MM64_FAIL_STAGE {
+    MM64_FAIL_NONE    = 0,
+    MM64_FAIL_ALLOC   = 1,
+    MM64_FAIL_MAP     = 2,
+    MM64_FAIL_PROTECT = 3
+} MM64_FAIL_STAGE;
+void     Mm64InjectFault(MM64_FAIL_STAGE stage, uint32_t countdown);
 void     Mm64DumpStats(void);
 
 typedef struct _PE64_LOADED_IMAGE {
