@@ -97,7 +97,58 @@ static void mount_hive_and_exec_disk64(void) {
         }
         ExFreePoolWithTag(hiv_buf, FAT_POOL_TAG);
     }
-    launch_disk_pe64("\\APEX\\NATIVE.EXE");
+    NTSTATUS native_ex = STATUS_UNSUCCESSFUL;
+    NTSTATUS native_run = launch_disk_pe64_ex("\\APEX\\NATIVE.EXE", &native_ex);
+    NTSTATUS native_k = Ps64GetLastExitStatus();
+
+    /* End-to-end exit-status regression fixtures:
+     * Both issue SYSCALL64_DISPLAY_STRING (touching COM1 0x3F8 in kernel)
+     * then reuse %rdx across SYSCALL64_TERMINATE_PROCESS without reloading it. */
+    static const uint8_t code_exit_zero[] = {
+        0x66, 0xC7, 0x44, 0x24, 0xF8, 0x0D, 0x00, /* mov word ptr [rsp-8], 0x000D ("\r\0") */
+        0x4C, 0x8D, 0x54, 0x24, 0xF8,             /* lea r10, [rsp-8] */
+        0x31, 0xD2,                               /* xor edx, edx (STATUS_SUCCESS = 0) */
+        0x31, 0xC0,                               /* xor eax, eax (SYSCALL64_DISPLAY_STRING) */
+        0x0F, 0x05,                               /* syscall */
+        0x45, 0x31, 0xD2,                         /* xor r10d, r10d */
+        0xB8, 0x03, 0x00, 0x00, 0x00,             /* mov eax, 3 (SYSCALL64_TERMINATE_PROCESS) */
+        0x0F, 0x05                                /* syscall (reuses preserved %rdx == 0) */
+    };
+    static const uint8_t code_exit_nonzero[] = {
+        0x66, 0xC7, 0x44, 0x24, 0xF8, 0x0D, 0x00, /* mov word ptr [rsp-8], 0x000D ("\r\0") */
+        0x4C, 0x8D, 0x54, 0x24, 0xF8,             /* lea r10, [rsp-8] */
+        0xBA, 0x37, 0x13, 0x00, 0xC0,             /* mov edx, 0xC0001337 */
+        0x31, 0xC0,                               /* xor eax, eax (SYSCALL64_DISPLAY_STRING) */
+        0x0F, 0x05,                               /* syscall */
+        0x45, 0x31, 0xD2,                         /* xor r10d, r10d */
+        0xB8, 0x03, 0x00, 0x00, 0x00,             /* mov eax, 3 (SYSCALL64_TERMINATE_PROCESS) */
+        0x0F, 0x05                                /* syscall (reuses preserved %rdx == 0xC0001337) */
+    };
+    uint8_t exit_pe[1024];
+    NTSTATUS ex_zero = STATUS_UNSUCCESSFUL, ex_nz = STATUS_UNSUCCESSFUL;
+    build_ring3_test_pe64(exit_pe, code_exit_zero, sizeof(code_exit_zero));
+    NTSTATUS r_zero = Ps64RunNativePeImage(exit_pe, sizeof(exit_pe), "exit_zero64.exe", &ex_zero);
+    NTSTATUS k_zero = Ps64GetLastExitStatus();
+
+    build_ring3_test_pe64(exit_pe, code_exit_nonzero, sizeof(code_exit_nonzero));
+    NTSTATUS r_nz = Ps64RunNativePeImage(exit_pe, sizeof(exit_pe), "exit_nonzero64.exe", &ex_nz);
+    NTSTATUS k_nz = Ps64GetLastExitStatus();
+
+    BOOLEAN exit_ok = (NT_SUCCESS(native_run) && native_ex == STATUS_SUCCESS && native_k == STATUS_SUCCESS &&
+                       NT_SUCCESS(r_zero) && ex_zero == STATUS_SUCCESS && k_zero == STATUS_SUCCESS &&
+                       NT_SUCCESS(r_nz) && ex_nz == (NTSTATUS)0xC0001337L && k_nz == (NTSTATUS)0xC0001337L);
+    if (exit_ok) {
+        Hal64Puts("[EXIT64] Native/Zero/NonZero exit-status tests PASS (NATIVE=0x00000000 ZERO=0x00000000 NONZERO=0xC0001337)\n");
+    } else {
+        Hal64Puts("[EXIT64] Native/Zero/NonZero exit-status tests FAIL (NATIVE=");
+        Hal64PrintHex((uint64_t)(uint32_t)native_ex);
+        Hal64Puts("/"); Hal64PrintHex((uint64_t)(uint32_t)native_k);
+        Hal64Puts(" ZERO="); Hal64PrintHex((uint64_t)(uint32_t)ex_zero);
+        Hal64Puts("/"); Hal64PrintHex((uint64_t)(uint32_t)k_zero);
+        Hal64Puts(" NONZERO="); Hal64PrintHex((uint64_t)(uint32_t)ex_nz);
+        Hal64Puts("/"); Hal64PrintHex((uint64_t)(uint32_t)k_nz);
+        Hal64Puts(")\n");
+    }
 
     uint64_t pages_before = Mm64GetActivePages();
     NTSTATUS ex1 = STATUS_UNSUCCESSFUL, ex2 = STATUS_UNSUCCESSFUL;
@@ -151,7 +202,7 @@ static void mount_hive_and_exec_disk64(void) {
     static const uint8_t bad_pe[16] = { 'M', 'Z', 0, 0 };
     PE64_LOADED_IMAGE dummy_pe;
     extern NTSTATUS KiDispatchSyscall64(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
-    BOOLEAN sec_ok = TRUE;
+    BOOLEAN sec_ok = exit_ok;
     if (!NT_SUCCESS(r1) || ex1 != STATUS_SUCCESS) sec_ok = FALSE;
     if (!NT_SUCCESS(rf_null) || fex_null != STATUS_ACCESS_VIOLATION ||
         !fi_null.Faulted || fi_null.Vector != 14ULL || fi_null.Rip != 0x0000000150001002ULL || fi_null.Cr2 != 0ULL ||

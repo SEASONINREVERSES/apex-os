@@ -109,6 +109,11 @@ KiSystemCall64Entry:
 
     pushq %rcx
     pushq %r11
+    pushq %rdi
+    pushq %rsi
+    pushq %rdx
+    pushq %r8
+    pushq %r9
     pushq %r10
     pushq %gs:0x28
 
@@ -122,11 +127,16 @@ KiSystemCall64Entry:
 
     cli
 
-    popq %r9
+    popq %gs:0x28
     popq %r10
+    popq %r9
+    popq %r8
+    popq %rdx
+    popq %rsi
+    popq %rdi
     popq %r11
     popq %rcx
-    movq %r9, %rsp
+    movq %gs:0x28, %rsp
     swapgs
     sysretq
 

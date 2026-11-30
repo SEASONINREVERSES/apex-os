@@ -183,10 +183,15 @@ static KPCR64      g_BspPcr64;
 static uint64_t    g_NativeReturnCtx64[8];
 static BOOLEAN     g_InUser64 = FALSE;
 static APEX_USER_FAULT_INFO g_LastUserFault64;
+static NTSTATUS    g_LastUserExitStatus64 = STATUS_UNSUCCESSFUL;
 static char        g_ConsoleCopyBuf64[4096];
 
 void Ps64GetLastUserFault(APEX_USER_FAULT_INFO *out_info) {
     if (out_info) *out_info = g_LastUserFault64;
+}
+
+NTSTATUS Ps64GetLastExitStatus(void) {
+    return g_LastUserExitStatus64;
 }
 
 static void set_idt64_gate(uint8_t vec, void (*fn)(void)) {
@@ -570,6 +575,7 @@ NTSTATUS Ps64RunNativePeImage(const uint8_t *raw_pe, SIZE_T raw_size, PCSTR name
     g_LastUserFault64.ErrCode = 0;
     g_LastUserFault64.Rip     = 0;
     g_LastUserFault64.Cr2     = 0;
+    g_LastUserExitStatus64    = STATUS_UNSUCCESSFUL;
     g_InUser64 = TRUE;
     exit_st = KiEnterUserMode64(pe.EntryPoint, user_stack_base - 32ULL, g_NativeReturnCtx64);
     g_InUser64 = FALSE;
@@ -584,6 +590,7 @@ cleanup:
 }
 
 void __attribute__((noreturn)) Ps64TerminateCurrentNative(NTSTATUS exit_status) {
+    g_LastUserExitStatus64 = exit_status;
     if (g_InUser64) KiReturnFromUserMode64(g_NativeReturnCtx64, exit_status);
     __asm__ __volatile__ ("cli");
     for (;;) __asm__ __volatile__ ("hlt");

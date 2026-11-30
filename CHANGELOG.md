@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.2.14] - 2026-11-30
+### Fixed
+- Preserved all SysV caller-saved user GPRs (`%rdi`, `%rsi`, `%rdx`, `%r8`, `%r9`, `%r10`) and exact 16-byte stack alignment across `KiDispatchSyscall64` in `KiSystemCall64Entry` (`arch64_asm.S`), fixing the `0x3F8` COM1 register leak into `NATIVE.EXE`'s exit status and restoring suppressed `NATIVE.EXE` TEB64/PEB64 and canonical-probe `PASS` logs.
+### Added
+- Recorded kernel-side `g_LastUserExitStatus64` (`Ps64GetLastExitStatus`) and added end-to-end Ring 3 zero (`0x00000000`) and distinctive nonzero (`0xC0001337`) exit-status regression fixtures across diagnostic COM1 syscalls in `main64.c`.
+- Enforced `NATIVE.EXE` `NTSTATUS=0x0`, `[EXIT64]`, all three `NATIVE.EXE` `[PASS]` markers, and `! grep -Fq FAIL` / `! grep -Fq '*** STOP:'` assertions in `.github/workflows/ci.yml`.
+
+
 ## [0.2.13] - 2026-11-30
 ### Fixed
 - Preserved user `%r10` across `KiDispatchSyscall64` in `KiSystemCall64Entry` (`arch64_asm.S`), fixing the Ring 3 `#GP` in `NATIVE.EXE` after `syscall`.
