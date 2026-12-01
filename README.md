@@ -1,4 +1,4 @@
-# Auberon-OS OS
+# Auberon-OS 
 
 An experimental, clean-room dual-architecture (`i386` + `amd64`) Windows NT/2000/Server 2003-inspired operating system and Win32 compatibility-layer development platform.
 
