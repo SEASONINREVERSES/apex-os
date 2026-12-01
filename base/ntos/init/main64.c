@@ -150,6 +150,160 @@ static void build_ring3_import_fail_pe64(uint8_t buf[1536]) {
     copy_ascii(buf + 0x4DA, "MissingFn");
 }
 
+static BOOLEAN g_BootAllTestsPass64 = FALSE;
+
+static void build_2sec_pe64(uint8_t buf[1536]) {
+    for (SIZE_T i = 0; i < 1536U; ++i) buf[i] = 0;
+    buf[0] = 'M'; buf[1] = 'Z';
+    *(uint32_t *)(buf + 0x3C) = 0x80U;
+    *(uint32_t *)(buf + 0x80) = 0x00004550U;
+    *(uint16_t *)(buf + 0x84) = 0x8664U;
+    *(uint16_t *)(buf + 0x86) = 2U;
+    *(uint16_t *)(buf + 0x94) = 0xF0U;
+    *(uint16_t *)(buf + 0x96) = 0x0022U;
+    *(uint16_t *)(buf + 0x98) = 0x020BU;
+    *(uint32_t *)(buf + 0xA8) = 0x1000U;
+    *(uint64_t *)(buf + 0xB0) = 0x0000000174100000ULL;
+    *(uint32_t *)(buf + 0xB8) = 0x1000U;
+    *(uint32_t *)(buf + 0xBC) = 0x200U;
+    *(uint32_t *)(buf + 0xD0) = 0x3000U;
+    *(uint32_t *)(buf + 0xD4) = 0x200U;
+    *(uint16_t *)(buf + 0xDC) = 1U;
+    *(uint32_t *)(buf + 0x104) = 16U;
+
+    /* .text at RVA 0x1000 (RX) */
+    uint8_t *s0 = buf + 0x188;
+    s0[0]='.'; s0[1]='t'; s0[2]='e'; s0[3]='x'; s0[4]='t';
+    *(uint32_t *)(s0 + 8)  = 0x200U;
+    *(uint32_t *)(s0 + 12) = 0x1000U;
+    *(uint32_t *)(s0 + 16) = 0x200U;
+    *(uint32_t *)(s0 + 20) = 0x200U;
+    *(uint32_t *)(s0 + 36) = 0x60000020U;
+    buf[0x200] = 0xC3U;
+
+    /* .data at RVA 0x2000 (RW) */
+    uint8_t *s1 = buf + 0x1B0;
+    s1[0]='.'; s1[1]='d'; s1[2]='a'; s1[3]='t'; s1[4]='a';
+    *(uint32_t *)(s1 + 8)  = 0x200U;
+    *(uint32_t *)(s1 + 12) = 0x2000U;
+    *(uint32_t *)(s1 + 16) = 0x200U;
+    *(uint32_t *)(s1 + 20) = 0x400U;
+    *(uint32_t *)(s1 + 36) = 0xC0000040U;
+    *(uint32_t *)(buf + 0x400) = 0x12345678U;
+}
+
+static BOOLEAN run_adversarial_sweep_tests64(void) {
+    uint64_t pages_0 = Mm64GetActivePages();
+    uint32_t fail_mask = 0U;
+
+    uint64_t saved_cr3 = 0;
+    __asm__ __volatile__ ("movq %%cr3, %0" : "=r"(saved_cr3));
+    uint64_t test_cr3 = Mm64CreateAddressSpace();
+    if (test_cr3 == 0) return FALSE;
+    __asm__ __volatile__ ("movq %0, %%cr3" : : "r"(test_cr3) : "memory");
+    LdrInitialize();
+
+    /* Pre-existing unrelated mappings bracketing a 2 MiB PD boundary (0x180000000) */
+    const uint64_t unrel_rw = 0x000000017FF00000ULL;
+    const uint64_t unrel_rx = 0x0000000180100000ULL;
+    if (!NT_SUCCESS(Mm64AllocUserRegion(unrel_rw, 2U * PAGE_SIZE, PAGE64_USER | PAGE64_RW | PAGE64_NX)) ||
+        !NT_SUCCESS(Mm64AllocUserRegion(unrel_rx, 2U * PAGE_SIZE, PAGE64_USER | PAGE64_RW | PAGE64_NX))) {
+        fail_mask |= 0x01U;
+    } else {
+        *(volatile uint64_t *)(uintptr_t)unrel_rw = 0xCAFEBABE12345678ULL;
+        *(volatile uint8_t  *)(uintptr_t)unrel_rx = 0xC3U;
+        if (!NT_SUCCESS(Mm64ProtectUserRegion(unrel_rx, 2U * PAGE_SIZE, PAGE64_USER))) {
+            fail_mask |= 0x02U;
+        }
+    }
+
+    uint64_t base_pages = Mm64GetActivePages();
+    uint64_t pte_rw0 = Mm64QueryPteFlags(unrel_rw);
+    uint64_t pte_rx0 = Mm64QueryPteFlags(unrel_rx);
+
+    /* PD-boundary-crossing target: 4 pages [0x17FFFE000, 0x180002000) across 0x180000000 */
+    const uint64_t cross_va = 0x000000017FFFE000ULL;
+
+    /* 1. Sweep MM64_FAIL_ALLOC across countdowns 0..15 */
+    for (uint32_t c = 0U; c <= 15U; ++c) {
+        Mm64InjectFault(MM64_FAIL_ALLOC, c);
+        NTSTATUS st = Mm64AllocUserRegion(cross_va, 4U * PAGE_SIZE, PAGE64_USER | PAGE64_RW | PAGE64_NX);
+        Mm64InjectFault(MM64_FAIL_NONE, 0U);
+        if (NT_SUCCESS(st)) {
+            Mm64FreeUserRegion(cross_va, 4U * PAGE_SIZE);
+        }
+        if (Mm64GetActivePages() != base_pages ||
+            *(volatile uint64_t *)(uintptr_t)unrel_rw != 0xCAFEBABE12345678ULL ||
+            Mm64QueryPteFlags(unrel_rw) != pte_rw0 ||
+            Mm64QueryPteFlags(unrel_rx) != pte_rx0) {
+            fail_mask |= 0x04U;
+            break;
+        }
+    }
+
+    /* 2. Sweep MM64_FAIL_MAP across countdowns 0..5 */
+    for (uint32_t c = 0U; c <= 5U; ++c) {
+        Mm64InjectFault(MM64_FAIL_MAP, c);
+        NTSTATUS st = Mm64AllocUserRegion(cross_va, 4U * PAGE_SIZE, PAGE64_USER | PAGE64_RW | PAGE64_NX);
+        Mm64InjectFault(MM64_FAIL_NONE, 0U);
+        if (c < 4U && NT_SUCCESS(st)) { fail_mask |= 0x08U; break; }
+        if (NT_SUCCESS(st)) Mm64FreeUserRegion(cross_va, 4U * PAGE_SIZE);
+        if (Mm64GetActivePages() != base_pages ||
+            *(volatile uint64_t *)(uintptr_t)unrel_rw != 0xCAFEBABE12345678ULL ||
+            Mm64QueryPteFlags(unrel_rw) != pte_rw0 ||
+            Mm64QueryPteFlags(unrel_rx) != pte_rx0) {
+            fail_mask |= 0x10U;
+            break;
+        }
+    }
+
+    /* 3. Sweep MM64_FAIL_PROTECT across countdowns 0..2 on 2-section PE64 (headers, .text, .data) */
+    uint8_t pe2[1536];
+    PE64_LOADED_IMAGE img2;
+    build_2sec_pe64(pe2);
+    for (uint32_t c = 0U; c <= 2U; ++c) {
+        Mm64InjectFault(MM64_FAIL_PROTECT, c);
+        NTSTATUS st = Pe64LoadImage(pe2, sizeof(pe2), &img2);
+        Mm64InjectFault(MM64_FAIL_NONE, 0U);
+        if (NT_SUCCESS(st) || LdrGetLoadedModuleCount() != 0U ||
+            Mm64GetActivePages() != base_pages ||
+            *(volatile uint64_t *)(uintptr_t)unrel_rw != 0xCAFEBABE12345678ULL) {
+            fail_mask |= 0x20U;
+            break;
+        }
+    }
+
+    /* 4. Raw Pe64LoadImage logical boundary rejections */
+    build_2sec_pe64(pe2);
+    *(uint32_t *)(pe2 + 0x188 + 12) = 0x0400U; /* .text overlaps page-rounded headers */
+    if (NT_SUCCESS(Pe64LoadImage(pe2, sizeof(pe2), &img2))) fail_mask |= 0x40U;
+
+    build_2sec_pe64(pe2);
+    *(uint32_t *)(pe2 + 0x1B0 + 8) = 0x2000U; /* .data VirtualSize past SizeOfImage (0x3000) */
+    if (NT_SUCCESS(Pe64LoadImage(pe2, sizeof(pe2), &img2))) fail_mask |= 0x40U;
+
+    build_2sec_pe64(pe2);
+    *(uint64_t *)(pe2 + 0xB0) = 0x0000000174100100ULL; /* Unaligned ImageBase */
+    if (NT_SUCCESS(Pe64LoadImage(pe2, sizeof(pe2), &img2))) fail_mask |= 0x40U;
+
+    if (Mm64GetActivePages() != base_pages) fail_mask |= 0x80U;
+
+    Mm64FreeUserRegion(unrel_rw, 2U * PAGE_SIZE);
+    Mm64FreeUserRegion(unrel_rx, 2U * PAGE_SIZE);
+    __asm__ __volatile__ ("movq %0, %%cr3" : : "r"(saved_cr3) : "memory");
+    Mm64DestroyAddressSpace(test_cr3);
+    if (Mm64GetActivePages() != pages_0) fail_mask |= 0x100U;
+
+    if (fail_mask == 0U) {
+        Hal64Puts("[ADV64] Adversarial sweep PASS (alloc 0..15, map 0..5, protect 0..2 across PD boundary, unrelated mappings & raw Pe64 boundaries verified)\n");
+        return TRUE;
+    }
+    Hal64Puts("[ADV64] Adversarial sweep FAIL (mask=");
+    Hal64PrintHex(fail_mask);
+    Hal64Puts(")\n");
+    return FALSE;
+}
+
 static BOOLEAN run_rollback_tests64(void) {
     uint64_t pages_0 = Mm64GetActivePages();
     uint32_t fail_mask = 0U;
@@ -765,7 +919,8 @@ static void mount_hive_and_exec_disk64(void) {
     BOOLEAN prot_ok = run_protect_atomicity_tests64();
     BOOLEAN rb_ok = run_rollback_tests64();
     BOOLEAN deps_ok = run_dependency_edge_tests64();
-    BOOLEAN sec_ok = (exit_ok && wx_ok && prot_ok && rb_ok && deps_ok);
+    BOOLEAN adv_ok  = run_adversarial_sweep_tests64();
+    BOOLEAN sec_ok  = (exit_ok && wx_ok && prot_ok && rb_ok && deps_ok && adv_ok);
     if (!NT_SUCCESS(r1) || ex1 != STATUS_SUCCESS) sec_ok = FALSE;
     if (!NT_SUCCESS(rf_null) || fex_null != STATUS_ACCESS_VIOLATION ||
         !fi_null.Faulted || fi_null.Vector != 14ULL || fi_null.Rip != 0x0000000150001002ULL || fi_null.Cr2 != 0ULL ||
@@ -788,6 +943,7 @@ static void mount_hive_and_exec_disk64(void) {
     if (NT_SUCCESS(KiDispatchSyscall64(SYSCALL64_WRITE_CONSOLE, 0xFFFF800000000000ULL, 16ULL, 0, 0))) sec_ok = FALSE;
     if (NT_SUCCESS(KiDispatchSyscall64(SYSCALL64_ALLOC_VM, 0x00007FFFFFFEF000ULL, 0x20000ULL, 0, 0))) sec_ok = FALSE;
 
+    g_BootAllTestsPass64 = sec_ok;
     if (sec_ok) {
         Hal64Puts("[SEC64] Security & W^X/NX tests PASS (NULL/RO RIP+CR2+ErrCode & NX stack-range verified, RWX blocked, 2x WIN32HEL OK)\n");
     } else {
@@ -892,6 +1048,14 @@ static void run_prompt64(void) {
             NTSTATUS exit_st = STATUS_UNSUCCESSFUL;
             Ps64RunNativePeImage(g_NativePe64Image, sizeof(g_NativePe64Image), "native_hello64.exe", &exit_st);
             Hal64Puts("[PS64] ExitStatus="); Hal64PrintHex((uint64_t)(uint32_t)exit_st); Hal64Puts("\n");
+        } else if (str_eq(line, "ci-exit")) {
+            if (g_BootAllTestsPass64) {
+                Hal64Puts("[CI64] Guest completion signal: PASS (isa-debug-exit=1)\n");
+                __asm__ __volatile__ ("outl %0, %1" : : "a"((uint32_t)0x00U), "Nd"((uint16_t)0xF4U));
+            } else {
+                Hal64Puts("[CI64] Guest completion signal: FAIL (isa-debug-exit=3)\n");
+                __asm__ __volatile__ ("outl %0, %1" : : "a"((uint32_t)0x01U), "Nd"((uint16_t)0xF4U));
+            }
         } else if (str_eq(line, "halt")) {
             Hal64Puts("[HAL64] Halting CPU...\n");
             __asm__ __volatile__ ("cli");
@@ -906,7 +1070,7 @@ void KiSystemStartup64(uint64_t multiboot_magic, uint64_t mbi_phys, uint64_t ker
     (void)mbi_phys;
     Hal64InitSerial();
     Hal64Puts("\n============================================================\n");
-    Hal64Puts("  Project Monolith: Apex (Phase 8 amd64 Graphical Server)\n");
+    Hal64Puts("  Auberon-OS (Phase 8 amd64 Graphical Server)\n");
     Hal64Puts("  64-bit Long Mode | BGA 800x600x32 | Ring 3 CMD & GUIAPP\n");
     Hal64Puts("============================================================\n");
     if (multiboot_magic == 0x2BADB002ULL) {

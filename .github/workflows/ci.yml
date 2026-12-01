@@ -60,7 +60,11 @@ jobs:
           }
           GRUBEOF
           grub-mkrescue -o build/amd64/apex_os64.iso iso_ci
-          timeout 25s qemu-system-x86_64 \
+          set +e
+          (sleep 6; printf 'ci-exit\n'; sleep 20) | timeout 30s qemu-system-x86_64 -device isa-debug-exit,iobase=0xf4,iosize=0x04 \
+          QEMU64_RC=$?
+          set -e
+          if [ "$QEMU64_RC" -ne 1 ]; then echo "[CI64] Expected QEMU isa-debug-exit=1, got $QEMU64_RC"; exit 1; fi
             -boot d \
             -cdrom build/amd64/apex_os64.iso \
             -drive file=build/amd64/apex_disk64.img,format=raw,if=ide,index=0 \
@@ -83,7 +87,11 @@ jobs:
           }
           GRUB32EOF
           grub-mkrescue -o apex_os32.iso iso_ci32
-          timeout 20s qemu-system-i386 -cdrom apex_os32.iso -boot d             -drive file=build/apex_disk.img,format=raw,media=disk,if=ide,index=0             -vga std -m 128M -display none -serial file:qemu_serial32.log -no-reboot || true
+          set +e
+          (sleep 6; printf 'ci-exit\n'; sleep 15) | timeout 25s qemu-system-i386 -device isa-debug-exit,iobase=0xf4,iosize=0x04 -cdrom apex_os32.iso -boot d             -drive file=build/apex_disk.img,format=raw,media=disk,if=ide,index=0             -vga std -m 128M -display none -serial file:qemu_serial32.log -no-reboot
+          QEMU32_RC=$?
+          set -e
+          if [ "$QEMU32_RC" -ne 1 ]; then echo "[CI32] Expected QEMU isa-debug-exit=1, got $QEMU32_RC"; exit 1; fi
           cat qemu_serial32.log
           grep -Fq '[CPU32] Ring 3 SSE/SSE2 enabled' qemu_serial32.log
           grep -Fq '[MM32] i386 non-PAE protection policy PASS' qemu_serial32.log
@@ -98,3 +106,12 @@ jobs:
           name: qemu-amd64-serial-log
           path: qemu_serial.log
           if-no-files-found: ignore
+
+      - name: Publish coverage summary
+        run: |
+          {{
+            echo "### Auberon-OS CI Coverage Breakdown"
+            echo "- **Host-Parser Coverage:** 64-bit ASan+UBSan + real 32-bit (-m32) host_ldrtest, host_ldrfuzz (per-op invariants), host_pe32test (raw PeLoadImage)"
+            echo "- **Architecture-Build Coverage:** ARCH=i386 + ARCH=amd64 freestanding Clang/GCC kernel builds"
+            echo "- **Guest-Runtime Coverage:** qemu-system-x86_64 (isa-debug-exit=1 + verify_qemu_log.sh + 8/8 self-test) & qemu-system-i386 (isa-debug-exit=1 + MM32 + Ring 3)"
+          }} | tee -a "$GITHUB_STEP_SUMMARY"

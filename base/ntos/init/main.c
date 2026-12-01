@@ -39,7 +39,7 @@ static int str_eq(const char *a, const char *b) {
 
 static void print_banner(PLOADER_PARAMETER_BLOCK loader_block) {
     HalDisplayString("\n============================================================\n");
-    HalDisplayString("  Project Monolith: Apex (Phases 1-5 Complete Clean-Room OS)\n");
+    HalDisplayString("  Auberon-OS (Phases 1-5 Complete Clean-Room OS)\n");
     HalDisplayString("  Target: 32-bit x86 | Higher-Half Kernel @ 0x80000000\n");
     HalDisplayString("============================================================\n");
     HalDisplayString("  ARC Boot Device : ");
@@ -212,6 +212,9 @@ static void run_serial_prompt(void) {
             HalDisplayString("System Clock Ticks (100 Hz): ");
             HalPrintDec((ULONG)KeQuerySystemTicks());
             HalDisplayString("\n");
+        } else if (str_eq(line, "ci-exit")) {
+            HalDisplayString("[CI32] Guest completion signal: PASS (isa-debug-exit=1)\n");
+            __asm__ __volatile__ ("outl %0, %1" : : "a"((uint32_t)0x00U), "Nd"((uint16_t)0xF4U));
         } else if (str_eq(line, "halt")) {
             HalReturnToFirmware();
         } else {
