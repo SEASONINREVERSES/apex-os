@@ -910,6 +910,21 @@ static void mount_hive_and_exec_disk64(void) {
     NTSTATUS rf_rwx = Ps64RunNativePeImage(test_pe, sizeof(test_pe), "reject_rwx64.exe", NULL);
 
     NTSTATUS r2 = launch_disk_pe64_ex("\\APEX\\WIN32HEL.EXE", &ex2);
+    {
+        uint8_t *ext_raw = NULL;
+        SIZE_T ext_sz = 0;
+        if (NT_SUCCESS(Fat32ReadWholeFile("\\APEX\\EXTHELLO.EXE", &ext_raw, &ext_sz))) {
+            ExFreePoolWithTag(ext_raw, FAT_POOL_TAG);
+            NTSTATUS ext_ex = STATUS_UNSUCCESSFUL;
+            NTSTATUS ext_r  = launch_disk_pe64_ex("\\APEX\\EXTHELLO.EXE", &ext_ex);
+            if (NT_SUCCESS(ext_r) && ext_ex == STATUS_SUCCESS) {
+                Hal64Puts("[EXTCOMPAT64] External PE32+ exited cleanly with NTSTATUS=0x00000000 (PASS)\n");
+            } else {
+                Hal64Puts("[EXTCOMPAT64] External PE32+ FAIL\n");
+                r2 = STATUS_UNSUCCESSFUL;
+            }
+        }
+    }
     uint64_t pages_after = Mm64GetActivePages();
 
     static const uint8_t bad_pe[16] = { 'M', 'Z', 0, 0 };

@@ -233,6 +233,7 @@ KERNEL32_DLL := $(BUILD_DIR)/KERNEL32.DLL
 W32H_ELF     := $(BUILD_DIR)/win32hello64.elf
 W32H_BIN     := $(BUILD_DIR)/win32hello64.bin
 WIN32HEL_EXE := $(BUILD_DIR)/WIN32HEL.EXE
+EXTHELLO_EXE := build/ext_compat/EXTHELLO.EXE
 SYSTEM_HIV := $(BUILD_DIR)/SYSTEM.HIV
 TJF_IMG    := $(BUILD_DIR)/apex_tjf64.img
 DISK_IMG   := $(BUILD_DIR)/apex_disk64.img
@@ -355,7 +356,7 @@ $(K32_BIN): $(K32_ELF)
 	$(OBJCOPY) -O binary $< $@
 
 $(KERNEL32_DLL): $(K32_ELF) $(K32_BIN) tools/mkpe64_dll.py
-	python3 tools/mkpe64_dll.py KERNEL32.DLL $(K32_ELF) $(K32_BIN) $(KERNEL32_DLL) GetLastError SetLastError GetTickCount64 WriteConsoleA ExitProcess
+	python3 tools/mkpe64_dll.py KERNEL32.DLL $(K32_ELF) $(K32_BIN) $(KERNEL32_DLL) GetStdHandle GetLastError SetLastError GetTickCount64 WriteConsoleA ExitProcess
 
 $(BUILD_DIR)/base/subsys/win32hello64.o: base/subsys/win32hello64.c
 	@mkdir -p $(dir $@)
@@ -371,7 +372,7 @@ $(WIN32HEL_EXE): $(W32H_BIN) tools/mkpe64_imp.py
 	python3 tools/mkpe64_imp.py $(W32H_BIN) $(WIN32HEL_EXE)
 
 $(DISK_IMG): $(NATIVE_EXE) $(SYSTEM_HIV) $(CMD_EXE) $(GUI_EXE) $(KERNEL32_DLL) $(WIN32HEL_EXE) $(FONTS_PAK) $(ICONS_PAK) tools/mkdisk.py
-	python3 tools/mkdisk.py $(NATIVE_EXE) $(SYSTEM_HIV) $(DISK_IMG) $(CMD_EXE) $(GUI_EXE) --fonts-pak $(FONTS_PAK) --icons-pak $(ICONS_PAK) --extra KERNEL32.DLL=$(KERNEL32_DLL) --extra WIN32HEL.EXE=$(WIN32HEL_EXE)
+	python3 tools/mkdisk.py $(NATIVE_EXE) $(SYSTEM_HIV) $(DISK_IMG) $(CMD_EXE) $(GUI_EXE) --fonts-pak $(FONTS_PAK) --icons-pak $(ICONS_PAK) --extra KERNEL32.DLL=$(KERNEL32_DLL) --extra WIN32HEL.EXE=$(WIN32HEL_EXE) $(if $(wildcard $(EXTHELLO_EXE)),--extra EXTHELLO.EXE=$(EXTHELLO_EXE),)
 	@echo "[AMD64 STAGE 2 OK] Mastered 16 MiB FAT32 Disk Image (NATIVE+CMD+GUIAPP+KERNEL32.DLL+WIN32HEL.EXE): $(DISK_IMG)"
 
 $(BUILD_DIR)/%.o: %.S

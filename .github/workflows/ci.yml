@@ -16,7 +16,7 @@ jobs:
       - name: Install cross-build & QEMU boot test dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y gcc-multilib nasm mtools grub-pc-bin xorriso qemu-system-x86 python3 python3-pil fonts-dejavu-core
+          sudo apt-get install -y gcc-multilib gcc-mingw-w64-x86-64 nasm mtools grub-pc-bin xorriso qemu-system-x86 python3 python3-pil fonts-dejavu-core
 
       - name: Run host unit & compatibility test harnesses
         run: |
@@ -39,6 +39,9 @@ jobs:
 
       - name: Build clean amd64 release kernel, PE32+ KERNEL32.DLL, WIN32HEL.EXE, and FAT32 disk
         run: |
+          mkdir -p build/ext_compat
+          x86_64-w64-mingw32-gcc -O2 -nostdlib -fno-asynchronous-unwind-tables -e mainCRTStartup -Wl,--subsystem,console -Wl,--image-base,0x140000000 apps/ext_compat/ext_hello.c -lkernel32 -o build/ext_compat/EXTHELLO.EXE
+          x86_64-w64-mingw32-objdump -p build/ext_compat/EXTHELLO.EXE | grep -E 'DLL Name|GetStdHandle|WriteConsoleA|SetLastError|GetLastError|GetTickCount64|ExitProcess'
           make ARCH=amd64 clean
           make ARCH=amd64
 
@@ -61,7 +64,7 @@ jobs:
           GRUBEOF
           grub-mkrescue -o build/amd64/apex_os64.iso iso_ci
           set +e
-          (sleep 8; printf '\nci-exit\n'; sleep 20) | timeout 35s qemu-system-x86_64 \
+          (for i in $(seq 1 14); do sleep 2; printf '\nci-exit\n'; done) | timeout 35s qemu-system-x86_64 \
             -M pc -cpu qemu64 -m 256 \
             -device isa-debug-exit,iobase=0xf4,iosize=0x04 \
             -cdrom build/amd64/apex_os64.iso -boot d \
@@ -74,6 +77,7 @@ jobs:
           if [ "$QEMU64_RC" -ne 33 ]; then echo "[CI64] Expected QEMU isa-debug-exit=33, got $QEMU64_RC"; exit 1; fi
           bash tools/verify_qemu_log.sh qemu_serial.log
           bash tools/verify_qemu_log.sh --self-test qemu_serial.log
+          grep -Fq '[EXTCOMPAT64] External MinGW-w64 PE32+ EXTHELLO.EXE PASS' qemu_serial.log
       - name: Build Multiboot ISO and run QEMU i386 boot & protection-policy verification
         run: |
           mkdir -p iso_ci32/boot/grub
@@ -89,7 +93,7 @@ jobs:
           GRUB32EOF
           grub-mkrescue -o apex_os32.iso iso_ci32
           set +e
-          (sleep 8; printf '\nci-exit\n'; sleep 15) | timeout 30s qemu-system-i386 \
+          (for i in $(seq 1 12); do sleep 2; printf '\nci-exit\n'; done) | timeout 30s qemu-system-i386 \
             -M pc -cpu pentium3 -m 256 \
             -device isa-debug-exit,iobase=0xf4,iosize=0x04 \
             -cdrom apex_os32.iso -boot d \
@@ -117,5 +121,6 @@ jobs:
             echo "### Auberon-OS CI Coverage Breakdown"
             echo "- **Host-Parser Coverage:** 64-bit ASan+UBSan + real 32-bit (-m32) host_ldrtest, host_ldrfuzz (per-op invariants), host_pe32test (raw PeLoadImage)"
             echo "- **Architecture-Build Coverage:** ARCH=i386 + ARCH=amd64 freestanding Clang/GCC kernel builds"
+            echo "- **External Compatibility Target:** Independent MinGW-w64 PE32+ EXTHELLO.EXE (6 KERNEL32.dll imports) executed in Ring 3 on amd64"
             echo "- **Guest-Runtime Coverage:** qemu-system-x86_64 (isa-debug-exit=33 + verify_qemu_log.sh + 8/8 self-test) & qemu-system-i386 (isa-debug-exit=33 + MM32 + Ring 3)"
           }} | tee -a "$GITHUB_STEP_SUMMARY"

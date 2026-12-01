@@ -586,7 +586,7 @@ NTSTATUS Ps64RunNativePeImage(const uint8_t *raw_pe, SIZE_T raw_size, PCSTR name
     g_LastUserFault64.Cr2     = 0;
     g_LastUserExitStatus64    = STATUS_UNSUCCESSFUL;
     g_InUser64 = TRUE;
-    exit_st = KiEnterUserMode64(pe.EntryPoint, user_stack_base - 32ULL, g_NativeReturnCtx64);
+    exit_st = KiEnterUserMode64(pe.EntryPoint, user_stack_base - 40ULL, g_NativeReturnCtx64);
     g_InUser64 = FALSE;
     st = STATUS_SUCCESS;
 

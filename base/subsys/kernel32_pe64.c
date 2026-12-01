@@ -51,6 +51,15 @@ uint64_t GetTickCount64(void) {
 }
 
 __attribute__((ms_abi))
+uint64_t GetStdHandle(uint32_t std_handle) {
+    if (std_handle == 0xFFFFFFF6U || std_handle == 0xFFFFFFF5U || std_handle == 0xFFFFFFF4U) {
+        return (uint64_t)std_handle;
+    }
+    SetLastError(6U);
+    return 0xFFFFFFFFFFFFFFFFULL;
+}
+
+__attribute__((ms_abi))
 int32_t WriteConsoleA(uint64_t handle, const char *buf, uint32_t len, uint32_t *written, void *reserved) {
     (void)handle; (void)reserved;
     if (!buf && len > 0U) {
