@@ -22,7 +22,7 @@ verify_log() {
         '[PROT64] Atomic preflight Mm64ProtectUserRegion PASS'
         '[DEPS64] Loader dependency edge cases PASS (zero-RVA, self-import, 2-DLL cycle, chain, refcount/page unwind, post-fail WIN32HEL OK)'
         '[ADV64] Adversarial sweep PASS'
-        '[CI64] Guest completion signal: PASS (isa-debug-exit=1)'
+        '[CI64] Guest completion signal: PASS (isa-debug-exit=33)'
         '[PS64] User-mode exception caught'
         '[SEC64] Security & W^X/NX tests PASS'
         '[TJF] MFT USA fixup & restore        : PASS'

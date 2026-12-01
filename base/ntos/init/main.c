@@ -213,8 +213,8 @@ static void run_serial_prompt(void) {
             HalPrintDec((ULONG)KeQuerySystemTicks());
             HalDisplayString("\n");
         } else if (str_eq(line, "ci-exit")) {
-            HalDisplayString("[CI32] Guest completion signal: PASS (isa-debug-exit=1)\n");
-            __asm__ __volatile__ ("outl %0, %1" : : "a"((uint32_t)0x00U), "Nd"((uint16_t)0xF4U));
+            HalDisplayString("[CI32] Guest completion signal: PASS (isa-debug-exit=33)\n");
+            __asm__ __volatile__ ("outl %0, %1" : : "a"((uint32_t)0x10U), "Nd"((uint16_t)0xF4U));
         } else if (str_eq(line, "halt")) {
             HalReturnToFirmware();
         } else {

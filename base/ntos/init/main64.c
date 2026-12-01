@@ -1050,11 +1050,11 @@ static void run_prompt64(void) {
             Hal64Puts("[PS64] ExitStatus="); Hal64PrintHex((uint64_t)(uint32_t)exit_st); Hal64Puts("\n");
         } else if (str_eq(line, "ci-exit")) {
             if (g_BootAllTestsPass64) {
-                Hal64Puts("[CI64] Guest completion signal: PASS (isa-debug-exit=1)\n");
-                __asm__ __volatile__ ("outl %0, %1" : : "a"((uint32_t)0x00U), "Nd"((uint16_t)0xF4U));
+                Hal64Puts("[CI64] Guest completion signal: PASS (isa-debug-exit=33)\n");
+                __asm__ __volatile__ ("outl %0, %1" : : "a"((uint32_t)0x10U), "Nd"((uint16_t)0xF4U));
             } else {
-                Hal64Puts("[CI64] Guest completion signal: FAIL (isa-debug-exit=3)\n");
-                __asm__ __volatile__ ("outl %0, %1" : : "a"((uint32_t)0x01U), "Nd"((uint16_t)0xF4U));
+                Hal64Puts("[CI64] Guest completion signal: FAIL (isa-debug-exit=35)\n");
+                __asm__ __volatile__ ("outl %0, %1" : : "a"((uint32_t)0x11U), "Nd"((uint16_t)0xF4U));
             }
         } else if (str_eq(line, "halt")) {
             Hal64Puts("[HAL64] Halting CPU...\n");
