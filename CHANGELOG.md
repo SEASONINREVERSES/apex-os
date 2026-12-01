@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.18] - 2026-11-30
+### Fixed
+- Aligned the 3 `[TJF]` PASS marker strings in `tools/verify_qemu_log.sh` to match the exact spacing emitted by `drivers/fs/tjf.c`.
+### Added
+- Added `tools/host_ldrfuzz.c` covering forced PE32/PE32+ rebasing, on-demand DLL import callback resolution, and a deterministic 5,000-case malformed-PE corpus fuzzer (seed `0xA9E505F00218`), executed on both 64-bit and real 32-bit (`gcc -m32`) builds in `.github/workflows/ci.yml`.
+
+
 ## [0.2.17] - 2026-11-30
 ### Added
 - Added `SYSCALL64_PROTECT_VM` (`0x0009`) and live Ring 3 effective-permission verification fixtures (`wx_trans_exec64.exe`, `wx_trans_ro64.exe`) proving RWX rejection, valid `RW+NX -> RX` transition execution (`0x1337`), and post-RX write `#PF` enforcement (`CR2=0x171000000`).
