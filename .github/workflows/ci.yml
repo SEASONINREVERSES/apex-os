@@ -74,7 +74,7 @@ jobs:
           if [ "$QEMU64_RC" -ne 33 ]; then echo "[CI64] Expected QEMU isa-debug-exit=33, got $QEMU64_RC"; exit 1; fi
           bash tools/verify_qemu_log.sh qemu_serial.log
           bash tools/verify_qemu_log.sh --self-test qemu_serial.log
-- name: Build Multiboot ISO and run QEMU i386 boot & protection-policy verification
+      - name: Build Multiboot ISO and run QEMU i386 boot & protection-policy verification
         run: |
           mkdir -p iso_ci32/boot/grub
           cp build/apex_krnl.elf iso_ci32/boot/apex_krnl.elf
@@ -103,7 +103,7 @@ jobs:
           grep -Fq '[MM32] i386 non-PAE protection policy PASS' qemu_serial_i386.log
           grep -Fq '[PS] Disk PE returned: Launch=0x00000000, ExitStatus=0x00000000' qemu_serial_i386.log
           grep -Fq '[CI32] Guest completion signal: PASS (isa-debug-exit=33)' qemu_serial_i386.log
-- name: Upload QEMU serial boot log
+      - name: Upload QEMU serial boot log
         if: always()
         uses: actions/upload-artifact@v4
         with:
