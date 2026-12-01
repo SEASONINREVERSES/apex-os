@@ -55,14 +55,8 @@ jobs:
             -drive file=build/amd64/apex_disk64.img,format=raw,if=ide,index=0 \
             -vga std -m 256M -display none -serial file:qemu_serial.log -no-reboot || true
           cat qemu_serial.log
-          grep -Fq '[BOOT64] Multiboot v1 -> 4-level PML4 Long Mode verified.' qemu_serial.log
-          grep -Fq '[CPU64] Ring 3 SSE/SSE2 enabled' qemu_serial.log
-          grep -Fq 'Dynamically loaded PE32+ DLL \APEX\KERNEL32.DLL' qemu_serial.log
-          test "$(grep -Fc '[WIN32HELLO] Dynamic IAT -> KERNEL32.DLL!WriteConsoleA OK (TEB LastError=0x1337 PASS)' qemu_serial.log)" -ge 2
-          ! grep -Fq 'TRAILING_IGNORED' qemu_serial.log
-          grep -Fq '[PS64] User-mode exception caught' qemu_serial.log
-          grep -Fq '[SEC64] Security & W^X/NX tests PASS' qemu_serial.log
-          grep -Fq 'apex64-krnl>' qemu_serial.log
+          bash ./tools/verify_qemu_log.sh qemu_serial.log
+          bash ./tools/verify_qemu_log.sh --self-test qemu_serial.log
 
       - name: Upload QEMU serial boot log
         if: always()

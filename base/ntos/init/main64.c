@@ -219,6 +219,85 @@ static BOOLEAN run_rollback_tests64(void) {
     return FALSE;
 }
 
+
+static BOOLEAN run_wx_transition_tests64(void) {
+    uint64_t pages_0 = Mm64GetActivePages();
+    /* Fixture 1: Alloc RW+NX @ 0x171000000 -> reject RWX protect -> write payload -> protect RX -> call -> exit 0x1337 */
+    static const uint8_t code_wx_exec[] = {
+        0x49, 0xBA, 0x00, 0x00, 0x00, 0x71, 0x01, 0x00, 0x00, 0x00,
+        0xBA, 0x00, 0x10, 0x00, 0x00,
+        0xB8, 0x02, 0x00, 0x00, 0x00,
+        0x0F, 0x05,
+        0x85, 0xC0, 0x75, 0x3F,
+        0x41, 0xB8, 0x06, 0x00, 0x00, 0x00,
+        0xB8, 0x09, 0x00, 0x00, 0x00,
+        0x0F, 0x05,
+        0x85, 0xC0, 0x79, 0x2E,
+        0x41, 0xC7, 0x02, 0xB8, 0x37, 0x13, 0x00,
+        0x66, 0x41, 0xC7, 0x42, 0x04, 0x00, 0xC3,
+        0x41, 0xB8, 0x04, 0x00, 0x00, 0x00,
+        0xB8, 0x09, 0x00, 0x00, 0x00,
+        0x0F, 0x05,
+        0x85, 0xC0, 0x75, 0x0F,
+        0x41, 0xFF, 0xD2,
+        0x89, 0xC2,
+        0x45, 0x31, 0xD2,
+        0xB8, 0x03, 0x00, 0x00, 0x00,
+        0x0F, 0x05,
+        0xBA, 0xAD, 0xDE, 0x00, 0x00,
+        0x45, 0x31, 0xD2,
+        0xB8, 0x03, 0x00, 0x00, 0x00,
+        0x0F, 0x05
+    };
+    /* Fixture 2: Alloc RW+NX @ 0x171000000 -> write succeeds -> protect RX -> write faults (#PF P|W|U @ RIP+0x27, CR2=0x171000000) */
+    static const uint8_t code_wx_ro[] = {
+        0x49, 0xBA, 0x00, 0x00, 0x00, 0x71, 0x01, 0x00, 0x00, 0x00,
+        0xBA, 0x00, 0x10, 0x00, 0x00,
+        0xB8, 0x02, 0x00, 0x00, 0x00,
+        0x0F, 0x05,
+        0x41, 0xC6, 0x02, 0x42,
+        0x41, 0xB8, 0x04, 0x00, 0x00, 0x00,
+        0xB8, 0x09, 0x00, 0x00, 0x00,
+        0x0F, 0x05,
+        0x41, 0xC6, 0x02, 0x90,
+        0xBA, 0xAD, 0xDE, 0x00, 0x00,
+        0x45, 0x31, 0xD2,
+        0xB8, 0x03, 0x00, 0x00, 0x00,
+        0x0F, 0x05
+    };
+
+    uint8_t pe_buf[1024];
+    NTSTATUS ex_exec = STATUS_UNSUCCESSFUL, ex_ro = STATUS_SUCCESS;
+    APEX_USER_FAULT_INFO fi_ro;
+
+    build_ring3_test_pe64(pe_buf, code_wx_exec, sizeof(code_wx_exec));
+    NTSTATUS r_exec = Ps64RunNativePeImage(pe_buf, sizeof(pe_buf), "wx_trans_exec64.exe", &ex_exec);
+
+    build_ring3_test_pe64(pe_buf, code_wx_ro, sizeof(code_wx_ro));
+    NTSTATUS r_ro = Ps64RunNativePeImage(pe_buf, sizeof(pe_buf), "wx_trans_ro64.exe", &ex_ro);
+    Ps64GetLastUserFault(&fi_ro);
+
+    BOOLEAN ok = (NT_SUCCESS(r_exec) && ex_exec == (NTSTATUS)0x00001337L &&
+                  NT_SUCCESS(r_ro) && ex_ro == STATUS_ACCESS_VIOLATION &&
+                  fi_ro.Faulted && fi_ro.Vector == 14ULL &&
+                  (fi_ro.ErrCode & 0x07ULL) == 0x07ULL &&
+                  fi_ro.Rip == 0x0000000150001027ULL &&
+                  fi_ro.Cr2 == 0x0000000171000000ULL &&
+                  Mm64GetActivePages() == pages_0);
+
+    if (ok) {
+        Hal64Puts("[WXTRANS64] RW+NX->RX transition & effective perm tests PASS (RWX blocked, RX exec=0x1337, post-RX write #PF CR2=0x171000000)\n");
+        return TRUE;
+    }
+    Hal64Puts("[WXTRANS64] RW+NX->RX transition & effective perm tests FAIL (exec=");
+    Hal64PrintHex((uint64_t)(uint32_t)ex_exec);
+    Hal64Puts(" ro="); Hal64PrintHex((uint64_t)(uint32_t)ex_ro);
+    Hal64Puts(" cr2="); Hal64PrintHex(fi_ro.Cr2);
+    Hal64Puts(" rip="); Hal64PrintHex(fi_ro.Rip);
+    Hal64Puts(")\n");
+    return FALSE;
+}
+
 static void mount_hive_and_exec_disk64(void) {
     uint8_t *hiv_buf = NULL;
     SIZE_T   hiv_sz  = 0;
@@ -333,8 +412,9 @@ static void mount_hive_and_exec_disk64(void) {
     static const uint8_t bad_pe[16] = { 'M', 'Z', 0, 0 };
     PE64_LOADED_IMAGE dummy_pe;
     extern NTSTATUS KiDispatchSyscall64(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
+    BOOLEAN wx_ok = run_wx_transition_tests64();
     BOOLEAN rb_ok = run_rollback_tests64();
-    BOOLEAN sec_ok = (exit_ok && rb_ok);
+    BOOLEAN sec_ok = (exit_ok && wx_ok && rb_ok);
     if (!NT_SUCCESS(r1) || ex1 != STATUS_SUCCESS) sec_ok = FALSE;
     if (!NT_SUCCESS(rf_null) || fex_null != STATUS_ACCESS_VIOLATION ||
         !fi_null.Faulted || fi_null.Vector != 14ULL || fi_null.Rip != 0x0000000150001002ULL || fi_null.Cr2 != 0ULL ||

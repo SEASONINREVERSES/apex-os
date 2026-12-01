@@ -452,6 +452,15 @@ NTSTATUS KiDispatchSyscall64(uint64_t ordinal, uint64_t a0, uint64_t a1, uint64_
             return Mm64AllocUserRegion(a0, (SIZE_T)a1, PAGE64_USER | PAGE64_RW | PAGE64_NX);
         }
 
+        case SYSCALL64_PROTECT_VM: {
+            if (a0 < 0x10000ULL || a0 >= MM_USER_PROBE_ADDRESS64 ||
+                a1 == 0 || a1 > (16ULL * 1024ULL * 1024ULL) ||
+                a1 > MM_USER_PROBE_ADDRESS64 - a0) {
+                return STATUS_INVALID_PARAMETER;
+            }
+            return Mm64ProtectUserRegion(a0, (SIZE_T)a1, a2);
+        }
+
         case SYSCALL64_TERMINATE_PROCESS:
             Ps64TerminateCurrentNative((NTSTATUS)a1);
 

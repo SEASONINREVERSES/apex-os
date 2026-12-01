@@ -166,5 +166,6 @@ void __attribute__((noreturn)) Ps64TerminateCurrentNative(NTSTATUS exit_status);
 #define SYSCALL64_READ_FILE_TEXT     0x0006U
 #define SYSCALL64_QUERY_REG_VALUE    0x0007U
 #define SYSCALL64_WRITE_CONSOLE      0x0008U
+#define SYSCALL64_PROTECT_VM         0x0009U
 
 #endif /* APEX_ARCH64_H */

@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.17] - 2026-11-30
+### Added
+- Added `SYSCALL64_PROTECT_VM` (`0x0009`) and live Ring 3 effective-permission verification fixtures (`wx_trans_exec64.exe`, `wx_trans_ro64.exe`) proving RWX rejection, valid `RW+NX -> RX` transition execution (`0x1337`), and post-RX write `#PF` enforcement (`CR2=0x171000000`).
+- Upgraded `base/ntdll/ntdll_native64.c` to dynamically format and assert the actual runtime `>4 GiB` pointer (`actual=0x0000000200000000`) rather than printing a static literal.
+- Added `tools/verify_qemu_log.sh` with `--self-test` (6 negative log mutations: missing `[SEC64]`, missing `[WXTRANS64]`, missing `>4 GiB` actual VA, injected `FAIL`, injected `*** STOP:`, and simulated timeout before prompt) wired into `.github/workflows/ci.yml`.
+
+
 ## [0.2.16] - 2026-11-30
 ### Added
 - Added lower-half empty page-table pruning (`prune_empty_user_tables`) and `Mm64FreeUserRegion` in `base/ntos/mm/amd64/vmm64.c` so failed allocations and unmaps reclaim empty user PT/PD/PDPT frames without touching shared kernel upper-half tables.

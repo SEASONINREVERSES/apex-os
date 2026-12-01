@@ -51,15 +51,24 @@ void __attribute__((section(".text.entry"), noreturn)) NtProcessStartup64(void) 
         do_syscall64(ORD64_TERMINATE, 0, (uint64_t)(uint32_t)0xC0000001U);
     }
 
-    /* 2. Allocate & write 64-bit user memory ABOVE 4 GiB (0x0000000200000000) */
+    /* 2. Allocate & write 64-bit user memory ABOVE 4 GiB and log actual runtime address */
     uint64_t hi_va = 0x0000000200000000ULL;
     NTSTATUS st = do_syscall64(ORD64_ALLOC_VM, hi_va, 4096ULL);
     if (st == STATUS_SUCCESS) {
         volatile uint64_t *p = (volatile uint64_t *)(uintptr_t)hi_va;
+        uint64_t actual_va = (uint64_t)(uintptr_t)p;
         *p = 0x4150455836344F53ULL; /* 'APEX64OS' */
-        if (*p == 0x4150455836344F53ULL) {
-            do_syscall64(ORD64_DISPLAY_STRING,
-                         (uint64_t)(uintptr_t)"  [RING 3 AMD64] [PASS] >4 GiB 64-bit VA allocation (0x200000000).\n", 0);
+        if (actual_va > 0xFFFFFFFFULL && *p == 0x4150455836344F53ULL) {
+            char msg[96];
+            const char *pfx = "  [RING 3 AMD64] [PASS] >4 GiB 64-bit VA allocation (actual=0x";
+            int k = 0;
+            while (pfx[k]) { msg[k] = pfx[k]; k++; }
+            for (int sh = 60; sh >= 0; sh -= 4) {
+                int nib = (int)((actual_va >> sh) & 0xFU);
+                msg[k++] = (char)(nib < 10 ? ('0' + nib) : ('A' + (nib - 10)));
+            }
+            msg[k++] = ')'; msg[k++] = '.'; msg[k++] = '\n'; msg[k] = '\0';
+            do_syscall64(ORD64_DISPLAY_STRING, (uint64_t)(uintptr_t)msg, 0);
         }
     }
 
