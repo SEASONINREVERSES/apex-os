@@ -27,6 +27,10 @@ jobs:
           ./build/host/host_ldrfuzz
           gcc -m32 -O2 -Wall -Wextra -Werror -Ipublic/include tools/host_ldrfuzz.c lib/apex_ldr/ldr.c -o build/host/host_ldrfuzz32
           ./build/host/host_ldrfuzz32
+          gcc -O2 -Wall -Wextra -Werror -Ipublic/include tools/host_pe32test.c base/ntos/mm/pe.c -o build/host/host_pe32test
+          ./build/host/host_pe32test
+          gcc -m32 -O2 -Wall -Wextra -Werror -Ipublic/include tools/host_pe32test.c base/ntos/mm/pe.c -o build/host/host_pe32test32
+          ./build/host/host_pe32test32
 
       - name: Build amd64 with clean Win32 RELAY=1 API tracing
         run: |

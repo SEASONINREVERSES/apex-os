@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.19] - 2026-11-30
+### Security
+- Hardened the raw i386 PE32 loader (`base/ntos/mm/pe.c`): validated complete section-header tables against `raw_size`, replaced overflow-prone range additions with subtraction/division bounds checks (`pe32_range_ok`, `pe32_table_ok`), validated entry-point and all `DataDirectory` ranges pre-allocation, and rejected malformed/oversized/odd/unsupported relocation blocks and out-of-image patch targets instead of silently stopping.
+### Added
+- Added `tools/host_pe32test.c` exercising `base/ntos/mm/pe.c` directly (valid PE32 load & `HIGHLOW` relocation + truncated/overflow/entry-point/malformed-reloc/OOB negative cases), compiled and run on both 64-bit and real 32-bit (`gcc -m32`) builds in `.github/workflows/ci.yml`.
+
+
 ## [0.2.18] - 2026-11-30
 ### Fixed
 - Aligned the 3 `[TJF]` PASS marker strings in `tools/verify_qemu_log.sh` to match the exact spacing emitted by `drivers/fs/tjf.c`.
