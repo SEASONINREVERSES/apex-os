@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.2.21] - 2026-11-30
+### Fixed
+- Isolated `i386` Ring 0 trap and `SYSENTER` stacks (`g_Ring0TrapStack32` in `base/ntos/ke/gdt.c` for `g_BspTss.Esp0`, and `g_Ring0SysenterStack32` in `base/ntos/ps/ps.c` for `IA32_SYSENTER_ESP`) from the live bootstrap kernel stack, fixing the post-`NtTerminateProcess` `#PF` bugcheck (`CR2=0xF000FF58`) caught by `qemu-system-i386` CI.
+
+
 ## [0.2.20] - 2026-11-30
 ### Added & Fixed
 - Established and documented the `i386` non-PAE memory-protection policy (`docs/I386_MEMORY_PROTECTION_POLICY.md`): added `MmProtectVirtualMemory` and `MmQueryPteFlags` in `base/ntos/mm/vmm.c`, rejected RWX sections and pairwise page-rounded section overlaps in `base/ntos/mm/pe.c`, loaded PE32 images in `PAGE_READWRITE` before applying per-section `PAGE_READONLY`/`PAGE_EXECUTE_READ`/`PAGE_READWRITE` protections, and switched `tools/mkpe32.py` `.text` from RWX (`0xE0000020`) to RX (`0x60000020`).

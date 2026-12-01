@@ -32,6 +32,8 @@ static inline void wrmsr(uint32_t msr, uint64_t val) {
     __asm__ __volatile__ ("wrmsr" : : "c"(msr), "a"(lo), "d"(hi));
 }
 
+static uint8_t g_Ring0SysenterStack32[16384] __attribute__((aligned(16)));
+
 BOOLEAN KiInitializeSysenter(ULONG kernel_stack_top) {
     uint32_t eax = 1, ebx = 0, ecx = 0, edx = 0;
     __asm__ __volatile__ ("cpuid" : "+a"(eax), "=b"(ebx), "=c"(ecx), "=d"(edx));
@@ -42,7 +44,8 @@ BOOLEAN KiInitializeSysenter(ULONG kernel_stack_top) {
     }
 
     wrmsr(IA32_SYSENTER_CS,  (uint64_t)KGDT_R0_CODE);
-    wrmsr(IA32_SYSENTER_ESP, (uint64_t)kernel_stack_top);
+    (void)kernel_stack_top;
+    wrmsr(IA32_SYSENTER_ESP, (uint64_t)(uintptr_t)(g_Ring0SysenterStack32 + sizeof(g_Ring0SysenterStack32)));
     wrmsr(IA32_SYSENTER_EIP, (uint64_t)(uintptr_t)KiFastCallEntry);
     return TRUE;
 }

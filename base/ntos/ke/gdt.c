@@ -41,6 +41,7 @@ extern void KiFlushGdt(const void *gdtr_ptr, uint16_t pcr_sel, uint16_t tss_sel)
 static GDT_ENTRY g_Gdt[8];
 static GDTR      g_Gdtr;
 static KTSS32    g_BspTss;
+static uint8_t   g_Ring0TrapStack32[16384] __attribute__((aligned(16)));
 static KPCR      g_BspPcr;
 
 static void set_gdt_entry(int idx, uint32_t base, uint32_t limit, uint8_t access, uint8_t gran) {
@@ -64,7 +65,7 @@ void KiInitializeGdtAndPcr(ULONG kernel_stack_top) {
     for (size_t i = 0; i < sizeof(g_BspPcr); ++i) p[i] = 0;
 
     g_BspTss.Ss0       = KGDT_R0_DATA;
-    g_BspTss.Esp0      = kernel_stack_top;
+    g_BspTss.Esp0      = (uint32_t)(uintptr_t)(g_Ring0TrapStack32 + sizeof(g_Ring0TrapStack32));
     g_BspTss.IoMapBase = (uint16_t)sizeof(KTSS32);
 
     g_BspPcr.ExceptionList = (PVOID)0xFFFFFFFFU;
