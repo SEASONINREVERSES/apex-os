@@ -69,6 +69,28 @@ jobs:
           bash ./tools/verify_qemu_log.sh qemu_serial.log
           bash ./tools/verify_qemu_log.sh --self-test qemu_serial.log
 
+      - name: Build Multiboot ISO and run QEMU i386 boot & protection-policy verification
+        run: |
+          mkdir -p iso_ci32/boot/grub
+          cp build/apex_krnl.elf iso_ci32/boot/apex_krnl.elf
+          cat > iso_ci32/boot/grub/grub.cfg << 'GRUB32EOF'
+          serial --unit=0 --speed=115200
+          terminal_output serial
+          set timeout=0
+          menuentry "Apex OS i386" {
+              multiboot /boot/apex_krnl.elf
+              boot
+          }
+          GRUB32EOF
+          grub-mkrescue -o apex_os32.iso iso_ci32
+          timeout 20s qemu-system-i386 -cdrom apex_os32.iso -boot d             -drive file=build/apex_disk.img,format=raw,media=disk,if=ide,index=0             -vga std -m 128M -display none -serial file:qemu_serial32.log -no-reboot || true
+          cat qemu_serial32.log
+          grep -Fq '[CPU32] Ring 3 SSE/SSE2 enabled' qemu_serial32.log
+          grep -Fq '[MM32] i386 non-PAE protection policy PASS' qemu_serial32.log
+          grep -Fq '[PS] Disk PE returned: Launch=0x00000000, ExitStatus=0x00000000' qemu_serial32.log
+          grep -Fq 'apex-krnl>' qemu_serial32.log
+          ! grep -Fq 'FAIL' qemu_serial32.log
+
       - name: Upload QEMU serial boot log
         if: always()
         uses: actions/upload-artifact@v4

@@ -100,7 +100,7 @@ def build_pe32(code_bytes: bytes) -> bytes:
         raw_size,      # SizeOfRawData
         headers_size,  # PointerToRawData
         0, 0, 0, 0,
-        0xE0000020,    # CODE | EXECUTE | READ | WRITE
+        0x60000020,    # CODE | EXECUTE | READ (strict non-writable .text)
     )
 
     header_blob = bytearray(dos_header + pe_sig + coff_hdr + opt_hdr + sec_hdr)

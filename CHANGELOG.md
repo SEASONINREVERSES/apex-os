@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.20] - 2026-11-30
+### Added & Fixed
+- Established and documented the `i386` non-PAE memory-protection policy (`docs/I386_MEMORY_PROTECTION_POLICY.md`): added `MmProtectVirtualMemory` and `MmQueryPteFlags` in `base/ntos/mm/vmm.c`, rejected RWX sections and pairwise page-rounded section overlaps in `base/ntos/mm/pe.c`, loaded PE32 images in `PAGE_READWRITE` before applying per-section `PAGE_READONLY`/`PAGE_EXECUTE_READ`/`PAGE_READWRITE` protections, and switched `tools/mkpe32.py` `.text` from RWX (`0xE0000020`) to RX (`0x60000020`).
+- Extended `tools/host_pe32test.c` with `mprotect`-backed effective permission checks (`SIGSEGV` on header/`.text` writes, RW `.data`, RWX and overlap rejection).
+- Added in-kernel `[MM32]` PTE verification in `base/ntos/init/main.c` and a dedicated `qemu-system-i386` boot & protection-policy verification step in `.github/workflows/ci.yml`.
+
+
 ## [0.2.19] - 2026-11-30
 ### Security
 - Hardened the raw i386 PE32 loader (`base/ntos/mm/pe.c`): validated complete section-header tables against `raw_size`, replaced overflow-prone range additions with subtraction/division bounds checks (`pe32_range_ok`, `pe32_table_ok`), validated entry-point and all `DataDirectory` ranges pre-allocation, and rejected malformed/oversized/odd/unsupported relocation blocks and out-of-image patch targets instead of silently stopping.

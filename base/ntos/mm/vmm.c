@@ -105,6 +105,18 @@ ULONG MmQueryPhysicalAddress(ULONG virt_addr) {
     return (pte & ~0xFFFU) | (virt_addr & 0xFFFU);
 }
 
+ULONG MmQueryPteFlags(ULONG virt_addr) {
+    if (!g_PageDirectory) return 0;
+    ULONG pde_idx = (virt_addr >> 22) & 0x3FFU;
+    ULONG pte_idx = (virt_addr >> 12) & 0x3FFU;
+    uint32_t pde = g_PageDirectory[pde_idx];
+    if ((pde & PTE_PRESENT) == 0) return 0;
+    uint32_t *pt_virt = (uint32_t *)MmPhysToVirt(pde & ~0xFFFU);
+    uint32_t pte = pt_virt[pte_idx];
+    if ((pte & PTE_PRESENT) == 0) return 0;
+    return pte & 0xFFFU;
+}
+
 void MmInitializeVadList(PLIST_ENTRY vad_head) {
     InitializeListHead(vad_head);
 }
@@ -217,6 +229,43 @@ NTSTATUS MmFreeVirtualMemory(PLIST_ENTRY vad_head, ULONG base_address) {
         }
     }
     return STATUS_INVALID_PARAMETER;
+}
+
+NTSTATUS MmProtectVirtualMemory(PLIST_ENTRY vad_head,
+                                ULONG base_address,
+                                SIZE_T region_size,
+                                ULONG new_protect) {
+    (void)vad_head;
+    if (!g_PageDirectory || region_size == 0 ||
+        base_address < 0x10000U || base_address >= MM_USER_PROBE_ADDRESS ||
+        region_size > (SIZE_T)(MM_USER_PROBE_ADDRESS - base_address)) {
+        return STATUS_INVALID_PARAMETER;
+    }
+    if (new_protect == PAGE_EXECUTE_READWRITE) {
+        return STATUS_INVALID_PARAMETER;
+    }
+    ULONG start = base_address & ~(PAGE_SIZE - 1U);
+    ULONG end   = (base_address + (ULONG)region_size + PAGE_SIZE - 1U) & ~(PAGE_SIZE - 1U);
+    if (end <= start || end > MM_USER_PROBE_ADDRESS) {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    for (ULONG cur = start; cur < end; cur += PAGE_SIZE) {
+        if ((MmQueryPteFlags(cur) & PTE_PRESENT) == 0) {
+            return STATUS_INVALID_PARAMETER;
+        }
+    }
+
+    ULONG pte_flags = protect_to_pte_flags(new_protect, TRUE);
+    for (ULONG cur = start; cur < end; cur += PAGE_SIZE) {
+        ULONG pde_idx = (cur >> 22) & 0x3FFU;
+        ULONG pte_idx = (cur >> 12) & 0x3FFU;
+        uint32_t *pt_virt = (uint32_t *)MmPhysToVirt(g_PageDirectory[pde_idx] & ~0xFFFU);
+        uint32_t phys = pt_virt[pte_idx] & ~0xFFFU;
+        pt_virt[pte_idx] = phys | (pte_flags & 0xFFFU) | PTE_PRESENT;
+        invlpg(cur);
+    }
+    return STATUS_SUCCESS;
 }
 
 void MmCleanupVadList(PLIST_ENTRY vad_head) {

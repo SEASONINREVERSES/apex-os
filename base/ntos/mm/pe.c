@@ -211,11 +211,29 @@ NTSTATUS PeLoadImage(const uint8_t *raw_pe,
         uint64_t rptr = sec[i].PointerToRawData;
         uint64_t span = (vsz > rsz) ? vsz : rsz;
 
+        if ((sec[i].Characteristics & (IMAGE_SCN_MEM_WRITE | IMAGE_SCN_MEM_EXECUTE)) ==
+            (IMAGE_SCN_MEM_WRITE | IMAGE_SCN_MEM_EXECUTE)) {
+            return STATUS_INVALID_PARAMETER;
+        }
         if (va < hdr_end_aligned || !pe32_range_ok((uint64_t)opt->SizeOfImage, va, span)) {
             return STATUS_INVALID_PARAMETER;
         }
         if (rsz > 0 && !pe32_range_ok((uint64_t)raw_size, rptr, rsz)) {
             return STATUS_INVALID_PARAMETER;
+        }
+        if (span > 0) {
+            uint64_t s_pg_start = va & ~(PAGE_SIZE - 1ULL);
+            uint64_t s_pg_end   = (va + span + PAGE_SIZE - 1ULL) & ~(PAGE_SIZE - 1ULL);
+            for (USHORT prev = 0; prev < i; ++prev) {
+                uint64_t p_span = (sec[prev].VirtualSize > sec[prev].SizeOfRawData)
+                                ? sec[prev].VirtualSize : sec[prev].SizeOfRawData;
+                if (p_span == 0) continue;
+                uint64_t p_pg_start = (uint64_t)sec[prev].VirtualAddress & ~(PAGE_SIZE - 1ULL);
+                uint64_t p_pg_end   = ((uint64_t)sec[prev].VirtualAddress + p_span + PAGE_SIZE - 1ULL) & ~(PAGE_SIZE - 1ULL);
+                if (s_pg_start < p_pg_end && p_pg_start < s_pg_end) {
+                    return STATUS_INVALID_PARAMETER;
+                }
+            }
         }
         if (opt->AddressOfEntryPoint >= va && opt->AddressOfEntryPoint < va + span &&
             (sec[i].Characteristics & IMAGE_SCN_MEM_EXECUTE) != 0) {
@@ -239,14 +257,14 @@ NTSTATUS PeLoadImage(const uint8_t *raw_pe,
     /* Allocate and commit user virtual address range for the PE image */
     NTSTATUS st = MmAllocateVirtualMemory(vad_head, &target_base, &image_size,
                                           MEM_COMMIT | MEM_RESERVE,
-                                          PAGE_EXECUTE_READWRITE);
+                                          PAGE_READWRITE);
     if (st == STATUS_CONFLICTING_ADDRESSES && preferred_override == 0) {
         /* Try automatic relocation at a free user VA */
         target_base = 0;
         image_size  = opt->SizeOfImage;
         st = MmAllocateVirtualMemory(vad_head, &target_base, &image_size,
                                      MEM_COMMIT | MEM_RESERVE,
-                                     PAGE_EXECUTE_READWRITE);
+                                     PAGE_READWRITE);
     }
     if (!NT_SUCCESS(st)) {
         return st;
@@ -273,6 +291,29 @@ NTSTATUS PeLoadImage(const uint8_t *raw_pe,
     if (!NT_SUCCESS(st)) {
         MmFreeVirtualMemory(vad_head, target_base);
         return st;
+    }
+
+    /* Apply final per-section protections: headers RO, exec RX (RO PTE on non-PAE), write RW, else RO */
+    st = MmProtectVirtualMemory(vad_head, target_base, opt->SizeOfHeaders, PAGE_READONLY);
+    if (!NT_SUCCESS(st)) {
+        MmFreeVirtualMemory(vad_head, target_base);
+        return st;
+    }
+    for (USHORT i = 0; i < fh->NumberOfSections; ++i) {
+        uint64_t span = (sec[i].VirtualSize > sec[i].SizeOfRawData)
+                      ? sec[i].VirtualSize : sec[i].SizeOfRawData;
+        if (span == 0) continue;
+        ULONG prot = PAGE_READONLY;
+        if ((sec[i].Characteristics & IMAGE_SCN_MEM_EXECUTE) != 0) {
+            prot = PAGE_EXECUTE_READ;
+        } else if ((sec[i].Characteristics & IMAGE_SCN_MEM_WRITE) != 0) {
+            prot = PAGE_READWRITE;
+        }
+        st = MmProtectVirtualMemory(vad_head, target_base + sec[i].VirtualAddress, (SIZE_T)span, prot);
+        if (!NT_SUCCESS(st)) {
+            MmFreeVirtualMemory(vad_head, target_base);
+            return st;
+        }
     }
 
     out_info->ImageBase     = target_base;

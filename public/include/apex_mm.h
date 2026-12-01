@@ -60,6 +60,7 @@ void     MmInitializeVirtualMemory(void);
 NTSTATUS MmMapPage(ULONG virt_addr, ULONG phys_addr, ULONG pte_flags);
 void     MmUnmapPage(ULONG virt_addr);
 ULONG    MmQueryPhysicalAddress(ULONG virt_addr);
+ULONG    MmQueryPteFlags(ULONG virt_addr);
 
 /* Per-process VAD & Virtual Memory APIs */
 void     MmInitializeVadList(PLIST_ENTRY vad_head);
@@ -70,6 +71,10 @@ NTSTATUS MmAllocateVirtualMemory(PLIST_ENTRY vad_head,
                                  ULONG allocation_type,
                                  ULONG protect);
 NTSTATUS MmFreeVirtualMemory(PLIST_ENTRY vad_head, ULONG base_address);
+NTSTATUS MmProtectVirtualMemory(PLIST_ENTRY vad_head,
+                                ULONG base_address,
+                                SIZE_T region_size,
+                                ULONG new_protect);
 NTSTATUS MmCreateSectionObject(SIZE_T max_size,
                                ULONG protect,
                                ULONG attributes,

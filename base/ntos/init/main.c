@@ -222,6 +222,76 @@ static void run_serial_prompt(void) {
     }
 }
 
+
+static void run_i386_mem_policy_test(void) {
+    LIST_ENTRY test_vad;
+    MmInitializeVadList(&test_vad);
+
+    static uint8_t pe[0x600];
+    for (SIZE_T i = 0; i < sizeof(pe); ++i) pe[i] = 0;
+    IMAGE_DOS_HEADER *dos = (IMAGE_DOS_HEADER *)pe;
+    dos->e_magic  = IMAGE_DOS_SIGNATURE;
+    dos->e_lfanew = 0x80;
+
+    IMAGE_NT_HEADERS32 *nt = (IMAGE_NT_HEADERS32 *)(pe + 0x80);
+    nt->Signature = IMAGE_NT_SIGNATURE;
+    nt->FileHeader.Machine              = IMAGE_FILE_MACHINE_I386;
+    nt->FileHeader.NumberOfSections     = 2U;
+    nt->FileHeader.SizeOfOptionalHeader = sizeof(IMAGE_OPTIONAL_HEADER32);
+    nt->FileHeader.Characteristics      = 0x0102U;
+    nt->OptionalHeader.Magic               = IMAGE_NT_OPTIONAL_HDR32_MAGIC;
+    nt->OptionalHeader.AddressOfEntryPoint = 0x1000U;
+    nt->OptionalHeader.ImageBase           = 0x00450000U;
+    nt->OptionalHeader.SectionAlignment    = 0x1000U;
+    nt->OptionalHeader.FileAlignment       = 0x0200U;
+    nt->OptionalHeader.SizeOfImage         = 0x3000U;
+    nt->OptionalHeader.SizeOfHeaders       = 0x0200U;
+    nt->OptionalHeader.Subsystem           = IMAGE_SUBSYSTEM_NATIVE;
+    nt->OptionalHeader.NumberOfRvaAndSizes = IMAGE_NUMBEROF_DIRECTORY_ENTRIES;
+
+    IMAGE_SECTION_HEADER *sec = (IMAGE_SECTION_HEADER *)(pe + 0x80 + sizeof(IMAGE_NT_HEADERS32));
+    sec[0].Name[0]='.'; sec[0].Name[1]='t'; sec[0].Name[2]='e'; sec[0].Name[3]='x'; sec[0].Name[4]='t';
+    sec[0].VirtualSize = 0x200U; sec[0].VirtualAddress = 0x1000U;
+    sec[0].SizeOfRawData = 0x200U; sec[0].PointerToRawData = 0x200U;
+    sec[0].Characteristics = IMAGE_SCN_MEM_EXECUTE | IMAGE_SCN_MEM_READ;
+    pe[0x200] = 0xC3U;
+
+    sec[1].Name[0]='.'; sec[1].Name[1]='d'; sec[1].Name[2]='a'; sec[1].Name[3]='t'; sec[1].Name[4]='a';
+    sec[1].VirtualSize = 0x200U; sec[1].VirtualAddress = 0x2000U;
+    sec[1].SizeOfRawData = 0x200U; sec[1].PointerToRawData = 0x400U;
+    sec[1].Characteristics = IMAGE_SCN_MEM_READ | IMAGE_SCN_MEM_WRITE;
+
+    PE_LOADED_IMAGE info;
+    BOOLEAN ok = TRUE;
+
+    sec[0].Characteristics = IMAGE_SCN_MEM_EXECUTE | IMAGE_SCN_MEM_READ | IMAGE_SCN_MEM_WRITE;
+    if (NT_SUCCESS(PeLoadImage(pe, sizeof(pe), &test_vad, 0, FALSE, &info))) ok = FALSE;
+    sec[0].Characteristics = IMAGE_SCN_MEM_EXECUTE | IMAGE_SCN_MEM_READ;
+
+    sec[1].VirtualAddress = 0x1400U;
+    if (NT_SUCCESS(PeLoadImage(pe, sizeof(pe), &test_vad, 0, FALSE, &info))) ok = FALSE;
+    sec[1].VirtualAddress = 0x2000U;
+
+    if (!NT_SUCCESS(PeLoadImage(pe, sizeof(pe), &test_vad, 0, FALSE, &info))) {
+        ok = FALSE;
+    } else {
+        ULONG pte_hdr  = MmQueryPteFlags(info.ImageBase);
+        ULONG pte_text = MmQueryPteFlags(info.ImageBase + 0x1000U);
+        ULONG pte_data = MmQueryPteFlags(info.ImageBase + 0x2000U);
+        if ((pte_hdr  & (PTE_PRESENT | PTE_USER | PTE_WRITABLE)) != (PTE_PRESENT | PTE_USER)) ok = FALSE;
+        if ((pte_text & (PTE_PRESENT | PTE_USER | PTE_WRITABLE)) != (PTE_PRESENT | PTE_USER)) ok = FALSE;
+        if ((pte_data & (PTE_PRESENT | PTE_USER | PTE_WRITABLE)) != (PTE_PRESENT | PTE_USER | PTE_WRITABLE)) ok = FALSE;
+        if (NT_SUCCESS(MmProtectVirtualMemory(&test_vad, info.ImageBase + 0x1000U, PAGE_SIZE, PAGE_EXECUTE_READWRITE))) ok = FALSE;
+        MmFreeVirtualMemory(&test_vad, info.ImageBase);
+    }
+
+    if (ok) {
+        HalDisplayString("[MM32] i386 non-PAE protection policy PASS (RWX/overlap rejected, headers/.text RO PTE, .data RW PTE; non-PAE has no hardware NX)\n");
+    } else {
+        HalDisplayString("[MM32] i386 non-PAE protection policy FAIL\n");
+    }
+}
+
 void KiSystemStartup(PLOADER_PARAMETER_BLOCK loader_block) {
     /* PHASE 1 & 2: Bare-Metal Core & Native Executive */
     HalInitializeSerial();
@@ -251,6 +321,8 @@ void KiSystemStartup(PLOADER_PARAMETER_BLOCK loader_block) {
     IoInitializeManager();
     CmInitializeRegistry();
     LpcInitialize();
+
+    run_i386_mem_policy_test();
 
     if (NT_SUCCESS(AtaDriverEntry()) && NT_SUCCESS(Fat32DriverEntry())) {
         mount_system_hive_from_disk();

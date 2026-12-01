@@ -3,13 +3,16 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <signal.h>
 #include <sys/mman.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
 #include "apex_types.h"
 #include "apex_mm.h"
 #include "apex_pe.h"
 
-/* Minimal mock VMM for exercising the ACTUAL base/ntos/mm/pe.c loader on host (32-bit & 64-bit) */
+/* Minimal mock VMM backed by real mmap/mprotect for exercising base/ntos/mm/pe.c */
 static int      g_force_collision = 0;
 static uint32_t g_alloc_calls     = 0;
 static uint32_t g_active_allocs   = 0;
@@ -27,8 +30,9 @@ NTSTATUS MmAllocateVirtualMemory(PLIST_ENTRY vad_head,
                                  SIZE_T *region_size,
                                  ULONG alloc_type,
                                  ULONG protect) {
-    (void)vad_head; (void)alloc_type; (void)protect;
+    (void)vad_head; (void)alloc_type;
     if (!base_address || !region_size || *region_size == 0) return STATUS_INVALID_PARAMETER;
+    if (protect == PAGE_EXECUTE_READWRITE) return STATUS_INVALID_PARAMETER;
     g_alloc_calls++;
     if (g_force_collision && *base_address != 0) {
         return STATUS_CONFLICTING_ADDRESSES;
@@ -59,6 +63,32 @@ NTSTATUS MmAllocateVirtualMemory(PLIST_ENTRY vad_head,
     return STATUS_NO_MEMORY;
 }
 
+NTSTATUS MmProtectVirtualMemory(PLIST_ENTRY vad_head,
+                                ULONG base_address,
+                                SIZE_T region_size,
+                                ULONG new_protect) {
+    (void)vad_head;
+    if (region_size == 0 || new_protect == PAGE_EXECUTE_READWRITE) {
+        return STATUS_INVALID_PARAMETER;
+    }
+    int prot = PROT_READ;
+    if (new_protect == PAGE_READWRITE || new_protect == PAGE_WRITECOPY) {
+        prot = PROT_READ | PROT_WRITE;
+    } else if (new_protect == PAGE_EXECUTE_READ || new_protect == PAGE_EXECUTE) {
+        prot = PROT_READ | PROT_EXEC;
+    } else if (new_protect == PAGE_READONLY) {
+        prot = PROT_READ;
+    } else if (new_protect == PAGE_NOACCESS) {
+        prot = PROT_NONE;
+    }
+    ULONG start = base_address & ~(PAGE_SIZE - 1U);
+    ULONG end   = (base_address + (ULONG)region_size + PAGE_SIZE - 1U) & ~(PAGE_SIZE - 1U);
+    if (mprotect((void *)(uintptr_t)start, (size_t)(end - start), prot) != 0) {
+        return STATUS_INVALID_PARAMETER;
+    }
+    return STATUS_SUCCESS;
+}
+
 NTSTATUS MmFreeVirtualMemory(PLIST_ENTRY vad_head, ULONG base_address) {
     (void)vad_head;
     for (int i = 0; i < 16; ++i) {
@@ -72,9 +102,20 @@ NTSTATUS MmFreeVirtualMemory(PLIST_ENTRY vad_head, ULONG base_address) {
     return STATUS_INVALID_PARAMETER;
 }
 
-/* Build a valid 0x600-byte raw PE32 image with .text (RVA 0x1000) and .reloc (RVA 0x2000) */
-static void build_valid_pe32(uint8_t buf[0x600], int with_reloc) {
-    memset(buf, 0, 0x600);
+static int write_faults_with_sigsegv(volatile uint8_t *addr) {
+    pid_t pid = fork();
+    if (pid < 0) return 0;
+    if (pid == 0) {
+        *addr = 0x90U;
+        _exit(0);
+    }
+    int status = 0;
+    if (waitpid(pid, &status, 0) != pid) return 0;
+    return (WIFSIGNALED(status) && WTERMSIG(status) == SIGSEGV) ? 1 : 0;
+}
+
+static void build_valid_pe32(uint8_t buf[0x800], int with_reloc) {
+    memset(buf, 0, 0x800);
     IMAGE_DOS_HEADER *dos = (IMAGE_DOS_HEADER *)buf;
     dos->e_magic  = IMAGE_DOS_SIGNATURE;
     dos->e_lfanew = 0x80;
@@ -82,7 +123,7 @@ static void build_valid_pe32(uint8_t buf[0x600], int with_reloc) {
     IMAGE_NT_HEADERS32 *nt = (IMAGE_NT_HEADERS32 *)(buf + 0x80);
     nt->Signature = IMAGE_NT_SIGNATURE;
     nt->FileHeader.Machine              = IMAGE_FILE_MACHINE_I386;
-    nt->FileHeader.NumberOfSections     = with_reloc ? 2U : 1U;
+    nt->FileHeader.NumberOfSections     = with_reloc ? 3U : 2U;
     nt->FileHeader.SizeOfOptionalHeader = sizeof(IMAGE_OPTIONAL_HEADER32);
     nt->FileHeader.Characteristics      = 0x0102U;
 
@@ -92,13 +133,13 @@ static void build_valid_pe32(uint8_t buf[0x600], int with_reloc) {
     nt->OptionalHeader.ImageBase           = 0x00400000U;
     nt->OptionalHeader.SectionAlignment    = 0x1000U;
     nt->OptionalHeader.FileAlignment       = 0x0200U;
-    nt->OptionalHeader.SizeOfImage         = with_reloc ? 0x3000U : 0x2000U;
+    nt->OptionalHeader.SizeOfImage         = with_reloc ? 0x4000U : 0x3000U;
     nt->OptionalHeader.SizeOfHeaders       = 0x0200U;
     nt->OptionalHeader.Subsystem           = IMAGE_SUBSYSTEM_NATIVE;
     nt->OptionalHeader.NumberOfRvaAndSizes = IMAGE_NUMBEROF_DIRECTORY_ENTRIES;
 
     if (with_reloc) {
-        nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_BASERELOC].VirtualAddress = 0x2000U;
+        nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_BASERELOC].VirtualAddress = 0x3000U;
         nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_BASERELOC].Size           = 12U;
     }
 
@@ -109,51 +150,82 @@ static void build_valid_pe32(uint8_t buf[0x600], int with_reloc) {
     sec[0].SizeOfRawData    = 0x0200U;
     sec[0].PointerToRawData = 0x0200U;
     sec[0].Characteristics  = IMAGE_SCN_MEM_EXECUTE | IMAGE_SCN_MEM_READ;
-
     buf[0x200] = 0xC3U;
-    *(uint32_t *)(buf + 0x210) = 0x00401234U;
+
+    memcpy(sec[1].Name, ".data\0\0\0", 8);
+    sec[1].VirtualSize      = 0x0200U;
+    sec[1].VirtualAddress   = 0x2000U;
+    sec[1].SizeOfRawData    = 0x0200U;
+    sec[1].PointerToRawData = 0x0400U;
+    sec[1].Characteristics  = IMAGE_SCN_MEM_READ | IMAGE_SCN_MEM_WRITE;
+    *(uint32_t *)(buf + 0x410) = 0x00401234U;
 
     if (with_reloc) {
-        memcpy(sec[1].Name, ".reloc\0\0", 8);
-        sec[1].VirtualSize      = 0x0200U;
-        sec[1].VirtualAddress   = 0x2000U;
-        sec[1].SizeOfRawData    = 0x0200U;
-        sec[1].PointerToRawData = 0x0400U;
-        sec[1].Characteristics  = IMAGE_SCN_MEM_READ;
+        memcpy(sec[2].Name, ".reloc\0\0", 8);
+        sec[2].VirtualSize      = 0x0200U;
+        sec[2].VirtualAddress   = 0x3000U;
+        sec[2].SizeOfRawData    = 0x0200U;
+        sec[2].PointerToRawData = 0x0600U;
+        sec[2].Characteristics  = IMAGE_SCN_MEM_READ;
 
-        IMAGE_BASE_RELOCATION *blk = (IMAGE_BASE_RELOCATION *)(buf + 0x400);
-        blk->VirtualAddress = 0x1000U;
+        IMAGE_BASE_RELOCATION *blk = (IMAGE_BASE_RELOCATION *)(buf + 0x600);
+        blk->VirtualAddress = 0x2000U;
         blk->SizeOfBlock    = 12U;
-        *(uint16_t *)(buf + 0x408) = (uint16_t)((IMAGE_REL_BASED_HIGHLOW << 12) | 0x010U);
-        *(uint16_t *)(buf + 0x40A) = 0U;
+        *(uint16_t *)(buf + 0x608) = (uint16_t)((IMAGE_REL_BASED_HIGHLOW << 12) | 0x010U);
+        *(uint16_t *)(buf + 0x60A) = 0U;
     }
 
-    nt->OptionalHeader.CheckSum = PeComputeChecksum(buf, with_reloc ? 0x600U : 0x400U);
+    nt->OptionalHeader.CheckSum = PeComputeChecksum(buf, with_reloc ? 0x800U : 0x600U);
 }
 
 int main(void) {
     LIST_ENTRY dummy_vad = { &dummy_vad, &dummy_vad };
-    static uint8_t pe[0x600];
+    static uint8_t pe[0x800];
     PE_LOADED_IMAGE info;
     NTSTATUS st;
 
-    /* 1. Valid PE32 loads & relocates cleanly when base collides */
     build_valid_pe32(pe, 1);
     g_force_collision = 1;
     st = PeLoadImage(pe, sizeof(pe), &dummy_vad, 0, TRUE, &info);
-    if (!NT_SUCCESS(st) || info.SectionCount != 2U || info.EntryPoint != info.ImageBase + 0x1000U) {
+    if (!NT_SUCCESS(st) || info.SectionCount != 3U || info.EntryPoint != info.ImageBase + 0x1000U) {
         fprintf(stderr, "[HOST_PE32TEST] FAIL: valid PE32 load/relocate failed (st=0x%08X)\n", (unsigned)st);
         return 1;
     }
-    uint32_t patched = *(uint32_t *)(uintptr_t)(info.ImageBase + 0x1010U);
+    uint32_t patched = *(uint32_t *)(uintptr_t)(info.ImageBase + 0x2010U);
     if (patched != info.ImageBase + 0x1234U) {
-        fprintf(stderr, "[HOST_PE32TEST] FAIL: HIGHLOW relocation value mismatch (got 0x%08X)\n", (unsigned)patched);
+        fprintf(stderr, "[HOST_PE32TEST] FAIL: HIGHLOW relocation mismatch (got 0x%08X)\n", (unsigned)patched);
+        return 1;
+    }
+    volatile uint32_t *data_ptr = (volatile uint32_t *)(uintptr_t)(info.ImageBase + 0x2000U);
+    *data_ptr = 0x12345678U;
+    if (*data_ptr != 0x12345678U) {
+        fprintf(stderr, "[HOST_PE32TEST] FAIL: .data write failed\n");
+        return 1;
+    }
+    if (!write_faults_with_sigsegv((volatile uint8_t *)(uintptr_t)(info.ImageBase + 0x1000U)) ||
+        !write_faults_with_sigsegv((volatile uint8_t *)(uintptr_t)(info.ImageBase + 0x0000U))) {
+        fprintf(stderr, "[HOST_PE32TEST] FAIL: headers or .text was writable after load\n");
         return 1;
     }
     MmFreeVirtualMemory(&dummy_vad, info.ImageBase);
     g_force_collision = 0;
 
-    /* 2. Truncated headers & section table must fail before allocation */
+    build_valid_pe32(pe, 0);
+    IMAGE_SECTION_HEADER *sec = (IMAGE_SECTION_HEADER *)(pe + 0x80 + sizeof(IMAGE_NT_HEADERS32));
+    sec[0].Characteristics = IMAGE_SCN_MEM_EXECUTE | IMAGE_SCN_MEM_READ | IMAGE_SCN_MEM_WRITE;
+    if (NT_SUCCESS(PeLoadImage(pe, 0x600U, &dummy_vad, 0, FALSE, &info))) {
+        fprintf(stderr, "[HOST_PE32TEST] FAIL: RWX section was not rejected\n");
+        return 1;
+    }
+
+    build_valid_pe32(pe, 0);
+    sec = (IMAGE_SECTION_HEADER *)(pe + 0x80 + sizeof(IMAGE_NT_HEADERS32));
+    sec[1].VirtualAddress = 0x1400U;
+    if (NT_SUCCESS(PeLoadImage(pe, 0x600U, &dummy_vad, 0, FALSE, &info))) {
+        fprintf(stderr, "[HOST_PE32TEST] FAIL: page-overlapping sections were not rejected\n");
+        return 1;
+    }
+
     g_alloc_calls = 0;
     if (NT_SUCCESS(PeLoadImage(pe, 32U, &dummy_vad, 0, FALSE, &info))) {
         fprintf(stderr, "[HOST_PE32TEST] FAIL: truncated DOS header accepted\n");
@@ -166,78 +238,71 @@ int main(void) {
         return 1;
     }
 
-    /* 3. Overflowing section PointerToRawData/VirtualAddress & DataDirectory ranges */
     build_valid_pe32(pe, 0);
-    IMAGE_SECTION_HEADER *sec = (IMAGE_SECTION_HEADER *)(pe + 0x80 + sizeof(IMAGE_NT_HEADERS32));
+    sec = (IMAGE_SECTION_HEADER *)(pe + 0x80 + sizeof(IMAGE_NT_HEADERS32));
     sec[0].PointerToRawData = 0xFFFFFF00U;
     sec[0].SizeOfRawData    = 0x0200U;
-    if (NT_SUCCESS(PeLoadImage(pe, 0x400U, &dummy_vad, 0, FALSE, &info))) {
+    if (NT_SUCCESS(PeLoadImage(pe, 0x600U, &dummy_vad, 0, FALSE, &info))) {
         fprintf(stderr, "[HOST_PE32TEST] FAIL: overflowing PointerToRawData+SizeOfRawData accepted\n");
         return 1;
     }
-
     build_valid_pe32(pe, 0);
     sec = (IMAGE_SECTION_HEADER *)(pe + 0x80 + sizeof(IMAGE_NT_HEADERS32));
     sec[0].VirtualAddress = 0xFFFFF000U;
     sec[0].SizeOfRawData  = 0x2000U;
-    if (NT_SUCCESS(PeLoadImage(pe, 0x400U, &dummy_vad, 0, FALSE, &info))) {
+    if (NT_SUCCESS(PeLoadImage(pe, 0x600U, &dummy_vad, 0, FALSE, &info))) {
         fprintf(stderr, "[HOST_PE32TEST] FAIL: overflowing VirtualAddress+SizeOfRawData accepted\n");
         return 1;
     }
-
     build_valid_pe32(pe, 0);
     ((IMAGE_NT_HEADERS32 *)(pe + 0x80))->OptionalHeader.DataDirectory[0].VirtualAddress = 0xFFFFF000U;
     ((IMAGE_NT_HEADERS32 *)(pe + 0x80))->OptionalHeader.DataDirectory[0].Size           = 0x2000U;
-    if (NT_SUCCESS(PeLoadImage(pe, 0x400U, &dummy_vad, 0, FALSE, &info))) {
+    if (NT_SUCCESS(PeLoadImage(pe, 0x600U, &dummy_vad, 0, FALSE, &info))) {
         fprintf(stderr, "[HOST_PE32TEST] FAIL: overflowing DataDirectory accepted\n");
         return 1;
     }
-
-    /* 4. Entry point outside image or in non-executable section */
     build_valid_pe32(pe, 0);
     ((IMAGE_NT_HEADERS32 *)(pe + 0x80))->OptionalHeader.AddressOfEntryPoint = 0x5000U;
-    if (NT_SUCCESS(PeLoadImage(pe, 0x400U, &dummy_vad, 0, FALSE, &info))) {
+    if (NT_SUCCESS(PeLoadImage(pe, 0x600U, &dummy_vad, 0, FALSE, &info))) {
         fprintf(stderr, "[HOST_PE32TEST] FAIL: OOB AddressOfEntryPoint accepted\n");
         return 1;
     }
-
     build_valid_pe32(pe, 0);
     sec = (IMAGE_SECTION_HEADER *)(pe + 0x80 + sizeof(IMAGE_NT_HEADERS32));
     sec[0].Characteristics = IMAGE_SCN_MEM_READ;
-    if (NT_SUCCESS(PeLoadImage(pe, 0x400U, &dummy_vad, 0, FALSE, &info))) {
+    if (NT_SUCCESS(PeLoadImage(pe, 0x600U, &dummy_vad, 0, FALSE, &info))) {
         fprintf(stderr, "[HOST_PE32TEST] FAIL: non-executable entry point accepted\n");
         return 1;
     }
 
-    /* 5. Malformed relocation blocks (must fail, NOT silently break!) */
     build_valid_pe32(pe, 1);
-    ((IMAGE_BASE_RELOCATION *)(pe + 0x400))->SizeOfBlock = 0U;
+    ((IMAGE_BASE_RELOCATION *)(pe + 0x600))->SizeOfBlock = 0U;
     if (NT_SUCCESS(PeLoadImage(pe, sizeof(pe), &dummy_vad, 0, FALSE, &info))) {
         fprintf(stderr, "[HOST_PE32TEST] FAIL: zero SizeOfBlock reloc accepted\n");
         return 1;
     }
     build_valid_pe32(pe, 1);
-    ((IMAGE_BASE_RELOCATION *)(pe + 0x400))->SizeOfBlock = 64U;
+    ((IMAGE_BASE_RELOCATION *)(pe + 0x600))->SizeOfBlock = 64U;
     if (NT_SUCCESS(PeLoadImage(pe, sizeof(pe), &dummy_vad, 0, FALSE, &info))) {
         fprintf(stderr, "[HOST_PE32TEST] FAIL: oversized reloc SizeOfBlock accepted\n");
         return 1;
     }
     build_valid_pe32(pe, 1);
-    ((IMAGE_BASE_RELOCATION *)(pe + 0x400))->VirtualAddress = 0x2000U;
-    *(uint16_t *)(pe + 0x408) = (uint16_t)((IMAGE_REL_BASED_HIGHLOW << 12) | 0xFFEU);
+    ((IMAGE_BASE_RELOCATION *)(pe + 0x600))->VirtualAddress = 0x3000U;
+    *(uint16_t *)(pe + 0x608) = (uint16_t)((IMAGE_REL_BASED_HIGHLOW << 12) | 0xFFEU);
     if (NT_SUCCESS(PeLoadImage(pe, sizeof(pe), &dummy_vad, 0, FALSE, &info))) {
         fprintf(stderr, "[HOST_PE32TEST] FAIL: OOB relocation patch target accepted\n");
         return 1;
     }
     build_valid_pe32(pe, 1);
-    *(uint16_t *)(pe + 0x408) = (uint16_t)((7U << 12) | 0x010U);
+    *(uint16_t *)(pe + 0x608) = (uint16_t)((7U << 12) | 0x010U);
     if (NT_SUCCESS(PeLoadImage(pe, sizeof(pe), &dummy_vad, 0, FALSE, &info))) {
         fprintf(stderr, "[HOST_PE32TEST] FAIL: unsupported relocation type accepted\n");
         return 1;
     }
     build_valid_pe32(pe, 0);
     g_force_collision = 1;
-    st = PeLoadImage(pe, 0x400U, &dummy_vad, 0, FALSE, &info);
+    st = PeLoadImage(pe, 0x600U, &dummy_vad, 0, FALSE, &info);
     g_force_collision = 0;
     if (st != STATUS_CONFLICTING_ADDRESSES) {
         fprintf(stderr, "[HOST_PE32TEST] FAIL: missing .reloc on collision returned 0x%08X\n", (unsigned)st);
@@ -249,7 +314,7 @@ int main(void) {
         return 1;
     }
 
-    printf("[HOST_PE32TEST] PASS (%u-bit, raw i386 PeLoadImage valid/reloc + truncated/overflow/bad-reloc/OOB rejected)\n",
+    printf("[HOST_PE32TEST] PASS (%u-bit, raw i386 PeLoadImage policy/mprotect SIGSEGV + bounds/reloc verified)\n",
            (unsigned)(sizeof(uintptr_t) * 8U));
     return 0;
 }
