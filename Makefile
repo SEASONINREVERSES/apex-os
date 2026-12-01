@@ -356,7 +356,7 @@ $(K32_BIN): $(K32_ELF)
 	$(OBJCOPY) -O binary $< $@
 
 $(KERNEL32_DLL): $(K32_ELF) $(K32_BIN) tools/mkpe64_dll.py
-	python3 tools/mkpe64_dll.py KERNEL32.DLL $(K32_ELF) $(K32_BIN) $(KERNEL32_DLL) GetStdHandle GetLastError SetLastError GetTickCount64 WriteConsoleA ExitProcess
+	python3 tools/mkpe64_dll.py KERNEL32.DLL $(K32_ELF) $(K32_BIN) $(KERNEL32_DLL) GetStdHandle GetStdHandle GetLastError SetLastError GetTickCount64 WriteConsoleA ExitProcess
 
 $(BUILD_DIR)/base/subsys/win32hello64.o: base/subsys/win32hello64.c
 	@mkdir -p $(dir $@)

@@ -122,5 +122,6 @@ jobs:
             echo "- **Host-Parser Coverage:** 64-bit ASan+UBSan + real 32-bit (-m32) host_ldrtest, host_ldrfuzz (per-op invariants), host_pe32test (raw PeLoadImage)"
             echo "- **Architecture-Build Coverage:** ARCH=i386 + ARCH=amd64 freestanding Clang/GCC kernel builds"
             echo "- **External Compatibility Target:** Independent MinGW-w64 PE32+ EXTHELLO.EXE (6 KERNEL32.dll imports) executed in Ring 3 on amd64"
+            echo "- **External Compatibility Target:** Independent MinGW-w64 PE32+ EXTHELLO.EXE (6 KERNEL32.dll imports) executed in Ring 3 on amd64"
             echo "- **Guest-Runtime Coverage:** qemu-system-x86_64 (isa-debug-exit=33 + verify_qemu_log.sh + 8/8 self-test) & qemu-system-i386 (isa-debug-exit=33 + MM32 + Ring 3)"
           }} | tee -a "$GITHUB_STEP_SUMMARY"
