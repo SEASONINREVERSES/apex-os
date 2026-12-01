@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.2.22] - 2026-11-30
+### Fixed & Added
+- Made `Mm64ProtectUserRegion` (`base/ntos/mm/amd64/vmm64.c`) atomic via a two-pass preflight + apply design with interrupts masked across both passes, ensuring failed protection calls leave all existing PTEs completely unchanged; added `Mm64QueryPteFlags`.
+- Added `run_protect_atomicity_tests64()` (`[PROT64]`) in `base/ntos/init/main64.c` testing mapped–hole–mapped non-mutation in both kernel PTEs and live Ring 3 write behavior (`prot_atomic64.exe`), multi-page 3-page `RW+NX -> RX` execution (`0x2468`), and invalid range boundaries, enforced in `tools/verify_qemu_log.sh`.
+
+
 ## [0.2.21] - 2026-11-30
 ### Fixed
 - Isolated `i386` Ring 0 trap and `SYSENTER` stacks (`g_Ring0TrapStack32` in `base/ntos/ke/gdt.c` for `g_BspTss.Esp0`, and `g_Ring0SysenterStack32` in `base/ntos/ps/ps.c` for `IA32_SYSENTER_ESP`) from the live bootstrap kernel stack, fixing the post-`NtTerminateProcess` `#PF` bugcheck (`CR2=0xF000FF58`) caught by `qemu-system-i386` CI.

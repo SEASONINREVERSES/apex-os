@@ -126,6 +126,7 @@ NTSTATUS Mm64MapPage(uint64_t va, uint64_t phys, uint64_t flags);
 void     Mm64DestroyAddressSpace(uint64_t pml4_phys);
 NTSTATUS Mm64AllocUserRegion(uint64_t va, SIZE_T size, uint64_t flags);
 NTSTATUS Mm64ProtectUserRegion(uint64_t va, SIZE_T size, uint64_t flags);
+uint64_t Mm64QueryPteFlags(uint64_t va);
 void     Mm64FreeUserRegion(uint64_t va, SIZE_T size);
 typedef enum _MM64_FAIL_STAGE {
     MM64_FAIL_NONE    = 0,

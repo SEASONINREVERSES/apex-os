@@ -296,10 +296,35 @@ NTSTATUS Mm64AllocUserRegion(uint64_t va, SIZE_T size, uint64_t flags) {
     return STATUS_SUCCESS;
 }
 
+uint64_t Mm64QueryPteFlags(uint64_t va) {
+    uint64_t *pml4 = (uint64_t *)phys_to_virt(read_cr3_64());
+    uint64_t pml4_i = (va >> 39) & 0x1FFULL;
+    uint64_t pdpt_i = (va >> 30) & 0x1FFULL;
+    uint64_t pd_i   = (va >> 21) & 0x1FFULL;
+    uint64_t pt_i   = (va >> 12) & 0x1FFULL;
+    if ((pml4[pml4_i] & 1ULL) == 0) return 0ULL;
+    uint64_t *pdpt = (uint64_t *)phys_to_virt(pml4[pml4_i] & 0x000FFFFFFFFFF000ULL);
+    if ((pdpt[pdpt_i] & 1ULL) == 0 || (pdpt[pdpt_i] & 0x80ULL) != 0) return 0ULL;
+    uint64_t *pd = (uint64_t *)phys_to_virt(pdpt[pdpt_i] & 0x000FFFFFFFFFF000ULL);
+    if ((pd[pd_i] & 1ULL) == 0 || (pd[pd_i] & 0x80ULL) != 0) return 0ULL;
+    uint64_t *pt = (uint64_t *)phys_to_virt(pd[pd_i] & 0x000FFFFFFFFFF000ULL);
+    if ((pt[pt_i] & 1ULL) == 0) return 0ULL;
+    return pt[pt_i] & (0xFFFULL | PAGE64_NX);
+}
+
+/*
+ * Atomic two-pass Mm64ProtectUserRegion:
+ *   Pass 1 (preflight): verify every page in [start, end) is mapped (non-large 4 KiB PTE).
+ *   Pass 2 (apply):     mutate PTEs and invlpg only after full-range preflight succeeds.
+ *   Interrupts are masked across both passes under the uniprocessor kernel synchronization model
+ *   so mappings cannot change between validation and update.
+ */
 NTSTATUS Mm64ProtectUserRegion(uint64_t va, SIZE_T size, uint64_t flags) {
-    if (mm64_should_fail(MM64_FAIL_PROTECT)) return STATUS_NO_MEMORY;
     if ((flags & PAGE64_RW) != 0 && (flags & PAGE64_NX) == 0) {
         return STATUS_INVALID_PARAMETER; /* Enforce W^X at protection layer */
+    }
+    if (mm64_should_fail(MM64_FAIL_PROTECT)) {
+        return STATUS_NO_MEMORY;
     }
     if (size == 0 || va < 0x10000ULL || va >= MM_USER_PROBE_ADDRESS64 ||
         (uint64_t)size > MM_USER_PROBE_ADDRESS64 - va) {
@@ -310,25 +335,45 @@ NTSTATUS Mm64ProtectUserRegion(uint64_t va, SIZE_T size, uint64_t flags) {
     if (end <= start || end > MM_USER_PROBE_ADDRESS64) {
         return STATUS_INVALID_PARAMETER;
     }
+
+    uint64_t saved_rflags = 0;
+    __asm__ __volatile__ ("pushfq; popq %0; cli" : "=r"(saved_rflags) : : "memory");
+
     uint64_t *pml4 = (uint64_t *)phys_to_virt(read_cr3_64());
+    for (uint64_t cur = start; cur < end; cur += PAGE_SIZE) {
+        uint64_t pml4_i = (cur >> 39) & 0x1FFULL;
+        uint64_t pdpt_i = (cur >> 30) & 0x1FFULL;
+        uint64_t pd_i   = (cur >> 21) & 0x1FFULL;
+        uint64_t pt_i   = (cur >> 12) & 0x1FFULL;
+        if ((pml4[pml4_i] & 1ULL) == 0) goto fail_restore;
+        uint64_t *pdpt = (uint64_t *)phys_to_virt(pml4[pml4_i] & 0x000FFFFFFFFFF000ULL);
+        if ((pdpt[pdpt_i] & 1ULL) == 0 || (pdpt[pdpt_i] & 0x80ULL) != 0) goto fail_restore;
+        uint64_t *pd = (uint64_t *)phys_to_virt(pdpt[pdpt_i] & 0x000FFFFFFFFFF000ULL);
+        if ((pd[pd_i] & 1ULL) == 0 || (pd[pd_i] & 0x80ULL) != 0) goto fail_restore;
+        uint64_t *pt = (uint64_t *)phys_to_virt(pd[pd_i] & 0x000FFFFFFFFFF000ULL);
+        if ((pt[pt_i] & 1ULL) == 0) goto fail_restore;
+    }
+
     uint64_t pte_flags = (flags & (0xFFFULL | PAGE64_NX)) | PAGE64_USER | PAGE64_PRESENT;
     for (uint64_t cur = start; cur < end; cur += PAGE_SIZE) {
         uint64_t pml4_i = (cur >> 39) & 0x1FFULL;
         uint64_t pdpt_i = (cur >> 30) & 0x1FFULL;
         uint64_t pd_i   = (cur >> 21) & 0x1FFULL;
         uint64_t pt_i   = (cur >> 12) & 0x1FFULL;
-        if ((pml4[pml4_i] & 1ULL) == 0) return STATUS_INVALID_PARAMETER;
         uint64_t *pdpt = (uint64_t *)phys_to_virt(pml4[pml4_i] & 0x000FFFFFFFFFF000ULL);
-        if ((pdpt[pdpt_i] & 1ULL) == 0 || (pdpt[pdpt_i] & 0x80ULL) != 0) return STATUS_INVALID_PARAMETER;
-        uint64_t *pd = (uint64_t *)phys_to_virt(pdpt[pdpt_i] & 0x000FFFFFFFFFF000ULL);
-        if ((pd[pd_i] & 1ULL) == 0 || (pd[pd_i] & 0x80ULL) != 0) return STATUS_INVALID_PARAMETER;
-        uint64_t *pt = (uint64_t *)phys_to_virt(pd[pd_i] & 0x000FFFFFFFFFF000ULL);
-        if ((pt[pt_i] & 1ULL) == 0) return STATUS_INVALID_PARAMETER;
-        uint64_t phys = pt[pt_i] & 0x000FFFFFFFFFF000ULL;
+        uint64_t *pd   = (uint64_t *)phys_to_virt(pdpt[pdpt_i] & 0x000FFFFFFFFFF000ULL);
+        uint64_t *pt   = (uint64_t *)phys_to_virt(pd[pd_i] & 0x000FFFFFFFFFF000ULL);
+        uint64_t phys  = pt[pt_i] & 0x000FFFFFFFFFF000ULL;
         pt[pt_i] = phys | pte_flags;
         invlpg64(cur);
     }
+
+    if (saved_rflags & 0x200ULL) __asm__ __volatile__ ("sti" ::: "memory");
     return STATUS_SUCCESS;
+
+fail_restore:
+    if (saved_rflags & 0x200ULL) __asm__ __volatile__ ("sti" ::: "memory");
+    return STATUS_INVALID_PARAMETER;
 }
 
 void Mm64DumpStats(void) {
