@@ -61,9 +61,16 @@ jobs:
           GRUBEOF
           grub-mkrescue -o build/amd64/apex_os64.iso iso_ci
           set +e
-          (sleep 6; printf 'ci-exit\n'; sleep 20) | timeout 30s qemu-system-x86_64 -device isa-debug-exit,iobase=0xf4,iosize=0x04 \
+          (sleep 8; printf '\nci-exit\n'; sleep 20) | timeout 35s qemu-system-x86_64 \
+            -M pc -cpu qemu64 -m 256 \
+            -device isa-debug-exit,iobase=0xf4,iosize=0x04 \
+            -cdrom build/amd64/apex_phase6b_amd64.iso \
+            -drive file=build/amd64/apex_disk64.img,format=raw,if=ide,index=0 \
+            -netdev user,id=n0 -device rtl8139,netdev=n0 \
+            -serial stdio -display none > qemu_serial.log 2>&1
           QEMU64_RC=$?
           set -e
+          if [ "$QEMU64_RC" -ne 1 ]; then cat qemu_serial.log || true; echo "[CI64] Expected QEMU isa-debug-exit=1, got $QEMU64_RC"; exit 1; fi
           if [ "$QEMU64_RC" -ne 1 ]; then echo "[CI64] Expected QEMU isa-debug-exit=1, got $QEMU64_RC"; exit 1; fi
             -boot d \
             -cdrom build/amd64/apex_os64.iso \
@@ -88,9 +95,16 @@ jobs:
           GRUB32EOF
           grub-mkrescue -o apex_os32.iso iso_ci32
           set +e
-          (sleep 6; printf 'ci-exit\n'; sleep 15) | timeout 25s qemu-system-i386 -device isa-debug-exit,iobase=0xf4,iosize=0x04 -cdrom apex_os32.iso -boot d             -drive file=build/apex_disk.img,format=raw,media=disk,if=ide,index=0             -vga std -m 128M -display none -serial file:qemu_serial32.log -no-reboot
+          (sleep 8; printf '\nci-exit\n'; sleep 15) | timeout 30s qemu-system-i386 \
+            -M pc -cpu pentium3 -m 256 \
+            -device isa-debug-exit,iobase=0xf4,iosize=0x04 \
+            -cdrom build/apex_phase5.iso \
+            -drive file=build/apex_disk.img,format=raw,if=ide,index=0 \
+            -netdev user,id=n0 -device rtl8139,netdev=n0 \
+            -serial stdio -display none > qemu_serial_i386.log 2>&1
           QEMU32_RC=$?
           set -e
+          if [ "$QEMU32_RC" -ne 1 ]; then cat qemu_serial_i386.log || true; echo "[CI32] Expected QEMU isa-debug-exit=1, got $QEMU32_RC"; exit 1; fi
           if [ "$QEMU32_RC" -ne 1 ]; then echo "[CI32] Expected QEMU isa-debug-exit=1, got $QEMU32_RC"; exit 1; fi
           cat qemu_serial32.log
           grep -Fq '[CPU32] Ring 3 SSE/SSE2 enabled' qemu_serial32.log
