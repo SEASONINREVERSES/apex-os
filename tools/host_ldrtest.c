@@ -1,6 +1,7 @@
 #include <stdio.h>
 #include <stdint.h>
 #include <string.h>
+#include <stdlib.h>
 
 #include "apex_ldr.h"
 
@@ -58,6 +59,163 @@ static void init_pe32_skeleton(uint8_t *buf, uint32_t exp_rva, uint32_t exp_sz,
     dirs[IMAGE_DIRECTORY_ENTRY_IMPORT].Size              = imp_sz;
     dirs[IMAGE_DIRECTORY_ENTRY_BASERELOC].VirtualAddress = rel_rva;
     dirs[IMAGE_DIRECTORY_ENTRY_BASERELOC].Size           = rel_sz;
+}
+
+
+/* =========================================================================
+ * Milestone 9: Simulated Dynamic Host Loader for Dependency Edge-Case Tests
+ * ========================================================================= */
+typedef struct _SIM_DLL_SPEC {
+    const char *Name;
+    const char *ExportName;
+    uint32_t    ExportRva;
+    const char *ImpDll0;
+    const char *ImpFn0;
+    const char *ImpDll1;
+    const char *ImpFn1;
+    const char *ImpDll2;
+    const char *ImpFn2;
+} SIM_DLL_SPEC;
+
+static const SIM_DLL_SPEC g_SimCatalog[] = {
+    /* Self-importing DLL */
+    { "self.dll",   "SelfFn",   0x0500U, "self.dll",     "SelfFn",      NULL,         NULL,       NULL,       NULL },
+    /* Two-DLL cycle: cyca -> (kernel32, helper, cycb) -> cyca */
+    { "helper.dll", "HelperFn", 0x0510U, NULL,           NULL,          NULL,         NULL,       NULL,       NULL },
+    { "cyca.dll",   "CycAFn",   0x0520U, "kernel32.dll", "ExitProcess", "helper.dll", "HelperFn", "cycb.dll", "CycBFn" },
+    { "cycb.dll",   "CycBFn",   0x0530U, "cyca.dll",     "CycAFn",      NULL,         NULL,       NULL,       NULL },
+    /* Normal 3-level chain: top -> mid -> leaf -> kernel32 */
+    { "leaf.dll",   "LeafFn",   0x0540U, "kernel32.dll", "ExitProcess", NULL,         NULL,       NULL,       NULL },
+    { "mid.dll",    "MidFn",    0x0550U, "leaf.dll",     "LeafFn",      NULL,         NULL,       NULL,       NULL },
+    { "top.dll",    "TopFn",    0x0560U, "mid.dll",      "MidFn",       NULL,         NULL,       NULL,       NULL },
+    /* Clean standalone valid DLL for post-failure recovery check */
+    { "good.dll",   "GoodFn",   0x0570U, "kernel32.dll", "ExitProcess", NULL,         NULL,       NULL,       NULL }
+};
+
+static int g_SimActiveMaps = 0;
+static int g_SimCurDepth   = 0;
+static int g_SimMaxDepth   = 0;
+
+static void sim_evict_cb(uintptr_t image_base, ULONG size_of_image) {
+    (void)size_of_image;
+    if (image_base != 0) {
+        free((void *)image_base);
+        g_SimActiveMaps--;
+    }
+}
+
+static void build_sim_pe64(uint8_t *buf, const SIM_DLL_SPEC *spec) {
+    uint32_t exp_rva = spec->ExportName ? 0x200U : 0U;
+    uint32_t exp_sz  = spec->ExportName ? 0x100U : 0U;
+    uint32_t imp_cnt = 0U;
+    if (spec->ImpDll0) imp_cnt++;
+    if (spec->ImpDll1) imp_cnt++;
+    if (spec->ImpDll2) imp_cnt++;
+    uint32_t imp_rva = imp_cnt ? 0x300U : 0U;
+    uint32_t imp_sz  = imp_cnt ? (imp_cnt + 1U) * (uint32_t)sizeof(IMAGE_IMPORT_DESCRIPTOR) : 0U;
+
+    init_pe64_skeleton(buf, exp_rva, exp_sz, imp_rva, imp_sz, 0, 0);
+
+    if (spec->ExportName) {
+        IMAGE_EXPORT_DIRECTORY *ed = (IMAGE_EXPORT_DIRECTORY *)(buf + 0x200);
+        ed->Base                  = 1;
+        ed->NumberOfFunctions     = 1;
+        ed->NumberOfNames         = 1;
+        ed->AddressOfFunctions    = 0x240;
+        ed->AddressOfNames        = 0x250;
+        ed->AddressOfNameOrdinals = 0x260;
+        *(uint32_t *)(buf + 0x240) = spec->ExportRva;
+        *(uint32_t *)(buf + 0x250) = 0x270U;
+        *(uint16_t *)(buf + 0x260) = 0U;
+        strcpy((char *)(buf + 0x270), spec->ExportName);
+    }
+
+    const char *dlls[3] = { spec->ImpDll0, spec->ImpDll1, spec->ImpDll2 };
+    const char *fns[3]  = { spec->ImpFn0,  spec->ImpFn1,  spec->ImpFn2  };
+    IMAGE_IMPORT_DESCRIPTOR *desc = (IMAGE_IMPORT_DESCRIPTOR *)(buf + 0x300);
+    for (uint32_t i = 0; i < imp_cnt; ++i) {
+        uint32_t int_rva  = 0x380U + i * 0x20U;
+        uint32_t iat_rva  = 0x400U + i * 0x20U;
+        uint32_t name_rva = 0x480U + i * 0x40U;
+        uint32_t ibn_rva  = 0x580U + i * 0x40U;
+        desc[i].OriginalFirstThunk = int_rva;
+        desc[i].Name               = name_rva;
+        desc[i].FirstThunk         = iat_rva;
+        strcpy((char *)(buf + name_rva), dlls[i]);
+        *(uint64_t *)(buf + int_rva) = (uint64_t)ibn_rva;
+        *(uint64_t *)(buf + int_rva + 8U) = 0ULL;
+        strcpy((char *)(buf + ibn_rva + 2U), fns[i]);
+    }
+}
+
+static const SIM_DLL_SPEC *find_sim_spec(PCSTR name) {
+    for (size_t i = 0; i < sizeof(g_SimCatalog) / sizeof(g_SimCatalog[0]); ++i) {
+        if (strcmp(g_SimCatalog[i].Name, name) == 0) return &g_SimCatalog[i];
+    }
+    return NULL;
+}
+
+static NTSTATUS sim_on_demand_load(PCSTR dll_name, PAPEX_LDR_MODULE *out_mod) {
+    if (!dll_name || !out_mod) return STATUS_INVALID_PARAMETER;
+    if (LdrIsModuleLoading(dll_name)) return STATUS_DLL_INIT_FAILED;
+    PAPEX_LDR_MODULE existing = LdrFindModuleByName(dll_name);
+    if (existing) {
+        *out_mod = existing;
+        return STATUS_SUCCESS;
+    }
+
+    const SIM_DLL_SPEC *spec = find_sim_spec(dll_name);
+    if (!spec) return STATUS_UNSUCCESSFUL;
+
+    PAPEX_LDR_MODULE slot = NULL;
+    NTSTATUS st = LdrBeginModuleLoad(dll_name, &slot);
+    if (!NT_SUCCESS(st)) return st;
+
+    /* Verify LOADING module is never exposed as LOADED */
+    if (LdrFindModuleByName(dll_name) != NULL || !LdrIsModuleLoading(dll_name)) {
+        LdrAbortModuleLoad(slot, NULL);
+        return STATUS_UNSUCCESSFUL;
+    }
+
+    g_SimCurDepth++;
+    if (g_SimCurDepth > g_SimMaxDepth) g_SimMaxDepth = g_SimCurDepth;
+
+    uint8_t *img = (uint8_t *)malloc(4096U);
+    if (!img) {
+        g_SimCurDepth--;
+        LdrAbortModuleLoad(slot, NULL);
+        return STATUS_NO_MEMORY;
+    }
+    g_SimActiveMaps++;
+    build_sim_pe64(img, spec);
+
+    APEX_LDR_SNAPSHOT snap;
+    LdrSnapshotState(&snap);
+
+    ULONG resolved = 0;
+    st = LdrResolveImportsEx((uintptr_t)img, 4096U, sim_on_demand_load, &resolved);
+    if (!NT_SUCCESS(st)) {
+        LdrRollbackState(&snap, sim_evict_cb);
+        LdrAbortModuleLoad(slot, NULL);
+        free(img);
+        g_SimActiveMaps--;
+        g_SimCurDepth--;
+        return st;
+    }
+
+    st = LdrCommitModuleLoad(slot, (uintptr_t)img, 0, 4096U, TRUE);
+    if (!NT_SUCCESS(st)) {
+        LdrRollbackState(&snap, sim_evict_cb);
+        LdrAbortModuleLoad(slot, NULL);
+        free(img);
+        g_SimActiveMaps--;
+        g_SimCurDepth--;
+        return st;
+    }
+
+    g_SimCurDepth--;
+    *out_mod = slot;
+    return STATUS_SUCCESS;
 }
 
 int main(void) {
@@ -353,7 +511,115 @@ int main(void) {
         return 1;
     }
 
-    printf("[HOST_LDRTEST] PASS (%u-bit, API-Set, PE32/PE32+ reloc/IAT, overflow/boundary/unterminated rejected)\n",
+    /* 9. Zero-RVA export slots must be rejected in both name and ordinal lookup */
+    static uint8_t zexp_img[4096];
+    init_pe64_skeleton(zexp_img, 0x200, 0x100, 0, 0, 0, 0);
+    IMAGE_EXPORT_DIRECTORY *zexp = (IMAGE_EXPORT_DIRECTORY *)(zexp_img + 0x200);
+    zexp->Base                  = 1;
+    zexp->NumberOfFunctions     = 2;
+    zexp->NumberOfNames         = 2;
+    zexp->AddressOfFunctions    = 0x240;
+    zexp->AddressOfNames        = 0x250;
+    zexp->AddressOfNameOrdinals = 0x260;
+    *(uint32_t *)(zexp_img + 0x240) = 0x0000U; /* Zero-RVA slot (unimplemented) */
+    *(uint32_t *)(zexp_img + 0x244) = 0x0500U; /* Valid RVA slot */
+    *(uint32_t *)(zexp_img + 0x250) = 0x270U;
+    *(uint32_t *)(zexp_img + 0x254) = 0x280U;
+    *(uint16_t *)(zexp_img + 0x260) = 0U;
+    *(uint16_t *)(zexp_img + 0x262) = 1U;
+    strcpy((char *)(zexp_img + 0x270), "ZeroSlot");
+    strcpy((char *)(zexp_img + 0x280), "ValidSlot");
+    if (NT_SUCCESS(LdrGetExportByNameEx((uintptr_t)zexp_img, sizeof(zexp_img), "ZeroSlot", &dummy_va)) ||
+        NT_SUCCESS(LdrGetExportByOrdinalEx((uintptr_t)zexp_img, sizeof(zexp_img), 1, &dummy_va))) {
+        fprintf(stderr, "[HOST_LDRTEST] FAIL: Zero-RVA export slot was not rejected\n");
+        return 1;
+    }
+    if (!NT_SUCCESS(LdrGetExportByNameEx((uintptr_t)zexp_img, sizeof(zexp_img), "ValidSlot", &dummy_va)) ||
+        dummy_va != (uintptr_t)zexp_img + 0x0500U ||
+        !NT_SUCCESS(LdrGetExportByOrdinalEx((uintptr_t)zexp_img, sizeof(zexp_img), 2, &dummy_va)) ||
+        dummy_va != (uintptr_t)zexp_img + 0x0500U) {
+        fprintf(stderr, "[HOST_LDRTEST] FAIL: Valid non-zero export alongside zero-RVA slot failed\n");
+        return 1;
+    }
+
+    /* 10. Dependency edge cases: self-import, 2-DLL cycle, refcount/map unwind, normal chain */
+    PAPEX_LDR_MODULE k32_mod = LdrFindModuleByName("kernel32.dll");
+    if (!k32_mod) {
+        fprintf(stderr, "[HOST_LDRTEST] FAIL: baseline kernel32.dll missing\n");
+        return 1;
+    }
+    ULONG base_loaded  = LdrGetLoadedModuleCount();
+    ULONG base_k32_ref = k32_mod->RefCount;
+    PAPEX_LDR_MODULE dep_mod = NULL;
+
+    /* 10a: Self-import must terminate at depth 1 with STATUS_DLL_INIT_FAILED and 0 leaks */
+    g_SimMaxDepth = 0; g_SimCurDepth = 0;
+    st = sim_on_demand_load("self.dll", &dep_mod);
+    if (st != STATUS_DLL_INIT_FAILED || g_SimMaxDepth != 1 ||
+        LdrFindModuleByName("self.dll") != NULL || LdrIsModuleLoading("self.dll") ||
+        LdrGetLoadedModuleCount() != base_loaded || LdrGetLoadingModuleCount() != 0U ||
+        g_SimActiveMaps != 0 || k32_mod->RefCount != base_k32_ref) {
+        fprintf(stderr, "[HOST_LDRTEST] FAIL: Self-import cycle handling failed (st=0x%08X depth=%d maps=%d)\n",
+                (unsigned)st, g_SimMaxDepth, g_SimActiveMaps);
+        return 1;
+    }
+
+    /* Subsequent valid load after self-import failure */
+    APEX_LDR_SNAPSHOT post_self_snap;
+    LdrSnapshotState(&post_self_snap);
+    st = sim_on_demand_load("good.dll", &dep_mod);
+    if (!NT_SUCCESS(st) || !dep_mod || LdrGetLoadedModuleCount() != base_loaded + 1U ||
+        k32_mod->RefCount != base_k32_ref + 1U || g_SimActiveMaps != 1) {
+        fprintf(stderr, "[HOST_LDRTEST] FAIL: Post-self-import valid load failed\n");
+        return 1;
+    }
+    LdrRollbackState(&post_self_snap, sim_evict_cb);
+    if (LdrGetLoadedModuleCount() != base_loaded || k32_mod->RefCount != base_k32_ref || g_SimActiveMaps != 0) {
+        fprintf(stderr, "[HOST_LDRTEST] FAIL: Post-self-import cleanup failed\n");
+        return 1;
+    }
+
+    /* 10b: Two-DLL cycle (cyca -> kernel32 + helper + cycb -> cyca) must unwind helper, cyca, cycb & k32 refcount */
+    g_SimMaxDepth = 0; g_SimCurDepth = 0;
+    st = sim_on_demand_load("cyca.dll", &dep_mod);
+    if (st != STATUS_DLL_INIT_FAILED || g_SimMaxDepth != 2 ||
+        LdrFindModuleByName("cyca.dll") != NULL || LdrFindModuleByName("cycb.dll") != NULL ||
+        LdrFindModuleByName("helper.dll") != NULL || LdrGetLoadingModuleCount() != 0U ||
+        LdrGetLoadedModuleCount() != base_loaded || g_SimActiveMaps != 0 ||
+        k32_mod->RefCount != base_k32_ref) {
+        fprintf(stderr, "[HOST_LDRTEST] FAIL: 2-DLL cycle unwind failed (st=0x%08X depth=%d maps=%d loaded=%u k32ref=%u)\n",
+                (unsigned)st, g_SimMaxDepth, g_SimActiveMaps,
+                (unsigned)LdrGetLoadedModuleCount(), (unsigned)k32_mod->RefCount);
+        return 1;
+    }
+
+    /* 10c: Normal 3-level dependency chain (top -> mid -> leaf -> kernel32) after failed loads */
+    APEX_LDR_SNAPSHOT chain_snap;
+    LdrSnapshotState(&chain_snap);
+    g_SimMaxDepth = 0; g_SimCurDepth = 0;
+    st = sim_on_demand_load("top.dll", &dep_mod);
+    PAPEX_LDR_MODULE mid_mod  = LdrFindModuleByName("mid.dll");
+    PAPEX_LDR_MODULE leaf_mod = LdrFindModuleByName("leaf.dll");
+    if (!NT_SUCCESS(st) || !dep_mod || !mid_mod || !leaf_mod || g_SimMaxDepth != 3 ||
+        LdrGetLoadingModuleCount() != 0U || LdrGetLoadedModuleCount() != base_loaded + 3U ||
+        k32_mod->RefCount != base_k32_ref + 1U || g_SimActiveMaps != 3) {
+        fprintf(stderr, "[HOST_LDRTEST] FAIL: Normal 3-level dependency chain failed\n");
+        return 1;
+    }
+    /* Verify bound IAT targets across the chain */
+    if (*(uint64_t *)(dep_mod->ImageBase + 0x400U)  != (uint64_t)(mid_mod->ImageBase + 0x0550U) ||
+        *(uint64_t *)(mid_mod->ImageBase + 0x400U)  != (uint64_t)(leaf_mod->ImageBase + 0x0540U) ||
+        *(uint64_t *)(leaf_mod->ImageBase + 0x400U) != (uint64_t)((uintptr_t)k32_img + 0x0600U)) {
+        fprintf(stderr, "[HOST_LDRTEST] FAIL: Dependency chain IAT target mismatch\n");
+        return 1;
+    }
+    LdrRollbackState(&chain_snap, sim_evict_cb);
+    if (LdrGetLoadedModuleCount() != base_loaded || k32_mod->RefCount != base_k32_ref || g_SimActiveMaps != 0) {
+        fprintf(stderr, "[HOST_LDRTEST] FAIL: Chain teardown failed\n");
+        return 1;
+    }
+
+    printf("[HOST_LDRTEST] PASS (%u-bit, API-Set, PE32/PE32+ reloc/IAT, overflow/boundary/unterminated/zero-RVA/cycles/chain verified)\n",
            (unsigned)(sizeof(uintptr_t) * 8U));
     return 0;
 }

@@ -220,6 +220,277 @@ static BOOLEAN run_rollback_tests64(void) {
 }
 
 
+typedef struct _KDEPS_SPEC64 {
+    PCSTR    Name;
+    uint64_t VaBase;
+    PCSTR    ExpName;
+    uint32_t ExpRva;
+    PCSTR    ImpDll0;
+    PCSTR    ImpFn0;
+    PCSTR    ImpDll1;
+    PCSTR    ImpFn1;
+    PCSTR    ImpDll2;
+    PCSTR    ImpFn2;
+} KDEPS_SPEC64;
+
+static const KDEPS_SPEC64 g_KDepsCatalog64[] = {
+    { "SELF.DLL",   0x0000000174000000ULL, "SelfFn",   0x0500U, "SELF.DLL",   "SelfFn",   NULL,       NULL,       NULL,       NULL     },
+    { "GOOD.DLL",   0x0000000174010000ULL, "GoodFn",   0x0510U, NULL,         NULL,       NULL,       NULL,       NULL,       NULL     },
+    { "CYCA.DLL",   0x0000000174020000ULL, "CycAFn",   0x0520U, "BASE.DLL",   "BaseFn",   "GOOD.DLL", "GoodFn",   "CYCB.DLL", "CycBFn" },
+    { "CYCB.DLL",   0x0000000174030000ULL, "CycBFn",   0x0530U, "CYCA.DLL",   "CycAFn",   NULL,       NULL,       NULL,       NULL     },
+    { "LEAF.DLL",   0x0000000174040000ULL, "LeafFn",   0x0540U, "BASE.DLL",   "BaseFn",   NULL,       NULL,       NULL,       NULL     },
+    { "MID.DLL",    0x0000000174050000ULL, "MidFn",    0x0550U, "LEAF.DLL",   "LeafFn",   NULL,       NULL,       NULL,       NULL     },
+    { "TOP.DLL",    0x0000000174060000ULL, "TopFn",    0x0560U, "MID.DLL",    "MidFn",    NULL,       NULL,       NULL,       NULL     }
+};
+
+static uint32_t g_KDepsCurDepth64 = 0U;
+static uint32_t g_KDepsMaxDepth64 = 0U;
+
+static void kdeps_evict64(uintptr_t base, ULONG size) {
+    if (base != 0 && size > 0) {
+        Mm64FreeUserRegion((uint64_t)base, (SIZE_T)size);
+    }
+}
+
+static void kdeps_init_pe64(uint8_t *buf, uint32_t exp_rva, uint32_t exp_sz,
+                            uint32_t imp_rva, uint32_t imp_sz) {
+    for (SIZE_T i = 0; i < PAGE_SIZE; ++i) buf[i] = 0;
+    IMAGE_DOS_HEADER *dos = (IMAGE_DOS_HEADER *)buf;
+    dos->e_magic  = IMAGE_DOS_SIGNATURE;
+    dos->e_lfanew = 0x40;
+    uint8_t *nt = buf + 0x40;
+    *(uint32_t *)nt = IMAGE_NT_SIGNATURE;
+    IMAGE_FILE_HEADER *fh = (IMAGE_FILE_HEADER *)(nt + 4);
+    fh->SizeOfOptionalHeader = 0xF0;
+    uint8_t *opt = nt + 4 + sizeof(IMAGE_FILE_HEADER);
+    *(uint16_t *)opt = 0x020B;
+    *(uint32_t *)(opt + 56)  = PAGE_SIZE;
+    *(uint32_t *)(opt + 108) = 16;
+    IMAGE_DATA_DIRECTORY *dirs = (IMAGE_DATA_DIRECTORY *)(opt + 112);
+    dirs[IMAGE_DIRECTORY_ENTRY_EXPORT].VirtualAddress = exp_rva;
+    dirs[IMAGE_DIRECTORY_ENTRY_EXPORT].Size           = exp_sz;
+    dirs[IMAGE_DIRECTORY_ENTRY_IMPORT].VirtualAddress = imp_rva;
+    dirs[IMAGE_DIRECTORY_ENTRY_IMPORT].Size           = imp_sz;
+}
+
+static void kdeps_build_from_spec64(uint8_t *buf, const KDEPS_SPEC64 *sp) {
+    uint32_t imp_cnt = 0U;
+    if (sp->ImpDll0) imp_cnt++;
+    if (sp->ImpDll1) imp_cnt++;
+    if (sp->ImpDll2) imp_cnt++;
+    uint32_t exp_rva = sp->ExpName ? 0x200U : 0U;
+    uint32_t exp_sz  = sp->ExpName ? 0x100U : 0U;
+    uint32_t imp_rva = imp_cnt ? 0x300U : 0U;
+    uint32_t imp_sz  = imp_cnt ? (imp_cnt + 1U) * (uint32_t)sizeof(IMAGE_IMPORT_DESCRIPTOR) : 0U;
+    kdeps_init_pe64(buf, exp_rva, exp_sz, imp_rva, imp_sz);
+
+    if (sp->ExpName) {
+        IMAGE_EXPORT_DIRECTORY *ed = (IMAGE_EXPORT_DIRECTORY *)(buf + 0x200);
+        ed->Base                  = 1;
+        ed->NumberOfFunctions     = 1;
+        ed->NumberOfNames         = 1;
+        ed->AddressOfFunctions    = 0x240;
+        ed->AddressOfNames        = 0x250;
+        ed->AddressOfNameOrdinals = 0x260;
+        *(uint32_t *)(buf + 0x240) = sp->ExpRva;
+        *(uint32_t *)(buf + 0x250) = 0x270U;
+        *(uint16_t *)(buf + 0x260) = 0U;
+        copy_ascii(buf + 0x270, sp->ExpName);
+    }
+
+    PCSTR dlls[3] = { sp->ImpDll0, sp->ImpDll1, sp->ImpDll2 };
+    PCSTR fns[3]  = { sp->ImpFn0,  sp->ImpFn1,  sp->ImpFn2  };
+    IMAGE_IMPORT_DESCRIPTOR *desc = (IMAGE_IMPORT_DESCRIPTOR *)(buf + 0x300);
+    for (uint32_t i = 0; i < imp_cnt; ++i) {
+        uint32_t int_rva  = 0x380U + i * 0x20U;
+        uint32_t iat_rva  = 0x400U + i * 0x20U;
+        uint32_t name_rva = 0x480U + i * 0x40U;
+        uint32_t ibn_rva  = 0x580U + i * 0x40U;
+        desc[i].OriginalFirstThunk = int_rva;
+        desc[i].Name               = name_rva;
+        desc[i].FirstThunk         = iat_rva;
+        copy_ascii(buf + name_rva, dlls[i]);
+        *(uint64_t *)(buf + int_rva)      = (uint64_t)ibn_rva;
+        *(uint64_t *)(buf + int_rva + 8U) = 0ULL;
+        copy_ascii(buf + ibn_rva + 2U, fns[i]);
+    }
+}
+
+static NTSTATUS kdeps_on_demand64(PCSTR dll_name, PAPEX_LDR_MODULE *out_mod) {
+    if (!dll_name || !out_mod) return STATUS_INVALID_PARAMETER;
+    if (LdrIsModuleLoading(dll_name)) return STATUS_DLL_INIT_FAILED;
+    PAPEX_LDR_MODULE existing = LdrFindModuleByName(dll_name);
+    if (existing) {
+        *out_mod = existing;
+        return STATUS_SUCCESS;
+    }
+
+    const KDEPS_SPEC64 *sp = NULL;
+    for (SIZE_T i = 0; i < sizeof(g_KDepsCatalog64) / sizeof(g_KDepsCatalog64[0]); ++i) {
+        if (str_eq(g_KDepsCatalog64[i].Name, dll_name)) { sp = &g_KDepsCatalog64[i]; break; }
+    }
+    if (!sp) return STATUS_UNSUCCESSFUL;
+
+    PAPEX_LDR_MODULE slot = NULL;
+    NTSTATUS st = LdrBeginModuleLoad(dll_name, &slot);
+    if (!NT_SUCCESS(st)) return st;
+    if (LdrFindModuleByName(dll_name) != NULL || !LdrIsModuleLoading(dll_name)) {
+        LdrAbortModuleLoad(slot, NULL);
+        return STATUS_UNSUCCESSFUL;
+    }
+
+    g_KDepsCurDepth64++;
+    if (g_KDepsCurDepth64 > g_KDepsMaxDepth64) g_KDepsMaxDepth64 = g_KDepsCurDepth64;
+
+    st = Mm64AllocUserRegion(sp->VaBase, PAGE_SIZE, PAGE64_USER | PAGE64_RW | PAGE64_NX);
+    if (!NT_SUCCESS(st)) {
+        g_KDepsCurDepth64--;
+        LdrAbortModuleLoad(slot, NULL);
+        return st;
+    }
+    kdeps_build_from_spec64((uint8_t *)(uintptr_t)sp->VaBase, sp);
+
+    APEX_LDR_SNAPSHOT snap;
+    LdrSnapshotState(&snap);
+
+    ULONG bound = 0;
+    st = LdrResolveImportsEx((uintptr_t)sp->VaBase, PAGE_SIZE, kdeps_on_demand64, &bound);
+    if (!NT_SUCCESS(st)) {
+        LdrRollbackState(&snap, kdeps_evict64);
+        LdrAbortModuleLoad(slot, NULL);
+        Mm64FreeUserRegion(sp->VaBase, PAGE_SIZE);
+        g_KDepsCurDepth64--;
+        return st;
+    }
+
+    st = LdrCommitModuleLoad(slot, (uintptr_t)sp->VaBase, 0, PAGE_SIZE, TRUE);
+    if (!NT_SUCCESS(st)) {
+        LdrRollbackState(&snap, kdeps_evict64);
+        LdrAbortModuleLoad(slot, NULL);
+        Mm64FreeUserRegion(sp->VaBase, PAGE_SIZE);
+        g_KDepsCurDepth64--;
+        return st;
+    }
+
+    g_KDepsCurDepth64--;
+    *out_mod = slot;
+    return STATUS_SUCCESS;
+}
+
+static BOOLEAN run_dependency_edge_tests64(void) {
+    uint64_t pages_0 = Mm64GetActivePages();
+    uint32_t fail_mask = 0U;
+
+    uint64_t saved_cr3 = 0;
+    __asm__ __volatile__ ("movq %%cr3, %0" : "=r"(saved_cr3));
+    uint64_t test_cr3 = Mm64CreateAddressSpace();
+    if (test_cr3 == 0) return FALSE;
+    __asm__ __volatile__ ("movq %0, %%cr3" : : "r"(test_cr3) : "memory");
+    LdrInitialize();
+
+    /* Map pre-existing baseline module BASE.DLL with one zero-RVA export + one valid export */
+    const uint64_t base_va = 0x0000000173000000ULL;
+    NTSTATUS st = Mm64AllocUserRegion(base_va, PAGE_SIZE, PAGE64_USER | PAGE64_RW | PAGE64_NX);
+    if (!NT_SUCCESS(st)) {
+        fail_mask |= 0x01U;
+    } else {
+        uint8_t *b = (uint8_t *)(uintptr_t)base_va;
+        kdeps_init_pe64(b, 0x200U, 0x100U, 0U, 0U);
+        IMAGE_EXPORT_DIRECTORY *ed = (IMAGE_EXPORT_DIRECTORY *)(b + 0x200);
+        ed->Base = 1; ed->NumberOfFunctions = 2; ed->NumberOfNames = 2;
+        ed->AddressOfFunctions = 0x240; ed->AddressOfNames = 0x250; ed->AddressOfNameOrdinals = 0x260;
+        *(uint32_t *)(b + 0x240) = 0x0000U; /* Zero-RVA slot (ordinal 1) */
+        *(uint32_t *)(b + 0x244) = 0x0500U; /* Valid slot (ordinal 2) */
+        *(uint32_t *)(b + 0x250) = 0x270U;
+        *(uint32_t *)(b + 0x254) = 0x280U;
+        *(uint16_t *)(b + 0x260) = 0U;
+        *(uint16_t *)(b + 0x262) = 1U;
+        copy_ascii(b + 0x270, "ZeroFn");
+        copy_ascii(b + 0x280, "BaseFn");
+
+        PAPEX_LDR_MODULE base_mod = NULL;
+        st = LdrRegisterModule("BASE.DLL", (uintptr_t)base_va, 0, PAGE_SIZE, TRUE, &base_mod);
+        uint64_t base_pages = Mm64GetActivePages();
+        if (!NT_SUCCESS(st) || !base_mod || base_mod->RefCount != 1U) {
+            fail_mask |= 0x02U;
+        } else {
+            /* 1. Reject zero-RVA export by name & ordinal; accept valid BaseFn */
+            uintptr_t va = 0;
+            if (NT_SUCCESS(LdrGetExportByNameEx((uintptr_t)base_va, PAGE_SIZE, "ZeroFn", &va)) ||
+                NT_SUCCESS(LdrGetExportByOrdinalEx((uintptr_t)base_va, PAGE_SIZE, 1, &va)) ||
+                !NT_SUCCESS(LdrGetExportByNameEx((uintptr_t)base_va, PAGE_SIZE, "BaseFn", &va)) ||
+                va != (uintptr_t)(base_va + 0x0500U)) {
+                fail_mask |= 0x04U;
+            }
+
+            /* 2. Self-import must reject with STATUS_DLL_INIT_FAILED and 0 leaks */
+            PAPEX_LDR_MODULE out_m = NULL;
+            g_KDepsCurDepth64 = 0U; g_KDepsMaxDepth64 = 0U;
+            st = kdeps_on_demand64("SELF.DLL", &out_m);
+            if (st != STATUS_DLL_INIT_FAILED || g_KDepsMaxDepth64 != 1U ||
+                LdrGetLoadedModuleCount() != 1U || LdrGetLoadingModuleCount() != 0U ||
+                base_mod->RefCount != 1U || Mm64GetActivePages() != base_pages) {
+                fail_mask |= 0x08U;
+            }
+
+            /* 3. Two-DLL cycle (CYCA -> BASE + GOOD + CYCB -> CYCA) must unwind GOOD/CYCA/CYCB & BASE RefCount */
+            g_KDepsCurDepth64 = 0U; g_KDepsMaxDepth64 = 0U;
+            st = kdeps_on_demand64("CYCA.DLL", &out_m);
+            if (st != STATUS_DLL_INIT_FAILED || g_KDepsMaxDepth64 != 2U ||
+                LdrFindModuleByName("GOOD.DLL") != NULL || LdrFindModuleByName("CYCA.DLL") != NULL ||
+                LdrFindModuleByName("CYCB.DLL") != NULL || LdrGetLoadedModuleCount() != 1U ||
+                LdrGetLoadingModuleCount() != 0U || base_mod->RefCount != 1U ||
+                Mm64GetActivePages() != base_pages) {
+                fail_mask |= 0x10U;
+            }
+
+            /* 4. Normal 3-level chain (TOP -> MID -> LEAF -> BASE) succeeds & rolls back cleanly */
+            APEX_LDR_SNAPSHOT ch_snap;
+            LdrSnapshotState(&ch_snap);
+            g_KDepsCurDepth64 = 0U; g_KDepsMaxDepth64 = 0U;
+            st = kdeps_on_demand64("TOP.DLL", &out_m);
+            PAPEX_LDR_MODULE mid_m  = LdrFindModuleByName("MID.DLL");
+            PAPEX_LDR_MODULE leaf_m = LdrFindModuleByName("LEAF.DLL");
+            if (!NT_SUCCESS(st) || !out_m || !mid_m || !leaf_m || g_KDepsMaxDepth64 != 3U ||
+                LdrGetLoadedModuleCount() != 4U || LdrGetLoadingModuleCount() != 0U ||
+                base_mod->RefCount != 2U ||
+                *(uint64_t *)(out_m->ImageBase + 0x400U)  != (uint64_t)(mid_m->ImageBase + 0x0550U) ||
+                *(uint64_t *)(mid_m->ImageBase + 0x400U)  != (uint64_t)(leaf_m->ImageBase + 0x0540U) ||
+                *(uint64_t *)(leaf_m->ImageBase + 0x400U) != (uint64_t)(base_va + 0x0500U)) {
+                fail_mask |= 0x20U;
+            }
+            LdrRollbackState(&ch_snap, kdeps_evict64);
+            if (LdrGetLoadedModuleCount() != 1U || base_mod->RefCount != 1U ||
+                Mm64GetActivePages() != base_pages) {
+                fail_mask |= 0x40U;
+            }
+        }
+        Mm64FreeUserRegion(base_va, PAGE_SIZE);
+    }
+
+    LdrInitialize();
+    __asm__ __volatile__ ("movq %0, %%cr3" : : "r"(saved_cr3) : "memory");
+    Mm64DestroyAddressSpace(test_cr3);
+    if (Mm64GetActivePages() != pages_0) fail_mask |= 0x80U;
+
+    /* 5. Subsequent valid disk PE launch after failed cyclic loads */
+    NTSTATUS post_ex = STATUS_UNSUCCESSFUL;
+    NTSTATUS post_r  = launch_disk_pe64_ex("\\APEX\\WIN32HEL.EXE", &post_ex);
+    if (!NT_SUCCESS(post_r) || post_ex != STATUS_SUCCESS || Mm64GetActivePages() != pages_0) {
+        fail_mask |= 0x100U;
+    }
+
+    if (fail_mask == 0U) {
+        Hal64Puts("[DEPS64] Loader dependency edge cases PASS (zero-RVA, self-import, 2-DLL cycle, chain, refcount/page unwind, post-fail WIN32HEL OK)\n");
+        return TRUE;
+    }
+    Hal64Puts("[DEPS64] Loader dependency edge cases FAIL (mask=");
+    Hal64PrintHex(fail_mask);
+    Hal64Puts(" pages "); Hal64PrintDec(pages_0); Hal64Puts("->"); Hal64PrintDec(Mm64GetActivePages());
+    Hal64Puts(")\n");
+    return FALSE;
+}
+
 static BOOLEAN run_wx_transition_tests64(void) {
     uint64_t pages_0 = Mm64GetActivePages();
     /* Fixture 1: Alloc RW+NX @ 0x171000000 -> reject RWX protect -> write payload -> protect RX -> call -> exit 0x1337 */
@@ -493,7 +764,8 @@ static void mount_hive_and_exec_disk64(void) {
     BOOLEAN wx_ok = run_wx_transition_tests64();
     BOOLEAN prot_ok = run_protect_atomicity_tests64();
     BOOLEAN rb_ok = run_rollback_tests64();
-    BOOLEAN sec_ok = (exit_ok && wx_ok && prot_ok && rb_ok);
+    BOOLEAN deps_ok = run_dependency_edge_tests64();
+    BOOLEAN sec_ok = (exit_ok && wx_ok && prot_ok && rb_ok && deps_ok);
     if (!NT_SUCCESS(r1) || ex1 != STATUS_SUCCESS) sec_ok = FALSE;
     if (!NT_SUCCESS(rf_null) || fex_null != STATUS_ACCESS_VIOLATION ||
         !fi_null.Faulted || fi_null.Vector != 14ULL || fi_null.Rip != 0x0000000150001002ULL || fi_null.Cr2 != 0ULL ||

@@ -452,12 +452,20 @@ static void evict_module_region64(uintptr_t base, ULONG size) {
 static NTSTATUS on_demand_load_dll64(PCSTR dll_name, PAPEX_LDR_MODULE *out_mod) {
     if (!dll_name || !out_mod) return STATUS_INVALID_PARAMETER;
     PCSTR resolved = LdrResolveApiSet(dll_name);
+    if (LdrIsModuleLoading(resolved)) {
+        return STATUS_DLL_INIT_FAILED;
+    }
     PAPEX_LDR_MODULE existing = LdrFindModuleByName(resolved);
     if (existing) {
         *out_mod = existing;
         return STATUS_SUCCESS;
     }
 
+    PAPEX_LDR_MODULE loading_slot = NULL;
+    NTSTATUS st = LdrBeginModuleLoad(resolved, &loading_slot);
+    if (!NT_SUCCESS(st)) return st;
+
+    /* Build \APEX\<DLL_NAME> path (uppercase 8.3 FAT32) */
     char path[64];
     const char *prefix = "\\APEX\\";
     SIZE_T idx = 0;
@@ -471,24 +479,31 @@ static NTSTATUS on_demand_load_dll64(PCSTR dll_name, PAPEX_LDR_MODULE *out_mod) 
 
     uint8_t *raw = NULL;
     SIZE_T   sz  = 0;
-    NTSTATUS st  = Fat32ReadWholeFile(path, &raw, &sz);
-    if (!NT_SUCCESS(st)) return st;
+    st = Fat32ReadWholeFile(path, &raw, &sz);
+    if (!NT_SUCCESS(st)) {
+        LdrAbortModuleLoad(loading_slot, NULL);
+        return st;
+    }
 
     PE64_LOADED_IMAGE dll_img;
     st = Pe64LoadImage(raw, sz, &dll_img);
     ExFreePoolWithTag(raw, LDR64_FAT_TAG);
-    if (!NT_SUCCESS(st)) return st;
-
-    st = LdrRegisterModule(resolved,
-                           (uintptr_t)dll_img.ImageBase,
-                           (uintptr_t)dll_img.EntryPoint,
-                           dll_img.SizeOfImage,
-                           TRUE,
-                           out_mod);
     if (!NT_SUCCESS(st)) {
+        LdrAbortModuleLoad(loading_slot, NULL);
+        return st;
+    }
+
+    st = LdrCommitModuleLoad(loading_slot,
+                             (uintptr_t)dll_img.ImageBase,
+                             (uintptr_t)dll_img.EntryPoint,
+                             dll_img.SizeOfImage,
+                             TRUE);
+    if (!NT_SUCCESS(st)) {
+        LdrAbortModuleLoad(loading_slot, NULL);
         Mm64FreeUserRegion(dll_img.ImageBase, dll_img.SizeOfImage);
         return st;
     }
+    *out_mod = loading_slot;
     Hal64Puts("[LDR64] Dynamically loaded PE32+ DLL ");
     Hal64Puts(path);
     Hal64Puts(" @ ");
@@ -610,7 +625,8 @@ NTSTATUS Pe64LoadImage(const uint8_t *raw_pe, SIZE_T raw_size, PE64_LOADED_IMAGE
         }
     }
 
-    uint32_t pre_mod_mask = LdrSnapshotModuleMask();
+    APEX_LDR_SNAPSHOT pre_snap;
+    LdrSnapshotState(&pre_snap);
     NTSTATUS fail_st = STATUS_UNSUCCESSFUL;
 
     /* Apply bounds-checked PE32+ relocations (active when load_base != opt->ImageBase) */
@@ -661,7 +677,7 @@ NTSTATUS Pe64LoadImage(const uint8_t *raw_pe, SIZE_T raw_size, PE64_LOADED_IMAGE
     return STATUS_SUCCESS;
 
 fail_rollback:
-    LdrRollbackModules(pre_mod_mask, evict_module_region64);
+    LdrRollbackState(&pre_snap, evict_module_region64);
     Mm64FreeUserRegion(load_base, opt->SizeOfImage);
     return fail_st;
 }

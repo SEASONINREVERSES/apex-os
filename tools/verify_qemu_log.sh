@@ -20,6 +20,7 @@ verify_log() {
         '[WXTRANS64] RW+NX->RX transition & effective perm tests PASS (RWX blocked, RX exec=0x1337, post-RX write #PF CR2=0x171000000)'
         '[PROT64] Atomic preflight Mm64ProtectUserRegion PASS (mapped-hole-mapped unchanged in Ring3+PTE, 3-page RX exec=0x2468, invalid bounds rejected)'
         '[ROLLBACK64] Partial-failure rollback & PT reclamation PASS (alloc/map/import/protect x3, 0 leaked frames, post-fail WIN32HEL OK)'
+        '[DEPS64] Loader dependency edge cases PASS (zero-RVA, self-import, 2-DLL cycle, chain, refcount/page unwind, post-fail WIN32HEL OK)'
         '[PS64] User-mode exception caught'
         '[SEC64] Security & W^X/NX tests PASS'
         '[TJF] MFT USA fixup & restore       : PASS'

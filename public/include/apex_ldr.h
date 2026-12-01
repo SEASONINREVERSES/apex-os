@@ -24,16 +24,28 @@ typedef struct __attribute__((packed)) _IMAGE_IMPORT_BY_NAME {
     char     Name[1];
 } IMAGE_IMPORT_BY_NAME;
 
+typedef enum _APEX_LDR_MOD_STATE {
+    APEX_LDR_STATE_FREE    = 0,
+    APEX_LDR_STATE_LOADING = 1,
+    APEX_LDR_STATE_LOADED  = 2
+} APEX_LDR_MOD_STATE;
+
 typedef struct _APEX_LDR_MODULE {
-    BOOLEAN   InUse;
-    BOOLEAN   Is64Bit;
-    BOOLEAN   DllMainCalled;
-    uintptr_t ImageBase;
-    uintptr_t EntryPoint;
-    ULONG     SizeOfImage;
-    ULONG     RefCount;
-    char      Name[APEX_LDR_MAX_NAME_LEN];
+    BOOLEAN            InUse;
+    APEX_LDR_MOD_STATE State;
+    BOOLEAN            Is64Bit;
+    BOOLEAN            DllMainCalled;
+    uintptr_t          ImageBase;
+    uintptr_t          EntryPoint;
+    ULONG              SizeOfImage;
+    ULONG              RefCount;
+    char               Name[APEX_LDR_MAX_NAME_LEN];
 } APEX_LDR_MODULE, *PAPEX_LDR_MODULE;
+
+typedef struct _APEX_LDR_SNAPSHOT {
+    uint32_t InUseMask;
+    ULONG    RefCounts[APEX_LDR_MAX_MODULES];
+} APEX_LDR_SNAPSHOT;
 
 typedef NTSTATUS (*APEX_LDR_RESOLVE_CB)(PCSTR dll_name, PAPEX_LDR_MODULE *out_mod);
 
@@ -50,6 +62,17 @@ ULONG            LdrGetLoadedModuleCount(void);
 typedef void (*APEX_LDR_EVICT_CB)(uintptr_t image_base, ULONG size_of_image);
 uint32_t         LdrSnapshotModuleMask(void);
 void             LdrRollbackModules(uint32_t pre_mask, APEX_LDR_EVICT_CB on_evict);
+BOOLEAN          LdrIsModuleLoading(PCSTR name);
+ULONG            LdrGetLoadingModuleCount(void);
+NTSTATUS         LdrBeginModuleLoad(PCSTR name, PAPEX_LDR_MODULE *out_slot);
+NTSTATUS         LdrCommitModuleLoad(PAPEX_LDR_MODULE slot,
+                                     uintptr_t image_base,
+                                     uintptr_t entry_point,
+                                     ULONG size_of_image,
+                                     BOOLEAN is_64bit);
+void             LdrAbortModuleLoad(PAPEX_LDR_MODULE slot, APEX_LDR_EVICT_CB on_evict);
+void             LdrSnapshotState(APEX_LDR_SNAPSHOT *out_snap);
+void             LdrRollbackState(const APEX_LDR_SNAPSHOT *snap, APEX_LDR_EVICT_CB on_evict);
 
 /* Phase 15C DLL Provenance & Selective Wine LGPL-2.1 Load Policy */
 typedef enum _APEX_DLL_POLICY {
