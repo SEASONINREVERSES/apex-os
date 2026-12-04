@@ -740,10 +740,33 @@ NTSTATUS LdrGetExportByOrdinal(uintptr_t image_base, uint16_t ordinal, uintptr_t
 /* =========================================================================
  * Bounds-Checked Dual-Arch Import Directory (IAT) Binder
  * ========================================================================= */
+static char g_last_missing_dll[64];
+static char g_last_missing_sym[128];
+
+static void ldr_record_missing(PCSTR dll, PCSTR sym) {
+    SIZE_T i = 0;
+    if (dll) {
+        while (dll[i] && i + 1 < sizeof(g_last_missing_dll)) { g_last_missing_dll[i] = dll[i]; i++; }
+    }
+    g_last_missing_dll[i] = '\0';
+    i = 0;
+    if (sym) {
+        while (sym[i] && i + 1 < sizeof(g_last_missing_sym)) { g_last_missing_sym[i] = sym[i]; i++; }
+    }
+    g_last_missing_sym[i] = '\0';
+}
+
+void LdrGetLastMissingImport(PCSTR *out_dll, PCSTR *out_sym) {
+    if (out_dll) *out_dll = g_last_missing_dll;
+    if (out_sym) *out_sym = g_last_missing_sym;
+}
+
 NTSTATUS LdrResolveImportsEx(uintptr_t image_base,
                              SIZE_T image_size,
                              APEX_LDR_RESOLVE_CB on_demand_loader,
                              ULONG *out_resolved_count) {
+    g_last_missing_dll[0] = '\0';
+    g_last_missing_sym[0] = '\0';
     if (image_base == 0 || image_size == 0) return STATUS_INVALID_PARAMETER;
     PE_IMAGE_VIEW v = { image_base, image_size };
 
@@ -789,7 +812,7 @@ NTSTATUS LdrResolveImportsEx(uintptr_t image_base,
         BOOLEAN already_loaded = (mod != NULL) ? TRUE : FALSE;
         if (!mod && on_demand_loader) {
             NTSTATUS lst = on_demand_loader(dll_name, &mod);
-            if (!NT_SUCCESS(lst)) return lst;
+            if (!NT_SUCCESS(lst)) { ldr_record_missing(dll_name, "<dll-load>"); return lst; }
         }
         if (!mod || mod->State != APEX_LDR_STATE_LOADED || mod->SizeOfImage == 0) {
             return STATUS_UNSUCCESSFUL;
@@ -814,17 +837,17 @@ NTSTATUS LdrResolveImportsEx(uintptr_t image_base,
 
                 uintptr_t fn_va = 0;
                 NTSTATUS st;
+                PCSTR sym_name = "#ord";
                 if (thunk & 0x8000000000000000ULL) {
                     st = LdrGetExportByOrdinalEx(mod->ImageBase, mod->SizeOfImage, (uint16_t)(thunk & 0xFFFFULL), &fn_va);
                 } else {
-                    PCSTR sym_name = NULL;
                     if (!pe_view_range_ok(&v, thunk, 2U) ||
                         !pe_view_cstr_ok(&v, thunk + 2ULL, APEX_LDR_MAX_STR_LEN, &sym_name)) {
                         return STATUS_INVALID_PARAMETER;
                     }
                     st = LdrGetExportByNameEx(mod->ImageBase, mod->SizeOfImage, sym_name, &fn_va);
                 }
-                if (!NT_SUCCESS(st)) return st;
+                if (!NT_SUCCESS(st)) { ldr_record_missing(dll_name, sym_name); return st; }
                 wr_u64((void *)(v.Base + (uintptr_t)out_rva), (uint64_t)fn_va);
                 resolved_total++;
             }

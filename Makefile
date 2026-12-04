@@ -356,7 +356,7 @@ $(K32_BIN): $(K32_ELF)
 	$(OBJCOPY) -O binary $< $@
 
 $(KERNEL32_DLL): $(K32_ELF) $(K32_BIN) tools/mkpe64_dll.py
-	python3 tools/mkpe64_dll.py KERNEL32.DLL $(K32_ELF) $(K32_BIN) $(KERNEL32_DLL) GetStdHandle GetLastError SetLastError GetTickCount64 WriteConsoleA ExitProcess VirtualAlloc VirtualFree VirtualProtect GetProcessHeap HeapCreate HeapDestroy HeapAlloc HeapReAlloc HeapFree LoadLibraryA GetProcAddress FreeLibrary GetModuleHandleA CreateFileA ReadFile WriteFile CloseHandle GetFileType GetCommandLineA InitializeCriticalSection EnterCriticalSection LeaveCriticalSection DeleteCriticalSection GetStartupInfoA GetCurrentProcess GetCurrentProcessId GetCurrentThreadId TerminateProcess GetTickCount GetSystemTimeAsFileTime QueryPerformanceCounter Sleep TlsGetValue SetUnhandledExceptionFilter UnhandledExceptionFilter VirtualQuery RtlAddFunctionTable RtlCaptureContext RtlLookupFunctionEntry RtlVirtualUnwind IsDBCSLeadByteEx MultiByteToWideChar WideCharToMultiByte
+	python3 tools/mkpe64_dll.py KERNEL32.DLL $(K32_ELF) $(K32_BIN) $(KERNEL32_DLL) GetStdHandle GetLastError SetLastError GetTickCount64 WriteConsoleA ExitProcess VirtualAlloc VirtualFree VirtualProtect GetProcessHeap HeapCreate HeapDestroy HeapAlloc HeapReAlloc HeapFree LoadLibraryA GetProcAddress FreeLibrary GetModuleHandleA CreateFileA ReadFile WriteFile CloseHandle GetFileType GetCommandLineA InitializeCriticalSection EnterCriticalSection LeaveCriticalSection DeleteCriticalSection GetStartupInfoA GetCurrentProcess GetCurrentProcessId GetCurrentThreadId TerminateProcess GetTickCount GetSystemTimeAsFileTime QueryPerformanceCounter Sleep TlsGetValue SetUnhandledExceptionFilter UnhandledExceptionFilter VirtualQuery RtlAddFunctionTable RtlCaptureContext RtlLookupFunctionEntry RtlVirtualUnwind IsDBCSLeadByteEx MultiByteToWideChar WideCharToMultiByte TlsAlloc TlsFree TlsSetValue GetModuleHandleW GetModuleFileNameA GetModuleFileNameW GetCommandLineW GetEnvironmentStrings GetEnvironmentStringsW FreeEnvironmentStringsA FreeEnvironmentStringsW GetFileSize GetFileSizeEx SetFilePointer SetFilePointerEx GetConsoleMode WriteConsoleW GetACP GetCPInfo IsValidCodePage IsProcessorFeaturePresent EncodePointer DecodePointer RaiseException OutputDebugStringA GetVersion GetVersionExA
 
 $(BUILD_DIR)/base/subsys/win32hello64.o: base/subsys/win32hello64.c
 	@mkdir -p $(dir $@)
@@ -382,12 +382,12 @@ $(MSVCRT_BIN): $(MSVCRT_ELF)
 	$(OBJCOPY) -O binary $< $@
 
 $(MSVCRT_DLL): $(MSVCRT_ELF) $(MSVCRT_BIN) tools/mkpe64_dll.py
-	python3 tools/mkpe64_dll.py --image-base 0x184000000 MSVCRT.DLL $(MSVCRT_ELF) $(MSVCRT_BIN) $(MSVCRT_DLL) _fmode _commode _acmdln __initenv _iob __getmainargs __set_app_type __setusermatherr __lconv_init _initterm _initterm_e _onexit atexit __dllonexit _cexit exit _exit _amsg_exit abort __C_specific_handler __iob_func __acrt_iob_func _lock _unlock signal _set_invalid_parameter_handler __p__fmode __p__commode __p___argc __p___argv __p__acmdln _errno malloc calloc realloc free memcpy memmove memset memcmp strlen strcmp strncmp strcpy strchr strerror putchar fputc fputs puts fwrite fflush vfprintf fprintf printf snprintf sprintf
+	python3 tools/mkpe64_dll.py --image-base 0x184000000 MSVCRT.DLL $(MSVCRT_ELF) $(MSVCRT_BIN) $(MSVCRT_DLL) _fmode _commode _acmdln __initenv _iob __getmainargs __set_app_type __setusermatherr __lconv_init _initterm _initterm_e _onexit atexit __dllonexit _cexit exit _exit _amsg_exit abort __C_specific_handler __iob_func __acrt_iob_func _lock _unlock signal _set_invalid_parameter_handler __p__fmode __p__commode __p___argc __p___argv __p__acmdln _errno malloc calloc realloc free memcpy memmove memset memcmp strlen strcmp strncmp strcpy strchr strerror putchar fputc fputs puts fwrite fflush vfprintf fprintf printf snprintf sprintf __mb_cur_max ___lc_codepage_func ___mb_cur_max_func _fpreset _c_exit _setmode _fileno localeconv setlocale vsnprintf _vsnprintf _snprintf _vscprintf strnlen wcslen memchr strncpy strcat strrchr strstr mbrtowc wcrtomb _ismbblead raise getenv _matherr fgetc fgets fread fseek ftell fopen fclose ferror feof
 
 $(EXTCKSUM_EXE): apps/ext_compat/ext_cksum.c
 	@mkdir -p $(dir $@)
 	x86_64-w64-mingw32-gcc -O2 -Wall -Wextra $< -o $@
-	x86_64-w64-mingw32-objdump -p $@ | grep -E 'DLL Name:|\t[0-9a-f]+[[:space:]]+[0-9]+[[:space:]]+' || true
+	x86_64-w64-mingw32-objdump -p $@ | grep -E 'DLL Name:|^[[:space:]]+[0-9a-f]+[[:space:]]+[0-9]+[[:space:]]+' || true
 
 $(EXTMOD_DLL): apps/ext_compat/ext_mod.c
 	@mkdir -p $(dir $@)

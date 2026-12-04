@@ -648,8 +648,17 @@ NTSTATUS Pe64LoadImage(const uint8_t *raw_pe, SIZE_T raw_size, PE64_LOADED_IMAGE
     ULONG bound_cnt = 0;
     NTSTATUS imp_st = LdrResolveImportsEx((uintptr_t)dst_base, (SIZE_T)opt->SizeOfImage, on_demand_load_dll64, &bound_cnt);
     if (!NT_SUCCESS(imp_st)) {
+        PCSTR mdll = NULL, msym = NULL;
+        LdrGetLastMissingImport(&mdll, &msym);
         Hal64Puts("[LDR64] Import resolution failed: NTSTATUS=");
         Hal64PrintHex((uint64_t)(uint32_t)imp_st);
+        if (mdll && mdll[0]) {
+            Hal64Puts(" (");
+            Hal64Puts(mdll);
+            Hal64Puts("!");
+            Hal64Puts((msym && msym[0]) ? msym : "?");
+            Hal64Puts(")");
+        }
         Hal64Puts("\n");
         fail_st = imp_st;
         goto fail_rollback;

@@ -564,3 +564,200 @@ int32_t sprintf(char *dst, const char *fmt, ...) {
     __builtin_ms_va_end(ap);
     return (int32_t)n;
 }
+
+/* Additional MinGW-w64 v11 CRT / libmingwex exports */
+int32_t __mb_cur_max = 1;
+
+__attribute__((ms_abi))
+uint32_t ___lc_codepage_func(void) { return 0U; }
+
+__attribute__((ms_abi))
+int32_t ___mb_cur_max_func(void) { return __mb_cur_max; }
+
+__attribute__((ms_abi))
+void _fpreset(void) {}
+
+__attribute__((ms_abi))
+void _c_exit(void) {}
+
+__attribute__((ms_abi))
+int32_t _setmode(int32_t fd, int32_t mode) { (void)fd; return mode; }
+
+__attribute__((ms_abi))
+int32_t _fileno(void *stream) { (void)stream; return 1; }
+
+typedef struct _CRT_LCONV {
+    char *decimal_point;
+    char *thousands_sep;
+    char *grouping;
+    char *int_curr_symbol;
+    char *currency_symbol;
+    char *mon_decimal_point;
+    char *mon_thousands_sep;
+    char *mon_grouping;
+    char *positive_sign;
+    char *negative_sign;
+} CRT_LCONV;
+
+static char g_lconv_dot[] = ".";
+static char g_lconv_empty[] = "";
+static CRT_LCONV g_lconv = {
+    g_lconv_dot, g_lconv_empty, g_lconv_empty, g_lconv_empty, g_lconv_empty,
+    g_lconv_empty, g_lconv_empty, g_lconv_empty, g_lconv_empty, g_lconv_empty
+};
+
+__attribute__((ms_abi))
+void *localeconv(void) { return &g_lconv; }
+
+__attribute__((ms_abi))
+char *setlocale(int32_t cat, const char *loc) {
+    (void)cat; (void)loc;
+    static char c_loc[] = "C";
+    return c_loc;
+}
+
+__attribute__((ms_abi))
+int32_t vsnprintf(char *dst, size_t cap, const char *fmt, __builtin_ms_va_list ap) {
+    return (int32_t)crt_vformat(dst, cap, fmt, ap);
+}
+
+__attribute__((ms_abi))
+int32_t _vsnprintf(char *dst, size_t cap, const char *fmt, __builtin_ms_va_list ap) {
+    return (int32_t)crt_vformat(dst, cap, fmt, ap);
+}
+
+__attribute__((ms_abi))
+int32_t _snprintf(char *dst, size_t cap, const char *fmt, ...) {
+    __builtin_ms_va_list ap;
+    __builtin_ms_va_start(ap, fmt);
+    size_t n = crt_vformat(dst, cap, fmt, ap);
+    __builtin_ms_va_end(ap);
+    return (int32_t)n;
+}
+
+__attribute__((ms_abi))
+int32_t _vscprintf(const char *fmt, __builtin_ms_va_list ap) {
+    char tmp[1024];
+    return (int32_t)crt_vformat(tmp, sizeof(tmp), fmt, ap);
+}
+
+__attribute__((ms_abi))
+size_t strnlen(const char *s, size_t maxlen) {
+    size_t n = 0;
+    if (!s) return 0;
+    while (n < maxlen && s[n]) n++;
+    return n;
+}
+
+__attribute__((ms_abi))
+size_t wcslen(const uint16_t *s) {
+    size_t n = 0;
+    if (!s) return 0;
+    while (s[n]) n++;
+    return n;
+}
+
+__attribute__((ms_abi))
+void *memchr(const void *s, int32_t c, size_t n) {
+    const uint8_t *p = (const uint8_t *)s;
+    for (size_t i = 0; i < n; ++i) {
+        if (p[i] == (uint8_t)c) return (void *)(uintptr_t)(p + i);
+    }
+    return NULL;
+}
+
+__attribute__((ms_abi))
+char *strncpy(char *dst, const char *src, size_t n) {
+    size_t i = 0;
+    while (i < n && src[i]) { dst[i] = src[i]; i++; }
+    while (i < n) { dst[i] = '\0'; i++; }
+    return dst;
+}
+
+__attribute__((ms_abi))
+char *strcat(char *dst, const char *src) {
+    char *p = dst;
+    while (*p) p++;
+    while ((*p++ = *src++) != '\0') {}
+    return dst;
+}
+
+__attribute__((ms_abi))
+char *strrchr(const char *s, int32_t c) {
+    const char *last = NULL;
+    if (!s) return NULL;
+    for (;;) {
+        if (*s == (char)c) last = s;
+        if (!*s) break;
+        s++;
+    }
+    return (char *)(uintptr_t)last;
+}
+
+__attribute__((ms_abi))
+char *strstr(const char *hay, const char *needle) {
+    if (!hay || !needle) return NULL;
+    if (!*needle) return (char *)(uintptr_t)hay;
+    for (; *hay; hay++) {
+        const char *h = hay, *n = needle;
+        while (*h && *n && *h == *n) { h++; n++; }
+        if (!*n) return (char *)(uintptr_t)hay;
+    }
+    return NULL;
+}
+
+__attribute__((ms_abi))
+size_t mbrtowc(uint16_t *pwc, const char *s, size_t n, void *ps) {
+    (void)ps;
+    if (!s) return 0;
+    if (n == 0) return (size_t)-2;
+    if (pwc) *pwc = (uint16_t)(uint8_t)s[0];
+    return (s[0] == '\0') ? 0U : 1U;
+}
+
+__attribute__((ms_abi))
+size_t wcrtomb(char *s, uint16_t wc, void *ps) {
+    (void)ps;
+    if (!s) return 1U;
+    s[0] = (char)(wc & 0x7FU);
+    return 1U;
+}
+
+__attribute__((ms_abi))
+int32_t _ismbblead(uint32_t c) { (void)c; return 0; }
+
+__attribute__((ms_abi))
+int32_t raise(int32_t sig) { (void)sig; exit(3); return 0; }
+
+__attribute__((ms_abi))
+char *getenv(const char *name) { (void)name; return NULL; }
+
+__attribute__((ms_abi))
+int32_t _matherr(void *ex) { (void)ex; return 0; }
+
+__attribute__((ms_abi))
+int32_t fgetc(void *stream) { (void)stream; return -1; }
+
+__attribute__((ms_abi))
+char *fgets(char *s, int32_t n, void *stream) { (void)s; (void)n; (void)stream; return NULL; }
+
+__attribute__((ms_abi))
+size_t fread(void *ptr, size_t sz, size_t nm, void *stream) { (void)ptr; (void)sz; (void)nm; (void)stream; return 0; }
+
+__attribute__((ms_abi))
+int32_t fseek(void *stream, long off, int32_t whence) { (void)stream; (void)off; (void)whence; return -1; }
+
+__attribute__((ms_abi))
+long ftell(void *stream) { (void)stream; return -1L; }
+
+__attribute__((ms_abi))
+void *fopen(const char *path, const char *mode) { (void)path; (void)mode; return NULL; }
+
+__attribute__((ms_abi))
+int32_t fclose(void *stream) { (void)stream; return 0; }
+
+__attribute__((ms_abi))
+int32_t ferror(void *stream) { (void)stream; return 0; }
+
+__attribute__((ms_abi))
+int32_t feof(void *stream) { (void)stream; return 1; }

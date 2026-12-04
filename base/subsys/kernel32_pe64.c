@@ -887,3 +887,189 @@ int32_t WideCharToMultiByte(uint32_t cp, uint32_t flags, const uint16_t *src, in
     for (int32_t i = 0; i < n; ++i) dst[i] = (char)(src[i] & 0x7FU);
     return n;
 }
+
+/* Additional MinGW-w64 v11 CRT / libmingw32 / libmingwex Win32 APIs */
+static uint64_t g_tls_slots[64];
+static uint32_t g_tls_next = 1U;
+
+__attribute__((ms_abi))
+uint32_t TlsAlloc(void) {
+    if (g_tls_next >= 64U) return 0xFFFFFFFFU;
+    uint32_t idx = g_tls_next++;
+    g_tls_slots[idx] = 0ULL;
+    return idx;
+}
+
+__attribute__((ms_abi))
+int32_t TlsFree(uint32_t idx) {
+    if (idx < 64U) { g_tls_slots[idx] = 0ULL; return 1; }
+    return 0;
+}
+
+__attribute__((ms_abi))
+int32_t TlsSetValue(uint32_t idx, void *val) {
+    if (idx >= 64U) return 0;
+    g_tls_slots[idx] = (uint64_t)(uintptr_t)val;
+    return 1;
+}
+
+__attribute__((ms_abi))
+void *GetModuleHandleW(const uint16_t *name) {
+    if (!name) return (void *)(uintptr_t)0x0000000140000000ULL;
+    return NULL;
+}
+
+__attribute__((ms_abi))
+uint32_t GetModuleFileNameA(void *hmod, char *buf, uint32_t nsize) {
+    (void)hmod;
+    const char *s = "\\APEX\\APP.EXE";
+    uint32_t i = 0;
+    if (!buf || nsize == 0U) return 0U;
+    while (s[i] && i + 1U < nsize) { buf[i] = s[i]; i++; }
+    buf[i] = '\0';
+    return i;
+}
+
+__attribute__((ms_abi))
+uint32_t GetModuleFileNameW(void *hmod, uint16_t *buf, uint32_t nsize) {
+    (void)hmod;
+    const char *s = "\\APEX\\APP.EXE";
+    uint32_t i = 0;
+    if (!buf || nsize == 0U) return 0U;
+    while (s[i] && i + 1U < nsize) { buf[i] = (uint16_t)(uint8_t)s[i]; i++; }
+    buf[i] = 0U;
+    return i;
+}
+
+static uint16_t g_cmdline_w[256];
+
+__attribute__((ms_abi))
+uint16_t *GetCommandLineW(void) {
+    const char *a = GetCommandLineA();
+    uint32_t i = 0;
+    while (a && a[i] && i + 1U < 256U) { g_cmdline_w[i] = (uint16_t)(uint8_t)a[i]; i++; }
+    g_cmdline_w[i] = 0U;
+    return g_cmdline_w;
+}
+
+static char g_env_a[4] = { '\0', '\0', '\0', '\0' };
+static uint16_t g_env_w[4] = { 0U, 0U, 0U, 0U };
+
+__attribute__((ms_abi))
+char *GetEnvironmentStrings(void) { return g_env_a; }
+
+__attribute__((ms_abi))
+uint16_t *GetEnvironmentStringsW(void) { return g_env_w; }
+
+__attribute__((ms_abi))
+int32_t FreeEnvironmentStringsA(char *p) { (void)p; return 1; }
+
+__attribute__((ms_abi))
+int32_t FreeEnvironmentStringsW(uint16_t *p) { (void)p; return 1; }
+
+__attribute__((ms_abi))
+uint32_t GetFileSize(void *hfile, uint32_t *high) {
+    (void)hfile;
+    if (high) *high = 0U;
+    return 0xFFFFFFFFU;
+}
+
+__attribute__((ms_abi))
+int32_t GetFileSizeEx(void *hfile, int64_t *out_size) {
+    (void)hfile;
+    if (out_size) *out_size = 0;
+    return 0;
+}
+
+__attribute__((ms_abi))
+uint32_t SetFilePointer(void *hfile, int32_t dist, int32_t *dist_hi, uint32_t method) {
+    (void)hfile; (void)dist; (void)dist_hi; (void)method;
+    return 0xFFFFFFFFU;
+}
+
+__attribute__((ms_abi))
+int32_t SetFilePointerEx(void *hfile, int64_t dist, int64_t *new_pos, uint32_t method) {
+    (void)hfile; (void)dist; (void)new_pos; (void)method;
+    return 0;
+}
+
+__attribute__((ms_abi))
+int32_t GetConsoleMode(void *hcon, uint32_t *mode) {
+    (void)hcon;
+    if (mode) *mode = 0U;
+    return 0;
+}
+
+__attribute__((ms_abi))
+int32_t WriteConsoleW(void *hcon, const uint16_t *buf, uint32_t nchars,
+                      uint32_t *written, void *reserved) {
+    (void)reserved;
+    char tmp[256];
+    uint32_t done = 0U;
+    while (done < nchars) {
+        uint32_t chunk = nchars - done;
+        if (chunk > sizeof(tmp)) chunk = (uint32_t)sizeof(tmp);
+        for (uint32_t i = 0; i < chunk; ++i) tmp[i] = (char)(buf[done + i] & 0x7FU);
+        uint32_t w = 0U;
+        WriteConsoleA((uint64_t)(uintptr_t)hcon, tmp, chunk, &w, NULL);
+        done += chunk;
+    }
+    if (written) *written = done;
+    return 1;
+}
+
+__attribute__((ms_abi))
+uint32_t GetACP(void) { return 1252U; }
+
+typedef struct _K32_CPINFO {
+    uint32_t MaxCharSize;
+    uint8_t  DefaultChar[2];
+    uint8_t  LeadByte[12];
+} K32_CPINFO;
+
+__attribute__((ms_abi))
+int32_t GetCPInfo(uint32_t cp, K32_CPINFO *info) {
+    (void)cp;
+    if (!info) return 0;
+    info->MaxCharSize = 1U;
+    info->DefaultChar[0] = '?'; info->DefaultChar[1] = 0U;
+    for (uint32_t i = 0; i < 12U; ++i) info->LeadByte[i] = 0U;
+    return 1;
+}
+
+__attribute__((ms_abi))
+int32_t IsValidCodePage(uint32_t cp) { (void)cp; return 1; }
+
+__attribute__((ms_abi))
+int32_t IsProcessorFeaturePresent(uint32_t feat) {
+    /* SSE/SSE2/CMPXCHG8B present on amd64 */
+    if (feat == 6U || feat == 10U || feat == 12U) return 1;
+    return 0;
+}
+
+__attribute__((ms_abi))
+void *EncodePointer(void *ptr) { return ptr; }
+
+__attribute__((ms_abi))
+void *DecodePointer(void *ptr) { return ptr; }
+
+__attribute__((ms_abi))
+void RaiseException(uint32_t code, uint32_t flags, uint32_t nargs, const uint64_t *args) {
+    (void)flags; (void)nargs; (void)args;
+    ExitProcess(code ? code : 1U);
+}
+
+__attribute__((ms_abi))
+void OutputDebugStringA(const char *s) {
+    if (!s) return;
+    uint32_t n = 0;
+    while (s[n]) n++;
+    uint32_t w = 0;
+    WriteConsoleA((uint64_t)(uintptr_t)GetStdHandle((uint32_t)-11), s, n, &w, NULL);
+}
+
+__attribute__((ms_abi))
+uint32_t GetVersion(void) { return 0x0A280105U; }
+
+__attribute__((ms_abi))
+int32_t GetVersionExA(void *vinfo) { (void)vinfo; return 1; }

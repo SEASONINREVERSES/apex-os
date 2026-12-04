@@ -113,4 +113,6 @@ NTSTATUS         LdrResolveImportsEx(uintptr_t image_base, SIZE_T image_size,
                                      APEX_LDR_RESOLVE_CB on_demand_loader,
                                      ULONG *out_resolved_count);
 
+void             LdrGetLastMissingImport(PCSTR *out_dll, PCSTR *out_sym);
+
 #endif /* APEX_LDR_H */
