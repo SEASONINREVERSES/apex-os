@@ -93,7 +93,7 @@ jobs:
           check_m18_sha "M18INJ.TXT"  "906294bdb774e1612d83daca4d2975b975403c5f05ba4850d587be52e6784123"
           echo '[M18_PERSIST] Running fresh QEMU amd64 boot to verify FAT32 persistence...'
           set +e
-          timeout 45 qemu-system-x86_64 -cdrom build/amd64/apex_os64.iso -drive file=build/amd64/apex_disk64.img,format=raw,index=0,media=disk -device isa-debug-exit,iobase=0xf4,iosize=0x04 -m 256M -nographic -no-reboot > build/qemu_serial_m18_persist.log 2>&1
+          timeout 45 qemu-system-x86_64 -boot d -cdrom build/amd64/apex_os64.iso -drive file=build/amd64/apex_disk64.img,format=raw,index=0,media=disk -device isa-debug-exit,iobase=0xf4,iosize=0x04 -m 256M -nographic -no-reboot > build/qemu_serial_m18_persist.log 2>&1
           PERSIST_RC=$?
           set -e
           if [ "${PERSIST_RC}" -ne 33 ]; then
