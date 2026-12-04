@@ -26,7 +26,7 @@ typedef struct _M14_SHARED_STATE {
     volatile uint64_t b_done;
 } M14_SHARED_STATE;
 
-static inline int64_t do_syscall4(uint64_t num, uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3) {
+static inline int32_t do_syscall4(uint64_t num, uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3) {
     int64_t ret;
     register uint64_t r10 __asm__("r10") = a0;
     register uint64_t rdx __asm__("rdx") = a1;
@@ -38,7 +38,7 @@ static inline int64_t do_syscall4(uint64_t num, uint64_t a0, uint64_t a1, uint64
         : "a"(num)
         : "rcx", "r11", "memory"
     );
-    return ret;
+    return (int32_t)(uint32_t)ret;
 }
 
 static inline uint64_t read_teb_tid(void) {
@@ -115,7 +115,7 @@ void Preempt64TestEntry(void) {
         uint64_t ts = 0;
         (void)do_syscall4(SYSCALL64_QUERY_SYSTEM_TIME, (uint64_t)(uintptr_t)&ts, 0, 0, 0);
 
-        int64_t alloc_st = do_syscall4(SYSCALL64_ALLOC_VM, priv_va, 4096ULL, PAGE64_USER | PAGE64_RW | PAGE64_NX, 0);
+        int32_t alloc_st = do_syscall4(SYSCALL64_ALLOC_VM, priv_va, 4096ULL, PAGE64_USER | PAGE64_RW | PAGE64_NX, 0);
         if (alloc_st == 0) {
             *(volatile uint64_t *)(uintptr_t)priv_va = tid;
             (void)do_syscall4(SYSCALL64_PROTECT_VM, priv_va, 4096ULL, PAGE64_USER | PAGE64_NX, 0);
@@ -123,9 +123,9 @@ void Preempt64TestEntry(void) {
         }
 
         /* Exercise shared-state failure paths under preemption */
-        int64_t fp1 = do_syscall4(SYSCALL64_ALLOC_VM, 0xFFFF800000000000ULL, 4096ULL, PAGE64_USER | PAGE64_RW | PAGE64_NX, 0);
-        int64_t fp2 = do_syscall4(SYSCALL64_PROTECT_VM, 0x0000000063000000ULL, 4096ULL, PAGE64_USER | PAGE64_NX, 0);
-        int64_t fp3 = do_syscall4(SYSCALL64_LDR_LOAD_DLL, (uint64_t)(uintptr_t)missing_dll, (uint64_t)(uintptr_t)dummy_info, 0, 0);
+        int32_t fp1 = do_syscall4(SYSCALL64_ALLOC_VM, 0xFFFF800000000000ULL, 4096ULL, PAGE64_USER | PAGE64_RW | PAGE64_NX, 0);
+        int32_t fp2 = do_syscall4(SYSCALL64_PROTECT_VM, 0x0000000063000000ULL, 4096ULL, PAGE64_USER | PAGE64_NX, 0);
+        int32_t fp3 = do_syscall4(SYSCALL64_LDR_LOAD_DLL, (uint64_t)(uintptr_t)missing_dll, (uint64_t)(uintptr_t)dummy_info, 0, 0);
 
         if (tid == 1ULL) {
             shm->a_iters++;
