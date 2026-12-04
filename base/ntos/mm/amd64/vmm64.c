@@ -61,6 +61,11 @@ static inline uint64_t read_cr3_64(void) {
     return cr3 & ~0xFFFULL;
 }
 
+/* Milestone 14: Uniprocessor Interrupt-Save IRQL Locks (Order: g_LdrLock64 -> g_VmmLock64 -> g_PfnLock64) */
+static KSPIN_LOCK64 g_PfnLock64 = { 0U, 0U };
+static KSPIN_LOCK64 g_VmmLock64 = { 0U, 0U };
+static KSPIN_LOCK64 g_LdrLock64 = { 0U, 0U };
+
 void Mm64Initialize(uint64_t total_ram_bytes) {
     if (total_ram_bytes >= 0x01000000ULL) {
         g_MaxPhysRam = total_ram_bytes;
@@ -76,7 +81,12 @@ void Mm64Initialize(uint64_t total_ram_bytes) {
 }
 
 uint64_t Mm64AllocPhysPage(void) {
-    if (mm64_should_fail(MM64_FAIL_ALLOC)) return 0;
+    KLOCK_STATE64 ls;
+    Ke64AcquireSpinLockIrqSave(&g_PfnLock64, DISPATCH_LEVEL, &ls);
+    if (mm64_should_fail(MM64_FAIL_ALLOC)) {
+        Ke64ReleaseSpinLockIrqRestore(&g_PfnLock64, &ls);
+        return 0;
+    }
     uint64_t phys = 0;
     if (g_FreePhysHead != 0) {
         phys = g_FreePhysHead;
@@ -85,6 +95,7 @@ uint64_t Mm64AllocPhysPage(void) {
         g_PagesAllocated++;
     } else {
         if (g_NextFreePhys + PAGE_SIZE > g_MaxPhysRam) {
+            Ke64ReleaseSpinLockIrqRestore(&g_PfnLock64, &ls);
             return 0;
         }
         phys = g_NextFreePhys;
@@ -95,12 +106,16 @@ uint64_t Mm64AllocPhysPage(void) {
     phys_bmp_set(phys);
     uint8_t *p = (uint8_t *)phys_to_virt(phys);
     for (SIZE_T i = 0; i < PAGE_SIZE; ++i) p[i] = 0;
+    Ke64ReleaseSpinLockIrqRestore(&g_PfnLock64, &ls);
     return phys;
 }
 
 void Mm64FreePhysPage(uint64_t phys) {
+    KLOCK_STATE64 ls;
+    Ke64AcquireSpinLockIrqSave(&g_PfnLock64, DISPATCH_LEVEL, &ls);
     phys &= ~0xFFFULL;
     if (phys < 0x00800000ULL || phys >= g_MaxPhysRam || !phys_bmp_test(phys)) {
+        Ke64ReleaseSpinLockIrqRestore(&g_PfnLock64, &ls);
         return; /* Reject unallocated or double-freed frame */
     }
     phys_bmp_clear(phys);
@@ -108,10 +123,15 @@ void Mm64FreePhysPage(uint64_t phys) {
     *slot = g_FreePhysHead;
     g_FreePhysHead = phys;
     g_PagesFreed++;
+    Ke64ReleaseSpinLockIrqRestore(&g_PfnLock64, &ls);
 }
 
 uint64_t Mm64GetActivePages(void) {
-    return (g_PagesAllocated >= g_PagesFreed) ? (g_PagesAllocated - g_PagesFreed) : 0ULL;
+    KLOCK_STATE64 ls;
+    Ke64AcquireSpinLockIrqSave(&g_PfnLock64, DISPATCH_LEVEL, &ls);
+    uint64_t active = (g_PagesAllocated >= g_PagesFreed) ? (g_PagesAllocated - g_PagesFreed) : 0ULL;
+    Ke64ReleaseSpinLockIrqRestore(&g_PfnLock64, &ls);
+    return active;
 }
 
 static uint64_t *ensure_table(uint64_t *parent, uint64_t idx, uint64_t flags) {
@@ -243,17 +263,20 @@ void Mm64FreeUserRegion(uint64_t va, SIZE_T size) {
     uint64_t start = va & ~(PAGE_SIZE - 1ULL);
     uint64_t end   = (va + (uint64_t)size + PAGE_SIZE - 1ULL) & ~(PAGE_SIZE - 1ULL);
     if (end <= start || end > MM_USER_PROBE_ADDRESS64) return;
+    KLOCK_STATE64 ls;
+    Ke64AcquireSpinLockIrqSave(&g_VmmLock64, DISPATCH_LEVEL, &ls);
     uint64_t active_cr3 = read_cr3_64();
     for (uint64_t cur = start; cur < end; cur += PAGE_SIZE) {
         unmap_and_free_page_in_space(active_cr3, cur);
     }
+    Ke64ReleaseSpinLockIrqRestore(&g_VmmLock64, &ls);
 }
 
 NTSTATUS Mm64MapPage(uint64_t va, uint64_t phys, uint64_t flags) {
     return Mm64MapPageInSpace(read_cr3_64(), va, phys, flags);
 }
 
-NTSTATUS Mm64AllocUserRegion(uint64_t va, SIZE_T size, uint64_t flags) {
+static NTSTATUS mm64_alloc_user_region_locked(uint64_t va, SIZE_T size, uint64_t flags) {
     if (size == 0 || va < 0x10000ULL || va >= MM_USER_PROBE_ADDRESS64) {
         return STATUS_INVALID_PARAMETER;
     }
@@ -296,7 +319,15 @@ NTSTATUS Mm64AllocUserRegion(uint64_t va, SIZE_T size, uint64_t flags) {
     return STATUS_SUCCESS;
 }
 
-uint64_t Mm64QueryPteFlags(uint64_t va) {
+NTSTATUS Mm64AllocUserRegion(uint64_t va, SIZE_T size, uint64_t flags) {
+    KLOCK_STATE64 ls;
+    Ke64AcquireSpinLockIrqSave(&g_VmmLock64, DISPATCH_LEVEL, &ls);
+    NTSTATUS st = mm64_alloc_user_region_locked(va, size, flags);
+    Ke64ReleaseSpinLockIrqRestore(&g_VmmLock64, &ls);
+    return st;
+}
+
+static uint64_t mm64_query_pte_flags_locked(uint64_t va) {
     uint64_t *pml4 = (uint64_t *)phys_to_virt(read_cr3_64());
     uint64_t pml4_i = (va >> 39) & 0x1FFULL;
     uint64_t pdpt_i = (va >> 30) & 0x1FFULL;
@@ -310,6 +341,14 @@ uint64_t Mm64QueryPteFlags(uint64_t va) {
     uint64_t *pt = (uint64_t *)phys_to_virt(pd[pd_i] & 0x000FFFFFFFFFF000ULL);
     if ((pt[pt_i] & 1ULL) == 0) return 0ULL;
     return pt[pt_i] & (0xFFFULL | PAGE64_NX);
+}
+
+uint64_t Mm64QueryPteFlags(uint64_t va) {
+    KLOCK_STATE64 ls;
+    Ke64AcquireSpinLockIrqSave(&g_VmmLock64, DISPATCH_LEVEL, &ls);
+    uint64_t fl = mm64_query_pte_flags_locked(va);
+    Ke64ReleaseSpinLockIrqRestore(&g_VmmLock64, &ls);
+    return fl;
 }
 
 /*
@@ -336,8 +375,8 @@ NTSTATUS Mm64ProtectUserRegion(uint64_t va, SIZE_T size, uint64_t flags) {
         return STATUS_INVALID_PARAMETER;
     }
 
-    uint64_t saved_rflags = 0;
-    __asm__ __volatile__ ("pushfq; popq %0; cli" : "=r"(saved_rflags) : : "memory");
+    KLOCK_STATE64 ls;
+    Ke64AcquireSpinLockIrqSave(&g_VmmLock64, DISPATCH_LEVEL, &ls);
 
     uint64_t *pml4 = (uint64_t *)phys_to_virt(read_cr3_64());
     /* Pass 1: Preflight entire range before mutating any PTE */
@@ -370,11 +409,11 @@ NTSTATUS Mm64ProtectUserRegion(uint64_t va, SIZE_T size, uint64_t flags) {
         invlpg64(cur);
     }
 
-    if (saved_rflags & 0x200ULL) __asm__ __volatile__ ("sti" ::: "memory");
+    Ke64ReleaseSpinLockIrqRestore(&g_VmmLock64, &ls);
     return STATUS_SUCCESS;
 
 fail_restore:
-    if (saved_rflags & 0x200ULL) __asm__ __volatile__ ("sti" ::: "memory");
+    Ke64ReleaseSpinLockIrqRestore(&g_VmmLock64, &ls);
     return STATUS_INVALID_PARAMETER;
 }
 
@@ -710,42 +749,55 @@ NTSTATUS Mm64AllocUserRegionAuto(uint64_t preferred_va, SIZE_T size, uint64_t fl
         return STATUS_INVALID_PARAMETER;
     }
 
+    KLOCK_STATE64 ls;
+    Ke64AcquireSpinLockIrqSave(&g_VmmLock64, DISPATCH_LEVEL, &ls);
+    NTSTATUS res = STATUS_NO_MEMORY;
+
     if (preferred_va != 0) {
         if (preferred_va < 0x10000ULL || preferred_va >= MM_USER_PROBE_ADDRESS64 ||
             aligned_sz > MM_USER_PROBE_ADDRESS64 - preferred_va) {
-            return STATUS_INVALID_PARAMETER;
+            res = STATUS_INVALID_PARAMETER;
+            goto out_unlock;
         }
         uint64_t start = preferred_va & ~(PAGE_SIZE - 1ULL);
         uint64_t end   = (preferred_va + (uint64_t)size + PAGE_SIZE - 1ULL) & ~(PAGE_SIZE - 1ULL);
-        if (end <= start || end > MM_USER_PROBE_ADDRESS64) return STATUS_INVALID_PARAMETER;
-        for (uint64_t cur = start; cur < end; cur += PAGE_SIZE) {
-            if (Mm64QueryPteFlags(cur) != 0ULL) return STATUS_CONFLICTING_ADDRESSES;
+        if (end <= start || end > MM_USER_PROBE_ADDRESS64) {
+            res = STATUS_INVALID_PARAMETER;
+            goto out_unlock;
         }
-        NTSTATUS st = Mm64AllocUserRegion(start, (SIZE_T)(end - start), flags);
-        if (NT_SUCCESS(st)) *out_base = start;
-        return st;
+        for (uint64_t cur = start; cur < end; cur += PAGE_SIZE) {
+            if (mm64_query_pte_flags_locked(cur) != 0ULL) {
+                res = STATUS_CONFLICTING_ADDRESSES;
+                goto out_unlock;
+            }
+        }
+        res = mm64_alloc_user_region_locked(start, (SIZE_T)(end - start), flags);
+        if (NT_SUCCESS(res)) *out_base = start;
+        goto out_unlock;
     }
 
-    const uint64_t va_min = 0x0000000120000000ULL;
-    const uint64_t va_max = 0x0000000140000000ULL;
-    for (uint64_t cand = va_min; cand + aligned_sz <= va_max; cand += 0x10000ULL) {
-        BOOLEAN free_ok = TRUE;
-        for (uint64_t off = 0; off < aligned_sz; off += PAGE_SIZE) {
-            if (Mm64QueryPteFlags(cand + off) != 0ULL) {
-                free_ok = FALSE;
-                break;
+    {
+        const uint64_t va_min = 0x0000000120000000ULL;
+        const uint64_t va_max = 0x0000000140000000ULL;
+        for (uint64_t cand = va_min; cand + aligned_sz <= va_max; cand += 0x10000ULL) {
+            BOOLEAN free_ok = TRUE;
+            for (uint64_t off = 0; off < aligned_sz; off += PAGE_SIZE) {
+                if (mm64_query_pte_flags_locked(cand + off) != 0ULL) {
+                    free_ok = FALSE;
+                    break;
+                }
             }
-        }
-        if (free_ok) {
-            NTSTATUS st = Mm64AllocUserRegion(cand, (SIZE_T)aligned_sz, flags);
-            if (NT_SUCCESS(st)) {
-                *out_base = cand;
-                return STATUS_SUCCESS;
+            if (free_ok) {
+                res = mm64_alloc_user_region_locked(cand, (SIZE_T)aligned_sz, flags);
+                if (NT_SUCCESS(res)) *out_base = cand;
+                goto out_unlock;
             }
-            return st;
         }
     }
-    return STATUS_NO_MEMORY;
+
+out_unlock:
+    Ke64ReleaseSpinLockIrqRestore(&g_VmmLock64, &ls);
+    return res;
 }
 
 #define APEX_MAX_PENDING_DYN_LOADS 8U
@@ -778,7 +830,7 @@ static int ieq_ascii64(PCSTR a, PCSTR b) {
     return (*a == '\0' && *b == '\0');
 }
 
-NTSTATUS Pe64DynamicLoadDll(PCSTR dll_name, APEX_LDR64_LOAD_INFO *out_info) {
+static NTSTATUS pe64_dynamic_load_dll_locked(PCSTR dll_name, APEX_LDR64_LOAD_INFO *out_info) {
     if (!dll_name || dll_name[0] == '\0' || !out_info) {
         return STATUS_INVALID_PARAMETER;
     }
@@ -880,7 +932,7 @@ NTSTATUS Pe64DynamicLoadDll(PCSTR dll_name, APEX_LDR64_LOAD_INFO *out_info) {
     return STATUS_SUCCESS;
 }
 
-NTSTATUS Pe64DynamicFinishLoadDll(uint64_t image_base, BOOLEAN init_ok) {
+static NTSTATUS pe64_dynamic_finish_load_dll_locked(uint64_t image_base, BOOLEAN init_ok) {
     if (image_base == 0) return STATUS_INVALID_PARAMETER;
     for (ULONG i = 0; i < APEX_MAX_PENDING_DYN_LOADS; ++i) {
         if (g_PendingDynLoads[i].InUse && g_PendingDynLoads[i].ImageBase == image_base) {
@@ -900,7 +952,7 @@ NTSTATUS Pe64DynamicFinishLoadDll(uint64_t image_base, BOOLEAN init_ok) {
     return STATUS_INVALID_PARAMETER;
 }
 
-NTSTATUS Pe64DynamicGetProcAddress(uint64_t image_base, BOOLEAN is_ordinal, uint16_t ordinal, PCSTR proc_name, uint64_t *out_va) {
+static NTSTATUS pe64_dynamic_get_proc_address_locked(uint64_t image_base, BOOLEAN is_ordinal, uint16_t ordinal, PCSTR proc_name, uint64_t *out_va) {
     if (image_base == 0 || !out_va) return STATUS_INVALID_PARAMETER;
     PAPEX_LDR_MODULE mod = LdrFindModuleByBase((uintptr_t)image_base);
     if (!mod) mod = LdrFindLoadingModuleByBase((uintptr_t)image_base);
@@ -919,7 +971,7 @@ NTSTATUS Pe64DynamicGetProcAddress(uint64_t image_base, BOOLEAN is_ordinal, uint
     return STATUS_SUCCESS;
 }
 
-NTSTATUS Pe64DynamicUnloadDll(uint64_t image_base, BOOLEAN finalize, uint64_t *out_detach_ep) {
+static NTSTATUS pe64_dynamic_unload_dll_locked(uint64_t image_base, BOOLEAN finalize, uint64_t *out_detach_ep) {
     if (image_base == 0) return STATUS_INVALID_HANDLE;
     PAPEX_LDR_MODULE mod = LdrFindModuleByBase((uintptr_t)image_base);
     if (!mod) return STATUS_INVALID_HANDLE;
@@ -1028,4 +1080,36 @@ void MmFreeGuarded(PVOID ptr) {
             return;
         }
     }
+}
+
+NTSTATUS Pe64DynamicLoadDll(PCSTR dll_name, APEX_LDR64_LOAD_INFO *out_info) {
+    KLOCK_STATE64 ls;
+    Ke64AcquireSpinLockIrqSave(&g_LdrLock64, DISPATCH_LEVEL, &ls);
+    NTSTATUS st = pe64_dynamic_load_dll_locked(dll_name, out_info);
+    Ke64ReleaseSpinLockIrqRestore(&g_LdrLock64, &ls);
+    return st;
+}
+
+NTSTATUS Pe64DynamicFinishLoadDll(uint64_t image_base, BOOLEAN init_ok) {
+    KLOCK_STATE64 ls;
+    Ke64AcquireSpinLockIrqSave(&g_LdrLock64, DISPATCH_LEVEL, &ls);
+    NTSTATUS st = pe64_dynamic_finish_load_dll_locked(image_base, init_ok);
+    Ke64ReleaseSpinLockIrqRestore(&g_LdrLock64, &ls);
+    return st;
+}
+
+NTSTATUS Pe64DynamicGetProcAddress(uint64_t image_base, BOOLEAN is_ordinal, uint16_t ordinal, PCSTR proc_name, uint64_t *out_va) {
+    KLOCK_STATE64 ls;
+    Ke64AcquireSpinLockIrqSave(&g_LdrLock64, DISPATCH_LEVEL, &ls);
+    NTSTATUS st = pe64_dynamic_get_proc_address_locked(image_base, is_ordinal, ordinal, proc_name, out_va);
+    Ke64ReleaseSpinLockIrqRestore(&g_LdrLock64, &ls);
+    return st;
+}
+
+NTSTATUS Pe64DynamicUnloadDll(uint64_t image_base, BOOLEAN finalize, uint64_t *out_detach_ep) {
+    KLOCK_STATE64 ls;
+    Ke64AcquireSpinLockIrqSave(&g_LdrLock64, DISPATCH_LEVEL, &ls);
+    NTSTATUS st = pe64_dynamic_unload_dll_locked(image_base, finalize, out_detach_ep);
+    Ke64ReleaseSpinLockIrqRestore(&g_LdrLock64, &ls);
+    return st;
 }

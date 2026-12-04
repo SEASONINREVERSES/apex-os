@@ -179,3 +179,33 @@ KiReturnFromUserMode64:
     movq 56(%rdi), %rcx
     movq %rcx, 0(%rsp)
     ret
+
+/*
+ * void KiResumeUserTrapFrame64(const KTRAP_FRAME64 *frame, const void *fxsave)
+ *   RDI = pointer to KTRAP_FRAME64 (R15..Rax, Vector, ErrCode, Rip, Cs, Rflags, Rsp, Ss)
+ *   RSI = pointer to 16-byte aligned 512-byte FXSAVE area
+ * Called in Ring 0 with interrupts disabled (CLI), IA32_GS_BASE=KPCR, IA32_KERNEL_GS_BASE=next TEB.
+ */
+.global KiResumeUserTrapFrame64
+.type KiResumeUserTrapFrame64, @function
+KiResumeUserTrapFrame64:
+    fxrstor64 (%rsi)
+    swapgs
+    movq %rdi, %rsp
+    popq %r15
+    popq %r14
+    popq %r13
+    popq %r12
+    popq %r11
+    popq %r10
+    popq %r9
+    popq %r8
+    popq %rdi
+    popq %rsi
+    popq %rbp
+    popq %rbx
+    popq %rdx
+    popq %rcx
+    popq %rax
+    addq $16, %rsp
+    iretq

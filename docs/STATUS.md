@@ -38,3 +38,8 @@ This document summarizes the verified build, host-test, and QEMU guest-runtime s
 - **Deterministic Guest Completion:** Both `qemu-system-x86_64` (`[CI64]`) and `qemu-system-i386` (`[CI32]`) signal completion via QEMU's `isa-debug-exit` device (exit code `33` on pass, `35` on fail), verified alongside `tools/verify_qemu_log.sh` and negative log-mutation self-tests.
 - **Cooperative Scheduling / Uniprocessor Synchronization:** Kernel scheduling remains cooperative (`Ke64YieldToNextThread`) with uniprocessor `cli`/`sti` critical sections; timer-driven preemption and SMP spinlocks are planned for future milestones.
 - **Win32 API Surface:** Ring 3 `KERNEL32.DLL` currently exports 6 functions (`GetStdHandle`, `WriteConsoleA`, `SetLastError`, `GetLastError`, `GetTickCount64`, `ExitProcess`). CRT DLLs (`msvcrt.dll`/`ucrtbase.dll`), `DllMain` invocation, TLS callbacks, and `.pdata` SEH unwind registration are not yet implemented.
+
+## Milestone 14 (`v0.2.29`) — Timer-Driven Preemption & Synchronization (Uniprocessor AMD64)
+- Implemented uniprocessor interrupt-save IRQL spinlocks (`Ke64AcquireSpinLockIrqSave` / `Ke64ReleaseSpinLockIrqRestore`) protecting scheduler, VMM, PFN, and dynamic loader state (`docs/PREEMPTION_AND_SYNCHRONIZATION_POLICY.md`).
+- Enabled hardware PIT IRQ0 (`200 Hz`) Ring 3 preemption with full GPR + 512-byte `FXSAVE`/`FXRSTOR` SSE2/x87 + per-thread `TEB64` `IA32_GS_BASE` context preservation.
+- Verified via `[PREEMPT64]` dual-thread Ring 3 mutual-progress contention test with zero voluntary yields, repeated user/kernel `SYSCALL` transitions, shared-state failure paths, and `0 leaked pages`.

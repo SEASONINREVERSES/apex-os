@@ -548,3 +548,14 @@ endif
 
 clean:
 	rm -rf build
+
+
+$(GEN_DIR)/preempt64_test_image.h: base/ntdll/preempt64_test.c tools/native_amd64.ld
+	@mkdir -p $(BUILD_DIR)/base/ntdll $(GEN_DIR)
+	$(CC) $(USER_CFLAGS) -c base/ntdll/preempt64_test.c -o $(BUILD_DIR)/base/ntdll/preempt64_test.o
+	$(LD) -m elf_x86_64 -T tools/native_amd64.ld -nostdlib $(BUILD_DIR)/base/ntdll/preempt64_test.o -o $(BUILD_DIR)/preempt64_test.elf
+	objcopy -O binary $(BUILD_DIR)/preempt64_test.elf $(BUILD_DIR)/preempt64_test.bin
+	python3 -c "import pathlib; b=pathlib.Path('$(BUILD_DIR)/preempt64_test.bin').read_bytes(); pathlib.Path('$@').write_text('static const uint8_t g_Preempt64TestBin[] = {' + ','.join(str(x) for x in b) + '};\n')"
+	@echo "[AMD64 STAGE 2 OK] Generated Ring 3 Preemption Test Binary: $@"
+
+$(BUILD_DIR)/base/ntos/init/main64.o: $(GEN_DIR)/preempt64_test_image.h

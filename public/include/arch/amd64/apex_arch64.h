@@ -195,4 +195,29 @@ NTSTATUS Pe64DynamicFinishLoadDll(uint64_t image_base, BOOLEAN init_ok);
 NTSTATUS Pe64DynamicGetProcAddress(uint64_t image_base, BOOLEAN is_ordinal, uint16_t ordinal, PCSTR proc_name, uint64_t *out_va);
 NTSTATUS Pe64DynamicUnloadDll(uint64_t image_base, BOOLEAN finalize, uint64_t *out_detach_ep);
 
+
+/* Milestone 14: Uniprocessor Interrupt-Save IRQL Spinlocks & Preemptive Scheduling */
+typedef struct _KSPIN_LOCK64 {
+    volatile uint32_t Locked;
+    uint32_t          OwnerCpu;
+} KSPIN_LOCK64;
+
+typedef struct _KLOCK_STATE64 {
+    uint64_t SavedRflags;
+    KIRQL    OldIrql;
+    uint8_t  Pad[7];
+} KLOCK_STATE64;
+
+void     Ke64InitializeSpinLock(KSPIN_LOCK64 *lock);
+void     Ke64AcquireSpinLockIrqSave(KSPIN_LOCK64 *lock, KIRQL target_irql, KLOCK_STATE64 *state);
+void     Ke64ReleaseSpinLockIrqRestore(KSPIN_LOCK64 *lock, const KLOCK_STATE64 *state);
+void     Ke64PreemptDisable(void);
+void     Ke64PreemptEnable(void);
+uint64_t Ke64GetPreemptSwitchCount(void);
+uint64_t Ke64GetKernelDeferredPreemptCount(void);
+
+#define SYSCALL64_EXIT_THREAD        0x0015U
+
+BOOLEAN  Ps64RunPreemptiveTest64(const uint8_t *code_bin, SIZE_T code_size);
+
 #endif /* APEX_ARCH64_H */

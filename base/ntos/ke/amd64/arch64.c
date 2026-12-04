@@ -329,10 +329,124 @@ PKPCR64 KeGetPcr64(void) {
     return &g_BspPcr64;
 }
 
+extern void KiResumeUserTrapFrame64(const KTRAP_FRAME64 *frame, const void *fxsave);
+
+/* Milestone 14: Uniprocessor Interrupt-Save IRQL Spinlocks & Ring 3 Preemption */
+static volatile uint32_t g_PreemptDisableCount64    = 0;
+static volatile BOOLEAN  g_PreemptMode64            = FALSE;
+static volatile uint64_t g_PreemptSwitches64        = 0;
+static volatile uint64_t g_KernelDeferredPreempts64 = 0;
+static KSPIN_LOCK64      g_SchedLock64              = { 0U, 0U };
+
+#define MAX_USER_THREADS64 4U
+typedef struct _PS64_USER_THREAD {
+    BOOLEAN       Active;
+    BOOLEAN       Exited;
+    uint64_t      Tid;
+    uint64_t      TebVa;
+    NTSTATUS      ExitStatus;
+    KTRAP_FRAME64 TrapFrame;
+    uint8_t       FxSaveArea[512] __attribute__((aligned(16)));
+} PS64_USER_THREAD;
+
+static PS64_USER_THREAD g_UserThreads64[MAX_USER_THREADS64];
+static uint32_t         g_CurUserThreadIdx64 = 0;
+static KTRAP_FRAME64    g_BounceFrame64;
+static uint8_t          g_BounceFx64[512] __attribute__((aligned(16)));
+
+static void init_user_fxsave64(uint8_t fx[512]) {
+    for (uint32_t i = 0; i < 512U; ++i) fx[i] = 0;
+    fx[0]  = 0x7FU; /* x87 FCW = 0x037F */
+    fx[1]  = 0x03U;
+    fx[24] = 0x80U; /* MXCSR   = 0x1F80 */
+    fx[25] = 0x1FU;
+}
+
+void Ke64InitializeSpinLock(KSPIN_LOCK64 *lock) {
+    if (!lock) return;
+    lock->Locked   = 0U;
+    lock->OwnerCpu = 0U;
+}
+
+void Ke64PreemptDisable(void) {
+    __sync_fetch_and_add(&g_PreemptDisableCount64, 1U);
+    __asm__ __volatile__ ("" ::: "memory");
+}
+
+void Ke64PreemptEnable(void) {
+    __asm__ __volatile__ ("" ::: "memory");
+    if (g_PreemptDisableCount64 > 0U) {
+        __sync_fetch_and_sub(&g_PreemptDisableCount64, 1U);
+    }
+}
+
+void Ke64AcquireSpinLockIrqSave(KSPIN_LOCK64 *lock, KIRQL target_irql, KLOCK_STATE64 *state) {
+    uint64_t rflags = 0;
+    __asm__ __volatile__ ("pushfq; popq %0; cli" : "=r"(rflags) :: "memory");
+    KIRQL old_irql = KeRaiseIrql64(target_irql);
+    g_BspPcr64.Irql = (uint8_t)((target_irql > old_irql) ? target_irql : old_irql);
+    Ke64PreemptDisable();
+    if (state) {
+        state->SavedRflags = rflags;
+        state->OldIrql     = old_irql;
+    }
+    if (lock) {
+        /* Uniprocessor invariant: interrupt-masked lock must never self-reenter */
+        while (__sync_lock_test_and_set(&lock->Locked, 1U) != 0U) {
+            __asm__ __volatile__ ("pause" ::: "memory");
+        }
+        lock->OwnerCpu = g_BspPcr64.CpuNumber;
+    }
+}
+
+void Ke64ReleaseSpinLockIrqRestore(KSPIN_LOCK64 *lock, const KLOCK_STATE64 *state) {
+    if (lock) {
+        __sync_lock_release(&lock->Locked);
+    }
+    Ke64PreemptEnable();
+    if (state) {
+        KeLowerIrql64(state->OldIrql);
+        g_BspPcr64.Irql = (uint8_t)state->OldIrql;
+        if (state->SavedRflags & 0x200ULL) {
+            __asm__ __volatile__ ("sti" ::: "memory");
+        }
+    }
+}
+
+uint64_t Ke64GetPreemptSwitchCount(void) { return g_PreemptSwitches64; }
+uint64_t Ke64GetKernelDeferredPreemptCount(void) { return g_KernelDeferredPreempts64; }
+
 void KiTrapHandler64(PKTRAP_FRAME64 frame) {
     g_BspPcr64.InterruptCount++;
     if (frame->Vector == 32ULL) {
         g_BspPcr64.TickCount++;
+        if (g_PreemptMode64) {
+            if ((frame->Cs & 0x3ULL) == 3ULL &&
+                g_PreemptDisableCount64 == 0U &&
+                g_BspPcr64.Irql < DISPATCH_LEVEL &&
+                g_SchedLock64.Locked == 0U) {
+                uint32_t cur = g_CurUserThreadIdx64;
+                uint32_t next = cur;
+                for (uint32_t step = 1U; step < MAX_USER_THREADS64; ++step) {
+                    uint32_t cand = (cur + step) % MAX_USER_THREADS64;
+                    if (g_UserThreads64[cand].Active && !g_UserThreads64[cand].Exited) {
+                        next = cand;
+                        break;
+                    }
+                }
+                if (next != cur && g_UserThreads64[cur].Active) {
+                    g_UserThreads64[cur].TrapFrame = *frame;
+                    __asm__ __volatile__ ("fxsave64 %0" : "=m"(g_UserThreads64[cur].FxSaveArea) :: "memory");
+                    g_CurUserThreadIdx64 = next;
+                    g_PreemptSwitches64++;
+                    __asm__ __volatile__ ("fxrstor64 %0" :: "m"(g_UserThreads64[next].FxSaveArea) : "memory");
+                    wrmsr64(IA32_GS_BASE, g_UserThreads64[next].TebVa);
+                    *frame = g_UserThreads64[next].TrapFrame;
+                }
+            } else if ((frame->Cs & 0x3ULL) == 0ULL) {
+                g_KernelDeferredPreempts64++;
+            }
+        }
         Hal64EndInterrupt(0);
         return;
     }
@@ -797,6 +911,39 @@ NTSTATUS KiDispatchSyscall64(uint64_t ordinal, uint64_t a0, uint64_t a1, uint64_
             return STATUS_SUCCESS;
         }
 
+        case SYSCALL64_EXIT_THREAD: {
+            if (!g_PreemptMode64) {
+                Ps64TerminateCurrentNative((NTSTATUS)a0);
+            }
+            KLOCK_STATE64 ls;
+            Ke64AcquireSpinLockIrqSave(&g_SchedLock64, DISPATCH_LEVEL, &ls);
+            uint32_t cur = g_CurUserThreadIdx64;
+            if (cur < MAX_USER_THREADS64) {
+                g_UserThreads64[cur].Exited = TRUE;
+                g_UserThreads64[cur].ExitStatus = (NTSTATUS)a0;
+            }
+            uint32_t next = MAX_USER_THREADS64;
+            for (uint32_t step = 1U; step <= MAX_USER_THREADS64; ++step) {
+                uint32_t cand = (cur + step) % MAX_USER_THREADS64;
+                if (g_UserThreads64[cand].Active && !g_UserThreads64[cand].Exited) {
+                    next = cand;
+                    break;
+                }
+            }
+            if (next < MAX_USER_THREADS64) {
+                g_CurUserThreadIdx64 = next;
+                g_BounceFrame64 = g_UserThreads64[next].TrapFrame;
+                for (uint32_t bi = 0; bi < 512U; ++bi) g_BounceFx64[bi] = g_UserThreads64[next].FxSaveArea[bi];
+                KiSetUserTebGs64(g_UserThreads64[next].TebVa);
+                /* Keep IF=0 while jumping into KiResumeUserTrapFrame64; iretq re-enables IF */
+                ls.SavedRflags &= ~0x200ULL;
+                Ke64ReleaseSpinLockIrqRestore(&g_SchedLock64, &ls);
+                KiResumeUserTrapFrame64(&g_BounceFrame64, g_BounceFx64);
+            }
+            g_PreemptMode64 = FALSE;
+            Ke64ReleaseSpinLockIrqRestore(&g_SchedLock64, &ls);
+            Ps64TerminateCurrentNative(STATUS_SUCCESS);
+        }
         case SYSCALL64_GET_COMMAND_LINE: {
             if (a0 == 0 || a1 == 0 || a1 > 1024ULL) return STATUS_INVALID_PARAMETER;
             SIZE_T len = 0;
@@ -897,4 +1044,153 @@ void __attribute__((noreturn)) Ps64TerminateCurrentNative(NTSTATUS exit_status) 
     if (g_InUser64) KiReturnFromUserMode64(g_NativeReturnCtx64, exit_status);
     __asm__ __volatile__ ("cli");
     for (;;) __asm__ __volatile__ ("hlt");
+}
+
+typedef struct _M14_SHARED_STATE {
+    volatile uint64_t a_iters;
+    volatile uint64_t b_iters;
+    volatile uint64_t a_syscalls;
+    volatile uint64_t b_syscalls;
+    volatile uint64_t a_failpaths;
+    volatile uint64_t b_failpaths;
+    volatile uint64_t a_simd_ok;
+    volatile uint64_t b_simd_ok;
+    volatile uint64_t a_teb_ok;
+    volatile uint64_t b_teb_ok;
+    volatile uint64_t a_done;
+    volatile uint64_t b_done;
+} M14_SHARED_STATE;
+
+BOOLEAN Ps64RunPreemptiveTest64(const uint8_t *code_bin, SIZE_T code_size) {
+    if (!code_bin || code_size == 0 || code_size > 0x10000U) return FALSE;
+
+    uint64_t pages_before = Mm64GetActivePages();
+    uint64_t saved_cr3 = 0;
+    __asm__ __volatile__ ("movq %%cr3, %0" : "=r"(saved_cr3));
+    uint64_t proc_cr3 = Mm64CreateAddressSpace();
+    if (proc_cr3 == 0) return FALSE;
+    __asm__ __volatile__ ("movq %0, %%cr3" : : "r"(proc_cr3) : "memory");
+
+    LdrInitialize();
+    Pe64ResetDynamicLoadState();
+
+    const uint64_t code_va   = 0x0000000150001000ULL;
+    const uint64_t shm_va    = 0x0000000060000000ULL;
+    const uint64_t stack_a   = 0x0000000000800000ULL;
+    const uint64_t stack_b   = 0x00000000007F0000ULL;
+    const uint64_t stack_sz  = 0x0000000000004000ULL;
+    const uint64_t peb_va    = 0x000000007FFE0000ULL;
+    const uint64_t teb_a_va  = 0x000000007FFDF000ULL;
+    const uint64_t teb_b_va  = 0x000000007FFDE000ULL;
+
+    BOOLEAN ok = FALSE;
+    SIZE_T code_map_sz = (code_size + PAGE_SIZE - 1U) & ~(PAGE_SIZE - 1U);
+
+    if (!NT_SUCCESS(Mm64AllocUserRegion(code_va, code_map_sz, PAGE64_USER | PAGE64_RW | PAGE64_NX))) goto done;
+    {
+        uint8_t *dst = (uint8_t *)(uintptr_t)code_va;
+        for (SIZE_T i = 0; i < code_size; ++i) dst[i] = code_bin[i];
+    }
+    if (!NT_SUCCESS(Mm64ProtectUserRegion(code_va, code_map_sz, PAGE64_USER))) goto done;
+
+    if (!NT_SUCCESS(Mm64AllocUserRegion(shm_va, PAGE_SIZE, PAGE64_USER | PAGE64_RW | PAGE64_NX))) goto done;
+    if (!NT_SUCCESS(Mm64AllocUserRegion(stack_a - stack_sz, stack_sz, PAGE64_USER | PAGE64_RW | PAGE64_NX))) goto done;
+    if (!NT_SUCCESS(Mm64AllocUserRegion(stack_b - stack_sz, stack_sz, PAGE64_USER | PAGE64_RW | PAGE64_NX))) goto done;
+    if (!NT_SUCCESS(Mm64AllocUserRegion(peb_va, PAGE_SIZE, PAGE64_USER | PAGE64_RW | PAGE64_NX))) goto done;
+    if (!NT_SUCCESS(Mm64AllocUserRegion(teb_a_va, PAGE_SIZE, PAGE64_USER | PAGE64_RW | PAGE64_NX))) goto done;
+    if (!NT_SUCCESS(Mm64AllocUserRegion(teb_b_va, PAGE_SIZE, PAGE64_USER | PAGE64_RW | PAGE64_NX))) goto done;
+
+    PPEB64 peb = (PPEB64)(uintptr_t)peb_va;
+    peb->ImageBaseAddress = code_va;
+
+    PTEB64 teb_a = (PTEB64)(uintptr_t)teb_a_va;
+    teb_a->ExceptionList           = 0xFFFFFFFFFFFFFFFFULL;
+    teb_a->StackBase               = stack_a;
+    teb_a->StackLimit              = stack_a - stack_sz;
+    teb_a->Self                    = teb_a_va;
+    teb_a->UniqueProcess           = 14ULL;
+    teb_a->UniqueThread            = 1ULL;
+    teb_a->ProcessEnvironmentBlock = peb_va;
+
+    PTEB64 teb_b = (PTEB64)(uintptr_t)teb_b_va;
+    teb_b->ExceptionList           = 0xFFFFFFFFFFFFFFFFULL;
+    teb_b->StackBase               = stack_b;
+    teb_b->StackLimit              = stack_b - stack_sz;
+    teb_b->Self                    = teb_b_va;
+    teb_b->UniqueProcess           = 14ULL;
+    teb_b->UniqueThread            = 2ULL;
+    teb_b->ProcessEnvironmentBlock = peb_va;
+
+    for (uint32_t i = 0; i < MAX_USER_THREADS64; ++i) {
+        g_UserThreads64[i].Active = FALSE;
+        g_UserThreads64[i].Exited = FALSE;
+    }
+
+    /* Thread 0 (A) */
+    g_UserThreads64[0].Active = TRUE;
+    g_UserThreads64[0].Tid    = 1ULL;
+    g_UserThreads64[0].TebVa  = teb_a_va;
+    init_user_fxsave64(g_UserThreads64[0].FxSaveArea);
+
+    /* Thread 1 (B) initial trap frame ready for first IRQ0 preemption */
+    g_UserThreads64[1].Active = TRUE;
+    g_UserThreads64[1].Tid    = 2ULL;
+    g_UserThreads64[1].TebVa  = teb_b_va;
+    init_user_fxsave64(g_UserThreads64[1].FxSaveArea);
+    {
+        uint8_t *tf = (uint8_t *)&g_UserThreads64[1].TrapFrame;
+        for (SIZE_T i = 0; i < sizeof(KTRAP_FRAME64); ++i) tf[i] = 0;
+        g_UserThreads64[1].TrapFrame.Rip    = code_va;
+        g_UserThreads64[1].TrapFrame.Cs     = 0x23ULL;
+        g_UserThreads64[1].TrapFrame.Rflags = 0x202ULL;
+        g_UserThreads64[1].TrapFrame.Rsp    = stack_b - 40ULL;
+        g_UserThreads64[1].TrapFrame.Ss     = 0x1BULL;
+    }
+
+    g_CurUserThreadIdx64       = 0U;
+    g_PreemptSwitches64        = 0ULL;
+    g_KernelDeferredPreempts64 = 0ULL;
+    g_LastUserFault64.Faulted  = FALSE;
+
+    KiSetUserTebGs64(teb_a_va);
+    g_InUser64      = TRUE;
+    g_PreemptMode64 = TRUE;
+    (void)KiEnterUserMode64(code_va, stack_a - 40ULL, g_NativeReturnCtx64);
+    g_PreemptMode64 = FALSE;
+    g_InUser64      = FALSE;
+
+    M14_SHARED_STATE res = *(const M14_SHARED_STATE *)(uintptr_t)shm_va;
+    ok = (!g_LastUserFault64.Faulted &&
+          g_PreemptSwitches64 >= 4ULL &&
+          res.a_iters >= 32ULL && res.b_iters >= 32ULL &&
+          res.a_syscalls >= 32ULL && res.b_syscalls >= 32ULL &&
+          res.a_failpaths >= 32ULL && res.b_failpaths >= 32ULL &&
+          res.a_simd_ok == 1ULL && res.b_simd_ok == 1ULL &&
+          res.a_teb_ok == 1ULL && res.b_teb_ok == 1ULL &&
+          res.a_done == 1ULL && res.b_done == 1ULL);
+
+done:
+    g_PreemptMode64 = FALSE;
+    g_InUser64      = FALSE;
+    __asm__ __volatile__ ("movq %0, %%cr3" : : "r"(saved_cr3) : "memory");
+    Mm64DestroyAddressSpace(proc_cr3);
+    uint64_t pages_after = Mm64GetActivePages();
+    if (pages_after != pages_before) ok = FALSE;
+
+    if (ok) {
+        Hal64Puts("[PREEMPT64] Timer-driven Ring 3 preemption PASS (switches=");
+        Hal64PrintDec(g_PreemptSwitches64);
+        Hal64Puts(", kdef=");
+        Hal64PrintDec(g_KernelDeferredPreempts64);
+        Hal64Puts(", simd=OK, teb=OK, failpaths=OK, 0 leaked pages)\n");
+    } else {
+        Hal64Puts("[PREEMPT64] Timer-driven Ring 3 preemption FAIL (switches=");
+        Hal64PrintDec(g_PreemptSwitches64);
+        Hal64Puts(", pages ");
+        Hal64PrintDec(pages_before);
+        Hal64Puts("->");
+        Hal64PrintDec(pages_after);
+        Hal64Puts(")\n");
+    }
+    return ok;
 }

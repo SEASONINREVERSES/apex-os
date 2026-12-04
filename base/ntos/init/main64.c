@@ -20,6 +20,7 @@
 #include "apex_oobe.h"
 #include "arch/amd64/apex_arch64.h"
 #include "native_pe64_image.h"
+#include "preempt64_test_image.h"
 
 #define FAT_POOL_TAG 0x33544146U
 
@@ -983,7 +984,9 @@ static void mount_hive_and_exec_disk64(void) {
     BOOLEAN rb_ok = run_rollback_tests64();
     BOOLEAN deps_ok = run_dependency_edge_tests64();
     BOOLEAN adv_ok  = run_adversarial_sweep_tests64();
-    BOOLEAN sec_ok  = (exit_ok && wx_ok && prot_ok && rb_ok && deps_ok && adv_ok);
+    Hal64InitPicAndPit(200U);
+    BOOLEAN preempt_ok = Ps64RunPreemptiveTest64(g_Preempt64TestBin, sizeof(g_Preempt64TestBin));
+    BOOLEAN sec_ok  = (exit_ok && wx_ok && prot_ok && rb_ok && deps_ok && adv_ok && preempt_ok);
     if (!NT_SUCCESS(r1) || ex1 != STATUS_SUCCESS) sec_ok = FALSE;
     /* Assert exact hardware fault vector, error-code bits, RIP, and CR2 for all 3 fixtures */
     if (!NT_SUCCESS(rf_null) || fex_null != STATUS_ACCESS_VIOLATION ||
