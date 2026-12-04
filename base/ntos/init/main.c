@@ -39,8 +39,8 @@ static int str_eq(const char *a, const char *b) {
 
 static void print_banner(PLOADER_PARAMETER_BLOCK loader_block) {
     HalDisplayString("\n============================================================\n");
-    HalDisplayString("  Auberon-OS (Phases 1-5 Complete Clean-Room OS)\n");
-    HalDisplayString("  Target: 32-bit x86 | Higher-Half Kernel @ 0x80000000\n");
+    HalDisplayString("  Auberon-OS v0.2.30 (Phases 1-5 Complete Clean-Room OS)\n");
+    HalDisplayString("  Target: 32-bit x86 PAE+NX | Higher-Half Kernel @ 0x80000000\n");
     HalDisplayString("============================================================\n");
     HalDisplayString("  ARC Boot Device : ");
     HalDisplayString(loader_block->ArcBootDeviceName);
@@ -267,31 +267,136 @@ static void run_i386_mem_policy_test(void) {
     PE_LOADED_IMAGE info;
     BOOLEAN ok = TRUE;
 
+    /* 1. Reject RWX section */
     sec[0].Characteristics = IMAGE_SCN_MEM_EXECUTE | IMAGE_SCN_MEM_READ | IMAGE_SCN_MEM_WRITE;
     if (NT_SUCCESS(PeLoadImage(pe, sizeof(pe), &test_vad, 0, FALSE, &info))) ok = FALSE;
     sec[0].Characteristics = IMAGE_SCN_MEM_EXECUTE | IMAGE_SCN_MEM_READ;
 
+    /* 2. Reject overlapping page-rounded sections (both in page 0x1000) */
     sec[1].VirtualAddress = 0x1400U;
     if (NT_SUCCESS(PeLoadImage(pe, sizeof(pe), &test_vad, 0, FALSE, &info))) ok = FALSE;
     sec[1].VirtualAddress = 0x2000U;
 
+    BOOLEAN pae_on = MmIsPaeEnabled();
+    BOOLEAN nx_on  = MmIsPaeNxEnabled();
+    if (!pae_on) {
+        ok = FALSE;
+    }
+
+    /* 3. Load valid PE32 and inspect actual 64-bit PAE PTE flags (RW + bit-63 NX) */
     if (!NT_SUCCESS(PeLoadImage(pe, sizeof(pe), &test_vad, 0, FALSE, &info))) {
         ok = FALSE;
     } else {
-        ULONG pte_hdr  = MmQueryPteFlags(info.ImageBase);
-        ULONG pte_text = MmQueryPteFlags(info.ImageBase + 0x1000U);
-        ULONG pte_data = MmQueryPteFlags(info.ImageBase + 0x2000U);
-        if ((pte_hdr  & (PTE_PRESENT | PTE_USER | PTE_WRITABLE)) != (PTE_PRESENT | PTE_USER)) ok = FALSE;
-        if ((pte_text & (PTE_PRESENT | PTE_USER | PTE_WRITABLE)) != (PTE_PRESENT | PTE_USER)) ok = FALSE;
-        if ((pte_data & (PTE_PRESENT | PTE_USER | PTE_WRITABLE)) != (PTE_PRESENT | PTE_USER | PTE_WRITABLE)) ok = FALSE;
+        uint64_t pte_hdr  = MmQueryPteFlags64(info.ImageBase);
+        uint64_t pte_text = MmQueryPteFlags64(info.ImageBase + 0x1000U);
+        uint64_t pte_data = MmQueryPteFlags64(info.ImageBase + 0x2000U);
+        uint64_t nx_mask  = nx_on ? PTE_PAE_NX : 0ULL;
+        if ((pte_hdr  & (PTE_PRESENT | PTE_USER | PTE_WRITABLE | PTE_PAE_NX)) != ((uint64_t)(PTE_PRESENT | PTE_USER) | nx_mask)) ok = FALSE;
+        if ((pte_text & (PTE_PRESENT | PTE_USER | PTE_WRITABLE | PTE_PAE_NX)) != (uint64_t)(PTE_PRESENT | PTE_USER)) ok = FALSE;
+        if ((pte_data & (PTE_PRESENT | PTE_USER | PTE_WRITABLE | PTE_PAE_NX)) != ((uint64_t)(PTE_PRESENT | PTE_USER | PTE_WRITABLE) | nx_mask)) ok = FALSE;
         if (NT_SUCCESS(MmProtectVirtualMemory(&test_vad, info.ImageBase + 0x1000U, PAGE_SIZE, PAGE_EXECUTE_READWRITE))) ok = FALSE;
         MmFreeVirtualMemory(&test_vad, info.ImageBase);
     }
 
-    if (ok) {
-        HalDisplayString("[MM32] i386 non-PAE protection policy PASS (RWX/overlap rejected, headers/.text RO PTE, .data RW PTE; non-PAE has no hardware NX)\n");
+    /* 4. Reject direct RWX allocation */
+    ULONG rwx_va = 0;
+    SIZE_T rwx_sz = PAGE_SIZE;
+    if (NT_SUCCESS(MmAllocateVirtualMemory(&test_vad, &rwx_va, &rwx_sz, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE))) {
+        ok = FALSE;
+    }
+
+    /* 5. Real Ring 3 hardware execution & fault tests:
+     *    (a) RX code page executes cleanly via INT 0x2E -> NtTerminateProcess(0, 0x1234)
+     *    (b) Write to RX (RO) code page faults with #PF (ErrCode & 0x07 == 0x07)
+     *    (c) Execution from RW (NX) data page faults with #PF (ErrCode & 0x15 == 0x15)
+     */
+    BOOLEAN rx_ok = FALSE, ro_fault_ok = FALSE, nx_fault_ok = FALSE;
+    ULONG stack_va = 0, code_va = 0, ro_test_va = 0, nx_data_va = 0;
+    SIZE_T pg_sz = PAGE_SIZE;
+
+    if (NT_SUCCESS(MmAllocateVirtualMemory(&test_vad, &stack_va, &pg_sz, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE)) &&
+        NT_SUCCESS(MmAllocateVirtualMemory(&test_vad, &code_va, &pg_sz, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE)) &&
+        NT_SUCCESS(MmAllocateVirtualMemory(&test_vad, &ro_test_va, &pg_sz, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE)) &&
+        NT_SUCCESS(MmAllocateVirtualMemory(&test_vad, &nx_data_va, &pg_sz, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE))) {
+
+        /* 32-bit Ring 3 stub: push 0x1234; push 0; mov edx, esp; mov eax, 8 (NtTerminateProcess); int 0x2e; jmp $ */
+        static const uint8_t r3_exit_stub[16] = {
+            0x68, 0x34, 0x12, 0x00, 0x00,
+            0x6A, 0x00,
+            0x89, 0xE2,
+            0xB8, 0x08, 0x00, 0x00, 0x00,
+            0xCD, 0x2E
+        };
+        uint8_t *p_code = (uint8_t *)(uintptr_t)code_va;
+        uint8_t *p_nx   = (uint8_t *)(uintptr_t)nx_data_va;
+        for (ULONG i = 0; i < sizeof(r3_exit_stub); ++i) {
+            p_code[i] = r3_exit_stub[i];
+            p_nx[i]   = r3_exit_stub[i];
+        }
+        p_code[16] = 0xEB; p_code[17] = 0xFE;
+        p_nx[16]   = 0xEB; p_nx[17]   = 0xFE;
+
+        /* 32-bit Ring 3 RO-write stub: mov eax, code_va; mov dword ptr [eax], 0xDEADBEEF; jmp $ */
+        uint8_t *p_ro = (uint8_t *)(uintptr_t)ro_test_va;
+        p_ro[0]  = 0xB8;
+        p_ro[1]  = (uint8_t)(code_va & 0xFFU);
+        p_ro[2]  = (uint8_t)((code_va >> 8) & 0xFFU);
+        p_ro[3]  = (uint8_t)((code_va >> 16) & 0xFFU);
+        p_ro[4]  = (uint8_t)((code_va >> 24) & 0xFFU);
+        p_ro[5]  = 0xC7; p_ro[6] = 0x00;
+        p_ro[7]  = 0xEF; p_ro[8] = 0xBE; p_ro[9] = 0xAD; p_ro[10] = 0xDE;
+        p_ro[11] = 0xEB; p_ro[12] = 0xFE;
+
+        if (NT_SUCCESS(MmProtectVirtualMemory(&test_vad, code_va, PAGE_SIZE, PAGE_EXECUTE_READ)) &&
+            NT_SUCCESS(MmProtectVirtualMemory(&test_vad, ro_test_va, PAGE_SIZE, PAGE_EXECUTE_READ))) {
+            ULONG user_esp = stack_va + PAGE_SIZE - 16U;
+            NTSTATUS exit_st = STATUS_UNSUCCESSFUL;
+            PS_USER_FAULT32 fault;
+
+            /* (a) RX code page execution succeeds */
+            if (NT_SUCCESS(PsRunUserCode32(code_va, user_esp, &exit_st))) {
+                PsGetLastUserFault32(&fault);
+                if (exit_st == (NTSTATUS)0x00001234U && !fault.Valid) {
+                    rx_ok = TRUE;
+                }
+            }
+
+            /* (b) Write to protected RX (RO) code page faults with #PF ErrCode & 0x07 == 0x07 */
+            if (NT_SUCCESS(PsRunUserCode32(ro_test_va, user_esp, &exit_st))) {
+                PsGetLastUserFault32(&fault);
+                if (exit_st == STATUS_ACCESS_VIOLATION &&
+                    fault.Valid &&
+                    fault.Vector == 14U &&
+                    fault.Cr2 == code_va &&
+                    (fault.ErrCode & 0x07U) == 0x07U) {
+                    ro_fault_ok = TRUE;
+                }
+            }
+
+            /* (c) Execution from NX data page faults with #PF ErrCode & 0x15 == 0x15 */
+            if (nx_on) {
+                if (NT_SUCCESS(PsRunUserCode32(nx_data_va, user_esp, &exit_st))) {
+                    PsGetLastUserFault32(&fault);
+                    if (exit_st == STATUS_ACCESS_VIOLATION &&
+                        fault.Valid &&
+                        fault.Vector == 14U &&
+                        fault.Cr2 == nx_data_va &&
+                        fault.Eip == nx_data_va &&
+                        (fault.ErrCode & 0x15U) == 0x15U) {
+                        nx_fault_ok = TRUE;
+                    }
+                }
+            }
+        }
+    }
+    MmCleanupVadList(&test_vad);
+
+    if (ok && pae_on && nx_on && rx_ok && ro_fault_ok && nx_fault_ok) {
+        HalDisplayString("[MM32] i386 PAE + hardware NX protection policy PASS (CR4.PAE=1, EFER.NXE=1, RX exec OK, NX #PF Err=0x15, RO write #PF Err=0x07, RWX/overlap rejected)\n");
+    } else if (ok && pae_on && !nx_on && rx_ok && ro_fault_ok) {
+        HalDisplayString("[MM32] i386 PAE active without hardware NX (CPU lacks CPUID.80000001h:EDX[20]); RO/RWX/overlap enforced, NX skipped\n");
     } else {
-        HalDisplayString("[MM32] i386 non-PAE protection policy FAIL\n");
+        HalDisplayString("[MM32] i386 PAE + hardware NX protection policy FAIL\n");
     }
 }
 

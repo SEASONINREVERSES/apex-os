@@ -26,7 +26,7 @@ grub-mkrescue -o "${ISO_OUT}" "${ISO_DIR}" >/dev/null 2>&1
 echo "[*] Booting ${ISO_OUT} in headless QEMU (IDE + RTL8139 NIC, Ctrl+A then X to exit)..."
 qemu-system-i386 \
     -M pc \
-    -cpu pentium3 \
+    -cpu pentium3,+nx \
     -m 256 \
     -cdrom "${ISO_OUT}" \
     -drive "file=${DISK_IMG},format=raw,if=ide,index=0" \

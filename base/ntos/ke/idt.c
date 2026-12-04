@@ -3,6 +3,7 @@
 #include "apex_hal.h"
 #include "apex_ke.h"
 #include "apex_seh.h"
+#include "apex_ps.h"
 #include "apex_win32k.h"
 
 typedef struct __attribute__((packed)) _IDT_ENTRY {
@@ -137,6 +138,11 @@ void KiTrapHandler(PKTRAP_FRAME frame) {
             frame->Eax = (uint32_t)resume_arg;
             return;
         }
+    }
+
+    /* Milestone 15 (v0.2.30): Contain Ring 3 hardware exceptions instead of bugchecking kernel */
+    if ((frame->Cs & 0x3U) == 0x3U && PsIsInNativeUserMode()) {
+        PsAbortCurrentUserFault32(frame->Vector, frame->Eip, frame->ErrCode, cr2);
     }
 
     ULONG stop_code = ((frame->Cs & 0x3U) == 0x3U)

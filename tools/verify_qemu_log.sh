@@ -150,7 +150,7 @@ verify_i386_log() {
     fi
 
     local required=(
-        '[MM32] i386 non-PAE protection policy PASS (RWX/overlap rejected, headers/.text RO PTE, .data RW PTE; non-PAE has no hardware NX)'
+        '[MM32] i386 PAE + hardware NX protection policy PASS (CR4.PAE=1, EFER.NXE=1, RX exec OK, NX #PF Err=0x15, RO write #PF Err=0x07, RWX/overlap rejected)'
         '[PS] Disk PE returned: Launch=0x00000000, ExitStatus=0x00000000'
         '[TJF] MFT USA fixup & restore       : PASS'
         '[TJF] Torn-write corruption detect  : PASS'

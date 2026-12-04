@@ -5,116 +5,195 @@
 #include "apex_mm.h"
 
 #define VAD_POOL_TAG 0x20646156U /* 'Vad ' */
+#define IA32_EFER_MSR 0xC0000080U
+#define IA32_EFER_NXE 0x00000800ULL
 
-extern uint32_t boot_page_directory[1024];
+extern uint64_t boot_pdpt[4];
+extern uint64_t boot_pds[4][512];
 
-static uint32_t *g_PageDirectory = NULL;
+static uint64_t (*g_BootPds)[512] = NULL;
+static BOOLEAN   g_PaeEnabled     = FALSE;
+static BOOLEAN   g_PaeNxEnabled   = FALSE;
 
 static inline void invlpg(ULONG va) {
     __asm__ __volatile__ ("invlpg (%0)" : : "r"(va) : "memory");
 }
 
-static ULONG protect_to_pte_flags(ULONG protect, BOOLEAN user_space) {
-    ULONG flags = PTE_PRESENT;
-    if (user_space) {
-        flags |= PTE_USER;
+static inline uint32_t read_cr4(void) {
+    uint32_t val;
+    __asm__ __volatile__ ("movl %%cr4, %0" : "=r"(val));
+    return val;
+}
+
+static inline uint64_t read_msr(uint32_t msr) {
+    uint32_t lo = 0, hi = 0;
+    __asm__ __volatile__ ("rdmsr" : "=a"(lo), "=d"(hi) : "c"(msr));
+    return ((uint64_t)hi << 32) | (uint64_t)lo;
+}
+
+static BOOLEAN cpu_has_nx_bit(void) {
+    uint32_t eax = 0x80000000U, ebx = 0, ecx = 0, edx = 0;
+    __asm__ __volatile__ ("cpuid" : "+a"(eax), "=b"(ebx), "=c"(ecx), "=d"(edx));
+    if (eax < 0x80000001U) {
+        return FALSE;
     }
-    if (protect == PAGE_READWRITE ||
-        protect == PAGE_EXECUTE_READWRITE ||
-        protect == PAGE_WRITECOPY) {
-        flags |= PTE_WRITABLE;
+    eax = 0x80000001U;
+    __asm__ __volatile__ ("cpuid" : "+a"(eax), "=b"(ebx), "=c"(ecx), "=d"(edx));
+    return ((edx & (1U << 20)) != 0U) ? TRUE : FALSE;
+}
+
+static uint64_t protect_to_pte_flags64(ULONG protect, BOOLEAN user_space) {
+    if (protect == PAGE_NOACCESS) {
+        return 0ULL;
+    }
+    uint64_t flags = (uint64_t)PTE_PRESENT;
+    if (user_space) {
+        flags |= (uint64_t)PTE_USER;
+    }
+    if (protect == PAGE_READWRITE || protect == PAGE_WRITECOPY) {
+        flags |= (uint64_t)PTE_WRITABLE;
+    }
+    if (g_PaeNxEnabled &&
+        protect != PAGE_EXECUTE &&
+        protect != PAGE_EXECUTE_READ &&
+        protect != PAGE_EXECUTE_READWRITE) {
+        flags |= PTE_PAE_NX;
     }
     return flags;
 }
 
-void MmInitializeVirtualMemory(void) {
-    /* Access the active bootstrap page directory through the higher-half direct window */
-    ULONG pd_phys = (ULONG)(uintptr_t)boot_page_directory;
-    g_PageDirectory = (uint32_t *)MmPhysToVirt(pd_phys);
-}
-
-NTSTATUS MmMapPage(ULONG virt_addr, ULONG phys_addr, ULONG pte_flags) {
-    if (!g_PageDirectory) {
+static NTSTATUS mm_map_page_pae(ULONG virt_addr, ULONG phys_addr, uint64_t pte_flags64) {
+    if (!g_BootPds) {
         return STATUS_UNSUCCESSFUL;
     }
 
-    ULONG pde_idx = (virt_addr >> 22) & 0x3FFU;
-    ULONG pte_idx = (virt_addr >> 12) & 0x3FFU;
+    ULONG pdpt_idx = (virt_addr >> 30) & 0x3U;
+    ULONG pd_idx   = (virt_addr >> 21) & 0x1FFU;
+    ULONG pt_idx   = (virt_addr >> 12) & 0x1FFU;
 
-    uint32_t pde = g_PageDirectory[pde_idx];
-    uint32_t *pt_virt = NULL;
+    uint64_t *pd = g_BootPds[pdpt_idx];
+    uint64_t pde = pd[pd_idx];
+    uint64_t *pt_virt = NULL;
 
-    if ((pde & PTE_PRESENT) == 0) {
+    if ((pde & PTE_PRESENT) == 0ULL) {
         ULONG pt_pfn = MmAllocatePhysicalPage();
         if (pt_pfn == 0 || (pt_pfn << PAGE_SHIFT) >= MM_DIRECT_MAP_LIMIT) {
             return STATUS_NO_MEMORY;
         }
         ULONG pt_phys = pt_pfn << PAGE_SHIFT;
-        pt_virt = (uint32_t *)MmPhysToVirt(pt_phys);
-        for (ULONG i = 0; i < 1024U; ++i) {
-            pt_virt[i] = 0;
+        pt_virt = (uint64_t *)MmPhysToVirt(pt_phys);
+        for (ULONG i = 0; i < 512U; ++i) {
+            pt_virt[i] = 0ULL;
         }
-        ULONG pde_flags = PTE_PRESENT | PTE_WRITABLE;
-        if (virt_addr < KERNEL_VA_BASE || (pte_flags & PTE_USER)) {
-            pde_flags |= PTE_USER;
+        uint64_t pde_flags = (uint64_t)(PTE_PRESENT | PTE_WRITABLE);
+        if (virt_addr < KERNEL_VA_BASE || (pte_flags64 & PTE_USER)) {
+            pde_flags |= (uint64_t)PTE_USER;
         }
-        g_PageDirectory[pde_idx] = pt_phys | pde_flags;
+        pd[pd_idx] = ((uint64_t)pt_phys & PAE_ADDR_MASK) | pde_flags;
     } else {
-        /* Ensure PDE allows user access if mapping a user page */
-        if ((pte_flags & PTE_USER) && ((pde & PTE_USER) == 0)) {
-            g_PageDirectory[pde_idx] |= PTE_USER;
+        if ((pte_flags64 & PTE_USER) && ((pde & PTE_USER) == 0ULL)) {
+            pd[pd_idx] |= (uint64_t)PTE_USER;
         }
-        pt_virt = (uint32_t *)MmPhysToVirt(pde & ~0xFFFU);
+        pt_virt = (uint64_t *)MmPhysToVirt((ULONG)(pde & PAE_ADDR_MASK));
     }
 
-    pt_virt[pte_idx] = (phys_addr & ~0xFFFU) | (pte_flags & 0xFFFU) | PTE_PRESENT;
+    if ((pte_flags64 & PTE_PRESENT) == 0ULL) {
+        pt_virt[pt_idx] = 0ULL;
+    } else {
+        uint64_t mask = 0xFFFULL | (g_PaeNxEnabled ? PTE_PAE_NX : 0ULL);
+        pt_virt[pt_idx] = ((uint64_t)(phys_addr & ~0xFFFU)) | (pte_flags64 & mask) | (uint64_t)PTE_PRESENT;
+    }
     invlpg(virt_addr);
     return STATUS_SUCCESS;
 }
 
+void MmInitializeVirtualMemory(void) {
+    ULONG pds_phys = (ULONG)(uintptr_t)boot_pds;
+    g_BootPds = (uint64_t (*)[512])MmPhysToVirt(pds_phys);
+
+    g_PaeEnabled = ((read_cr4() & 0x00000020U) != 0U) ? TRUE : FALSE;
+    if (g_PaeEnabled && cpu_has_nx_bit()) {
+        uint64_t efer = read_msr(IA32_EFER_MSR);
+        g_PaeNxEnabled = ((efer & IA32_EFER_NXE) != 0ULL) ? TRUE : FALSE;
+    } else {
+        g_PaeNxEnabled = FALSE;
+    }
+
+    /* Tear down temporary 4 MiB boot identity mapping (0x00000000..0x003FFFFF) */
+    g_BootPds[0][0] = 0ULL;
+    g_BootPds[0][1] = 0ULL;
+    ULONG pdpt_phys = (ULONG)(uintptr_t)boot_pdpt;
+    __asm__ __volatile__ ("movl %0, %%cr3" : : "r"(pdpt_phys) : "memory");
+}
+
+BOOLEAN MmIsPaeEnabled(void) {
+    return g_PaeEnabled;
+}
+
+BOOLEAN MmIsPaeNxEnabled(void) {
+    return g_PaeNxEnabled;
+}
+
+NTSTATUS MmMapPage(ULONG virt_addr, ULONG phys_addr, ULONG pte_flags) {
+    return mm_map_page_pae(virt_addr, phys_addr, (uint64_t)(pte_flags & 0xFFFU));
+}
+
 void MmUnmapPage(ULONG virt_addr) {
-    if (!g_PageDirectory) {
+    if (!g_BootPds) {
         return;
     }
-    ULONG pde_idx = (virt_addr >> 22) & 0x3FFU;
-    ULONG pte_idx = (virt_addr >> 12) & 0x3FFU;
-    uint32_t pde = g_PageDirectory[pde_idx];
-    if ((pde & PTE_PRESENT) == 0) {
+    ULONG pdpt_idx = (virt_addr >> 30) & 0x3U;
+    ULONG pd_idx   = (virt_addr >> 21) & 0x1FFU;
+    ULONG pt_idx   = (virt_addr >> 12) & 0x1FFU;
+    uint64_t pde   = g_BootPds[pdpt_idx][pd_idx];
+    if ((pde & PTE_PRESENT) == 0ULL) {
         return;
     }
-    uint32_t *pt_virt = (uint32_t *)MmPhysToVirt(pde & ~0xFFFU);
-    pt_virt[pte_idx] = 0;
+    uint64_t *pt_virt = (uint64_t *)MmPhysToVirt((ULONG)(pde & PAE_ADDR_MASK));
+    pt_virt[pt_idx] = 0ULL;
     invlpg(virt_addr);
 }
 
 ULONG MmQueryPhysicalAddress(ULONG virt_addr) {
-    if (!g_PageDirectory) {
+    if (!g_BootPds) {
         return 0;
     }
-    ULONG pde_idx = (virt_addr >> 22) & 0x3FFU;
-    ULONG pte_idx = (virt_addr >> 12) & 0x3FFU;
-    uint32_t pde = g_PageDirectory[pde_idx];
-    if ((pde & PTE_PRESENT) == 0) {
+    ULONG pdpt_idx = (virt_addr >> 30) & 0x3U;
+    ULONG pd_idx   = (virt_addr >> 21) & 0x1FFU;
+    ULONG pt_idx   = (virt_addr >> 12) & 0x1FFU;
+    uint64_t pde   = g_BootPds[pdpt_idx][pd_idx];
+    if ((pde & PTE_PRESENT) == 0ULL) {
         return 0;
     }
-    uint32_t *pt_virt = (uint32_t *)MmPhysToVirt(pde & ~0xFFFU);
-    uint32_t pte = pt_virt[pte_idx];
-    if ((pte & PTE_PRESENT) == 0) {
+    uint64_t *pt_virt = (uint64_t *)MmPhysToVirt((ULONG)(pde & PAE_ADDR_MASK));
+    uint64_t pte = pt_virt[pt_idx];
+    if ((pte & PTE_PRESENT) == 0ULL) {
         return 0;
     }
-    return (pte & ~0xFFFU) | (virt_addr & 0xFFFU);
+    return (ULONG)(pte & PAE_ADDR_MASK) | (virt_addr & 0xFFFU);
+}
+
+uint64_t MmQueryPteFlags64(ULONG virt_addr) {
+    if (!g_BootPds) {
+        return 0ULL;
+    }
+    ULONG pdpt_idx = (virt_addr >> 30) & 0x3U;
+    ULONG pd_idx   = (virt_addr >> 21) & 0x1FFU;
+    ULONG pt_idx   = (virt_addr >> 12) & 0x1FFU;
+    uint64_t pde   = g_BootPds[pdpt_idx][pd_idx];
+    if ((pde & PTE_PRESENT) == 0ULL) {
+        return 0ULL;
+    }
+    uint64_t *pt_virt = (uint64_t *)MmPhysToVirt((ULONG)(pde & PAE_ADDR_MASK));
+    uint64_t pte = pt_virt[pt_idx];
+    if ((pte & PTE_PRESENT) == 0ULL) {
+        return 0ULL;
+    }
+    return pte & (0xFFFULL | PTE_PAE_NX);
 }
 
 ULONG MmQueryPteFlags(ULONG virt_addr) {
-    if (!g_PageDirectory) return 0;
-    ULONG pde_idx = (virt_addr >> 22) & 0x3FFU;
-    ULONG pte_idx = (virt_addr >> 12) & 0x3FFU;
-    uint32_t pde = g_PageDirectory[pde_idx];
-    if ((pde & PTE_PRESENT) == 0) return 0;
-    uint32_t *pt_virt = (uint32_t *)MmPhysToVirt(pde & ~0xFFFU);
-    uint32_t pte = pt_virt[pte_idx];
-    if ((pte & PTE_PRESENT) == 0) return 0;
-    return pte & 0xFFFU;
+    return (ULONG)(MmQueryPteFlags64(virt_addr) & 0xFFFULL);
 }
 
 void MmInitializeVadList(PLIST_ENTRY vad_head) {
@@ -151,9 +230,16 @@ NTSTATUS MmAllocateVirtualMemory(PLIST_ENTRY vad_head,
     if (!vad_head || !base_address || !region_size || *region_size == 0) {
         return STATUS_INVALID_PARAMETER;
     }
+    /* Strict W^X: reject RWX allocations under PAE + NX policy */
+    if (protect == PAGE_EXECUTE_READWRITE) {
+        return STATUS_INVALID_PARAMETER;
+    }
     UNUSED(allocation_type);
 
     ULONG num_pages = (*region_size + PAGE_SIZE - 1U) >> PAGE_SHIFT;
+    if (num_pages == 0 || num_pages > (MM_USER_PROBE_ADDRESS >> PAGE_SHIFT)) {
+        return STATUS_INVALID_PARAMETER;
+    }
     ULONG va = (*base_address) & ~(PAGE_SIZE - 1U);
 
     if (va == 0) {
@@ -162,7 +248,8 @@ NTSTATUS MmAllocateVirtualMemory(PLIST_ENTRY vad_head,
             return STATUS_NO_MEMORY;
         }
     } else {
-        if (va >= MM_USER_PROBE_ADDRESS) {
+        if (va < 0x10000U || va >= MM_USER_PROBE_ADDRESS ||
+            (num_pages << PAGE_SHIFT) > (MM_USER_PROBE_ADDRESS - va)) {
             return STATUS_ACCESS_VIOLATION;
         }
         if (vad_range_overlaps(vad_head, va >> PAGE_SHIFT, (va >> PAGE_SHIFT) + num_pages - 1U)) {
@@ -180,10 +267,16 @@ NTSTATUS MmAllocateVirtualMemory(PLIST_ENTRY vad_head,
     vad->Flags         = MEM_COMMIT;
     vad->SectionObject = NULL;
 
-    ULONG pte_flags = protect_to_pte_flags(protect, TRUE);
+    uint64_t pte_flags64 = protect_to_pte_flags64(protect, TRUE);
     for (ULONG i = 0; i < num_pages; ++i) {
         ULONG pfn = MmAllocatePhysicalPage();
         if (pfn == 0 || (pfn << PAGE_SHIFT) >= MM_DIRECT_MAP_LIMIT) {
+            for (ULONG u = 0; u < i; ++u) {
+                ULONG uva = va + (u << PAGE_SHIFT);
+                ULONG uphys = MmQueryPhysicalAddress(uva);
+                MmUnmapPage(uva);
+                if (uphys != 0) MmFreePhysicalPage(uphys >> PAGE_SHIFT);
+            }
             ExFreePoolWithTag(vad, VAD_POOL_TAG);
             return STATUS_NO_MEMORY;
         }
@@ -192,9 +285,15 @@ NTSTATUS MmAllocateVirtualMemory(PLIST_ENTRY vad_head,
         for (ULONG b = 0; b < PAGE_SIZE; ++b) {
             kptr[b] = 0;
         }
-        NTSTATUS st = MmMapPage(va + (i << PAGE_SHIFT), phys, pte_flags);
+        NTSTATUS st = mm_map_page_pae(va + (i << PAGE_SHIFT), phys, pte_flags64);
         if (!NT_SUCCESS(st)) {
             MmFreePhysicalPage(pfn);
+            for (ULONG u = 0; u < i; ++u) {
+                ULONG uva = va + (u << PAGE_SHIFT);
+                ULONG uphys = MmQueryPhysicalAddress(uva);
+                MmUnmapPage(uva);
+                if (uphys != 0) MmFreePhysicalPage(uphys >> PAGE_SHIFT);
+            }
             ExFreePoolWithTag(vad, VAD_POOL_TAG);
             return st;
         }
@@ -236,11 +335,12 @@ NTSTATUS MmProtectVirtualMemory(PLIST_ENTRY vad_head,
                                 SIZE_T region_size,
                                 ULONG new_protect) {
     (void)vad_head;
-    if (!g_PageDirectory || region_size == 0 ||
+    if (!g_BootPds || region_size == 0 ||
         base_address < 0x10000U || base_address >= MM_USER_PROBE_ADDRESS ||
         region_size > (SIZE_T)(MM_USER_PROBE_ADDRESS - base_address)) {
         return STATUS_INVALID_PARAMETER;
     }
+    /* Strict W^X: reject RWX protection requests under PAE + NX policy */
     if (new_protect == PAGE_EXECUTE_READWRITE) {
         return STATUS_INVALID_PARAMETER;
     }
@@ -250,19 +350,26 @@ NTSTATUS MmProtectVirtualMemory(PLIST_ENTRY vad_head,
         return STATUS_INVALID_PARAMETER;
     }
 
+    /* Preflight entire range before modifying any PTE */
     for (ULONG cur = start; cur < end; cur += PAGE_SIZE) {
-        if ((MmQueryPteFlags(cur) & PTE_PRESENT) == 0) {
+        if ((MmQueryPteFlags64(cur) & PTE_PRESENT) == 0ULL) {
             return STATUS_INVALID_PARAMETER;
         }
     }
 
-    ULONG pte_flags = protect_to_pte_flags(new_protect, TRUE);
+    uint64_t pte_flags64 = protect_to_pte_flags64(new_protect, TRUE);
+    uint64_t flag_mask   = 0xFFFULL | (g_PaeNxEnabled ? PTE_PAE_NX : 0ULL);
     for (ULONG cur = start; cur < end; cur += PAGE_SIZE) {
-        ULONG pde_idx = (cur >> 22) & 0x3FFU;
-        ULONG pte_idx = (cur >> 12) & 0x3FFU;
-        uint32_t *pt_virt = (uint32_t *)MmPhysToVirt(g_PageDirectory[pde_idx] & ~0xFFFU);
-        uint32_t phys = pt_virt[pte_idx] & ~0xFFFU;
-        pt_virt[pte_idx] = phys | (pte_flags & 0xFFFU) | PTE_PRESENT;
+        ULONG pdpt_idx = (cur >> 30) & 0x3U;
+        ULONG pd_idx   = (cur >> 21) & 0x1FFU;
+        ULONG pt_idx   = (cur >> 12) & 0x1FFU;
+        uint64_t *pt_virt = (uint64_t *)MmPhysToVirt((ULONG)(g_BootPds[pdpt_idx][pd_idx] & PAE_ADDR_MASK));
+        uint64_t phys = pt_virt[pt_idx] & PAE_ADDR_MASK;
+        if ((pte_flags64 & PTE_PRESENT) == 0ULL) {
+            pt_virt[pt_idx] = 0ULL;
+        } else {
+            pt_virt[pt_idx] = phys | (pte_flags64 & flag_mask) | (uint64_t)PTE_PRESENT;
+        }
         invlpg(cur);
     }
     return STATUS_SUCCESS;
@@ -281,7 +388,7 @@ NTSTATUS MmCreateSectionObject(SIZE_T max_size,
                                ULONG protect,
                                ULONG attributes,
                                PSECTION_OBJECT *out_section) {
-    if (!out_section || max_size == 0) {
+    if (!out_section || max_size == 0 || protect == PAGE_EXECUTE_READWRITE) {
         return STATUS_INVALID_PARAMETER;
     }
     PSECTION_OBJECT sec = NULL;
@@ -309,7 +416,7 @@ NTSTATUS MmMapViewOfSection(PSECTION_OBJECT section,
                             PLIST_ENTRY vad_head,
                             ULONG *base_address,
                             ULONG protect) {
-    if (!section || !vad_head || !base_address) {
+    if (!section || !vad_head || !base_address || protect == PAGE_EXECUTE_READWRITE) {
         return STATUS_INVALID_PARAMETER;
     }
     ULONG va = (*base_address) & ~(PAGE_SIZE - 1U);
@@ -317,8 +424,8 @@ NTSTATUS MmMapViewOfSection(PSECTION_OBJECT section,
         va = find_free_user_va(vad_head, section->PageCount);
         if (va == 0) return STATUS_NO_MEMORY;
     }
-    ULONG pte_flags = protect_to_pte_flags(protect, TRUE);
-    NTSTATUS st = MmMapPage(va, section->BasePhysPfn << PAGE_SHIFT, pte_flags);
+    uint64_t pte_flags64 = protect_to_pte_flags64(protect, TRUE);
+    NTSTATUS st = mm_map_page_pae(va, section->BasePhysPfn << PAGE_SHIFT, pte_flags64);
     if (!NT_SUCCESS(st)) {
         return st;
     }
@@ -381,15 +488,16 @@ PVOID MmAllocateGuarded(SIZE_T size) {
     ULONG guard_va   = base_va + (data_pages << PAGE_SHIFT);
     g_NextGuardedVa  = guard_va + PAGE_SIZE;
 
+    uint64_t kflags = (uint64_t)(PTE_PRESENT | PTE_WRITABLE) | (g_PaeNxEnabled ? PTE_PAE_NX : 0ULL);
     for (ULONG p = 0; p < data_pages; ++p) {
         ULONG pfn = MmAllocatePhysicalPage();
         if (pfn == 0) {
             for (ULONG u = 0; u < p; ++u) MmUnmapPage(base_va + (u << PAGE_SHIFT));
             return NULL;
         }
-        if (!NT_SUCCESS(MmMapPage(base_va + (p << PAGE_SHIFT),
-                                  pfn << PAGE_SHIFT,
-                                  PTE_PRESENT | PTE_WRITABLE))) {
+        if (!NT_SUCCESS(mm_map_page_pae(base_va + (p << PAGE_SHIFT),
+                                        pfn << PAGE_SHIFT,
+                                        kflags))) {
             MmFreePhysicalPage(pfn);
             for (ULONG u = 0; u < p; ++u) MmUnmapPage(base_va + (u << PAGE_SHIFT));
             return NULL;

@@ -7,6 +7,8 @@
 #define PTE_PRESENT     0x00000001U
 #define PTE_WRITABLE    0x00000002U
 #define PTE_USER        0x00000004U
+#define PTE_PAE_NX      0x8000000000000000ULL
+#define PAE_ADDR_MASK   0x000FFFFFFFFFF000ULL
 
 /* Virtual Memory Protection Flags */
 #define PAGE_NOACCESS          0x01U
@@ -61,6 +63,9 @@ NTSTATUS MmMapPage(ULONG virt_addr, ULONG phys_addr, ULONG pte_flags);
 void     MmUnmapPage(ULONG virt_addr);
 ULONG    MmQueryPhysicalAddress(ULONG virt_addr);
 ULONG    MmQueryPteFlags(ULONG virt_addr);
+uint64_t MmQueryPteFlags64(ULONG virt_addr);
+BOOLEAN  MmIsPaeEnabled(void);
+BOOLEAN  MmIsPaeNxEnabled(void);
 
 /* Per-process VAD & Virtual Memory APIs */
 void     MmInitializeVadList(PLIST_ENTRY vad_head);

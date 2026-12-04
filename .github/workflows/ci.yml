@@ -95,7 +95,7 @@ jobs:
           grub-mkrescue -o apex_os32.iso iso_ci32
           set +e
           (for i in $(seq 1 12); do sleep 2; printf '\nci-exit\n'; done) | timeout 30s qemu-system-i386 \
-            -M pc -cpu pentium3 -m 256 \
+            -M pc -cpu pentium3,+nx -m 256 \
             -device isa-debug-exit,iobase=0xf4,iosize=0x04 \
             -cdrom apex_os32.iso -boot d \
             -drive file=build/apex_disk.img,format=raw,if=ide,index=0 \

@@ -26,7 +26,7 @@ grub-mkrescue -o "${ISO_OUT}" "${ISO_DIR}" >/dev/null 2>&1
 echo "[*] Booting ${ISO_OUT} in Graphical QEMU (-vga std + IDE + RTL8139 NIC)..."
 qemu-system-i386 \
     -M pc \
-    -cpu pentium3 \
+    -cpu pentium3,+nx \
     -m 256 \
     -vga std \
     -cdrom "${ISO_OUT}" \

@@ -24,7 +24,8 @@ static EPROCESS  g_SystemProcess;
 static PEPROCESS g_CurrentProcess = &g_SystemProcess;
 static ULONG     g_NextPid        = 8U;
 static uint32_t  g_NativeReturnCtx[6];
-static BOOLEAN   g_InNativeUserMode = FALSE;
+static BOOLEAN         g_InNativeUserMode = FALSE;
+static PS_USER_FAULT32 g_LastUserFault32;
 
 static inline void wrmsr(uint32_t msr, uint64_t val) {
     uint32_t lo = (uint32_t)(val & 0xFFFFFFFFU);
@@ -194,4 +195,50 @@ void __attribute__((noreturn)) PsTerminateCurrentNativeProcess(NTSTATUS exit_sta
         KiReturnFromUserMode(g_NativeReturnCtx, exit_status);
     }
     KeBugCheckEx(0x000000EFU, (ULONG)exit_status, 0, 0, 0);
+}
+
+BOOLEAN PsIsInNativeUserMode(void) {
+    return g_InNativeUserMode;
+}
+
+void PsGetLastUserFault32(PS_USER_FAULT32 *out_fault) {
+    if (out_fault) {
+        *out_fault = g_LastUserFault32;
+    }
+}
+
+void PsClearLastUserFault32(void) {
+    g_LastUserFault32.Valid   = FALSE;
+    g_LastUserFault32.Vector  = 0;
+    g_LastUserFault32.Eip     = 0;
+    g_LastUserFault32.ErrCode = 0;
+    g_LastUserFault32.Cr2     = 0;
+}
+
+void __attribute__((noreturn)) PsAbortCurrentUserFault32(ULONG vector,
+                                                         ULONG eip,
+                                                         ULONG err_code,
+                                                         ULONG cr2) {
+    g_LastUserFault32.Valid   = TRUE;
+    g_LastUserFault32.Vector  = vector;
+    g_LastUserFault32.Eip     = eip;
+    g_LastUserFault32.ErrCode = err_code;
+    g_LastUserFault32.Cr2     = cr2;
+    if (g_InNativeUserMode) {
+        NTSTATUS st = (vector == 14U) ? STATUS_ACCESS_VIOLATION : STATUS_UNSUCCESSFUL;
+        KiReturnFromUserMode(g_NativeReturnCtx, st);
+    }
+    KeBugCheckEx(0x0000001EU, vector, eip, err_code, cr2);
+}
+
+NTSTATUS PsRunUserCode32(ULONG entry_eip, ULONG user_esp, NTSTATUS *out_exit_status) {
+    PsClearLastUserFault32();
+    g_InNativeUserMode = TRUE;
+    NTSTATUS exit_st = KiEnterUserMode(entry_eip, user_esp, g_NativeReturnCtx);
+    __asm__ __volatile__ ("sti");
+    g_InNativeUserMode = FALSE;
+    if (out_exit_status) {
+        *out_exit_status = exit_st;
+    }
+    return STATUS_SUCCESS;
 }
