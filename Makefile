@@ -17,12 +17,7 @@ HOST_LDRTEST  := $(HOST_DIR)/host_ldrtest
 HOST_K32TEST  := $(HOST_DIR)/host_k32test
 HOST_W32TEST  := $(HOST_DIR)/host_w32test
 HOST_COMPAT15D := $(HOST_DIR)/host_compat15d
-HOST_ARCH     := $(shell uname -m)
-ifeq ($(HOST_ARCH),x86_64)
 HOST_TOOLS    := $(HOST_MKHIVE) $(HOST_TJFUTIL) $(HOST_SEHTEST) $(HOST_SPECGEN) $(HOST_APEXTEST) $(HOST_LDRTEST) $(HOST_K32TEST) $(HOST_W32TEST) $(HOST_COMPAT15D)
-else
-HOST_TOOLS    := $(HOST_MKHIVE) $(HOST_TJFUTIL) $(HOST_SPECGEN) $(HOST_LDRTEST) $(HOST_K32TEST) $(HOST_W32TEST) $(HOST_COMPAT15D)
-endif
 
 ifeq ($(RELAY),1)
 SPECGEN_RELAY_FLAG := --relay
@@ -95,12 +90,8 @@ $(HOST_COMPAT15D): tools/host_compat15d.c lib/apex_compat/compat_net_reg.c lib/a
 
 host-check: $(HOST_TOOLS)
 	$(HOST_TJFUTIL) --self-test
-ifeq ($(HOST_ARCH),x86_64)
 	$(HOST_SEHTEST)
 	$(HOST_APEXTEST)
-else
-	@echo "[HOST_CHECK] Skipping x86_64-asm host_sehtest/host_apextest on $(HOST_ARCH) host"
-endif
 	$(HOST_LDRTEST)
 	$(HOST_K32TEST)
 	$(HOST_W32TEST)
@@ -226,14 +217,17 @@ CMD_HDR    := $(GEN_DIR)/cmd64_image.h
 GUI_ELF    := $(BUILD_DIR)/guiapp64.elf
 GUI_BIN    := $(BUILD_DIR)/guiapp64.bin
 GUI_EXE    := $(BUILD_DIR)/guiapp64.exe
-GUI_HDR      := $(GEN_DIR)/guiapp64_image.h
-K32_ELF      := $(BUILD_DIR)/kernel32_pe64.elf
-K32_BIN      := $(BUILD_DIR)/kernel32_pe64.bin
+GUI_HDR    := $(GEN_DIR)/guiapp64_image.h
+K32_ELF    := $(BUILD_DIR)/kernel32_pe64.elf
+K32_BIN    := $(BUILD_DIR)/kernel32_pe64.bin
 KERNEL32_DLL := $(BUILD_DIR)/KERNEL32.DLL
-W32H_ELF     := $(BUILD_DIR)/win32hello64.elf
-W32H_BIN     := $(BUILD_DIR)/win32hello64.bin
+W32H_ELF   := $(BUILD_DIR)/win32hello64.elf
+W32H_BIN   := $(BUILD_DIR)/win32hello64.bin
 WIN32HEL_EXE := $(BUILD_DIR)/WIN32HEL.EXE
 EXTHELLO_EXE := $(BUILD_DIR)/EXTHELLO.EXE
+EXTMOD_DLL   := $(BUILD_DIR)/EXTMOD.DLL
+EXTFAIL_DLL  := $(BUILD_DIR)/EXTFAIL.DLL
+EXTM12_EXE   := $(BUILD_DIR)/EXTM12.EXE
 HAVE_MINGW64 := $(shell command -v x86_64-w64-mingw32-gcc 2>/dev/null)
 SYSTEM_HIV := $(BUILD_DIR)/SYSTEM.HIV
 TJF_IMG    := $(BUILD_DIR)/apex_tjf64.img
@@ -357,7 +351,7 @@ $(K32_BIN): $(K32_ELF)
 	$(OBJCOPY) -O binary $< $@
 
 $(KERNEL32_DLL): $(K32_ELF) $(K32_BIN) tools/mkpe64_dll.py
-	python3 tools/mkpe64_dll.py KERNEL32.DLL $(K32_ELF) $(K32_BIN) $(KERNEL32_DLL) GetStdHandle GetStdHandle GetStdHandle GetLastError SetLastError GetTickCount64 WriteConsoleA ExitProcess
+	python3 tools/mkpe64_dll.py KERNEL32.DLL $(K32_ELF) $(K32_BIN) $(KERNEL32_DLL) GetStdHandle GetLastError SetLastError GetTickCount64 WriteConsoleA ExitProcess VirtualAlloc VirtualFree VirtualProtect GetProcessHeap HeapCreate HeapDestroy HeapAlloc HeapReAlloc HeapFree LoadLibraryA GetProcAddress FreeLibrary GetModuleHandleA
 
 $(BUILD_DIR)/base/subsys/win32hello64.o: base/subsys/win32hello64.c
 	@mkdir -p $(dir $@)
@@ -372,13 +366,25 @@ $(W32H_BIN): $(W32H_ELF)
 $(WIN32HEL_EXE): $(W32H_BIN) tools/mkpe64_imp.py
 	python3 tools/mkpe64_imp.py $(W32H_BIN) $(WIN32HEL_EXE)
 
+$(EXTMOD_DLL): apps/ext_compat/ext_mod.c
+	@mkdir -p $(dir $@)
+	x86_64-w64-mingw32-gcc -O2 -shared -nostdlib -fno-builtin -fno-asynchronous-unwind-tables -e DllMain -Wl,--image-base,0x190000000 $< -lkernel32 -o $@
+
+$(EXTFAIL_DLL): apps/ext_compat/ext_fail.c
+	@mkdir -p $(dir $@)
+	x86_64-w64-mingw32-gcc -O2 -shared -nostdlib -fno-builtin -fno-asynchronous-unwind-tables -e DllMain -Wl,--image-base,0x192000000 $< -o $@
+
+$(EXTM12_EXE): apps/ext_compat/ext_m12.c
+	@mkdir -p $(dir $@)
+	x86_64-w64-mingw32-gcc -O2 -nostdlib -fno-builtin -fno-asynchronous-unwind-tables -e mainCRTStartup -Wl,--subsystem,console -Wl,--image-base,0x140000000 $< -lkernel32 -o $@
+
 $(EXTHELLO_EXE): apps/ext_compat/ext_hello.c
 	@mkdir -p $(dir $@)
 	x86_64-w64-mingw32-gcc -O2 -nostdlib -fno-asynchronous-unwind-tables -e mainCRTStartup -Wl,--subsystem,console -Wl,--image-base,0x140000000 $< -lkernel32 -o $@
 	x86_64-w64-mingw32-objdump -p $@ | grep -E 'DLL Name|GetStdHandle|WriteConsoleA|SetLastError|GetLastError|GetTickCount64|ExitProcess'
 
-$(DISK_IMG): $(NATIVE_EXE) $(SYSTEM_HIV) $(CMD_EXE) $(GUI_EXE) $(KERNEL32_DLL) $(WIN32HEL_EXE) $(if $(HAVE_MINGW64),$(EXTHELLO_EXE),) $(FONTS_PAK) $(ICONS_PAK) tools/mkdisk.py
-	python3 tools/mkdisk.py $(NATIVE_EXE) $(SYSTEM_HIV) $(DISK_IMG) $(CMD_EXE) $(GUI_EXE) --fonts-pak $(FONTS_PAK) --icons-pak $(ICONS_PAK) --extra KERNEL32.DLL=$(KERNEL32_DLL) --extra WIN32HEL.EXE=$(WIN32HEL_EXE) $(if $(HAVE_MINGW64),--extra EXTHELLO.EXE=$(EXTHELLO_EXE),)
+$(DISK_IMG): $(NATIVE_EXE) $(SYSTEM_HIV) $(CMD_EXE) $(GUI_EXE) $(KERNEL32_DLL) $(WIN32HEL_EXE) $(if $(HAVE_MINGW64),$(EXTHELLO_EXE) $(EXTMOD_DLL) $(EXTFAIL_DLL) $(EXTM12_EXE),) $(FONTS_PAK) $(ICONS_PAK) tools/mkdisk.py
+	python3 tools/mkdisk.py $(NATIVE_EXE) $(SYSTEM_HIV) $(DISK_IMG) $(CMD_EXE) $(GUI_EXE) --fonts-pak $(FONTS_PAK) --icons-pak $(ICONS_PAK) --extra KERNEL32.DLL=$(KERNEL32_DLL) --extra WIN32HEL.EXE=$(WIN32HEL_EXE) $(if $(HAVE_MINGW64),--extra EXTHELLO.EXE=$(EXTHELLO_EXE) --extra EXTMOD.DLL=$(EXTMOD_DLL) --extra EXTFAIL.DLL=$(EXTFAIL_DLL) --extra EXTM12.EXE=$(EXTM12_EXE),)
 	@echo "[AMD64 STAGE 2 OK] Mastered 16 MiB FAT32 Disk Image (NATIVE+CMD+GUIAPP+KERNEL32.DLL+WIN32HEL.EXE): $(DISK_IMG)"
 
 $(BUILD_DIR)/%.o: %.S

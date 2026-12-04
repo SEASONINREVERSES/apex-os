@@ -619,6 +619,66 @@ int main(void) {
         return 1;
     }
 
+    /* 11. Milestone 12: Staged LOADING -> Ring 3 DllMain -> LOADED / Rollback / Unload */
+    {
+        uint8_t *fake_fail = (uint8_t *)malloc(0x4000U);
+        uint8_t *fake_ok   = (uint8_t *)malloc(0x4000U);
+        if (!fake_fail || !fake_ok) return 1;
+        uintptr_t base_fail = (uintptr_t)fake_fail;
+        uintptr_t base_ok   = (uintptr_t)fake_ok;
+
+        PAPEX_LDR_MODULE st_slot = NULL;
+        NTSTATUS m12_st = LdrBeginModuleLoad("dynfail.dll", &st_slot);
+        if (!NT_SUCCESS(m12_st) || !st_slot) {
+            fprintf(stderr, "[HOST_LDRTEST] FAIL: M12 LdrBeginModuleLoad failed\n");
+            return 1;
+        }
+        g_SimActiveMaps++;
+        m12_st = LdrStageLoadingModule(st_slot, base_fail, base_fail + 0x1000U, 0x4000U, TRUE);
+        if (!NT_SUCCESS(m12_st) || st_slot->State != APEX_LDR_STATE_LOADING ||
+            LdrFindLoadingModuleByBase(base_fail) != st_slot ||
+            LdrFindModuleByBase(base_fail) != NULL) {
+            fprintf(stderr, "[HOST_LDRTEST] FAIL: M12 LdrStageLoadingModule state mismatch\n");
+            return 1;
+        }
+        /* Re-entrant load while staged in LOADING must be rejected */
+        PAPEX_LDR_MODULE reent_slot = NULL;
+        if (LdrBeginModuleLoad("dynfail.dll", &reent_slot) != STATUS_DLL_INIT_FAILED) {
+            fprintf(stderr, "[HOST_LDRTEST] FAIL: M12 re-entrant LOADING not rejected\n");
+            return 1;
+        }
+        /* Simulated DllMain returning FALSE must abort & evict cleanly (sim_evict_cb frees fake_fail) */
+        if (LdrFinalizeModuleLoad(st_slot, FALSE, sim_evict_cb) != STATUS_DLL_INIT_FAILED ||
+            LdrFindLoadingModuleByBase(base_fail) != NULL ||
+            LdrGetLoadingModuleCount() != 0U || g_SimActiveMaps != 0) {
+            fprintf(stderr, "[HOST_LDRTEST] FAIL: M12 failed-DllMain rollback failed\n");
+            return 1;
+        }
+
+        /* Successful commit: LOADING -> LOADED (RefCount=1, DllMainCalled=TRUE) + Unload 2->1->0 */
+        PAPEX_LDR_MODULE ok_slot = NULL;
+        if (!NT_SUCCESS(LdrBeginModuleLoad("dynok.dll", &ok_slot)) || !ok_slot) return 1;
+        g_SimActiveMaps++;
+        if (!NT_SUCCESS(LdrStageLoadingModule(ok_slot, base_ok, base_ok + 0x1000U, 0x4000U, TRUE))) return 1;
+        if (!NT_SUCCESS(LdrFinalizeModuleLoad(ok_slot, TRUE, NULL)) ||
+            ok_slot->State != APEX_LDR_STATE_LOADED || !ok_slot->DllMainCalled || ok_slot->RefCount != 1U ||
+            LdrFindModuleByBase(base_ok) != ok_slot) {
+            fprintf(stderr, "[HOST_LDRTEST] FAIL: M12 commit transition failed\n");
+            return 1;
+        }
+        ok_slot->RefCount++;
+        BOOLEAN unloaded = FALSE;
+        if (!NT_SUCCESS(LdrUnloadModule(ok_slot, sim_evict_cb, &unloaded)) || unloaded || ok_slot->RefCount != 1U || g_SimActiveMaps != 1) {
+            fprintf(stderr, "[HOST_LDRTEST] FAIL: M12 first unload refcount decrement failed\n");
+            return 1;
+        }
+        if (!NT_SUCCESS(LdrUnloadModule(ok_slot, sim_evict_cb, &unloaded)) || !unloaded ||
+            LdrFindModuleByBase(base_ok) != NULL || g_SimActiveMaps != 0) {
+            fprintf(stderr, "[HOST_LDRTEST] FAIL: M12 final unload eviction failed\n");
+            return 1;
+        }
+    }
+
     printf("[HOST_LDRTEST] PASS (%u-bit, API-Set, PE32/PE32+ reloc/IAT, overflow/boundary/unterminated/zero-RVA/cycles/chain verified)\n",
            (unsigned)(sizeof(uintptr_t) * 8U));
     return 0;

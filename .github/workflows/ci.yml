@@ -75,6 +75,8 @@ jobs:
           bash tools/verify_qemu_log.sh qemu_serial.log
           bash tools/verify_qemu_log.sh --self-test qemu_serial.log
           grep -Fq '[EXTCOMPAT64] External MinGW-w64 PE32+ EXTHELLO.EXE PASS' qemu_serial.log
+          grep -Fq '[EXTM12] External MinGW-w64 Milestone 12 dynamic memory & DLL loading PASS' qemu_serial.log
+          grep -Fq '[EXTM12_64] External MinGW-w64 Milestone 12 PASS (0 leaked pages, 0 stale modules)' qemu_serial.log
       - name: Build Multiboot ISO and run QEMU i386 boot & protection-policy verification
         run: |
           mkdir -p iso_ci32/boot/grub
@@ -118,5 +120,6 @@ jobs:
             echo "- **Host-Parser Coverage:** 64-bit ASan+UBSan + real 32-bit (-m32) host_ldrtest, host_ldrfuzz (per-op invariants), host_pe32test (raw PeLoadImage)"
             echo "- **Architecture-Build Coverage:** ARCH=i386 + ARCH=amd64 freestanding Clang/GCC kernel builds"
             echo "- **External Compatibility Target:** Independent MinGW-w64 PE32+ EXTHELLO.EXE (6 KERNEL32.dll imports) executed in Ring 3 on amd64"
+            echo "- **Dynamic Memory & Runtime DLL Loading (Milestone 12):** VirtualAlloc/VirtualFree/VirtualProtect (W^X), Process Heap, LoadLibraryA/GetProcAddress/FreeLibrary + Ring 3 DllMain attach/detach & failure rollback verified via EXTM12.EXE + EXTMOD.DLL + EXTFAIL.DLL"
             echo "- **Guest-Runtime Coverage:** qemu-system-x86_64 (isa-debug-exit=33 + verify_qemu_log.sh + 8/8 self-test) & qemu-system-i386 (isa-debug-exit=33 + MM32 + Ring 3)"
           } | tee -a "$GITHUB_STEP_SUMMARY"

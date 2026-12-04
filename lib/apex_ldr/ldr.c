@@ -284,6 +284,94 @@ void LdrAbortModuleLoad(PAPEX_LDR_MODULE slot, APEX_LDR_EVICT_CB on_evict) {
     }
 }
 
+PAPEX_LDR_MODULE LdrFindModuleByBase(uintptr_t image_base) {
+    if (image_base == 0) return NULL;
+    return find_module_by_base(image_base);
+}
+
+PAPEX_LDR_MODULE LdrFindLoadingModuleByBase(uintptr_t image_base) {
+    if (image_base == 0) return NULL;
+    for (ULONG i = 0; i < APEX_LDR_MAX_MODULES; ++i) {
+        if (g_LdrModules[i].InUse &&
+            g_LdrModules[i].State == APEX_LDR_STATE_LOADING &&
+            g_LdrModules[i].ImageBase == image_base) {
+            return &g_LdrModules[i];
+        }
+    }
+    return NULL;
+}
+
+NTSTATUS LdrStageLoadingModule(PAPEX_LDR_MODULE slot,
+                               uintptr_t image_base,
+                               uintptr_t entry_point,
+                               ULONG size_of_image,
+                               BOOLEAN is_64bit) {
+    if (!slot || slot < &g_LdrModules[0] || slot >= &g_LdrModules[APEX_LDR_MAX_MODULES]) {
+        return STATUS_INVALID_PARAMETER;
+    }
+    if (!slot->InUse || slot->State != APEX_LDR_STATE_LOADING || image_base == 0 || size_of_image == 0) {
+        return STATUS_INVALID_PARAMETER;
+    }
+    slot->Is64Bit       = is_64bit;
+    slot->DllMainCalled = FALSE;
+    slot->ImageBase     = image_base;
+    slot->EntryPoint    = entry_point;
+    slot->SizeOfImage   = size_of_image;
+    slot->RefCount      = 0U;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS LdrFinalizeModuleLoad(PAPEX_LDR_MODULE slot,
+                               BOOLEAN init_ok,
+                               APEX_LDR_EVICT_CB on_evict) {
+    if (!slot || slot < &g_LdrModules[0] || slot >= &g_LdrModules[APEX_LDR_MAX_MODULES]) {
+        return STATUS_INVALID_PARAMETER;
+    }
+    if (!slot->InUse || slot->State != APEX_LDR_STATE_LOADING) {
+        return STATUS_INVALID_PARAMETER;
+    }
+    if (init_ok) {
+        slot->DllMainCalled = TRUE;
+        slot->RefCount      = 1U;
+        slot->State         = APEX_LDR_STATE_LOADED;
+        return STATUS_SUCCESS;
+    }
+    LdrAbortModuleLoad(slot, on_evict);
+    return STATUS_DLL_INIT_FAILED;
+}
+
+NTSTATUS LdrUnloadModule(PAPEX_LDR_MODULE mod,
+                         APEX_LDR_EVICT_CB on_evict,
+                         BOOLEAN *out_unloaded) {
+    if (out_unloaded) *out_unloaded = FALSE;
+    if (!mod || mod < &g_LdrModules[0] || mod >= &g_LdrModules[APEX_LDR_MAX_MODULES]) {
+        return STATUS_INVALID_HANDLE;
+    }
+    if (!mod->InUse || mod->State != APEX_LDR_STATE_LOADED) {
+        return STATUS_INVALID_HANDLE;
+    }
+    if (mod->RefCount > 1U) {
+        mod->RefCount--;
+        return STATUS_SUCCESS;
+    }
+    uintptr_t base = mod->ImageBase;
+    ULONG     sz   = mod->SizeOfImage;
+    mod->InUse         = FALSE;
+    mod->State         = APEX_LDR_STATE_FREE;
+    mod->Is64Bit       = FALSE;
+    mod->DllMainCalled = FALSE;
+    mod->ImageBase     = 0;
+    mod->EntryPoint    = 0;
+    mod->SizeOfImage   = 0;
+    mod->RefCount      = 0;
+    mod->Name[0]       = '\0';
+    if (on_evict && base != 0 && sz > 0) {
+        on_evict(base, sz);
+    }
+    if (out_unloaded) *out_unloaded = TRUE;
+    return STATUS_SUCCESS;
+}
+
 NTSTATUS LdrRegisterModule(PCSTR name,
                            uintptr_t image_base,
                            uintptr_t entry_point,

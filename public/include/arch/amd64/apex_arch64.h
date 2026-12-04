@@ -168,5 +168,26 @@ void __attribute__((noreturn)) Ps64TerminateCurrentNative(NTSTATUS exit_status);
 #define SYSCALL64_QUERY_REG_VALUE    0x0007U
 #define SYSCALL64_WRITE_CONSOLE      0x0008U
 #define SYSCALL64_PROTECT_VM         0x0009U
+#define SYSCALL64_FREE_VM            0x000AU
+#define SYSCALL64_QUERY_VM_PROT      0x000BU
+#define SYSCALL64_ALLOC_VM_EX        0x000CU
+#define SYSCALL64_LDR_LOAD_DLL       0x000DU
+#define SYSCALL64_LDR_FINISH_LOAD    0x000EU
+#define SYSCALL64_LDR_GET_PROC       0x000FU
+#define SYSCALL64_LDR_UNLOAD_DLL     0x0010U
+
+typedef struct _APEX_LDR64_LOAD_INFO {
+    uint64_t ImageBase;
+    uint64_t EntryPoint;
+    uint32_t SizeOfImage;
+    uint32_t NeedsDllMain;
+} APEX_LDR64_LOAD_INFO;
+
+NTSTATUS Mm64AllocUserRegionAuto(uint64_t preferred_va, SIZE_T size, uint64_t flags, uint64_t *out_base);
+void     Pe64ResetDynamicLoadState(void);
+NTSTATUS Pe64DynamicLoadDll(PCSTR dll_name, APEX_LDR64_LOAD_INFO *out_info);
+NTSTATUS Pe64DynamicFinishLoadDll(uint64_t image_base, BOOLEAN init_ok);
+NTSTATUS Pe64DynamicGetProcAddress(uint64_t image_base, BOOLEAN is_ordinal, uint16_t ordinal, PCSTR proc_name, uint64_t *out_va);
+NTSTATUS Pe64DynamicUnloadDll(uint64_t image_base, BOOLEAN finalize, uint64_t *out_detach_ep);
 
 #endif /* APEX_ARCH64_H */

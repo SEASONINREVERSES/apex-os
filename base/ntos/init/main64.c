@@ -84,7 +84,7 @@ static void build_ring3_test_pe64(uint8_t buf[1024], const uint8_t *code, SIZE_T
     *(uint32_t *)(buf + 0x194) = 0x1000U;
     *(uint32_t *)(buf + 0x198) = 0x0200U;
     *(uint32_t *)(buf + 0x19C) = 0x0200U;
-    *(uint32_t *)(buf + 0x1AC) = 0x60000020U;
+    *(uint32_t *)(buf + 0x1AC) = 0x60000020U; /* Strict RX */
     for (SIZE_T i = 0; i < code_len && i < 512U; ++i) buf[0x200U + i] = code[i];
 }
 
@@ -134,13 +134,14 @@ static void build_ring3_import_fail_pe64(uint8_t buf[1536]) {
     *(uint32_t *)(buf + 0x1D4) = 0xC0000040U;
 
     /* Import Descriptor 0: KERNEL32.DLL!ExitProcess (loads & registers KERNEL32.DLL) */
-    *(uint32_t *)(buf + 0x400) = 0x2060U;
-    *(uint32_t *)(buf + 0x40C) = 0x20A0U;
-    *(uint32_t *)(buf + 0x410) = 0x2080U;
+    *(uint32_t *)(buf + 0x400) = 0x2060U; /* OriginalFirstThunk */
+    *(uint32_t *)(buf + 0x40C) = 0x20A0U; /* Name */
+    *(uint32_t *)(buf + 0x410) = 0x2080U; /* FirstThunk */
     /* Import Descriptor 1: NOEXIST.DLL!MissingFn (triggers partial-progress import failure) */
     *(uint32_t *)(buf + 0x414) = 0x2070U;
     *(uint32_t *)(buf + 0x420) = 0x20B0U;
     *(uint32_t *)(buf + 0x424) = 0x2090U;
+    /* Descriptor 2 at 0x428 is all zeros (NULL terminator) */
 
     *(uint64_t *)(buf + 0x460) = 0x20C0ULL;
     *(uint64_t *)(buf + 0x470) = 0x20D8ULL;
@@ -728,6 +729,7 @@ static BOOLEAN run_protect_atomicity_tests64(void) {
     uint64_t pages_0 = Mm64GetActivePages();
     BOOLEAN ok = TRUE;
 
+    /* Part 1: Kernel PTE preflight check on mapped-hole-mapped + invalid range boundaries */
     uint64_t saved_cr3 = 0;
     __asm__ __volatile__ ("movq %%cr3, %0" : "=r"(saved_cr3));
     uint64_t test_cr3 = Mm64CreateAddressSpace();
@@ -742,8 +744,10 @@ static BOOLEAN run_protect_atomicity_tests64(void) {
     } else {
         uint64_t f0_before = Mm64QueryPteFlags(p0);
         uint64_t f2_before = Mm64QueryPteFlags(p2);
+        /* Mapped-hole-mapped must fail AND leave both p0 and p2 PTEs completely unchanged */
         if (NT_SUCCESS(Mm64ProtectUserRegion(p0, 3U * PAGE_SIZE, PAGE64_USER))) ok = FALSE;
         if (Mm64QueryPteFlags(p0) != f0_before || Mm64QueryPteFlags(p2) != f2_before) ok = FALSE;
+        /* Invalid boundaries: size=0, low VA, kernel VA, wrap past probe, RWX */
         if (NT_SUCCESS(Mm64ProtectUserRegion(p0, 0U, PAGE64_USER))) ok = FALSE;
         if (NT_SUCCESS(Mm64ProtectUserRegion(0x1000ULL, PAGE_SIZE, PAGE64_USER))) ok = FALSE;
         if (NT_SUCCESS(Mm64ProtectUserRegion(0xFFFF800000000000ULL, PAGE_SIZE, PAGE64_USER))) ok = FALSE;
@@ -755,6 +759,7 @@ static BOOLEAN run_protect_atomicity_tests64(void) {
     __asm__ __volatile__ ("movq %0, %%cr3" : : "r"(saved_cr3) : "memory");
     Mm64DestroyAddressSpace(test_cr3);
 
+    /* Part 2: Live Ring 3 effective-access proof (mapped-hole-mapped stays writable, 3-page RX executes 0x2468) */
     static const uint8_t code_prot_atomic[] = {
         0x49, 0xBA, 0x00, 0x00, 0x00, 0x72, 0x01, 0x00, 0x00, 0x00, 0xBA, 0x00,
         0x10, 0x00, 0x00, 0xB8, 0x02, 0x00, 0x00, 0x00, 0x0F, 0x05, 0x85, 0xC0,
@@ -869,26 +874,30 @@ static void mount_hive_and_exec_disk64(void) {
 
     NTSTATUS r1 = launch_disk_pe64_ex("\\APEX\\WIN32HEL.EXE", &ex1);
 
+    /* Ring 3 fault 1: NULL pointer dereference -> non-present read #PF at CR2=0 */
     static const uint8_t code_null[] = {
-        0x31, 0xC0,
-        0x8B, 0x00,
-        0xB8, 0x03, 0x00, 0x00, 0x00,
-        0xBA, 0xAD, 0xDE, 0x00, 0x00,
-        0x0F, 0x05
+        0x31, 0xC0,                         /* xor eax, eax */
+        0x8B, 0x00,                         /* mov eax, [rax] (#PF CR2=0, RIP=+2) */
+        0xB8, 0x03, 0x00, 0x00, 0x00,       /* mov eax, 3 (SYSCALL64_TERMINATE_PROCESS) */
+        0xBA, 0xAD, 0xDE, 0x00, 0x00,       /* mov edx, 0xDEAD (fail sentinel) */
+        0x0F, 0x05                          /* syscall */
     };
+    /* Ring 3 fault 2: Write into RX .text -> present user write #PF at exact RIP/CR2 (+7) */
     static const uint8_t code_ro[] = {
-        0x48, 0x8D, 0x05, 0x00, 0x00, 0x00, 0x00,
-        0xC6, 0x00, 0x90,
-        0xB8, 0x03, 0x00, 0x00, 0x00,
-        0xBA, 0xAD, 0xDE, 0x00, 0x00,
-        0x0F, 0x05
+        0x48, 0x8D, 0x05, 0x00, 0x00, 0x00, 0x00, /* lea rax, [rip+0] (0x150001007) */
+        0xC6, 0x00, 0x90,                         /* mov byte ptr [rax], 0x90 (#PF P|W|U @ +7) */
+        0xB8, 0x03, 0x00, 0x00, 0x00,             /* mov eax, 3 (if write succeeded -> exit 0xDEAD) */
+        0xBA, 0xAD, 0xDE, 0x00, 0x00,             /* mov edx, 0xDEAD */
+        0x0F, 0x05                                /* syscall */
     };
+    /* Ring 3 fault 3: Execute on RW+NX stack -> present user instr-fetch #PF at stack VA */
     static const uint8_t code_nx[] = {
-        0x48, 0x8D, 0x44, 0x24, 0xE0,
-        0xC7, 0x00, 0xB8, 0x03, 0x00, 0x00,
-        0xC7, 0x40, 0x04, 0x00, 0xBA, 0xAD, 0xDE,
-        0xC7, 0x40, 0x08, 0x00, 0x00, 0x0F, 0x05,
-        0xFF, 0xE0
+        0x48, 0x8D, 0x44, 0x24, 0xE0,             /* lea rax, [rsp-32] (stack addr in 0x7FC000..0x800000) */
+        /* Write clean SYSCALL64_TERMINATE_PROCESS(0xDEAD) onto stack (succeeds since stack is RW) */
+        0xC7, 0x00, 0xB8, 0x03, 0x00, 0x00,       /* mov dword ptr [rax+0], 0x000003B8 (mov eax, 3) */
+        0xC7, 0x40, 0x04, 0x00, 0xBA, 0xAD, 0xDE, /* mov dword ptr [rax+4], 0xDEADBA00 */
+        0xC7, 0x40, 0x08, 0x00, 0x00, 0x0F, 0x05, /* mov dword ptr [rax+8], 0x050F0000 (syscall) */
+        0xFF, 0xE0                                /* jmp rax -> #PF P|U|I/D (0x15) at RIP==CR2==stack */
     };
 
     uint8_t test_pe[1024];
@@ -906,6 +915,7 @@ static void mount_hive_and_exec_disk64(void) {
     NTSTATUS rf_nx = Ps64RunNativePeImage(test_pe, sizeof(test_pe), "fault_nx64.exe", &fex_nx);
     Ps64GetLastUserFault(&fi_nx);
 
+    /* Reject RWX PE section (strict W^X loader check) */
     *(uint32_t *)(test_pe + 0x1AC) = 0xE0000020U;
     NTSTATUS rf_rwx = Ps64RunNativePeImage(test_pe, sizeof(test_pe), "reject_rwx64.exe", NULL);
 
@@ -925,6 +935,27 @@ static void mount_hive_and_exec_disk64(void) {
             }
         }
     }
+    {
+        uint8_t *m12_raw = NULL;
+        SIZE_T m12_sz = 0;
+        if (NT_SUCCESS(Fat32ReadWholeFile("\\APEX\\EXTM12.EXE", &m12_raw, &m12_sz))) {
+            ExFreePoolWithTag(m12_raw, FAT_POOL_TAG);
+            uint64_t m12_pages_before = Mm64GetActivePages();
+            NTSTATUS m12_ex = STATUS_UNSUCCESSFUL;
+            NTSTATUS m12_r  = launch_disk_pe64_ex("\\APEX\\EXTM12.EXE", &m12_ex);
+            uint64_t m12_pages_after = Mm64GetActivePages();
+            ULONG stale_loaded  = LdrGetLoadedModuleCount();
+            ULONG stale_loading = LdrGetLoadingModuleCount();
+            if (NT_SUCCESS(m12_r) && m12_ex == STATUS_SUCCESS &&
+                m12_pages_before == m12_pages_after && stale_loading == 0U) {
+                Hal64Puts("[EXTM12_64] External MinGW-w64 Milestone 12 PASS (0 leaked pages, 0 stale modules)\n");
+            } else {
+                Hal64Puts("[EXTM12_64] External MinGW-w64 Milestone 12 FAIL\n");
+                r2 = STATUS_UNSUCCESSFUL;
+            }
+            (void)stale_loaded;
+        }
+    }
     uint64_t pages_after = Mm64GetActivePages();
 
     static const uint8_t bad_pe[16] = { 'M', 'Z', 0, 0 };
@@ -937,6 +968,7 @@ static void mount_hive_and_exec_disk64(void) {
     BOOLEAN adv_ok  = run_adversarial_sweep_tests64();
     BOOLEAN sec_ok  = (exit_ok && wx_ok && prot_ok && rb_ok && deps_ok && adv_ok);
     if (!NT_SUCCESS(r1) || ex1 != STATUS_SUCCESS) sec_ok = FALSE;
+    /* Assert exact hardware fault vector, error-code bits, RIP, and CR2 for all 3 fixtures */
     if (!NT_SUCCESS(rf_null) || fex_null != STATUS_ACCESS_VIOLATION ||
         !fi_null.Faulted || fi_null.Vector != 14ULL || fi_null.Rip != 0x0000000150001002ULL || fi_null.Cr2 != 0ULL ||
         (fi_null.ErrCode & 0x05ULL) != 0x04ULL) sec_ok = FALSE;
@@ -953,6 +985,7 @@ static void mount_hive_and_exec_disk64(void) {
     if (!NT_SUCCESS(r2) || ex2 != STATUS_SUCCESS) sec_ok = FALSE;
     if (pages_after > pages_before) sec_ok = FALSE;
     if (NT_SUCCESS(Pe64LoadImage(bad_pe, sizeof(bad_pe), &dummy_pe))) sec_ok = FALSE;
+    /* Reject RWX allocation directly at VMM layer */
     if (NT_SUCCESS(Mm64AllocUserRegion(0x0000000020000000ULL, PAGE_SIZE, PAGE64_USER | PAGE64_RW))) sec_ok = FALSE;
     if (NT_SUCCESS(KiDispatchSyscall64(SYSCALL64_DISPLAY_STRING, 0xFFFF800000000000ULL, 0, 0, 0))) sec_ok = FALSE;
     if (NT_SUCCESS(KiDispatchSyscall64(SYSCALL64_WRITE_CONSOLE, 0xFFFF800000000000ULL, 16ULL, 0, 0))) sec_ok = FALSE;

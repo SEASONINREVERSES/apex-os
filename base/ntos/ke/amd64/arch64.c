@@ -301,8 +301,8 @@ void KiTrapHandler64(PKTRAP_FRAME64 frame) {
         g_LastUserFault64.Cr2     = cr2;
         NTSTATUS fault_st = STATUS_UNSUCCESSFUL;
         if (frame->Vector == 14ULL)      fault_st = STATUS_ACCESS_VIOLATION;
-        else if (frame->Vector == 0ULL)  fault_st = (NTSTATUS)0xC0000094L;
-        else if (frame->Vector == 6ULL)  fault_st = (NTSTATUS)0xC000001DL;
+        else if (frame->Vector == 0ULL)  fault_st = (NTSTATUS)0xC0000094L; /* STATUS_INTEGER_DIVIDE_BY_ZERO */
+        else if (frame->Vector == 6ULL)  fault_st = (NTSTATUS)0xC000001DL; /* STATUS_ILLEGAL_INSTRUCTION */
         Hal64Puts("[PS64] User-mode exception caught (Vec=");
         Hal64PrintHex(frame->Vector);
         Hal64Puts(" RIP="); Hal64PrintHex(frame->Rip);
@@ -489,6 +489,7 @@ NTSTATUS KiDispatchSyscall64(uint64_t ordinal, uint64_t a0, uint64_t a1, uint64_
             SIZE_T   sz  = 0;
             NTSTATUS st = Fat32ReadWholeFile(path_k, &buf, &sz);
             if (!NT_SUCCESS(st)) return st;
+            /* a2 is total destination capacity in bytes (including NUL terminator) */
             SIZE_T copy_len = (sz < (a2 - 1U)) ? sz : (a2 - 1U);
             volatile NTSTATUS copy_st = (NTSTATUS)copy_len;
             APEX_TRY {
@@ -528,6 +529,127 @@ NTSTATUS KiDispatchSyscall64(uint64_t ordinal, uint64_t a0, uint64_t a1, uint64_
             return st;
         }
 
+        case SYSCALL64_FREE_VM: {
+            if (a0 < 0x10000ULL || a0 >= MM_USER_PROBE_ADDRESS64 ||
+                (a0 & (PAGE_SIZE - 1ULL)) != 0 ||
+                a1 == 0 || a1 > (16ULL * 1024ULL * 1024ULL) ||
+                a1 > MM_USER_PROBE_ADDRESS64 - a0) {
+                return STATUS_INVALID_PARAMETER;
+            }
+            if (Mm64QueryPteFlags(a0) == 0ULL) {
+                return STATUS_INVALID_PARAMETER;
+            }
+            Mm64FreeUserRegion(a0, (SIZE_T)a1);
+            return STATUS_SUCCESS;
+        }
+
+        case SYSCALL64_QUERY_VM_PROT: {
+            if (a0 < 0x10000ULL || a0 >= MM_USER_PROBE_ADDRESS64 || a1 == 0) {
+                return STATUS_INVALID_PARAMETER;
+            }
+            uint64_t pte = Mm64QueryPteFlags(a0);
+            if (pte == 0ULL) return STATUS_INVALID_PARAMETER;
+            volatile NTSTATUS st = STATUS_SUCCESS;
+            APEX_TRY {
+                ProbeForWrite((void *)(uintptr_t)a1, sizeof(uint64_t), 8U);
+                *(uint64_t *)(uintptr_t)a1 = pte;
+            } APEX_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
+                st = ApexGetExceptionCode();
+            } APEX_END;
+            return st;
+        }
+
+        case SYSCALL64_ALLOC_VM_EX: {
+            if (a3 == 0 || a1 == 0 || a1 > (16ULL * 1024ULL * 1024ULL)) {
+                return STATUS_INVALID_PARAMETER;
+            }
+            uint64_t base = 0;
+            NTSTATUS st = Mm64AllocUserRegionAuto(a0, (SIZE_T)a1, a2, &base);
+            if (!NT_SUCCESS(st)) return st;
+            volatile NTSTATUS cp_st = STATUS_SUCCESS;
+            APEX_TRY {
+                ProbeForWrite((void *)(uintptr_t)a3, sizeof(uint64_t), 8U);
+                *(uint64_t *)(uintptr_t)a3 = base;
+            } APEX_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
+                cp_st = ApexGetExceptionCode();
+            } APEX_END;
+            if (!NT_SUCCESS(cp_st)) {
+                Mm64FreeUserRegion(base, (SIZE_T)a1);
+                return cp_st;
+            }
+            return STATUS_SUCCESS;
+        }
+
+        case SYSCALL64_LDR_LOAD_DLL: {
+            char dll_k[64];
+            if (!copy_user_cstr64(a0, dll_k, sizeof(dll_k)) || a1 == 0) {
+                return STATUS_INVALID_PARAMETER;
+            }
+            APEX_LDR64_LOAD_INFO info;
+            info.ImageBase = 0; info.EntryPoint = 0; info.SizeOfImage = 0; info.NeedsDllMain = 0;
+            NTSTATUS st = Pe64DynamicLoadDll(dll_k, &info);
+            if (!NT_SUCCESS(st)) return st;
+            volatile NTSTATUS cp_st = STATUS_SUCCESS;
+            APEX_TRY {
+                ProbeForWrite((void *)(uintptr_t)a1, sizeof(APEX_LDR64_LOAD_INFO), 8U);
+                *(APEX_LDR64_LOAD_INFO *)(uintptr_t)a1 = info;
+            } APEX_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
+                cp_st = ApexGetExceptionCode();
+            } APEX_END;
+            if (!NT_SUCCESS(cp_st)) {
+                if (info.NeedsDllMain) {
+                    Pe64DynamicFinishLoadDll(info.ImageBase, FALSE);
+                }
+                return cp_st;
+            }
+            return STATUS_SUCCESS;
+        }
+
+        case SYSCALL64_LDR_FINISH_LOAD: {
+            return Pe64DynamicFinishLoadDll(a0, (a1 != 0) ? TRUE : FALSE);
+        }
+
+        case SYSCALL64_LDR_GET_PROC: {
+            if (a0 == 0 || a1 == 0 || a2 == 0) return STATUS_INVALID_PARAMETER;
+            uint64_t va = 0;
+            NTSTATUS st;
+            if ((a1 >> 16) == 0ULL) {
+                st = Pe64DynamicGetProcAddress(a0, TRUE, (uint16_t)(a1 & 0xFFFFU), NULL, &va);
+            } else {
+                char fn_k[128];
+                if (!copy_user_cstr64(a1, fn_k, sizeof(fn_k))) return STATUS_ACCESS_VIOLATION;
+                st = Pe64DynamicGetProcAddress(a0, FALSE, 0, fn_k, &va);
+            }
+            if (!NT_SUCCESS(st)) return st;
+            volatile NTSTATUS cp_st = STATUS_SUCCESS;
+            APEX_TRY {
+                ProbeForWrite((void *)(uintptr_t)a2, sizeof(uint64_t), 8U);
+                *(uint64_t *)(uintptr_t)a2 = va;
+            } APEX_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
+                cp_st = ApexGetExceptionCode();
+            } APEX_END;
+            return cp_st;
+        }
+
+        case SYSCALL64_LDR_UNLOAD_DLL: {
+            if (a0 == 0) return STATUS_INVALID_HANDLE;
+            if (a2 != 0) {
+                return Pe64DynamicUnloadDll(a0, TRUE, NULL);
+            }
+            if (a1 == 0) return STATUS_INVALID_PARAMETER;
+            uint64_t ep = 0;
+            NTSTATUS st = Pe64DynamicUnloadDll(a0, FALSE, &ep);
+            if (!NT_SUCCESS(st)) return st;
+            volatile NTSTATUS cp_st = STATUS_SUCCESS;
+            APEX_TRY {
+                ProbeForWrite((void *)(uintptr_t)a1, sizeof(uint64_t), 8U);
+                *(uint64_t *)(uintptr_t)a1 = ep;
+            } APEX_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
+                cp_st = ApexGetExceptionCode();
+            } APEX_END;
+            return cp_st;
+        }
+
         default:
             return STATUS_INVALID_SYSTEM_SERVICE;
     }
@@ -540,7 +662,9 @@ NTSTATUS Ps64RunNativePeImage(const uint8_t *raw_pe, SIZE_T raw_size, PCSTR name
     if (proc_cr3 == 0) return STATUS_NO_MEMORY;
     __asm__ __volatile__ ("movq %0, %%cr3" : : "r"(proc_cr3) : "memory");
 
+    /* Fresh per-process loader table for isolated address space */
     LdrInitialize();
+    Pe64ResetDynamicLoadState();
 
     NTSTATUS exit_st = STATUS_UNSUCCESSFUL;
     PE64_LOADED_IMAGE pe;

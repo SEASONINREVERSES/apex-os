@@ -73,6 +73,19 @@ NTSTATUS         LdrCommitModuleLoad(PAPEX_LDR_MODULE slot,
 void             LdrAbortModuleLoad(PAPEX_LDR_MODULE slot, APEX_LDR_EVICT_CB on_evict);
 void             LdrSnapshotState(APEX_LDR_SNAPSHOT *out_snap);
 void             LdrRollbackState(const APEX_LDR_SNAPSHOT *snap, APEX_LDR_EVICT_CB on_evict);
+PAPEX_LDR_MODULE LdrFindModuleByBase(uintptr_t image_base);
+PAPEX_LDR_MODULE LdrFindLoadingModuleByBase(uintptr_t image_base);
+NTSTATUS         LdrStageLoadingModule(PAPEX_LDR_MODULE slot,
+                                       uintptr_t image_base,
+                                       uintptr_t entry_point,
+                                       ULONG size_of_image,
+                                       BOOLEAN is_64bit);
+NTSTATUS         LdrFinalizeModuleLoad(PAPEX_LDR_MODULE slot,
+                                       BOOLEAN init_ok,
+                                       APEX_LDR_EVICT_CB on_evict);
+NTSTATUS         LdrUnloadModule(PAPEX_LDR_MODULE mod,
+                                 APEX_LDR_EVICT_CB on_evict,
+                                 BOOLEAN *out_unloaded);
 
 /* Phase 15C DLL Provenance & Selective Wine LGPL-2.1 Load Policy */
 typedef enum _APEX_DLL_POLICY {

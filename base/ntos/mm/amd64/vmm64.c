@@ -9,8 +9,8 @@ static uint64_t  g_NextFreePhys   = 0x00800000ULL;
 static uint64_t  g_MaxPhysRam     = 0x10000000ULL;
 static uint64_t  g_PagesAllocated = 0;
 static uint64_t  g_PagesFreed     = 0;
-static uint64_t  g_FreePhysHead   = 0;
-static uint8_t   g_PhysUsedBitmap[32768]; /* 1 bit per 4 KiB frame up to 1 GiB */
+static uint64_t  g_FreePhysHead   = 0; /* Intrusive physical frame free-list */
+static uint8_t         g_PhysUsedBitmap[32768]; /* 1 bit per 4 KiB frame up to 1 GiB */
 static MM64_FAIL_STAGE g_InjectStage     = MM64_FAIL_NONE;
 static uint32_t        g_InjectCountdown = 0;
 
@@ -273,7 +273,7 @@ NTSTATUS Mm64AllocUserRegion(uint64_t va, SIZE_T size, uint64_t flags) {
     }
     uint64_t leaf_flags = (flags & (PAGE64_NX | PAGE64_RW)) | PAGE64_USER | PAGE64_PRESENT;
     if ((flags & (PAGE64_RW | PAGE64_NX)) == 0) {
-        leaf_flags |= PAGE64_NX;
+        leaf_flags |= PAGE64_NX; /* Default non-executable unless explicitly RX */
     }
 
     for (uint64_t i = 0; i < pages; ++i) {
@@ -340,6 +340,7 @@ NTSTATUS Mm64ProtectUserRegion(uint64_t va, SIZE_T size, uint64_t flags) {
     __asm__ __volatile__ ("pushfq; popq %0; cli" : "=r"(saved_rflags) : : "memory");
 
     uint64_t *pml4 = (uint64_t *)phys_to_virt(read_cr3_64());
+    /* Pass 1: Preflight entire range before mutating any PTE */
     for (uint64_t cur = start; cur < end; cur += PAGE_SIZE) {
         uint64_t pml4_i = (cur >> 39) & 0x1FFULL;
         uint64_t pdpt_i = (cur >> 30) & 0x1FFULL;
@@ -354,6 +355,7 @@ NTSTATUS Mm64ProtectUserRegion(uint64_t va, SIZE_T size, uint64_t flags) {
         if ((pt[pt_i] & 1ULL) == 0) goto fail_restore;
     }
 
+    /* Pass 2: Commit new protections atomically */
     uint64_t pte_flags = (flags & (0xFFFULL | PAGE64_NX)) | PAGE64_USER | PAGE64_PRESENT;
     for (uint64_t cur = start; cur < end; cur += PAGE_SIZE) {
         uint64_t pml4_i = (cur >> 39) & 0x1FFULL;
@@ -540,6 +542,7 @@ NTSTATUS Pe64LoadImage(const uint8_t *raw_pe, SIZE_T raw_size, PE64_LOADED_IMAGE
         return STATUS_INVALID_PARAMETER;
     }
 
+    /* Validate image base, total mapped range, headers, and entry point */
     if (opt->SizeOfImage < PAGE_SIZE || opt->SizeOfImage > (64U * 1024U * 1024U)) {
         return STATUS_INVALID_PARAMETER;
     }
@@ -567,6 +570,7 @@ NTSTATUS Pe64LoadImage(const uint8_t *raw_pe, SIZE_T raw_size, PE64_LOADED_IMAGE
         uint64_t rsz  = sec[s].SizeOfRawData;
         uint64_t rptr = sec[s].PointerToRawData;
         uint64_t span = (vsz > rsz) ? vsz : rsz;
+        /* Strict W^X: reject any section marked both writable and executable */
         if ((sec[s].Characteristics & 0xA0000000U) == 0xA0000000U) {
             return STATUS_INVALID_PARAMETER;
         }
@@ -576,6 +580,7 @@ NTSTATUS Pe64LoadImage(const uint8_t *raw_pe, SIZE_T raw_size, PE64_LOADED_IMAGE
         if (rsz > 0 && (rptr > raw_size || rsz > (uint64_t)raw_size - rptr)) {
             return STATUS_INVALID_PARAMETER;
         }
+        /* Pairwise page-rounded overlap check to prevent section & permission aliasing */
         if (span > 0) {
             uint64_t s_pg_start = va & ~(PAGE_SIZE - 1ULL);
             uint64_t s_pg_end   = (va + span + PAGE_SIZE - 1ULL) & ~(PAGE_SIZE - 1ULL);
@@ -599,6 +604,7 @@ NTSTATUS Pe64LoadImage(const uint8_t *raw_pe, SIZE_T raw_size, PE64_LOADED_IMAGE
         return STATUS_INVALID_PARAMETER;
     }
 
+    /* Map entire image RW+NX during loading; fall back to alternate user base on collision */
     uint64_t load_base = opt->ImageBase;
     NTSTATUS st = Mm64AllocUserRegion(load_base, opt->SizeOfImage, PAGE64_USER | PAGE64_RW | PAGE64_NX);
     if (!NT_SUCCESS(st)) {
@@ -682,6 +688,256 @@ fail_rollback:
     return fail_st;
 }
 
+/* Milestone 12: User VM Auto-Allocator & Runtime Dynamic DLL Loader (Ring 3 DllMain outside kernel locks) */
+NTSTATUS Mm64AllocUserRegionAuto(uint64_t preferred_va, SIZE_T size, uint64_t flags, uint64_t *out_base) {
+    if (!out_base || size == 0 || size > (16ULL * 1024ULL * 1024ULL)) {
+        return STATUS_INVALID_PARAMETER;
+    }
+    if ((flags & PAGE64_RW) != 0 && (flags & PAGE64_NX) == 0) {
+        return STATUS_INVALID_PARAMETER;
+    }
+    uint64_t aligned_sz = ((uint64_t)size + PAGE_SIZE - 1ULL) & ~(PAGE_SIZE - 1ULL);
+    if (aligned_sz == 0 || aligned_sz > (16ULL * 1024ULL * 1024ULL)) {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    if (preferred_va != 0) {
+        if (preferred_va < 0x10000ULL || preferred_va >= MM_USER_PROBE_ADDRESS64 ||
+            aligned_sz > MM_USER_PROBE_ADDRESS64 - preferred_va) {
+            return STATUS_INVALID_PARAMETER;
+        }
+        uint64_t start = preferred_va & ~(PAGE_SIZE - 1ULL);
+        uint64_t end   = (preferred_va + (uint64_t)size + PAGE_SIZE - 1ULL) & ~(PAGE_SIZE - 1ULL);
+        if (end <= start || end > MM_USER_PROBE_ADDRESS64) return STATUS_INVALID_PARAMETER;
+        for (uint64_t cur = start; cur < end; cur += PAGE_SIZE) {
+            if (Mm64QueryPteFlags(cur) != 0ULL) return STATUS_CONFLICTING_ADDRESSES;
+        }
+        NTSTATUS st = Mm64AllocUserRegion(start, (SIZE_T)(end - start), flags);
+        if (NT_SUCCESS(st)) *out_base = start;
+        return st;
+    }
+
+    const uint64_t va_min = 0x0000000120000000ULL;
+    const uint64_t va_max = 0x0000000140000000ULL;
+    for (uint64_t cand = va_min; cand + aligned_sz <= va_max; cand += 0x10000ULL) {
+        BOOLEAN free_ok = TRUE;
+        for (uint64_t off = 0; off < aligned_sz; off += PAGE_SIZE) {
+            if (Mm64QueryPteFlags(cand + off) != 0ULL) {
+                free_ok = FALSE;
+                break;
+            }
+        }
+        if (free_ok) {
+            NTSTATUS st = Mm64AllocUserRegion(cand, (SIZE_T)aligned_sz, flags);
+            if (NT_SUCCESS(st)) {
+                *out_base = cand;
+                return STATUS_SUCCESS;
+            }
+            return st;
+        }
+    }
+    return STATUS_NO_MEMORY;
+}
+
+#define APEX_MAX_PENDING_DYN_LOADS 8U
+typedef struct _APEX_PENDING_DYN_LOAD {
+    BOOLEAN           InUse;
+    uint64_t          ImageBase;
+    PAPEX_LDR_MODULE  Slot;
+    APEX_LDR_SNAPSHOT Snapshot;
+} APEX_PENDING_DYN_LOAD;
+
+static APEX_PENDING_DYN_LOAD g_PendingDynLoads[APEX_MAX_PENDING_DYN_LOADS];
+
+void Pe64ResetDynamicLoadState(void) {
+    for (ULONG i = 0; i < APEX_MAX_PENDING_DYN_LOADS; ++i) {
+        g_PendingDynLoads[i].InUse     = FALSE;
+        g_PendingDynLoads[i].ImageBase = 0;
+        g_PendingDynLoads[i].Slot      = NULL;
+    }
+}
+
+static int ieq_ascii64(PCSTR a, PCSTR b) {
+    if (!a || !b) return 0;
+    while (*a && *b) {
+        char ca = *a, cb = *b;
+        if (ca >= 'A' && ca <= 'Z') ca = (char)(ca + ('a' - 'A'));
+        if (cb >= 'A' && cb <= 'Z') cb = (char)(cb + ('a' - 'A'));
+        if (ca != cb) return 0;
+        a++; b++;
+    }
+    return (*a == '\0' && *b == '\0');
+}
+
+NTSTATUS Pe64DynamicLoadDll(PCSTR dll_name, APEX_LDR64_LOAD_INFO *out_info) {
+    if (!dll_name || dll_name[0] == '\0' || !out_info) {
+        return STATUS_INVALID_PARAMETER;
+    }
+    PCSTR resolved = LdrResolveApiSet(dll_name);
+    if (LdrIsModuleLoading(resolved)) {
+        return STATUS_DLL_INIT_FAILED;
+    }
+    PAPEX_LDR_MODULE existing = LdrFindModuleByName(resolved);
+    if (existing) {
+        existing->RefCount++;
+        out_info->ImageBase    = (uint64_t)existing->ImageBase;
+        out_info->EntryPoint   = (uint64_t)existing->EntryPoint;
+        out_info->SizeOfImage  = existing->SizeOfImage;
+        out_info->NeedsDllMain = 0U;
+        return STATUS_SUCCESS;
+    }
+
+    ULONG pend_idx = APEX_MAX_PENDING_DYN_LOADS;
+    for (ULONG i = 0; i < APEX_MAX_PENDING_DYN_LOADS; ++i) {
+        if (!g_PendingDynLoads[i].InUse) {
+            pend_idx = i;
+            break;
+        }
+    }
+    if (pend_idx == APEX_MAX_PENDING_DYN_LOADS) {
+        return STATUS_NO_MEMORY;
+    }
+
+    APEX_LDR_SNAPSHOT pre_snap;
+    LdrSnapshotState(&pre_snap);
+
+    PAPEX_LDR_MODULE loading_slot = NULL;
+    NTSTATUS st = LdrBeginModuleLoad(resolved, &loading_slot);
+    if (!NT_SUCCESS(st)) return st;
+
+    char path[64];
+    const char *prefix = "\\APEX\\";
+    SIZE_T idx = 0;
+    while (prefix[idx]) { path[idx] = prefix[idx]; idx++; }
+    for (SIZE_T i = 0; resolved[i] && idx + 1U < sizeof(path); ++i) {
+        char c = resolved[i];
+        if (c >= 'a' && c <= 'z') c = (char)(c - ('a' - 'A'));
+        path[idx++] = c;
+    }
+    path[idx] = '\0';
+
+    uint8_t *raw = NULL;
+    SIZE_T   sz  = 0;
+    st = Fat32ReadWholeFile(path, &raw, &sz);
+    if (!NT_SUCCESS(st)) {
+        LdrRollbackState(&pre_snap, evict_module_region64);
+        return STATUS_DLL_NOT_FOUND;
+    }
+
+    PE64_LOADED_IMAGE dll_img;
+    st = Pe64LoadImage(raw, sz, &dll_img);
+    ExFreePoolWithTag(raw, LDR64_FAT_TAG);
+    if (!NT_SUCCESS(st)) {
+        LdrRollbackState(&pre_snap, evict_module_region64);
+        return st;
+    }
+
+    if (dll_img.EntryPoint != 0) {
+        st = LdrStageLoadingModule(loading_slot,
+                                   (uintptr_t)dll_img.ImageBase,
+                                   (uintptr_t)dll_img.EntryPoint,
+                                   dll_img.SizeOfImage,
+                                   TRUE);
+        if (!NT_SUCCESS(st)) {
+            Mm64FreeUserRegion(dll_img.ImageBase, dll_img.SizeOfImage);
+            LdrRollbackState(&pre_snap, evict_module_region64);
+            return st;
+        }
+        g_PendingDynLoads[pend_idx].InUse     = TRUE;
+        g_PendingDynLoads[pend_idx].ImageBase = dll_img.ImageBase;
+        g_PendingDynLoads[pend_idx].Slot      = loading_slot;
+        g_PendingDynLoads[pend_idx].Snapshot  = pre_snap;
+        out_info->ImageBase    = dll_img.ImageBase;
+        out_info->EntryPoint   = dll_img.EntryPoint;
+        out_info->SizeOfImage  = dll_img.SizeOfImage;
+        out_info->NeedsDllMain = 1U;
+        return STATUS_SUCCESS;
+    }
+
+    st = LdrCommitModuleLoad(loading_slot,
+                             (uintptr_t)dll_img.ImageBase,
+                             0,
+                             dll_img.SizeOfImage,
+                             TRUE);
+    if (!NT_SUCCESS(st)) {
+        Mm64FreeUserRegion(dll_img.ImageBase, dll_img.SizeOfImage);
+        LdrRollbackState(&pre_snap, evict_module_region64);
+        return st;
+    }
+    out_info->ImageBase    = dll_img.ImageBase;
+    out_info->EntryPoint   = 0ULL;
+    out_info->SizeOfImage  = dll_img.SizeOfImage;
+    out_info->NeedsDllMain = 0U;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS Pe64DynamicFinishLoadDll(uint64_t image_base, BOOLEAN init_ok) {
+    if (image_base == 0) return STATUS_INVALID_PARAMETER;
+    for (ULONG i = 0; i < APEX_MAX_PENDING_DYN_LOADS; ++i) {
+        if (g_PendingDynLoads[i].InUse && g_PendingDynLoads[i].ImageBase == image_base) {
+            PAPEX_LDR_MODULE slot = g_PendingDynLoads[i].Slot;
+            APEX_LDR_SNAPSHOT snap = g_PendingDynLoads[i].Snapshot;
+            g_PendingDynLoads[i].InUse     = FALSE;
+            g_PendingDynLoads[i].ImageBase = 0;
+            g_PendingDynLoads[i].Slot      = NULL;
+            if (init_ok) {
+                return LdrFinalizeModuleLoad(slot, TRUE, NULL);
+            }
+            /* DllMain returned FALSE: roll back module + transitive deps and free all pages */
+            LdrRollbackState(&snap, evict_module_region64);
+            return STATUS_DLL_INIT_FAILED;
+        }
+    }
+    return STATUS_INVALID_PARAMETER;
+}
+
+NTSTATUS Pe64DynamicGetProcAddress(uint64_t image_base, BOOLEAN is_ordinal, uint16_t ordinal, PCSTR proc_name, uint64_t *out_va) {
+    if (image_base == 0 || !out_va) return STATUS_INVALID_PARAMETER;
+    PAPEX_LDR_MODULE mod = LdrFindModuleByBase((uintptr_t)image_base);
+    if (!mod) mod = LdrFindLoadingModuleByBase((uintptr_t)image_base);
+    if (!mod) return STATUS_INVALID_HANDLE;
+
+    uintptr_t va = 0;
+    NTSTATUS st;
+    if (is_ordinal) {
+        st = LdrGetExportByOrdinalEx(mod->ImageBase, (SIZE_T)mod->SizeOfImage, ordinal, &va);
+    } else {
+        if (!proc_name || proc_name[0] == '\0') return STATUS_INVALID_PARAMETER;
+        st = LdrGetExportByNameEx(mod->ImageBase, (SIZE_T)mod->SizeOfImage, proc_name, &va);
+    }
+    if (!NT_SUCCESS(st)) return STATUS_PROCEDURE_NOT_FOUND;
+    *out_va = (uint64_t)va;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS Pe64DynamicUnloadDll(uint64_t image_base, BOOLEAN finalize, uint64_t *out_detach_ep) {
+    if (image_base == 0) return STATUS_INVALID_HANDLE;
+    PAPEX_LDR_MODULE mod = LdrFindModuleByBase((uintptr_t)image_base);
+    if (!mod) return STATUS_INVALID_HANDLE;
+
+    if (!finalize) {
+        if (!out_detach_ep) return STATUS_INVALID_PARAMETER;
+        if (mod->RefCount > 1U) {
+            mod->RefCount--;
+            *out_detach_ep = 0ULL;
+            return STATUS_SUCCESS;
+        }
+        /* Keep core kernel32.dll pinned while active FreeLibrary returns */
+        if (ieq_ascii64(mod->Name, "kernel32.dll")) {
+            *out_detach_ep = 0ULL;
+            return STATUS_SUCCESS;
+        }
+        *out_detach_ep = (mod->EntryPoint != 0) ? (uint64_t)mod->EntryPoint : 1ULL;
+        return STATUS_SUCCESS;
+    }
+
+    if (ieq_ascii64(mod->Name, "kernel32.dll")) {
+        return STATUS_SUCCESS;
+    }
+    BOOLEAN unloaded = FALSE;
+    return LdrUnloadModule(mod, evict_module_region64, &unloaded);
+}
+
 /* Phase 13D: amd64 Guarded Page Allocations (right-aligned against trailing non-present guard page) */
 #define MM64_GUARDED_VA_BASE   0xFFFFA00000000000ULL
 #define MM64_MAX_GUARDED_SLOTS 16U
@@ -703,9 +959,9 @@ static void mm64_unmap_page(uint64_t va) {
     uint64_t pd_i   = (va >> 21) & 0x1FFULL;
     uint64_t pt_i   = (va >> 12) & 0x1FFULL;
     if ((pml4[pml4_i] & 1ULL) == 0) return;
-    uint64_t *pdpt = (uint64_t *)phys_to_virt(pml4[pml4_i] & 0x000FFFFFFFFFF000ULL);
+    uint64_t *pdpt = (uint64_t *)phys_to_virt(pml4[pml4_i] & ~0xFFFULL);
     if ((pdpt[pdpt_i] & 1ULL) == 0 || (pdpt[pdpt_i] & 0x80ULL) != 0) return;
-    uint64_t *pd   = (uint64_t *)phys_to_virt(pdpt[pdpt_i] & 0x000FFFFFFFFFF000ULL);
+    uint64_t *pd   = (uint64_t *)phys_to_virt(pdpt[pdpt_i] & ~0xFFFULL);
     if ((pd[pd_i] & 1ULL) == 0 || (pd[pd_i] & 0x80ULL) != 0) return;
     uint64_t *pt   = (uint64_t *)phys_to_virt(pd[pd_i] & 0x000FFFFFFFFFF000ULL);
     if ((pt[pt_i] & 1ULL) != 0) {
