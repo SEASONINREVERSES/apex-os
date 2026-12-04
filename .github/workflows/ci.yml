@@ -109,10 +109,22 @@ jobs:
           bash tools/verify_qemu_log.sh --i386 qemu_serial_i386.log
           bash tools/verify_qemu_log.sh --i386-self-test qemu_serial_i386.log
           # Milestone 15 fallback 1: PAE present, NX absent (-cpu pentium3)
-          (sleep 14; printf "ci-exit\n") | timeout 25s qemu-system-i386 -M pc -cpu pentium3 -m 256 -cdrom build/apex_i386.iso -drive file=build/apex_disk.img,format=raw,if=ide,index=0 -device isa-debug-exit,iobase=0xf4,iosize=0x04 -serial stdio -display none > build/qemu_i386_pae_no_nx.log 2>&1 || true
+          set +e
+          (for i in $(seq 1 12); do sleep 2; printf "\nci-exit\n"; done) 2>/dev/null | timeout 30s qemu-system-i386 \
+            -M pc -cpu pentium3 -m 256 \
+            -device isa-debug-exit,iobase=0xf4,iosize=0x04 \
+            -cdrom apex_os32.iso -boot d \
+            -drive file=build/apex_disk.img,format=raw,if=ide,index=0 \
+            -netdev user,id=n0 -device rtl8139,netdev=n0 \
+            -serial stdio -display none > build/qemu_i386_pae_no_nx.log 2>&1
+          QEMU32_PAE_RC=$?
+          set -e
+          cat build/qemu_i386_pae_no_nx.log || true
+          if [ "$QEMU32_PAE_RC" -ne 33 ]; then echo "[CI32_PAE_NO_NX] Expected QEMU isa-debug-exit=33, got $QEMU32_PAE_RC"; exit 1; fi
           bash tools/verify_qemu_log.sh --i386-pae-no-nx build/qemu_i386_pae_no_nx.log
           # Milestone 15 fallback 2: PAE absent (-cpu pentium -> clean halt)
-          timeout 8s qemu-system-i386 -M pc -cpu pentium -m 256 -cdrom build/apex_i386.iso -serial stdio -display none > build/qemu_i386_no_pae.log 2>&1 || true
+          timeout 8s qemu-system-i386 -M pc -cpu pentium -m 256 -cdrom apex_os32.iso -boot d -serial stdio -display none > build/qemu_i386_no_pae.log 2>&1 || true
+          cat build/qemu_i386_no_pae.log || true
           bash tools/verify_qemu_log.sh --i386-no-pae build/qemu_i386_no_pae.log
       - name: Upload QEMU serial boot log
         if: always()
