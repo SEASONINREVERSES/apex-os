@@ -16,7 +16,7 @@ jobs:
       - name: Install cross-build & QEMU boot test dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y gcc-multilib gcc-mingw-w64-x86-64 nasm mtools grub-pc-bin xorriso qemu-system-x86 python3 python3-pil fonts-dejavu-core
+          sudo apt-get install -y gcc-multilib gcc-mingw-w64-x86-64 nasm mtools grub-pc-bin xorriso qemu-system-x86 python3 python3-pil fonts-dejavu-core dosfstools mtools
 
       - name: Run host unit & compatibility test harnesses
         run: |
@@ -75,6 +75,40 @@ jobs:
           if [ "$QEMU64_RC" -ne 33 ]; then echo "[CI64] Expected QEMU isa-debug-exit=33, got $QEMU64_RC"; exit 1; fi
           bash tools/verify_qemu_log.sh qemu_serial.log
           bash tools/verify_qemu_log.sh --self-test qemu_serial.log
+          echo '[M18_HOST] Validating guest-mutated FAT32 image rootlessly (fsck.fat + mtools)...'
+          dd if=build/amd64/apex_disk64.img of=build/m18_part1.img bs=512 skip=2048 status=none
+          fsck.fat -n -v build/m18_part1.img
+          check_m18_sha() {
+            local f="$1" exp="$2" got
+            got="$(mcopy -i build/amd64/apex_disk64.img@@1048576 "::/APEX/${f}" - | sha256sum | awk '{print $1}')"
+            if [ "${got}" != "${exp}" ]; then
+              echo "[M18_HOST] FAIL: ${f} SHA256 mismatch (got=${got}, exp=${exp})" >&2
+              exit 1
+            fi
+            echo "[M18_HOST] PASS: ::/APEX/${f} SHA256=${got}"
+          }
+          check_m18_sha "M18OUT.TXT"  "712c073fb64565b5ed11e524b9d7e7f798e5be33cb1e82b4f71432bff2ce14a5"
+          check_m18_sha "M18OVR.TXT"  "916e19992e7f9b1e8d9267c3324616dac8f4199419c6e4ebf68fda985f4b64ea"
+          check_m18_sha "M18ZERO.TXT" "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          check_m18_sha "M18INJ.TXT"  "906294bdb774e1612d83daca4d2975b975403c5f05ba4850d587be52e6784123"
+          echo '[M18_PERSIST] Running fresh QEMU amd64 boot to verify FAT32 persistence...'
+          set +e
+          timeout 45 qemu-system-x86_64 -cdrom build/amd64/apex_os64.iso -drive file=build/amd64/apex_disk64.img,format=raw,index=0,media=disk -device isa-debug-exit,iobase=0xf4,iosize=0x04 -m 256M -nographic -no-reboot > build/qemu_serial_m18_persist.log 2>&1
+          PERSIST_RC=$?
+          set -e
+          if [ "${PERSIST_RC}" -ne 33 ]; then
+            echo "[M18_PERSIST] FAIL: unexpected QEMU exit code ${PERSIST_RC} (expected 33)" >&2
+            tail -n 60 build/qemu_serial_m18_persist.log >&2 || true
+            exit 1
+          fi
+          grep -Fq "[EXTM18_PERSIST] Fresh-boot FAT32 persistence PASS (M18OUT=10000B, M18OVR=128B, M18ZERO=0B, M18INJ=16B)" build/qemu_serial_m18_persist.log
+          grep -Fq "[EXTM18_64] Fresh-boot FAT32 persistence PASS (0 leaked pages)" build/qemu_serial_m18_persist.log
+          grep -Fq "[CI64] Guest completion signal: PASS (isa-debug-exit=33)" build/qemu_serial_m18_persist.log
+          if grep -Fq "FAIL" build/qemu_serial_m18_persist.log || grep -Fq "*** STOP:" build/qemu_serial_m18_persist.log; then
+            echo "[M18_PERSIST] FAIL: forbidden error marker in fresh-boot log" >&2
+            exit 1
+          fi
+          echo '[M18_PERSIST] PASS: fresh-boot FAT32 persistence verified.'
           grep -Fq '[EXTCOMPAT64] External MinGW-w64 PE32+ EXTHELLO.EXE PASS' qemu_serial.log
           grep -Fq '[EXTM12] External MinGW-w64 Milestone 12 dynamic memory & DLL loading PASS' qemu_serial.log
           grep -Fq '[EXTM12_64] External MinGW-w64 Milestone 12 PASS (0 leaked pages, 0 stale modules)' qemu_serial.log

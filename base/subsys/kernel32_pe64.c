@@ -30,11 +30,23 @@
 #define SYSCALL64_EXIT_THREAD        0x0015ULL
 #define SYSCALL64_CREATE_THREAD      0x0016ULL
 #define SYSCALL64_WAIT_THREAD        0x0017ULL
+#define SYSCALL64_WRITE_FILE         0x0018ULL
+#define SYSCALL64_FS_INJECT_FAIL     0x0019ULL
 #define STATUS_PENDING               ((int32_t)0x00000103L)
 #define ERROR_FILE_NOT_FOUND         2U
 #define ERROR_ACCESS_DENIED          5U
 #define STATUS_ACCESS_DENIED         ((int32_t)0xC0000022L)
 #define STATUS_OBJECT_NAME_NOT_FOUND ((int32_t)0xC0000034L)
+#define STATUS_OBJECT_NAME_COLLISION ((int32_t)0xC0000035L)
+#define STATUS_OBJECT_PATH_NOT_FOUND ((int32_t)0xC000003AL)
+#define STATUS_DATA_ERROR            ((int32_t)0xC000003EL)
+#define STATUS_DISK_FULL             ((int32_t)0xC000007FL)
+#define STATUS_NOT_SUPPORTED         ((int32_t)0xC00000BBL)
+#define ERROR_PATH_NOT_FOUND         3U
+#define ERROR_WRITE_FAULT            29U
+#define ERROR_NOT_SUPPORTED          50U
+#define ERROR_FILE_EXISTS            80U
+#define ERROR_DISK_FULL              112U
 
 #define PAGE64_PRESENT               0x0000000000000001ULL
 #define PAGE64_RW                    0x0000000000000002ULL
@@ -211,6 +223,11 @@ static uint32_t ntstatus_to_win32_err(int32_t st) {
         case STATUS_DLL_INIT_FAILED:       return ERROR_DLL_INIT_FAILED;
         case STATUS_ACCESS_DENIED:         return ERROR_ACCESS_DENIED;
         case STATUS_OBJECT_NAME_NOT_FOUND: return ERROR_FILE_NOT_FOUND;
+        case STATUS_OBJECT_NAME_COLLISION: return ERROR_FILE_EXISTS;
+        case STATUS_OBJECT_PATH_NOT_FOUND: return ERROR_PATH_NOT_FOUND;
+        case STATUS_DATA_ERROR:            return ERROR_WRITE_FAULT;
+        case STATUS_DISK_FULL:             return ERROR_DISK_FULL;
+        case STATUS_NOT_SUPPORTED:         return ERROR_NOT_SUPPORTED;
         default:                           return ERROR_NOACCESS;
     }
 }
@@ -786,9 +803,25 @@ int32_t WriteFile(void *hFile, const void *lpBuffer, uint32_t nNumberOfBytesToWr
     if (h == 0xFFFFFFF5ULL || h == 0xFFFFFFF4ULL || h == 1ULL || h == 2ULL) {
         return WriteConsoleA(h, (const char *)lpBuffer, nNumberOfBytesToWrite, lpNumberOfBytesWritten, NULL);
     }
-    if (lpNumberOfBytesWritten) *lpNumberOfBytesWritten = 0U;
-    k32_set_err(ERROR_ACCESS_DENIED);
-    return 0;
+    if (nNumberOfBytesToWrite > 0U && !lpBuffer) {
+        if (lpNumberOfBytesWritten) *lpNumberOfBytesWritten = 0U;
+        k32_set_err(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    uint32_t written = 0U;
+    int32_t st = (int32_t)apex_syscall4(SYSCALL64_WRITE_FILE,
+                                        h,
+                                        (uint64_t)(uintptr_t)lpBuffer,
+                                        (uint64_t)nNumberOfBytesToWrite,
+                                        (uint64_t)(uintptr_t)&written);
+    if (st < 0) {
+        if (lpNumberOfBytesWritten) *lpNumberOfBytesWritten = 0U;
+        k32_set_err(ntstatus_to_win32_err(st));
+        return 0;
+    }
+    if (lpNumberOfBytesWritten) *lpNumberOfBytesWritten = written;
+    k32_set_err(ERROR_SUCCESS);
+    return 1;
 }
 
 __attribute__((ms_abi))

@@ -220,6 +220,8 @@ uint64_t Ke64GetCurrentUserTid(void);
 #define SYSCALL64_EXIT_THREAD        0x0015U
 #define SYSCALL64_CREATE_THREAD      0x0016U
 #define SYSCALL64_WAIT_THREAD        0x0017U
+#define SYSCALL64_WRITE_FILE         0x0018U
+#define SYSCALL64_FS_INJECT_FAIL     0x0019U
 
 BOOLEAN  Ps64RunPreemptiveTest64(const uint8_t *code_bin, SIZE_T code_size);
 

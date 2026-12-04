@@ -29,9 +29,11 @@ extern uint64_t Mm64CreateAddressSpace(void);
 
 typedef struct _APEX64_FILE_SLOT {
     BOOLEAN  InUse;
+    BOOLEAN  Writable;
     uint8_t *Buffer;
     SIZE_T   Size;
     SIZE_T   Offset;
+    char     NormPath[128];
 } APEX64_FILE_SLOT;
 
 static APEX64_FILE_SLOT g_ProcFileHandles64[APEX64_MAX_FILE_HANDLES];
@@ -42,10 +44,12 @@ static void ps64_reset_file_handles(void) {
         if (g_ProcFileHandles64[i].InUse && g_ProcFileHandles64[i].Buffer) {
             ExFreePoolWithTag(g_ProcFileHandles64[i].Buffer, FAT_POOL_TAG);
         }
-        g_ProcFileHandles64[i].InUse  = FALSE;
-        g_ProcFileHandles64[i].Buffer = NULL;
-        g_ProcFileHandles64[i].Size   = 0;
-        g_ProcFileHandles64[i].Offset = 0;
+        g_ProcFileHandles64[i].InUse       = FALSE;
+        g_ProcFileHandles64[i].Writable    = FALSE;
+        g_ProcFileHandles64[i].Buffer      = NULL;
+        g_ProcFileHandles64[i].Size        = 0;
+        g_ProcFileHandles64[i].Offset      = 0;
+        g_ProcFileHandles64[i].NormPath[0] = '\0';
     }
 }
 
@@ -835,9 +839,17 @@ NTSTATUS KiDispatchSyscall64(uint64_t ordinal, uint64_t a0, uint64_t a1, uint64_
             if (!copy_user_cstr64(a0, user_path, sizeof(user_path)) || a3 == 0) {
                 return STATUS_INVALID_PARAMETER;
             }
-            /* Milestone 13 read-only subset: GENERIC_READ (0x80000000) + OPEN_EXISTING (3) */
-            if ((a1 & 0x40000000ULL) != 0ULL || (a2 != 3ULL && a2 != 4ULL)) {
-                return STATUS_ACCESS_DENIED;
+            BOOLEAN want_write = ((a1 & 0x40000000ULL) != 0ULL) ? TRUE : FALSE;
+            if (!want_write) {
+                /* Read-only path: OPEN_EXISTING (3) or OPEN_ALWAYS (4) */
+                if (a2 != 3ULL && a2 != 4ULL) {
+                    return (NTSTATUS)0xC00000BBL; /* STATUS_NOT_SUPPORTED */
+                }
+            } else {
+                /* Milestone 18 writable subset: CREATE_NEW(1), CREATE_ALWAYS(2), OPEN_EXISTING(3), TRUNCATE_EXISTING(5) */
+                if (a2 != 1ULL && a2 != 2ULL && a2 != 3ULL && a2 != 5ULL) {
+                    return (NTSTATUS)0xC00000BBL; /* STATUS_NOT_SUPPORTED */
+                }
             }
             if (!normalize_fat32_path64(user_path, norm_path, sizeof(norm_path))) {
                 return STATUS_INVALID_PARAMETER;
@@ -850,8 +862,20 @@ NTSTATUS KiDispatchSyscall64(uint64_t ordinal, uint64_t a0, uint64_t a1, uint64_
 
             uint8_t *buf = NULL;
             SIZE_T   sz  = 0;
-            NTSTATUS fst = Fat32ReadWholeFile(norm_path, &buf, &sz);
-            if (!NT_SUCCESS(fst)) return STATUS_OBJECT_NAME_NOT_FOUND;
+            if (!want_write) {
+                NTSTATUS fst = Fat32ReadWholeFile(norm_path, &buf, &sz);
+                if (!NT_SUCCESS(fst)) return STATUS_OBJECT_NAME_NOT_FOUND;
+            } else if (a2 == 3ULL) {
+                /* OPEN_EXISTING with write access: load existing contents */
+                NTSTATUS fst = Fat32ReadWholeFile(norm_path, &buf, &sz);
+                if (!NT_SUCCESS(fst)) return STATUS_OBJECT_NAME_NOT_FOUND;
+            } else {
+                /* CREATE_NEW (1), CREATE_ALWAYS (2), TRUNCATE_EXISTING (5): commit initial 0-byte file */
+                NTSTATUS wst = Fat32WriteWholeFile(norm_path, NULL, 0U, (ULONG)a2);
+                if (!NT_SUCCESS(wst)) return wst;
+                buf = NULL;
+                sz  = 0U;
+            }
 
             uint64_t handle = APEX64_FILE_HANDLE_BASE + (uint64_t)slot;
             volatile NTSTATUS cp_st = STATUS_SUCCESS;
@@ -862,13 +886,20 @@ NTSTATUS KiDispatchSyscall64(uint64_t ordinal, uint64_t a0, uint64_t a1, uint64_
                 cp_st = ApexGetExceptionCode();
             } APEX_END;
             if (!NT_SUCCESS(cp_st)) {
-                ExFreePoolWithTag(buf, FAT_POOL_TAG);
+                if (buf) ExFreePoolWithTag(buf, FAT_POOL_TAG);
                 return cp_st;
             }
-            g_ProcFileHandles64[slot].InUse  = TRUE;
-            g_ProcFileHandles64[slot].Buffer = buf;
-            g_ProcFileHandles64[slot].Size   = sz;
-            g_ProcFileHandles64[slot].Offset = 0;
+            g_ProcFileHandles64[slot].InUse    = TRUE;
+            g_ProcFileHandles64[slot].Writable = want_write;
+            g_ProcFileHandles64[slot].Buffer   = buf;
+            g_ProcFileHandles64[slot].Size     = sz;
+            g_ProcFileHandles64[slot].Offset   = 0;
+            SIZE_T pi = 0;
+            while (norm_path[pi] && pi + 1U < sizeof(g_ProcFileHandles64[slot].NormPath)) {
+                g_ProcFileHandles64[slot].NormPath[pi] = norm_path[pi];
+                pi++;
+            }
+            g_ProcFileHandles64[slot].NormPath[pi] = '\0';
             return STATUS_SUCCESS;
         }
 
@@ -912,10 +943,78 @@ NTSTATUS KiDispatchSyscall64(uint64_t ordinal, uint64_t a0, uint64_t a1, uint64_
             if (g_ProcFileHandles64[slot].Buffer) {
                 ExFreePoolWithTag(g_ProcFileHandles64[slot].Buffer, FAT_POOL_TAG);
             }
-            g_ProcFileHandles64[slot].InUse  = FALSE;
-            g_ProcFileHandles64[slot].Buffer = NULL;
-            g_ProcFileHandles64[slot].Size   = 0;
-            g_ProcFileHandles64[slot].Offset = 0;
+            g_ProcFileHandles64[slot].InUse       = FALSE;
+            g_ProcFileHandles64[slot].Writable    = FALSE;
+            g_ProcFileHandles64[slot].Buffer      = NULL;
+            g_ProcFileHandles64[slot].Size        = 0;
+            g_ProcFileHandles64[slot].Offset      = 0;
+            g_ProcFileHandles64[slot].NormPath[0] = '\0';
+            return STATUS_SUCCESS;
+        }
+
+        case SYSCALL64_WRITE_FILE: {
+            if (a0 < APEX64_FILE_HANDLE_BASE || a0 >= APEX64_FILE_HANDLE_BASE + APEX64_MAX_FILE_HANDLES) {
+                return STATUS_INVALID_HANDLE;
+            }
+            ULONG slot = (ULONG)(a0 - APEX64_FILE_HANDLE_BASE);
+            if (!g_ProcFileHandles64[slot].InUse) return STATUS_INVALID_HANDLE;
+            if (!g_ProcFileHandles64[slot].Writable) return STATUS_ACCESS_DENIED;
+            if (a3 == 0 || (a2 > 0 && a1 == 0)) return STATUS_INVALID_PARAMETER;
+            if (a2 > (256ULL * 1024ULL) || g_ProcFileHandles64[slot].Offset + (SIZE_T)a2 > (256U * 1024U)) {
+                return (NTSTATUS)0xC000007FL; /* STATUS_DISK_FULL */
+            }
+            SIZE_T write_len = (SIZE_T)a2;
+            SIZE_T new_end   = g_ProcFileHandles64[slot].Offset + write_len;
+            SIZE_T new_size  = (new_end > g_ProcFileHandles64[slot].Size) ? new_end : g_ProcFileHandles64[slot].Size;
+
+            uint8_t *tmp = (uint8_t *)ExAllocatePoolWithTag(new_size > 0 ? new_size : 1U, FAT_POOL_TAG);
+            if (!tmp) return STATUS_NO_MEMORY;
+            for (SIZE_T i = 0; i < new_size; ++i) tmp[i] = 0U;
+            if (g_ProcFileHandles64[slot].Buffer && g_ProcFileHandles64[slot].Size > 0U) {
+                for (SIZE_T i = 0; i < g_ProcFileHandles64[slot].Size; ++i) {
+                    tmp[i] = g_ProcFileHandles64[slot].Buffer[i];
+                }
+            }
+            volatile NTSTATUS cp_st = STATUS_SUCCESS;
+            APEX_TRY {
+                ProbeForWrite((void *)(uintptr_t)a3, sizeof(uint32_t), 4U);
+                if (write_len > 0U) {
+                    ProbeForRead((const void *)(uintptr_t)a1, write_len, 1U);
+                    const uint8_t *src = (const uint8_t *)(uintptr_t)a1;
+                    for (SIZE_T i = 0; i < write_len; ++i) {
+                        tmp[g_ProcFileHandles64[slot].Offset + i] = src[i];
+                    }
+                }
+            } APEX_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
+                cp_st = ApexGetExceptionCode();
+            } APEX_END;
+            if (!NT_SUCCESS(cp_st)) {
+                ExFreePoolWithTag(tmp, FAT_POOL_TAG);
+                return cp_st;
+            }
+
+            /* Synchronously flush to FAT32 so errors are never silently masked */
+            NTSTATUS wst = Fat32WriteWholeFile(g_ProcFileHandles64[slot].NormPath, tmp, new_size, 2U);
+            if (!NT_SUCCESS(wst)) {
+                ExFreePoolWithTag(tmp, FAT_POOL_TAG);
+                return wst;
+            }
+            if (g_ProcFileHandles64[slot].Buffer) {
+                ExFreePoolWithTag(g_ProcFileHandles64[slot].Buffer, FAT_POOL_TAG);
+            }
+            g_ProcFileHandles64[slot].Buffer = tmp;
+            g_ProcFileHandles64[slot].Size   = new_size;
+            g_ProcFileHandles64[slot].Offset = new_end;
+            APEX_TRY {
+                *(uint32_t *)(uintptr_t)a3 = (uint32_t)write_len;
+            } APEX_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
+                cp_st = ApexGetExceptionCode();
+            } APEX_END;
+            return cp_st;
+        }
+
+        case SYSCALL64_FS_INJECT_FAIL: {
+            Fat32InjectWriteFailure((ULONG)a0);
             return STATUS_SUCCESS;
         }
 

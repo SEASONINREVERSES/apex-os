@@ -1010,6 +1010,45 @@ static void mount_hive_and_exec_disk64(void) {
                 r2 = STATUS_UNSUCCESSFUL;
             }
         }
+        uint8_t *m18_raw = NULL;
+        SIZE_T m18_sz = 0;
+        if (NT_SUCCESS(Fat32ReadWholeFile("\\APEX\\EXTM18.EXE", &m18_raw, &m18_sz))) {
+            ExFreePoolWithTag(m18_raw, FAT_POOL_TAG);
+            /* Detect Boot 2 (fresh-boot persistence check) if M18OUT.TXT already exists on disk */
+            uint8_t *probe_out = NULL;
+            SIZE_T probe_sz = 0;
+            BOOLEAN is_persist_boot = FALSE;
+            if (NT_SUCCESS(Fat32ReadWholeFile("\\APEX\\M18OUT.TXT", &probe_out, &probe_sz))) {
+                ExFreePoolWithTag(probe_out, FAT_POOL_TAG);
+                is_persist_boot = TRUE;
+            }
+            uint64_t m18_pages_before = Mm64GetActivePages();
+            NTSTATUS m18_ex = STATUS_UNSUCCESSFUL;
+            NTSTATUS m18_r;
+            if (is_persist_boot) {
+                uint8_t *pe_buf = NULL;
+                SIZE_T pe_sz = 0;
+                m18_r = Fat32ReadWholeFile("\\APEX\\EXTM18.EXE", &pe_buf, &pe_sz);
+                if (NT_SUCCESS(m18_r)) {
+                    m18_r = Ps64RunNativePeImageEx(pe_buf, pe_sz, "EXTM18.EXE",
+                                                   "\\APEX\\EXTM18.EXE --verify-persist", &m18_ex);
+                    ExFreePoolWithTag(pe_buf, FAT_POOL_TAG);
+                }
+            } else {
+                m18_r = launch_disk_pe64_ex("\\APEX\\EXTM18.EXE", &m18_ex);
+            }
+            uint64_t m18_pages_after = Mm64GetActivePages();
+            if (NT_SUCCESS(m18_r) && m18_ex == STATUS_SUCCESS && m18_pages_before == m18_pages_after) {
+                if (is_persist_boot) {
+                    Hal64Puts("[EXTM18_64] Fresh-boot FAT32 persistence PASS (0 leaked pages)\n");
+                } else {
+                    Hal64Puts("[EXTM18_64] Writable FAT32 application file tests PASS (0 leaked pages)\n");
+                }
+            } else {
+                Hal64Puts("[EXTM18_64] Writable FAT32 application file tests FAIL\n");
+                r2 = STATUS_UNSUCCESSFUL;
+            }
+        }
     }
     uint64_t pages_after = Mm64GetActivePages();
 

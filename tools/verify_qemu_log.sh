@@ -29,6 +29,8 @@ verify_log() {
         '[EXTM16_64] Unmodified third-party XXD.EXE PASS (0 leaked pages)'
         '[EXTM17] Preemptive heap & coordinated DLL concurrency PASS (heap=OK, same_dll=OK, fail_interleave=OK, unload_vs_lookup=OK)'
         '[EXTM17_64] Preemptive heap & loader concurrency PASS (0 leaked pages, 0 stale modules)'
+        '[EXTM18] Writable FAT32 PASS (multi_cluster=10000B, overwrite=128B, zero=0B, errors=OK, inject_fail=OK)'
+        '[EXTM18_64] Writable FAT32 application file tests PASS (0 leaked pages)'
         '[CI64] Guest completion signal: PASS (isa-debug-exit=33)'
         '[PS64] User-mode exception caught'
         '[SEC64] Security & W^X/NX tests PASS'
@@ -238,7 +240,13 @@ run_self_test() {
         echo "[HARNESS_SELF_TEST] FAIL: missing [EXTM17_64] was not rejected" >&2; return 1
     fi
 
-    echo "[HARNESS_SELF_TEST] PASS (16/16 negative log mutations rejected)"
+        # 17. Missing [EXTM18_64] PASS marker
+    grep -Fv '[EXTM18_64] Writable FAT32 application file tests PASS (0 leaked pages)' "${good_log}" > "${tmpdir}/m17.log" || true
+    if verify_log "${tmpdir}/m17.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST] FAIL: missing [EXTM18_64] was not rejected" >&2; return 1
+    fi
+
+    echo "[HARNESS_SELF_TEST] PASS (17/17 negative log mutations rejected)" 
     return 0
 }
 

@@ -1,6 +1,6 @@
-# Auberon-OS Component Maturity Matrix (v0.2.34)
+# Auberon-OS Component Maturity Matrix (v0.2.35)
 
-This document summarizes the verified build, host-test, and QEMU guest-runtime status of **Auberon-OS** (formerly Project Monolith: Apex) across `amd64` and `i386` as of **v0.2.34** (Milestones 1–17 complete and verified).
+This document summarizes the verified build, host-test, and QEMU guest-runtime status of **Auberon-OS** (formerly Project Monolith: Apex) across `amd64` and `i386` as of **v0.2.35** (Milestones 1–18 complete and verified).
 
 ## 1. Architecture & Build Coverage
 
@@ -32,6 +32,7 @@ This document summarizes the verified build, host-test, and QEMU guest-runtime s
 | Timer-driven preemption & IRQL locking | Verified (`[PREEMPT64]`, uniprocessor) | Cooperative | PIT IRQ0 (`200 Hz`) Ring 3 preemption preserving GPRs, 512-byte `FXSAVE`/`FXRSTOR` SSE2/x87, and per-thread `TEB64` `IA32_GS_BASE`; IRQL interrupt-save spinlocks (`docs/PREEMPTION_AND_SYNCHRONIZATION_POLICY.md`) |
 | Read-only FAT32 File Input & CRT-linked target (`EXTCKSUM.EXE`) | Verified (`[EXTM13_64]`) | Not yet implemented | `CreateFileA`/`ReadFile`/`WriteFile`/`CloseHandle`/`GetCommandLineA`; verifies `\APEX\M13FIX.TXT` (`64B`, `CRC32=0x6F794936`, short-read, EOF, missing-file `ERROR_FILE_NOT_FOUND=2`) |
 | Unmodified third-party console utility (`XXD.EXE`) | Verified (`[EXTM16_64]`) | Not yet implemented | Unmodified pinned `vim/src/xxd/xxd.c` (`v9.1.1616`, SHA-256 verified) compiled with `x86_64-w64-mingw32-gcc -O2 -DWIN32`, byte-for-byte output matched against `apps/ext_compat/m16_expected.txt` (`docs/THIRD_PARTY_UTILITY_COMPAT.md`) |
+| Writable FAT32 application files (`EXTM18.EXE`) | Verified (`[EXTM18_64]`, `fsck.fat`, `mcopy`, reboot persist) | Read-only | Bounded `\APEX\<8.3>` create/multi-cluster write/overwrite/0B/error/injected-fail + rootless host `fsck.fat`/`mcopy` + fresh-boot persistence (`docs/WRITABLE_FAT32_POLICY.md`) |
 | Preemptive heap & dynamic-loader concurrency (`EXTM17.EXE`) | Verified (`[EXTM17_64]`, uniprocessor) | Not yet implemented | Thread-safe `CRITICAL_SECTION` + Process Heap locks, `LOADING`/`UNLOADING` loader lifetime rules, per-transaction `DllMain` rollback, coordinated 2-thread Ring 3 rendezvous tests (`docs/CONCURRENCY_AND_LOADER_LIFETIME_POLICY.md`) |
 
 ## 4. CI Verification & Explicit Scope Boundaries

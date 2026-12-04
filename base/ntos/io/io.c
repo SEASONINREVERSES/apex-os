@@ -232,6 +232,31 @@ NTSTATUS IoSynchronousRead(PDEVICE_OBJECT device,
     return st;
 }
 
+NTSTATUS IoSynchronousWrite(PDEVICE_OBJECT device,
+                            ULONGLONG byte_offset,
+                            const void *buffer,
+                            ULONG length,
+                            ULONG *bytes_written) {
+    if (!device || !buffer || length == 0) {
+        return STATUS_INVALID_PARAMETER;
+    }
+    PIRP irp = IoAllocateIrp((UCHAR)(device->StackSize + 1U));
+    if (!irp) return STATUS_NO_MEMORY;
+
+    irp->SystemBuffer = (PVOID)(uintptr_t)buffer;
+    PIO_STACK_LOCATION next = IoGetNextIrpStackLocation(irp);
+    next->MajorFunction               = IRP_MJ_WRITE;
+    next->Parameters.Write.Length     = length;
+    next->Parameters.Write.ByteOffset = byte_offset;
+
+    NTSTATUS st = IoCallDriver(device, irp);
+    if (bytes_written) {
+        *bytes_written = (ULONG)irp->IoStatus.Information;
+    }
+    IoFreeIrp(irp);
+    return st;
+}
+
 NTSTATUS IoSynchronousDeviceControl(PDEVICE_OBJECT device,
                                     ULONG ioctl_code,
                                     PVOID out_buffer,

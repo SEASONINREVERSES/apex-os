@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.2.35 — Milestone 18: Writable FAT32 Application Files
+- Implemented bounded `\APEX\<8.3>` FAT32 write/create/overwrite/truncate/0-byte path with dual-FAT synchronization, ATA PIO sector writes (`CACHE FLUSH`), and deterministic injected write-failure rollback (`drivers/fs/fat32.c`, `base/ntos/io/io.c`).
+- Added `SYSCALL64_WRITE_FILE`, `SYSCALL64_FS_INJECT_FAIL`, and writable `CreateFileA`/`WriteFile` support in `arch64.c` and `kernel32_pe64.c`.
+- Added valid FAT32 `FSInfo` and Backup Boot Sector generation in `tools/mkdisk.py`.
+- Added separately compiled `EXTM18.EXE` covering multi-cluster write, `CREATE_ALWAYS` overwrite/truncation, 0-byte file, negative errors, injected write failure, and `--verify-persist` fresh-boot verification.
+- Added rootless CI FAT32 inspection (`dosfstools` `fsck.fat -n -v` + `mtools` `mcopy | sha256sum`) and Boot 2 fresh-boot persistence verification.
+
 ## v0.2.34 — Milestone 17 Closure & Tightened M18–M21 Roadmap
 - Verified Milestone 17 (`EXTM17.EXE`) green in CI across all 13 steps (`0` leaked pages, `0` stale modules, 16/16 negative log mutations rejected, 4 guest logs uploaded under `if: always()`).
 - Hardened same-thread recursion during `UNLOADING` in `vmm64.c`/`ldr.c` (`OwnerTid` check returns `STATUS_DLL_INIT_FAILED` immediately instead of spinning on `STATUS_PENDING`).

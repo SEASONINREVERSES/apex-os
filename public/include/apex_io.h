@@ -184,6 +184,11 @@ NTSTATUS IoSynchronousRead(PDEVICE_OBJECT device,
                            PVOID buffer,
                            ULONG length,
                            ULONG *bytes_read);
+NTSTATUS IoSynchronousWrite(PDEVICE_OBJECT device,
+                            ULONGLONG byte_offset,
+                            const void *buffer,
+                            ULONG length,
+                            ULONG *bytes_written);
 NTSTATUS IoSynchronousDeviceControl(PDEVICE_OBJECT device,
                                     ULONG ioctl_code,
                                     PVOID out_buffer,
@@ -198,5 +203,7 @@ NTSTATUS Fat32DriverEntry(void);
 BOOLEAN  Fat32IsMounted(void);
 NTSTATUS Fat32ListDirectory(PCSTR path);
 NTSTATUS Fat32ReadWholeFile(PCSTR path, uint8_t **out_buffer, SIZE_T *out_size);
+NTSTATUS Fat32WriteWholeFile(PCSTR path, const uint8_t *data, SIZE_T size, ULONG disposition);
+void     Fat32InjectWriteFailure(ULONG countdown);
 
 #endif /* APEX_IO_H */
