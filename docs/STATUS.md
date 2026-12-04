@@ -39,12 +39,17 @@ This document summarizes the verified build, host-test, and QEMU guest-runtime s
 - **Cooperative Scheduling / Uniprocessor Synchronization:** Kernel scheduling remains cooperative (`Ke64YieldToNextThread`) with uniprocessor `cli`/`sti` critical sections; timer-driven preemption and SMP spinlocks are planned for future milestones.
 - **Win32 API Surface:** Ring 3 `KERNEL32.DLL` currently exports 6 functions (`GetStdHandle`, `WriteConsoleA`, `SetLastError`, `GetLastError`, `GetTickCount64`, `ExitProcess`). CRT DLLs (`msvcrt.dll`/`ucrtbase.dll`), `DllMain` invocation, TLS callbacks, and `.pdata` SEH unwind registration are not yet implemented.
 
-## Milestone 14 (`v0.2.30`) — Timer-Driven Preemption & Synchronization (Uniprocessor AMD64)
+## Milestone 14 (`v0.2.31`) — Timer-Driven Preemption & Synchronization (Uniprocessor AMD64)
 - Implemented uniprocessor interrupt-save IRQL spinlocks (`Ke64AcquireSpinLockIrqSave` / `Ke64ReleaseSpinLockIrqRestore`) protecting scheduler, VMM, PFN, and dynamic loader state (`docs/PREEMPTION_AND_SYNCHRONIZATION_POLICY.md`).
 - Enabled hardware PIT IRQ0 (`200 Hz`) Ring 3 preemption with full GPR + 512-byte `FXSAVE`/`FXRSTOR` SSE2/x87 + per-thread `TEB64` `IA32_GS_BASE` context preservation.
 - Verified via `[PREEMPT64]` dual-thread Ring 3 mutual-progress contention test with zero voluntary yields, repeated user/kernel `SYSCALL` transitions, shared-state failure paths, and `0 leaked pages`.
 
-## Milestone 15 — i386 PAE and Hardware NX (v0.2.30)
+## Milestone 15 — i386 PAE and Hardware NX (v0.2.31)
 - Switched `i386` bootstrap (`base/boot/boot.S`) and VMM (`base/ntos/mm/vmm.c`) to 3-level 64-bit PAE paging (`CR4.PAE=1`) with CPUID-guarded `IA32_EFER.NXE=1` and bit-63 `PTE_PAE_NX` enforcement.
 - Added Ring 3 hardware fault containment (`base/ntos/ke/idt.c`, `base/ntos/ps/ps.c`) and real Ring 3 execution tests in `base/ntos/init/main.c` proving RX exec success, NX data `#PF` (`ErrCode=0x15`), and RO code write `#PF` (`ErrCode=0x07`).
 - Updated `tools/verify_qemu_log.sh --i386`, `tools/build_and_boot.sh`, and `docs/I386_MEMORY_PROTECTION_POLICY.md`.
+
+## Milestone 16 — Unmodified Third-Party Console Utility (v0.2.31)
+- Pinned unmodified upstream `vim/src/xxd/xxd.c` (`v9.1.1616`, commit `eeef7c77436a78cd27047b0f5fa6925d56de3cb0`, Vim License) via `tools/fetch_m16_xxd.sh`.
+- Upgraded `MSVCRT.DLL` (121 exports) with exact 48-byte MinGW `_iobuf`, buffered `FILE *` stdio (`fopen`/`fgetc`/`_filbuf`/`fread`/`fclose`/`feof`/`ferror`/`perror`), full width/precision `vfprintf`, `strtol`, and `ctype` tables, plus `SetConsoleMode`/`GetConsoleOutputCP` in `KERNEL32.DLL` (78 exports).
+- Verified `XXD.EXE \APEX\M16FIX.TXT` exact 3-line hex dump and 0-page-leak termination in Ring 3 (`[EXTM16_64]`) and documented exercised imports and limitations in `docs/THIRD_PARTY_UTILITY_COMPAT.md`.

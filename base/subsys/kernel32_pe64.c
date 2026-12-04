@@ -1073,3 +1073,14 @@ uint32_t GetVersion(void) { return 0x0A280105U; }
 
 __attribute__((ms_abi))
 int32_t GetVersionExA(void *vinfo) { (void)vinfo; return 1; }
+
+__attribute__((ms_abi))
+int32_t SetConsoleMode(void *hConsoleHandle, uint32_t dwMode) {
+    (void)hConsoleHandle; (void)dwMode;
+    return 1;
+}
+
+__attribute__((ms_abi))
+uint32_t GetConsoleOutputCP(void) {
+    return 65001U;
+}

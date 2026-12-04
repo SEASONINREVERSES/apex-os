@@ -9,6 +9,9 @@
 #define SYSCALL64_TERMINATE_PROCESS  0x0003ULL
 #define SYSCALL64_WRITE_CONSOLE      0x0008ULL
 #define SYSCALL64_ALLOC_VM_EX        0x000CULL
+#define SYSCALL64_OPEN_FILE          0x0011ULL
+#define SYSCALL64_READ_FILE          0x0012ULL
+#define SYSCALL64_CLOSE_HANDLE       0x0013ULL
 #define SYSCALL64_GET_COMMAND_LINE   0x0014ULL
 
 #define PAGE64_RW                    0x0000000000000002ULL
@@ -26,17 +29,39 @@ static int32_t g_argc = 0;
 static char *g_argv[16] = { NULL };
 static int32_t g_errno_val = 0;
 
+/* Exact 48-byte MinGW-w64 x64 struct _iobuf layout */
 typedef struct _CRT_FILE {
-    uint32_t Fd;
-    uint32_t Flags;
-    uint64_t Pad[4];
+    char    *_ptr;
+    int32_t  _cnt;
+    int32_t  _pad0;
+    char    *_base;
+    int32_t  _flag;
+    int32_t  _file;
+    int32_t  _charbuf;
+    int32_t  _bufsiz;
+    char    *_tmpfname;
 } CRT_FILE;
 
+#define CRT_STREAM_MAGIC 0x46494C45U /* 'FILE' */
+typedef struct _CRT_STREAM {
+    CRT_FILE File;
+    uint32_t Magic;
+    uint32_t Eof;
+    uint32_t Err;
+    int32_t  UngetCh;
+    uint64_t Handle;
+    uint64_t Pos;
+    uint32_t BufPos;
+    uint32_t BufLen;
+    uint8_t  Buf[512];
+} CRT_STREAM;
+
 CRT_FILE _iob[3] = {
-    { 0U, 1U, { 0, 0, 0, 0 } },
-    { 1U, 2U, { 0, 0, 0, 0 } },
-    { 2U, 2U, { 0, 0, 0, 0 } }
+    { NULL, 0, 0, NULL, 1, 0, 0, 0, NULL },
+    { NULL, 0, 0, NULL, 2, 1, 0, 0, NULL },
+    { NULL, 0, 0, NULL, 2, 2, 0, 0, NULL }
 };
+static int32_t g_next_fd = 3;
 
 typedef void (__attribute__((ms_abi)) *CRT_ATEXIT_FN)(void);
 typedef int  (__attribute__((ms_abi)) *CRT_INIT_E_FN)(void);
@@ -435,47 +460,131 @@ static size_t crt_vformat(char *out, size_t cap, const char *fmt, __builtin_ms_v
             pos++; fmt++;
             continue;
         }
-        char pad_ch = ' ';
-        if (*fmt == '0') { pad_ch = '0'; fmt++; }
+        int left_align = 0, zero_pad = 0, plus_sign = 0, space_sign = 0, alt_form = 0;
+        for (;;) {
+            if (*fmt == '-') { left_align = 1; fmt++; }
+            else if (*fmt == '0') { zero_pad = 1; fmt++; }
+            else if (*fmt == '+') { plus_sign = 1; fmt++; }
+            else if (*fmt == ' ') { space_sign = 1; fmt++; }
+            else if (*fmt == '#') { alt_form = 1; fmt++; }
+            else break;
+        }
+        if (left_align) zero_pad = 0;
+
         int width = 0;
-        while (*fmt >= '0' && *fmt <= '9') { width = width * 10 + (*fmt - '0'); fmt++; }
+        if (*fmt == '*') {
+            width = __builtin_va_arg(ap, int);
+            if (width < 0) { left_align = 1; zero_pad = 0; width = -width; }
+            fmt++;
+        } else {
+            while (*fmt >= '0' && *fmt <= '9') { width = width * 10 + (*fmt - '0'); fmt++; }
+        }
+
+        int prec = -1;
+        if (*fmt == '.') {
+            fmt++;
+            prec = 0;
+            if (*fmt == '*') {
+                prec = __builtin_va_arg(ap, int);
+                if (prec < 0) prec = -1;
+                fmt++;
+            } else {
+                while (*fmt >= '0' && *fmt <= '9') { prec = prec * 10 + (*fmt - '0'); fmt++; }
+            }
+        }
+
         int is_long = 0;
         if (*fmt == 'l') { is_long = 1; fmt++; if (*fmt == 'l') { is_long = 2; fmt++; } }
-        else if (*fmt == 'z') { is_long = 2; fmt++; }
+        else if (*fmt == 'z' || *fmt == 't' || *fmt == 'j') { is_long = 2; fmt++; }
+        else if (*fmt == 'h') { fmt++; if (*fmt == 'h') fmt++; }
+        else if (*fmt == 'I' && fmt[1] == '6' && fmt[2] == '4') { is_long = 2; fmt += 3; }
 
         char spec = *fmt ? *fmt++ : '\0';
-        char tmp[32];
+        char tmp[64];
         size_t tlen = 0;
         if (spec == 's') {
             const char *s = __builtin_va_arg(ap, const char *);
             if (!s) s = "(null)";
-            while (*s) { if (pos + 1U < cap) out[pos] = *s; pos++; s++; }
+            size_t slen = 0;
+            while (s[slen] && (prec < 0 || (int)slen < prec)) slen++;
+            int pad = (width > (int)slen) ? (width - (int)slen) : 0;
+            if (!left_align) {
+                for (int i = 0; i < pad; ++i) { if (pos + 1U < cap) out[pos] = ' '; pos++; }
+            }
+            for (size_t i = 0; i < slen; ++i) { if (pos + 1U < cap) out[pos] = s[i]; pos++; }
+            if (left_align) {
+                for (int i = 0; i < pad; ++i) { if (pos + 1U < cap) out[pos] = ' '; pos++; }
+            }
             continue;
         } else if (spec == 'c') {
             char c = (char)__builtin_va_arg(ap, int);
+            int pad = (width > 1) ? (width - 1) : 0;
+            if (!left_align) {
+                for (int i = 0; i < pad; ++i) { if (pos + 1U < cap) out[pos] = ' '; pos++; }
+            }
             if (pos + 1U < cap) out[pos] = c;
             pos++;
+            if (left_align) {
+                for (int i = 0; i < pad; ++i) { if (pos + 1U < cap) out[pos] = ' '; pos++; }
+            }
             continue;
-        } else if (spec == 'd' || spec == 'i') {
+        }
+
+        char prefix[4];
+        int plen = 0;
+        if (spec == 'd' || spec == 'i') {
             int64_t v = (is_long == 2) ? __builtin_va_arg(ap, int64_t) : (int64_t)__builtin_va_arg(ap, int32_t);
             uint64_t uv = (v < 0) ? (uint64_t)(-v) : (uint64_t)v;
-            if (v < 0) { if (pos + 1U < cap) out[pos] = '-'; pos++; }
-            do { tmp[tlen++] = (char)('0' + (uv % 10ULL)); uv /= 10ULL; } while (uv > 0ULL);
+            if (v < 0) prefix[plen++] = '-';
+            else if (plus_sign) prefix[plen++] = '+';
+            else if (space_sign) prefix[plen++] = ' ';
+            if (uv != 0ULL || prec != 0) {
+                do { tmp[tlen++] = (char)('0' + (uv % 10ULL)); uv /= 10ULL; } while (uv > 0ULL);
+            }
         } else if (spec == 'u') {
             uint64_t uv = (is_long == 2) ? __builtin_va_arg(ap, uint64_t) : (uint64_t)__builtin_va_arg(ap, uint32_t);
-            do { tmp[tlen++] = (char)('0' + (uv % 10ULL)); uv /= 10ULL; } while (uv > 0ULL);
+            if (uv != 0ULL || prec != 0) {
+                do { tmp[tlen++] = (char)('0' + (uv % 10ULL)); uv /= 10ULL; } while (uv > 0ULL);
+            }
         } else if (spec == 'x' || spec == 'X' || spec == 'p') {
             uint64_t uv = (spec == 'p' || is_long == 2) ? __builtin_va_arg(ap, uint64_t) : (uint64_t)__builtin_va_arg(ap, uint32_t);
             const char *hex = (spec == 'X') ? "0123456789ABCDEF" : "0123456789abcdef";
-            do { tmp[tlen++] = hex[uv & 0xFULL]; uv >>= 4; } while (uv > 0ULL);
+            if ((alt_form && uv != 0ULL) || spec == 'p') {
+                prefix[plen++] = '0';
+                prefix[plen++] = (spec == 'X') ? 'X' : 'x';
+            }
+            if (uv != 0ULL || prec != 0) {
+                do { tmp[tlen++] = hex[uv & 0xFULL]; uv >>= 4; } while (uv > 0ULL);
+            }
+        } else if (spec == 'o') {
+            uint64_t uv = (is_long == 2) ? __builtin_va_arg(ap, uint64_t) : (uint64_t)__builtin_va_arg(ap, uint32_t);
+            if (uv != 0ULL || prec != 0) {
+                do { tmp[tlen++] = (char)('0' + (uv & 7ULL)); uv >>= 3; } while (uv > 0ULL);
+            }
+            if (alt_form && (tlen == 0 || tmp[tlen - 1] != '0')) tmp[tlen++] = '0';
         } else {
             continue;
         }
-        while ((int)tlen < width && tlen < sizeof(tmp)) tmp[tlen++] = pad_ch;
+
+        int num_zeros = (prec > (int)tlen) ? (prec - (int)tlen) : 0;
+        int total_len = plen + num_zeros + (int)tlen;
+        int pad = (width > total_len) ? (width - total_len) : 0;
+        if (zero_pad && prec < 0) {
+            num_zeros += pad;
+            pad = 0;
+        }
+        if (!left_align) {
+            for (int i = 0; i < pad; ++i) { if (pos + 1U < cap) out[pos] = ' '; pos++; }
+        }
+        for (int i = 0; i < plen; ++i) { if (pos + 1U < cap) out[pos] = prefix[i]; pos++; }
+        for (int i = 0; i < num_zeros; ++i) { if (pos + 1U < cap) out[pos] = '0'; pos++; }
         while (tlen > 0U) {
             tlen--;
             if (pos + 1U < cap) out[pos] = tmp[tlen];
             pos++;
+        }
+        if (left_align) {
+            for (int i = 0; i < pad; ++i) { if (pos + 1U < cap) out[pos] = ' '; pos++; }
         }
     }
     if (cap > 0U) out[(pos < cap) ? pos : (cap - 1U)] = '\0';
@@ -584,7 +693,7 @@ __attribute__((ms_abi))
 int32_t _setmode(int32_t fd, int32_t mode) { (void)fd; return mode; }
 
 __attribute__((ms_abi))
-int32_t _fileno(void *stream) { (void)stream; return 1; }
+int32_t _fileno(void *stream) { return stream ? ((CRT_FILE *)stream)->_file : -1; }
 
 typedef struct _CRT_LCONV {
     char *decimal_point;
@@ -735,29 +844,302 @@ char *getenv(const char *name) { (void)name; return NULL; }
 __attribute__((ms_abi))
 int32_t _matherr(void *ex) { (void)ex; return 0; }
 
-__attribute__((ms_abi))
-int32_t fgetc(void *stream) { (void)stream; return -1; }
+static CRT_STREAM *crt_as_stream(void *fp) {
+    if (!fp || fp == &_iob[0] || fp == &_iob[1] || fp == &_iob[2]) return NULL;
+    CRT_STREAM *s = (CRT_STREAM *)fp;
+    return (s->Magic == CRT_STREAM_MAGIC) ? s : NULL;
+}
 
 __attribute__((ms_abi))
-char *fgets(char *s, int32_t n, void *stream) { (void)s; (void)n; (void)stream; return NULL; }
+void *fopen(const char *path, const char *mode) {
+    if (!path || !path[0]) { g_errno_val = 22; return NULL; }
+    (void)mode;
+    uint64_t handle = 0ULL;
+    int32_t st = (int32_t)crt_syscall4(SYSCALL64_OPEN_FILE,
+                                       (uint64_t)(uintptr_t)path,
+                                       0x80000000ULL, /* GENERIC_READ */
+                                       3ULL,          /* OPEN_EXISTING */
+                                       (uint64_t)(uintptr_t)&handle);
+    if (st < 0 || handle == 0ULL) {
+        g_errno_val = 2; /* ENOENT */
+        return NULL;
+    }
+    CRT_STREAM *s = (CRT_STREAM *)malloc(sizeof(CRT_STREAM));
+    if (!s) {
+        crt_syscall4(SYSCALL64_CLOSE_HANDLE, handle, 0, 0, 0);
+        g_errno_val = 12; /* ENOMEM */
+        return NULL;
+    }
+    memset(s, 0, sizeof(CRT_STREAM));
+    s->File._file = g_next_fd++;
+    s->File._flag = 1;
+    s->Magic      = CRT_STREAM_MAGIC;
+    s->UngetCh    = -1;
+    s->Handle     = handle;
+    return &s->File;
+}
 
 __attribute__((ms_abi))
-size_t fread(void *ptr, size_t sz, size_t nm, void *stream) { (void)ptr; (void)sz; (void)nm; (void)stream; return 0; }
+int32_t fgetc(void *stream) {
+    CRT_STREAM *s = crt_as_stream(stream);
+    if (!s) return -1;
+    s->File._cnt = 0;
+    if (s->UngetCh >= 0) {
+        int32_t c = s->UngetCh;
+        s->UngetCh = -1;
+        s->Pos++;
+        return c;
+    }
+    if (s->BufPos < s->BufLen) {
+        s->Pos++;
+        return (int32_t)s->Buf[s->BufPos++];
+    }
+    uint64_t got = 0ULL;
+    int32_t st = (int32_t)crt_syscall4(SYSCALL64_READ_FILE,
+                                       s->Handle,
+                                       (uint64_t)(uintptr_t)s->Buf,
+                                       sizeof(s->Buf),
+                                       (uint64_t)(uintptr_t)&got);
+    if (st < 0) {
+        s->Err = 1U;
+        return -1;
+    }
+    if (got == 0ULL) {
+        s->Eof = 1U;
+        return -1;
+    }
+    s->BufPos = 0U;
+    s->BufLen = (uint32_t)got;
+    s->Pos++;
+    return (int32_t)s->Buf[s->BufPos++];
+}
 
 __attribute__((ms_abi))
-int32_t fseek(void *stream, long off, int32_t whence) { (void)stream; (void)off; (void)whence; return -1; }
+int32_t getc(void *stream) { return fgetc(stream); }
 
 __attribute__((ms_abi))
-long ftell(void *stream) { (void)stream; return -1L; }
+int32_t _filbuf(void *stream) { return fgetc(stream); }
 
 __attribute__((ms_abi))
-void *fopen(const char *path, const char *mode) { (void)path; (void)mode; return NULL; }
+int32_t putc(int32_t c, void *stream) { return fputc(c, stream); }
 
 __attribute__((ms_abi))
-int32_t fclose(void *stream) { (void)stream; return 0; }
+int32_t _flsbuf(int32_t c, void *stream) {
+    if (stream) ((CRT_FILE *)stream)->_cnt = 0;
+    return fputc(c, stream);
+}
 
 __attribute__((ms_abi))
-int32_t ferror(void *stream) { (void)stream; return 0; }
+int32_t ungetc(int32_t c, void *stream) {
+    CRT_STREAM *s = crt_as_stream(stream);
+    if (!s || c < 0) return -1;
+    s->UngetCh = c & 0xFF;
+    s->Eof = 0U;
+    if (s->Pos > 0ULL) s->Pos--;
+    return s->UngetCh;
+}
 
 __attribute__((ms_abi))
-int32_t feof(void *stream) { (void)stream; return 1; }
+char *fgets(char *buf, int32_t n, void *stream) {
+    if (!buf || n <= 0) return NULL;
+    int32_t i = 0;
+    while (i + 1 < n) {
+        int32_t c = fgetc(stream);
+        if (c < 0) break;
+        buf[i++] = (char)c;
+        if (c == '\n') break;
+    }
+    if (i == 0) return NULL;
+    buf[i] = '\0';
+    return buf;
+}
+
+__attribute__((ms_abi))
+size_t fread(void *ptr, size_t sz, size_t nm, void *stream) {
+    if (!ptr || sz == 0 || nm == 0) return 0;
+    uint8_t *dst = (uint8_t *)ptr;
+    size_t total = sz * nm;
+    size_t got = 0;
+    while (got < total) {
+        int32_t c = fgetc(stream);
+        if (c < 0) break;
+        dst[got++] = (uint8_t)c;
+    }
+    return got / sz;
+}
+
+__attribute__((ms_abi))
+int32_t fseek(void *stream, long off, int32_t whence) {
+    CRT_STREAM *s = crt_as_stream(stream);
+    if (!s) return -1;
+    if (whence == 1 /* SEEK_CUR */ && off >= 0) {
+        for (long i = 0; i < off; ++i) {
+            if (fgetc(stream) < 0) return -1;
+        }
+        return 0;
+    }
+    if (whence == 0 /* SEEK_SET */ && (uint64_t)off >= s->Pos) {
+        uint64_t skip = (uint64_t)off - s->Pos;
+        for (uint64_t i = 0; i < skip; ++i) {
+            if (fgetc(stream) < 0) return -1;
+        }
+        return 0;
+    }
+    return -1;
+}
+
+__attribute__((ms_abi))
+long ftell(void *stream) {
+    CRT_STREAM *s = crt_as_stream(stream);
+    return s ? (long)s->Pos : -1L;
+}
+
+__attribute__((ms_abi))
+void rewind(void *stream) {
+    (void)fseek(stream, 0L, 0);
+}
+
+__attribute__((ms_abi))
+int32_t fclose(void *stream) {
+    CRT_STREAM *s = crt_as_stream(stream);
+    if (!s) return 0;
+    crt_syscall4(SYSCALL64_CLOSE_HANDLE, s->Handle, 0, 0, 0);
+    s->Magic = 0U;
+    free(s);
+    return 0;
+}
+
+__attribute__((ms_abi))
+int32_t ferror(void *stream) {
+    CRT_STREAM *s = crt_as_stream(stream);
+    return s ? (int32_t)s->Err : 0;
+}
+
+__attribute__((ms_abi))
+int32_t feof(void *stream) {
+    CRT_STREAM *s = crt_as_stream(stream);
+    return s ? (int32_t)s->Eof : 0;
+}
+
+__attribute__((ms_abi))
+void clearerr(void *stream) {
+    CRT_STREAM *s = crt_as_stream(stream);
+    if (s) { s->Eof = 0U; s->Err = 0U; }
+}
+
+__attribute__((ms_abi))
+void perror(const char *msg) {
+    if (msg && msg[0]) {
+        crt_write_stdout(msg, strlen(msg));
+        crt_write_stdout(": ", 2U);
+    }
+    crt_write_stdout("error\n", 6U);
+}
+
+__attribute__((ms_abi))
+int32_t setmode(int32_t fd, int32_t mode) { return _setmode(fd, mode); }
+
+__attribute__((ms_abi))
+int32_t fileno(void *f) { return _fileno(f); }
+
+__attribute__((ms_abi))
+int32_t _isatty(int32_t fd) { return (fd >= 0 && fd <= 2) ? 1 : 0; }
+
+__attribute__((ms_abi))
+int32_t isatty(int32_t fd) { return _isatty(fd); }
+
+/* =========================================================================
+ * ctype & integer parsing (strtol / strtoul / atoi)
+ * ========================================================================= */
+static uint16_t g_pctype_tbl[256] = { 0 };
+static int32_t  g_pctype_init = 0;
+
+static void ensure_pctype(void) {
+    if (g_pctype_init) return;
+    for (int i = 0; i < 256; ++i) {
+        uint16_t f = 0;
+        if (i >= 'A' && i <= 'Z') f |= 0x0001U; /* _UPPER */
+        if (i >= 'a' && i <= 'z') f |= 0x0002U; /* _LOWER */
+        if (i >= '0' && i <= '9') f |= 0x0004U; /* _DIGIT */
+        if (i == ' ' || (i >= 9 && i <= 13)) f |= 0x0008U; /* _SPACE */
+        if ((i >= '!' && i <= '/') || (i >= ':' && i <= '@') ||
+            (i >= '[' && i <= '`') || (i >= '{' && i <= '~')) f |= 0x0010U; /* _PUNCT */
+        if (i < 32 || i == 127) f |= 0x0020U; /* _CONTROL */
+        if (i == ' ') f |= 0x0040U; /* _BLANK */
+        if ((i >= '0' && i <= '9') || (i >= 'a' && i <= 'f') || (i >= 'A' && i <= 'F')) f |= 0x0080U; /* _HEX */
+        g_pctype_tbl[i] = f;
+    }
+    g_pctype_init = 1;
+}
+
+__attribute__((ms_abi))
+const uint16_t *__pctype_func(void) {
+    ensure_pctype();
+    return g_pctype_tbl;
+}
+
+__attribute__((ms_abi))
+int32_t _isctype(int32_t c, int32_t mask) {
+    ensure_pctype();
+    if (c < 0 || c > 255) return 0;
+    return (g_pctype_tbl[c] & (uint16_t)mask) ? 1 : 0;
+}
+
+__attribute__((ms_abi)) int32_t isupper(int32_t c)  { return (c >= 'A' && c <= 'Z') ? 1 : 0; }
+__attribute__((ms_abi)) int32_t islower(int32_t c)  { return (c >= 'a' && c <= 'z') ? 1 : 0; }
+__attribute__((ms_abi)) int32_t isalpha(int32_t c)  { return (isupper(c) || islower(c)) ? 1 : 0; }
+__attribute__((ms_abi)) int32_t isdigit(int32_t c)  { return (c >= '0' && c <= '9') ? 1 : 0; }
+__attribute__((ms_abi)) int32_t isalnum(int32_t c)  { return (isalpha(c) || isdigit(c)) ? 1 : 0; }
+__attribute__((ms_abi)) int32_t isxdigit(int32_t c) { return (isdigit(c) || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) ? 1 : 0; }
+__attribute__((ms_abi)) int32_t isspace(int32_t c)  { return (c == ' ' || (c >= 9 && c <= 13)) ? 1 : 0; }
+__attribute__((ms_abi)) int32_t isprint(int32_t c)  { return (c >= 32 && c <= 126) ? 1 : 0; }
+__attribute__((ms_abi)) int32_t toupper(int32_t c)  { return islower(c) ? (c - 'a' + 'A') : c; }
+__attribute__((ms_abi)) int32_t tolower(int32_t c)  { return isupper(c) ? (c - 'A' + 'a') : c; }
+
+__attribute__((ms_abi))
+uint64_t strtoull(const char *s, char **endptr, int32_t base) {
+    const char *p = s;
+    while (p && isspace((uint8_t)*p)) p++;
+    int neg = 0;
+    if (p && (*p == '-' || *p == '+')) { neg = (*p == '-'); p++; }
+    if (base == 0) {
+        if (p[0] == '0' && (p[1] == 'x' || p[1] == 'X')) { base = 16; p += 2; }
+        else if (p[0] == '0') { base = 8; p++; }
+        else base = 10;
+    } else if (base == 16 && p[0] == '0' && (p[1] == 'x' || p[1] == 'X')) {
+        p += 2;
+    }
+    uint64_t acc = 0ULL;
+    while (p && *p) {
+        int d = -1;
+        if (*p >= '0' && *p <= '9') d = *p - '0';
+        else if (*p >= 'a' && *p <= 'z') d = *p - 'a' + 10;
+        else if (*p >= 'A' && *p <= 'Z') d = *p - 'A' + 10;
+        if (d < 0 || d >= base) break;
+        acc = acc * (uint64_t)base + (uint64_t)d;
+        p++;
+    }
+    if (endptr) *endptr = (char *)(uintptr_t)p;
+    return neg ? (uint64_t)(-(int64_t)acc) : acc;
+}
+
+__attribute__((ms_abi))
+int64_t strtoll(const char *s, char **endptr, int32_t base) {
+    return (int64_t)strtoull(s, endptr, base);
+}
+
+__attribute__((ms_abi))
+long strtol(const char *s, char **endptr, int32_t base) {
+    return (long)strtoll(s, endptr, base);
+}
+
+__attribute__((ms_abi))
+unsigned long strtoul(const char *s, char **endptr, int32_t base) {
+    return (unsigned long)strtoull(s, endptr, base);
+}
+
+__attribute__((ms_abi))
+int32_t atoi(const char *s) { return (int32_t)strtoll(s, NULL, 10); }
+
+__attribute__((ms_abi))
+long atol(const char *s) { return (long)strtoll(s, NULL, 10); }

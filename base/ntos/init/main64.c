@@ -974,6 +974,23 @@ static void mount_hive_and_exec_disk64(void) {
             }
         }
     }
+    {
+        uint8_t *m16_raw = NULL;
+        SIZE_T m16_sz = 0;
+        if (NT_SUCCESS(Fat32ReadWholeFile("\\APEX\\XXD.EXE", &m16_raw, &m16_sz))) {
+            uint64_t m16_pages_before = Mm64GetActivePages();
+            NTSTATUS m16_ex = STATUS_UNSUCCESSFUL;
+            NTSTATUS m16_r  = Ps64RunNativePeImageEx(m16_raw, m16_sz, "XXD.EXE", "XXD.EXE \\APEX\\M16FIX.TXT", &m16_ex);
+            ExFreePoolWithTag(m16_raw, FAT_POOL_TAG);
+            uint64_t m16_pages_after = Mm64GetActivePages();
+            if (NT_SUCCESS(m16_r) && m16_ex == STATUS_SUCCESS && m16_pages_before == m16_pages_after) {
+                Hal64Puts("[EXTM16_64] Unmodified third-party XXD.EXE PASS (0 leaked pages)\n");
+            } else {
+                Hal64Puts("[EXTM16_64] Unmodified third-party XXD.EXE FAIL\n");
+                r2 = STATUS_UNSUCCESSFUL;
+            }
+        }
+    }
     uint64_t pages_after = Mm64GetActivePages();
 
     static const uint8_t bad_pe[16] = { 'M', 'Z', 0, 0 };

@@ -39,6 +39,7 @@ jobs:
 
       - name: Build clean amd64 release kernel, PE32+ KERNEL32.DLL, WIN32HEL.EXE, and FAT32 disk
         run: |
+          bash tools/fetch_m16_xxd.sh
           make ARCH=amd64 clean
           make ARCH=amd64
 

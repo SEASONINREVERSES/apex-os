@@ -233,6 +233,10 @@ EXTFAIL_DLL  := $(BUILD_DIR)/EXTFAIL.DLL
 EXTM12_EXE   := $(BUILD_DIR)/EXTM12.EXE
 EXTCKSUM_EXE := $(BUILD_DIR)/EXTCKSUM.EXE
 M13_FIXTURE  := apps/ext_compat/m13_fixture.txt
+XXD_SRC      := third_party/xxd/xxd.c
+XXD_EXE      := $(BUILD_DIR)/XXD.EXE
+M16_FIXTURE  := apps/ext_compat/m16_fixture.txt
+HAVE_XXD_SRC := $(wildcard $(XXD_SRC))
 HAVE_MINGW64 := $(shell command -v x86_64-w64-mingw32-gcc 2>/dev/null)
 SYSTEM_HIV := $(BUILD_DIR)/SYSTEM.HIV
 TJF_IMG    := $(BUILD_DIR)/apex_tjf64.img
@@ -356,7 +360,7 @@ $(K32_BIN): $(K32_ELF)
 	$(OBJCOPY) -O binary $< $@
 
 $(KERNEL32_DLL): $(K32_ELF) $(K32_BIN) tools/mkpe64_dll.py
-	python3 tools/mkpe64_dll.py KERNEL32.DLL $(K32_ELF) $(K32_BIN) $(KERNEL32_DLL) GetStdHandle GetLastError SetLastError GetTickCount64 WriteConsoleA ExitProcess VirtualAlloc VirtualFree VirtualProtect GetProcessHeap HeapCreate HeapDestroy HeapAlloc HeapReAlloc HeapFree LoadLibraryA GetProcAddress FreeLibrary GetModuleHandleA CreateFileA ReadFile WriteFile CloseHandle GetFileType GetCommandLineA InitializeCriticalSection EnterCriticalSection LeaveCriticalSection DeleteCriticalSection GetStartupInfoA GetCurrentProcess GetCurrentProcessId GetCurrentThreadId TerminateProcess GetTickCount GetSystemTimeAsFileTime QueryPerformanceCounter Sleep TlsGetValue SetUnhandledExceptionFilter UnhandledExceptionFilter VirtualQuery RtlAddFunctionTable RtlCaptureContext RtlLookupFunctionEntry RtlVirtualUnwind IsDBCSLeadByteEx MultiByteToWideChar WideCharToMultiByte TlsAlloc TlsFree TlsSetValue GetModuleHandleW GetModuleFileNameA GetModuleFileNameW GetCommandLineW GetEnvironmentStrings GetEnvironmentStringsW FreeEnvironmentStringsA FreeEnvironmentStringsW GetFileSize GetFileSizeEx SetFilePointer SetFilePointerEx GetConsoleMode WriteConsoleW GetACP GetCPInfo IsValidCodePage IsProcessorFeaturePresent EncodePointer DecodePointer RaiseException OutputDebugStringA GetVersion GetVersionExA
+	python3 tools/mkpe64_dll.py KERNEL32.DLL $(K32_ELF) $(K32_BIN) $(KERNEL32_DLL) GetStdHandle GetLastError SetLastError GetTickCount64 WriteConsoleA ExitProcess VirtualAlloc VirtualFree VirtualProtect GetProcessHeap HeapCreate HeapDestroy HeapAlloc HeapReAlloc HeapFree LoadLibraryA GetProcAddress FreeLibrary GetModuleHandleA CreateFileA ReadFile WriteFile CloseHandle GetFileType GetCommandLineA InitializeCriticalSection EnterCriticalSection LeaveCriticalSection DeleteCriticalSection GetStartupInfoA GetCurrentProcess GetCurrentProcessId GetCurrentThreadId TerminateProcess GetTickCount GetSystemTimeAsFileTime QueryPerformanceCounter Sleep TlsGetValue SetUnhandledExceptionFilter UnhandledExceptionFilter VirtualQuery RtlAddFunctionTable RtlCaptureContext RtlLookupFunctionEntry RtlVirtualUnwind IsDBCSLeadByteEx MultiByteToWideChar WideCharToMultiByte TlsAlloc TlsFree TlsSetValue GetModuleHandleW GetModuleFileNameA GetModuleFileNameW GetCommandLineW GetEnvironmentStrings GetEnvironmentStringsW FreeEnvironmentStringsA FreeEnvironmentStringsW GetFileSize GetFileSizeEx SetFilePointer SetFilePointerEx GetConsoleMode WriteConsoleW GetACP GetCPInfo IsValidCodePage IsProcessorFeaturePresent EncodePointer DecodePointer RaiseException OutputDebugStringA GetVersion GetVersionExA SetConsoleMode GetConsoleOutputCP
 
 $(BUILD_DIR)/base/subsys/win32hello64.o: base/subsys/win32hello64.c
 	@mkdir -p $(dir $@)
@@ -382,7 +386,13 @@ $(MSVCRT_BIN): $(MSVCRT_ELF)
 	$(OBJCOPY) -O binary $< $@
 
 $(MSVCRT_DLL): $(MSVCRT_ELF) $(MSVCRT_BIN) tools/mkpe64_dll.py
-	python3 tools/mkpe64_dll.py --image-base 0x184000000 MSVCRT.DLL $(MSVCRT_ELF) $(MSVCRT_BIN) $(MSVCRT_DLL) _fmode _commode _acmdln __initenv _iob __getmainargs __set_app_type __setusermatherr __lconv_init _initterm _initterm_e _onexit atexit __dllonexit _cexit exit _exit _amsg_exit abort __C_specific_handler __iob_func __acrt_iob_func _lock _unlock signal _set_invalid_parameter_handler __p__fmode __p__commode __p___argc __p___argv __p__acmdln _errno malloc calloc realloc free memcpy memmove memset memcmp strlen strcmp strncmp strcpy strchr strerror putchar fputc fputs puts fwrite fflush vfprintf fprintf printf snprintf sprintf __mb_cur_max ___lc_codepage_func ___mb_cur_max_func _fpreset _c_exit _setmode _fileno localeconv setlocale vsnprintf _vsnprintf _snprintf _vscprintf strnlen wcslen memchr strncpy strcat strrchr strstr mbrtowc wcrtomb _ismbblead raise getenv _matherr fgetc fgets fread fseek ftell fopen fclose ferror feof
+	python3 tools/mkpe64_dll.py --image-base 0x184000000 MSVCRT.DLL $(MSVCRT_ELF) $(MSVCRT_BIN) $(MSVCRT_DLL) _fmode _commode _acmdln __initenv _iob __getmainargs __set_app_type __setusermatherr __lconv_init _initterm _initterm_e _onexit atexit __dllonexit _cexit exit _exit _amsg_exit abort __C_specific_handler __iob_func __acrt_iob_func _lock _unlock signal _set_invalid_parameter_handler __p__fmode __p__commode __p___argc __p___argv __p__acmdln _errno malloc calloc realloc free memcpy memmove memset memcmp strlen strcmp strncmp strcpy strchr strerror putchar fputc fputs puts fwrite fflush vfprintf fprintf printf snprintf sprintf __mb_cur_max ___lc_codepage_func ___mb_cur_max_func _fpreset _c_exit _setmode _fileno localeconv setlocale vsnprintf _vsnprintf _snprintf _vscprintf strnlen wcslen memchr strncpy strcat strrchr strstr mbrtowc wcrtomb _ismbblead raise getenv _matherr fgetc getc _filbuf putc _flsbuf ungetc fgets fread fseek ftell rewind fopen fclose ferror feof clearerr perror setmode fileno _isatty isatty __pctype_func _isctype isupper islower isalpha isdigit isalnum isxdigit isspace isprint toupper tolower strtol strtoul strtoll strtoull atoi atol
+
+$(XXD_EXE): $(XXD_SRC)
+	@mkdir -p $(dir $@)
+	x86_64-w64-mingw32-gcc -O2 -DWIN32 $< -o $@
+	@echo "[M16] Exercised PE32+ imports for unmodified XXD.EXE:"
+	x86_64-w64-mingw32-objdump -p $@ | grep -E 'DLL Name:|^[[:space:]]+[0-9a-f]+[[:space:]]+[0-9]+[[:space:]]+' || true
 
 $(EXTCKSUM_EXE): apps/ext_compat/ext_cksum.c
 	@mkdir -p $(dir $@)
@@ -406,8 +416,8 @@ $(EXTHELLO_EXE): apps/ext_compat/ext_hello.c
 	x86_64-w64-mingw32-gcc -O2 -nostdlib -fno-asynchronous-unwind-tables -e mainCRTStartup -Wl,--subsystem,console -Wl,--image-base,0x140000000 $< -lkernel32 -o $@
 	x86_64-w64-mingw32-objdump -p $@ | grep -E 'DLL Name|GetStdHandle|WriteConsoleA|SetLastError|GetLastError|GetTickCount64|ExitProcess'
 
-$(DISK_IMG): $(NATIVE_EXE) $(SYSTEM_HIV) $(CMD_EXE) $(GUI_EXE) $(KERNEL32_DLL) $(MSVCRT_DLL) $(WIN32HEL_EXE) $(M13_FIXTURE) $(if $(HAVE_MINGW64),$(EXTHELLO_EXE) $(EXTMOD_DLL) $(EXTFAIL_DLL) $(EXTM12_EXE) $(EXTCKSUM_EXE),) $(FONTS_PAK) $(ICONS_PAK) tools/mkdisk.py
-	python3 tools/mkdisk.py $(NATIVE_EXE) $(SYSTEM_HIV) $(DISK_IMG) $(CMD_EXE) $(GUI_EXE) --fonts-pak $(FONTS_PAK) --icons-pak $(ICONS_PAK) --extra KERNEL32.DLL=$(KERNEL32_DLL) --extra MSVCRT.DLL=$(MSVCRT_DLL) --extra WIN32HEL.EXE=$(WIN32HEL_EXE) --extra M13FIX.TXT=$(M13_FIXTURE) $(if $(HAVE_MINGW64),--extra EXTHELLO.EXE=$(EXTHELLO_EXE) --extra EXTMOD.DLL=$(EXTMOD_DLL) --extra EXTFAIL.DLL=$(EXTFAIL_DLL) --extra EXTM12.EXE=$(EXTM12_EXE) --extra EXTCKSUM.EXE=$(EXTCKSUM_EXE),)
+$(DISK_IMG): $(NATIVE_EXE) $(SYSTEM_HIV) $(CMD_EXE) $(GUI_EXE) $(KERNEL32_DLL) $(MSVCRT_DLL) $(WIN32HEL_EXE) $(M13_FIXTURE) $(M16_FIXTURE) $(if $(HAVE_MINGW64),$(EXTHELLO_EXE) $(EXTMOD_DLL) $(EXTFAIL_DLL) $(EXTM12_EXE) $(EXTCKSUM_EXE) $(if $(HAVE_XXD_SRC),$(XXD_EXE),),) $(FONTS_PAK) $(ICONS_PAK) tools/mkdisk.py
+	python3 tools/mkdisk.py $(NATIVE_EXE) $(SYSTEM_HIV) $(DISK_IMG) $(CMD_EXE) $(GUI_EXE) --fonts-pak $(FONTS_PAK) --icons-pak $(ICONS_PAK) --extra KERNEL32.DLL=$(KERNEL32_DLL) --extra MSVCRT.DLL=$(MSVCRT_DLL) --extra WIN32HEL.EXE=$(WIN32HEL_EXE) --extra M13FIX.TXT=$(M13_FIXTURE) --extra M16FIX.TXT=$(M16_FIXTURE) $(if $(HAVE_MINGW64),--extra EXTHELLO.EXE=$(EXTHELLO_EXE) --extra EXTMOD.DLL=$(EXTMOD_DLL) --extra EXTFAIL.DLL=$(EXTFAIL_DLL) --extra EXTM12.EXE=$(EXTM12_EXE) --extra EXTCKSUM.EXE=$(EXTCKSUM_EXE) $(if $(HAVE_XXD_SRC),--extra XXD.EXE=$(XXD_EXE),),)
 	@echo "[AMD64 STAGE 2 OK] Mastered 16 MiB FAT32 Disk Image (NATIVE+CMD+GUIAPP+KERNEL32.DLL+WIN32HEL.EXE): $(DISK_IMG)"
 
 $(BUILD_DIR)/%.o: %.S
