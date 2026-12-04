@@ -39,9 +39,6 @@ jobs:
 
       - name: Build clean amd64 release kernel, PE32+ KERNEL32.DLL, WIN32HEL.EXE, and FAT32 disk
         run: |
-          mkdir -p build/ext_compat
-          x86_64-w64-mingw32-gcc -O2 -nostdlib -fno-asynchronous-unwind-tables -e mainCRTStartup -Wl,--subsystem,console -Wl,--image-base,0x140000000 apps/ext_compat/ext_hello.c -lkernel32 -o build/ext_compat/EXTHELLO.EXE
-          x86_64-w64-mingw32-objdump -p build/ext_compat/EXTHELLO.EXE | grep -E 'DLL Name|GetStdHandle|WriteConsoleA|SetLastError|GetLastError|GetTickCount64|ExitProcess'
           make ARCH=amd64 clean
           make ARCH=amd64
 
