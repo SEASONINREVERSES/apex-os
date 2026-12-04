@@ -981,6 +981,7 @@ static void mount_hive_and_exec_disk64(void) {
             uint64_t m16_pages_before = Mm64GetActivePages();
             NTSTATUS m16_ex = STATUS_UNSUCCESSFUL;
             NTSTATUS m16_r  = Ps64RunNativePeImageEx(m16_raw, m16_sz, "XXD.EXE", "XXD.EXE \\APEX\\M16FIX.TXT", &m16_ex);
+            Hal64Puts("[EXTM16_64] END_OUTPUT\n");
             ExFreePoolWithTag(m16_raw, FAT_POOL_TAG);
             uint64_t m16_pages_after = Mm64GetActivePages();
             if (NT_SUCCESS(m16_r) && m16_ex == STATUS_SUCCESS && m16_pages_before == m16_pages_after) {

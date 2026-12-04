@@ -37,4 +37,4 @@ This document defines the supported initial subset of Win32 AMD64 dynamic memory
 - PE TLS directory callbacks (`.tls`).
 - Lazy `MEM_RESERVE`-only virtual reservations without physical commit, guard pages (`PAGE_GUARD`), or copy-on-write (`PAGE_WRITECOPY`).
 - `LoadLibraryExA` search-order flags, `LOAD_LIBRARY_AS_DATAFILE`, and DLL redirection manifests.
-- Multi-threaded loader lock contention (kernel remains uniprocessor cooperative until Milestone 14).
+- SMP multi-CPU loader contention (as of Milestone 14, uniprocessor AMD64 Ring 3 preemption is active and kernel loader/VMM/PFN/scheduler state is protected by IRQL interrupt-save spinlocks documented in `docs/PREEMPTION_AND_SYNCHRONIZATION_POLICY.md`; SMP remains out of scope).

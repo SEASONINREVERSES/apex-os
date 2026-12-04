@@ -108,6 +108,12 @@ jobs:
           if [ "$QEMU32_RC" -ne 33 ]; then echo "[CI32] Expected QEMU isa-debug-exit=33, got $QEMU32_RC"; exit 1; fi
           bash tools/verify_qemu_log.sh --i386 qemu_serial_i386.log
           bash tools/verify_qemu_log.sh --i386-self-test qemu_serial_i386.log
+          # Milestone 15 fallback 1: PAE present, NX absent (-cpu pentium3)
+          (sleep 14; printf "ci-exit\n") | timeout 25s qemu-system-i386 -M pc -cpu pentium3 -m 256 -cdrom build/apex_i386.iso -drive file=build/apex_disk.img,format=raw,if=ide,index=0 -device isa-debug-exit,iobase=0xf4,iosize=0x04 -serial stdio -display none > build/qemu_i386_pae_no_nx.log 2>&1 || true
+          bash tools/verify_qemu_log.sh --i386-pae-no-nx build/qemu_i386_pae_no_nx.log
+          # Milestone 15 fallback 2: PAE absent (-cpu pentium -> clean halt)
+          timeout 8s qemu-system-i386 -M pc -cpu pentium -m 256 -cdrom build/apex_i386.iso -serial stdio -display none > build/qemu_i386_no_pae.log 2>&1 || true
+          bash tools/verify_qemu_log.sh --i386-no-pae build/qemu_i386_no_pae.log
       - name: Upload QEMU serial boot log
         if: always()
         uses: actions/upload-artifact@v4
@@ -121,7 +127,7 @@ jobs:
           {
             echo "### Auberon-OS CI Coverage Breakdown"
             echo "- **Host-Parser Coverage:** 64-bit ASan+UBSan + real 32-bit (-m32) host_ldrtest, host_ldrfuzz (per-op invariants), host_pe32test (raw PeLoadImage)"
-            echo "- **Architecture-Build Coverage:** ARCH=i386 + ARCH=amd64 freestanding Clang/GCC kernel builds"
+            echo "- **Architecture-Build Coverage:** ARCH=i386 + ARCH=amd64 freestanding GCC/MinGW-w64 kernel builds"
             echo "- **External Compatibility Target:** Independent MinGW-w64 PE32+ EXTHELLO.EXE (6 KERNEL32.dll imports) executed in Ring 3 on amd64"
             echo "- **Dynamic Memory & Runtime DLL Loading (Milestone 12):** VirtualAlloc/VirtualFree/VirtualProtect (W^X), Process Heap, LoadLibraryA/GetProcAddress/FreeLibrary + Ring 3 DllMain attach/detach & failure rollback verified via EXTM12.EXE + EXTMOD.DLL + EXTFAIL.DLL"
             echo "- **File Input & CRT-Linked Target (Milestone 13):** CreateFileA/ReadFile/CloseHandle/GetCommandLineA + clean-room MSVCRT.DLL (57 exports) verified via normally CRT-linked EXTCKSUM.EXE reading M13FIX.TXT (CRC32=0x6F794936, short-read, EOF, missing-file)"

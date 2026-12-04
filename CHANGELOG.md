@@ -1,5 +1,25 @@
 # Changelog
 
+## [v0.2.32] - Hardening & Verification Closure (Milestones 12-16)
+- Tightened Milestone 16 output oracle to byte-for-byte comparison against `apps/ext_compat/m16_expected.txt` delimited by `[EXTM16_64] END_OUTPUT`, with 12/12 negative log-mutation self-tests (including extra and reordered `xxd` output).
+- Added CI verification for `i386` CPU feature-gating fallback paths (`-cpu pentium3` PAE-without-NX and `-cpu pentium` no-PAE clean halt).
+- Reconciled `docs/STATUS.md`, `docs/DYNAMIC_MEMORY_AND_LOADER_POLICY.md`, and CI summary wording with current implementation.
+
+## [v0.2.31c] - Milestone 16: Unmodified Third-Party Console Utility (`xxd`)
+- Pinned unmodified upstream `vim/src/xxd/xxd.c` (`v9.1.1616`, SHA-256 verified), expanded `MSVCRT.DLL` (138 exports, 48-byte `_iobuf` + buffered `FILE *` stdio) and `KERNEL32.DLL` (78 exports), verified `XXD.EXE \APEX\M16FIX.TXT` in Ring 3 with 0 leaked pages.
+
+## [v0.2.30] - Milestone 15: i386 PAE Paging & Hardware NX
+- Switched `i386` bootstrap and VMM to 3-level 64-bit PAE paging (`CR4.PAE=1`) with CPUID-gated `IA32_EFER.NXE=1`, Ring 3 fault containment, and live `qemu-system-i386` RX exec / NX `#PF Err=0x15` / RO write `#PF Err=0x07` verification.
+
+## [v0.2.29c] - Milestone 14: Uniprocessor AMD64 Timer-Driven Preemption
+- Added PIT IRQ0 (`200 Hz`) Ring 3 preemption preserving GPRs, 512-byte `FXSAVE`/`FXRSTOR` SSE2/x87, and per-thread `TEB64` `IA32_GS_BASE`, plus IRQL interrupt-save spinlocks (`[PREEMPT64]`).
+
+## [v0.2.28b] - Milestone 13: File Input & CRT-Linked Target (`EXTCKSUM.EXE`)
+- Implemented read-only FAT32 `CreateFileA`/`ReadFile`/`WriteFile`/`CloseHandle`/`GetCommandLineA` and clean-room `MSVCRT.DLL`, verified via `EXTCKSUM.EXE \APEX\M13FIX.TXT` (`CRC32=0x6F794936`).
+
+## [v0.2.27] - Milestone 12: Dynamic Memory & Runtime DLL Loading
+- Implemented `VirtualAlloc`/`VirtualFree`/`VirtualProtect`, Process Heap, and `LoadLibraryA`/`GetProcAddress`/`FreeLibrary` with Ring 3 `DllMain` outside kernel locks and atomic rollback (`[EXTM12_64]`).
+
 ## [0.2.22] - 2026-11-30
 ### Fixed & Added
 - Made `Mm64ProtectUserRegion` (`base/ntos/mm/amd64/vmm64.c`) atomic via a two-pass preflight + apply design with interrupts masked across both passes, ensuring failed protection calls leave all existing PTEs completely unchanged; added `Mm64QueryPteFlags`.
