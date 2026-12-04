@@ -633,13 +633,16 @@ void *LoadLibraryA(const char *lpLibFileName) {
     }
     K32_LDR_LOAD_INFO info;
     int32_t st = STATUS_PENDING;
-    for (uint32_t spin = 0; spin < 5000000U; ++spin) {
+    for (uint32_t spin = 0; spin < 200000U; ++spin) {
         info.ImageBase = 0ULL; info.EntryPoint = 0ULL; info.SizeOfImage = 0U; info.NeedsDllMain = 0U;
         st = (int32_t)apex_syscall4(SYSCALL64_LDR_LOAD_DLL,
                                     (uint64_t)(uintptr_t)lpLibFileName,
                                     (uint64_t)(uintptr_t)&info, 0, 0);
         if (st != STATUS_PENDING) break;
-        __asm__ __volatile__ ("pause" ::: "memory");
+        /* Spend backoff in Ring 3 so PIT timer preemption can schedule the owning loader thread */
+        for (volatile uint32_t w = 0; w < 8192U; ++w) {
+            __asm__ __volatile__ ("pause" ::: "memory");
+        }
     }
     if (st < 0 || info.ImageBase == 0ULL) {
         k32_set_err(ntstatus_to_win32_err(st));
@@ -946,7 +949,9 @@ uint32_t WaitForSingleObject(void *hHandle, uint32_t dwMilliseconds) {
             k32_set_err(ntstatus_to_win32_err(st));
             return 0xFFFFFFFFU;
         }
-        __asm__ __volatile__ ("pause" ::: "memory");
+        for (volatile uint32_t w = 0; w < 8192U; ++w) {
+            __asm__ __volatile__ ("pause" ::: "memory");
+        }
     }
 }
 

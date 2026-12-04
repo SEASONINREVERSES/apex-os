@@ -39,7 +39,7 @@ __declspec(dllimport) int32_t  __attribute__((ms_abi)) CloseHandle(void *h);
 __declspec(dllimport) uint32_t __attribute__((ms_abi)) GetCurrentThreadId(void);
 
 typedef uint32_t (__attribute__((ms_abi)) *FN_GET_ATTACH)(void);
-typedef int32_t  (__attribute__((ms_abi)) *FN_EXT_ADD)(int32_t a, int32_t b);
+typedef uint32_t (__attribute__((ms_abi)) *FN_EXT_COMPUTE)(uint32_t a, uint32_t b);
 
 typedef struct _M17_RENDEZVOUS {
     volatile uint32_t arm_attach_barrier;
@@ -63,6 +63,17 @@ static void write_str(const char *s) {
     while (s[len]) len++;
     uint32_t w = 0;
     WriteConsoleA(h, s, len, &w, NULL);
+}
+
+static void write_hex(uint64_t v) {
+    static const char hx[] = "0123456789ABCDEF";
+    char buf[19];
+    buf[0] = '0'; buf[1] = 'x';
+    for (int i = 0; i < 16; ++i) {
+        buf[2 + i] = hx[(v >> ((15 - i) * 4)) & 0xFULL];
+    }
+    buf[18] = '\0';
+    write_str(buf);
 }
 
 /* ===== Sub-test 1: Preemptive two-thread heap stress (distinct + shared) ===== */
@@ -193,13 +204,13 @@ static uint32_t __attribute__((ms_abi)) interleave_worker_fn(void *param) {
     while (rv->fail_in_attach == 0U) { __asm__ __volatile__ ("pause" ::: "memory"); }
     void *hMod = LoadLibraryA("EXTMOD.DLL");
     if (!hMod) { rv->mod_loaded = 1U; return 1U; }
-    FN_EXT_ADD add_fn = (FN_EXT_ADD)GetProcAddress(hMod, "ExtModAdd");
-    int32_t ok1 = (add_fn != NULL && add_fn(20, 22) == 42);
+    FN_EXT_COMPUTE comp_fn = (FN_EXT_COMPUTE)GetProcAddress(hMod, "ExtModCompute");
+    int32_t ok1 = (comp_fn != NULL && comp_fn(20U, 22U) == ((20U * 31U) ^ (22U + 0x1337U)));
     rv->mod_loaded = 1U;
     while (rv->fail_returned == 0U) { __asm__ __volatile__ ("pause" ::: "memory"); }
     /* After EXTM17F.DLL rolled back, EXTMOD.DLL must still be loaded and callable */
-    FN_EXT_ADD add_fn2 = (FN_EXT_ADD)GetProcAddress(hMod, "ExtModAdd");
-    int32_t ok2 = (add_fn2 != NULL && add_fn2(100, 23) == 123);
+    FN_EXT_COMPUTE comp_fn2 = (FN_EXT_COMPUTE)GetProcAddress(hMod, "ExtModCompute");
+    int32_t ok2 = (comp_fn2 != NULL && comp_fn2(100U, 23U) == ((100U * 31U) ^ (23U + 0x1337U)));
     int32_t ok3 = FreeLibrary(hMod);
     if (ok1 && ok2 && ok3) g_InterleaveOk = 1U;
     return 0U;
@@ -279,7 +290,15 @@ void mainCRTStartup(void) {
         if (!f1 || det_after_1 != 0U || !f2 || det_after_2 != 1U) same_ok = 0;
     }
     if (!same_ok) {
-        write_str("[EXTM17] FAIL: coordinated same-DLL load\n");
+        write_str("[EXTM17] FAIL: coordinated same-DLL load hA=");
+        write_hex((uint64_t)(uintptr_t)hA);
+        write_str(" hB=");
+        write_hex((uint64_t)(uintptr_t)g_SameDllHmodB);
+        write_str(" att=");
+        write_hex((uint64_t)rv->a_attach_count);
+        write_str(" det=");
+        write_hex((uint64_t)rv->a_detach_count);
+        write_str("\n");
         ExitProcess(5U);
     }
 
