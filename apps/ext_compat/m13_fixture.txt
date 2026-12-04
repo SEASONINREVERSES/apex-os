@@ -1,0 +1,2 @@
+Auberon-OS Milestone 13 CRT File Input Fixture
+0123456789ABCDEF

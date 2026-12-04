@@ -77,6 +77,8 @@ jobs:
           grep -Fq '[EXTCOMPAT64] External MinGW-w64 PE32+ EXTHELLO.EXE PASS' qemu_serial.log
           grep -Fq '[EXTM12] External MinGW-w64 Milestone 12 dynamic memory & DLL loading PASS' qemu_serial.log
           grep -Fq '[EXTM12_64] External MinGW-w64 Milestone 12 PASS (0 leaked pages, 0 stale modules)' qemu_serial.log
+          grep -Fq '[EXTCKSUM] file=\APEX\M13FIX.TXT bytes=64 crc32=0x6F794936 short_read=1 eof=1 missing_err=2 PASS' qemu_serial.log
+          grep -Fq '[EXTM13_64] External CRT-linked EXTCKSUM.EXE PASS (0 leaked pages)' qemu_serial.log
       - name: Build Multiboot ISO and run QEMU i386 boot & protection-policy verification
         run: |
           mkdir -p iso_ci32/boot/grub
@@ -121,5 +123,6 @@ jobs:
             echo "- **Architecture-Build Coverage:** ARCH=i386 + ARCH=amd64 freestanding Clang/GCC kernel builds"
             echo "- **External Compatibility Target:** Independent MinGW-w64 PE32+ EXTHELLO.EXE (6 KERNEL32.dll imports) executed in Ring 3 on amd64"
             echo "- **Dynamic Memory & Runtime DLL Loading (Milestone 12):** VirtualAlloc/VirtualFree/VirtualProtect (W^X), Process Heap, LoadLibraryA/GetProcAddress/FreeLibrary + Ring 3 DllMain attach/detach & failure rollback verified via EXTM12.EXE + EXTMOD.DLL + EXTFAIL.DLL"
+            echo "- **File Input & CRT-Linked Target (Milestone 13):** CreateFileA/ReadFile/CloseHandle/GetCommandLineA + clean-room MSVCRT.DLL (57 exports) verified via normally CRT-linked EXTCKSUM.EXE reading M13FIX.TXT (CRC32=0x6F794936, short-read, EOF, missing-file)"
             echo "- **Guest-Runtime Coverage:** qemu-system-x86_64 (isa-debug-exit=33 + verify_qemu_log.sh + 8/8 self-test) & qemu-system-i386 (isa-debug-exit=33 + MM32 + Ring 3)"
           } | tee -a "$GITHUB_STEP_SUMMARY"

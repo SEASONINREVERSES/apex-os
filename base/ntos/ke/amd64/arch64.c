@@ -24,6 +24,63 @@ extern void __attribute__((noreturn)) KiReturnFromUserMode64(const uint64_t *ret
 extern void Win32kSetWindowTextLines(HWND hwnd, PCSTR l1, PCSTR l2, PCSTR l3);
 extern uint64_t Mm64CreateAddressSpace(void);
 
+#define APEX64_MAX_FILE_HANDLES 16U
+#define APEX64_FILE_HANDLE_BASE 0x100ULL
+
+typedef struct _APEX64_FILE_SLOT {
+    BOOLEAN  InUse;
+    uint8_t *Buffer;
+    SIZE_T   Size;
+    SIZE_T   Offset;
+} APEX64_FILE_SLOT;
+
+static APEX64_FILE_SLOT g_ProcFileHandles64[APEX64_MAX_FILE_HANDLES];
+static char             g_ProcCmdLine64[256];
+
+static void ps64_reset_file_handles(void) {
+    for (ULONG i = 0; i < APEX64_MAX_FILE_HANDLES; ++i) {
+        if (g_ProcFileHandles64[i].InUse && g_ProcFileHandles64[i].Buffer) {
+            ExFreePoolWithTag(g_ProcFileHandles64[i].Buffer, FAT_POOL_TAG);
+        }
+        g_ProcFileHandles64[i].InUse  = FALSE;
+        g_ProcFileHandles64[i].Buffer = NULL;
+        g_ProcFileHandles64[i].Size   = 0;
+        g_ProcFileHandles64[i].Offset = 0;
+    }
+}
+
+static void ps64_set_cmdline(PCSTR cmdline, PCSTR fallback_name) {
+    PCSTR src = (cmdline && cmdline[0] != '\0') ? cmdline : (fallback_name ? fallback_name : "");
+    SIZE_T i = 0;
+    while (src[i] && i + 1U < sizeof(g_ProcCmdLine64)) {
+        g_ProcCmdLine64[i] = src[i];
+        i++;
+    }
+    g_ProcCmdLine64[i] = '\0';
+}
+
+static BOOLEAN normalize_fat32_path64(PCSTR raw, char *out, SIZE_T out_cap) {
+    if (!raw || raw[0] == '\0' || !out || out_cap < 8U) return FALSE;
+    /* Strip optional drive prefix like C: */
+    if (((raw[0] >= 'A' && raw[0] <= 'Z') || (raw[0] >= 'a' && raw[0] <= 'z')) && raw[1] == ':') {
+        raw += 2;
+    }
+    SIZE_T pos = 0;
+    if (raw[0] != '\\' && raw[0] != '/') {
+        const char *pfx = "\\APEX\\";
+        for (SIZE_T k = 0; pfx[k] && pos + 1U < out_cap; ++k) out[pos++] = pfx[k];
+    }
+    for (SIZE_T i = 0; raw[i]; ++i) {
+        if (pos + 1U >= out_cap) return FALSE;
+        char c = raw[i];
+        if (c == '/') c = '\\';
+        if (c >= 'a' && c <= 'z') c = (char)(c - ('a' - 'A'));
+        out[pos++] = c;
+    }
+    out[pos] = '\0';
+    return (pos > 1U) ? TRUE : FALSE;
+}
+
 static BOOLEAN copy_user_cstr64(uint64_t user_ptr, char *kbuf, SIZE_T kbuf_sz) {
     if (!kbuf || kbuf_sz == 0 || user_ptr == 0 || user_ptr >= MM_USER_PROBE_ADDRESS64) {
         return FALSE;
@@ -650,12 +707,122 @@ NTSTATUS KiDispatchSyscall64(uint64_t ordinal, uint64_t a0, uint64_t a1, uint64_
             return cp_st;
         }
 
+        case SYSCALL64_OPEN_FILE: {
+            char user_path[128];
+            char norm_path[128];
+            if (!copy_user_cstr64(a0, user_path, sizeof(user_path)) || a3 == 0) {
+                return STATUS_INVALID_PARAMETER;
+            }
+            /* Milestone 13 read-only subset: GENERIC_READ (0x80000000) + OPEN_EXISTING (3) */
+            if ((a1 & 0x40000000ULL) != 0ULL || (a2 != 3ULL && a2 != 4ULL)) {
+                return STATUS_ACCESS_DENIED;
+            }
+            if (!normalize_fat32_path64(user_path, norm_path, sizeof(norm_path))) {
+                return STATUS_INVALID_PARAMETER;
+            }
+            ULONG slot = APEX64_MAX_FILE_HANDLES;
+            for (ULONG i = 0; i < APEX64_MAX_FILE_HANDLES; ++i) {
+                if (!g_ProcFileHandles64[i].InUse) { slot = i; break; }
+            }
+            if (slot == APEX64_MAX_FILE_HANDLES) return STATUS_NO_MEMORY;
+
+            uint8_t *buf = NULL;
+            SIZE_T   sz  = 0;
+            NTSTATUS fst = Fat32ReadWholeFile(norm_path, &buf, &sz);
+            if (!NT_SUCCESS(fst)) return STATUS_OBJECT_NAME_NOT_FOUND;
+
+            uint64_t handle = APEX64_FILE_HANDLE_BASE + (uint64_t)slot;
+            volatile NTSTATUS cp_st = STATUS_SUCCESS;
+            APEX_TRY {
+                ProbeForWrite((void *)(uintptr_t)a3, sizeof(uint64_t), 8U);
+                *(uint64_t *)(uintptr_t)a3 = handle;
+            } APEX_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
+                cp_st = ApexGetExceptionCode();
+            } APEX_END;
+            if (!NT_SUCCESS(cp_st)) {
+                ExFreePoolWithTag(buf, FAT_POOL_TAG);
+                return cp_st;
+            }
+            g_ProcFileHandles64[slot].InUse  = TRUE;
+            g_ProcFileHandles64[slot].Buffer = buf;
+            g_ProcFileHandles64[slot].Size   = sz;
+            g_ProcFileHandles64[slot].Offset = 0;
+            return STATUS_SUCCESS;
+        }
+
+        case SYSCALL64_READ_FILE: {
+            if (a0 < APEX64_FILE_HANDLE_BASE || a0 >= APEX64_FILE_HANDLE_BASE + APEX64_MAX_FILE_HANDLES) {
+                return STATUS_INVALID_HANDLE;
+            }
+            ULONG slot = (ULONG)(a0 - APEX64_FILE_HANDLE_BASE);
+            if (!g_ProcFileHandles64[slot].InUse) return STATUS_INVALID_HANDLE;
+            if (a3 == 0 || (a2 > 0 && a1 == 0) || a2 > (4ULL * 1024ULL * 1024ULL)) {
+                return STATUS_INVALID_PARAMETER;
+            }
+            SIZE_T avail = (g_ProcFileHandles64[slot].Offset < g_ProcFileHandles64[slot].Size)
+                         ? (g_ProcFileHandles64[slot].Size - g_ProcFileHandles64[slot].Offset)
+                         : 0U;
+            SIZE_T to_copy = ((SIZE_T)a2 < avail) ? (SIZE_T)a2 : avail;
+            volatile NTSTATUS cp_st = STATUS_SUCCESS;
+            APEX_TRY {
+                ProbeForWrite((void *)(uintptr_t)a3, sizeof(uint32_t), 4U);
+                if (to_copy > 0) {
+                    ProbeForWrite((void *)(uintptr_t)a1, to_copy, 1U);
+                    uint8_t *dst = (uint8_t *)(uintptr_t)a1;
+                    const uint8_t *src = g_ProcFileHandles64[slot].Buffer + g_ProcFileHandles64[slot].Offset;
+                    for (SIZE_T i = 0; i < to_copy; ++i) dst[i] = src[i];
+                }
+                *(uint32_t *)(uintptr_t)a3 = (uint32_t)to_copy;
+            } APEX_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
+                cp_st = ApexGetExceptionCode();
+            } APEX_END;
+            if (!NT_SUCCESS(cp_st)) return cp_st;
+            g_ProcFileHandles64[slot].Offset += to_copy;
+            return STATUS_SUCCESS;
+        }
+
+        case SYSCALL64_CLOSE_HANDLE: {
+            if (a0 < APEX64_FILE_HANDLE_BASE || a0 >= APEX64_FILE_HANDLE_BASE + APEX64_MAX_FILE_HANDLES) {
+                return STATUS_INVALID_HANDLE;
+            }
+            ULONG slot = (ULONG)(a0 - APEX64_FILE_HANDLE_BASE);
+            if (!g_ProcFileHandles64[slot].InUse) return STATUS_INVALID_HANDLE;
+            if (g_ProcFileHandles64[slot].Buffer) {
+                ExFreePoolWithTag(g_ProcFileHandles64[slot].Buffer, FAT_POOL_TAG);
+            }
+            g_ProcFileHandles64[slot].InUse  = FALSE;
+            g_ProcFileHandles64[slot].Buffer = NULL;
+            g_ProcFileHandles64[slot].Size   = 0;
+            g_ProcFileHandles64[slot].Offset = 0;
+            return STATUS_SUCCESS;
+        }
+
+        case SYSCALL64_GET_COMMAND_LINE: {
+            if (a0 == 0 || a1 == 0 || a1 > 1024ULL) return STATUS_INVALID_PARAMETER;
+            SIZE_T len = 0;
+            while (g_ProcCmdLine64[len] && len + 1U < (SIZE_T)a1) len++;
+            volatile NTSTATUS cp_st = STATUS_SUCCESS;
+            APEX_TRY {
+                ProbeForWrite((void *)(uintptr_t)a0, len + 1U, 1U);
+                char *dst = (char *)(uintptr_t)a0;
+                for (SIZE_T i = 0; i < len; ++i) dst[i] = g_ProcCmdLine64[i];
+                dst[len] = '\0';
+            } APEX_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
+                cp_st = ApexGetExceptionCode();
+            } APEX_END;
+            return cp_st;
+        }
+
         default:
             return STATUS_INVALID_SYSTEM_SERVICE;
     }
 }
 
 NTSTATUS Ps64RunNativePeImage(const uint8_t *raw_pe, SIZE_T raw_size, PCSTR name, NTSTATUS *out_exit) {
+    return Ps64RunNativePeImageEx(raw_pe, raw_size, name, name, out_exit);
+}
+
+NTSTATUS Ps64RunNativePeImageEx(const uint8_t *raw_pe, SIZE_T raw_size, PCSTR name, PCSTR cmdline, NTSTATUS *out_exit) {
     uint64_t saved_cr3 = 0;
     __asm__ __volatile__ ("movq %%cr3, %0" : "=r"(saved_cr3));
     uint64_t proc_cr3 = Mm64CreateAddressSpace();
@@ -665,6 +832,8 @@ NTSTATUS Ps64RunNativePeImage(const uint8_t *raw_pe, SIZE_T raw_size, PCSTR name
     /* Fresh per-process loader table for isolated address space */
     LdrInitialize();
     Pe64ResetDynamicLoadState();
+    ps64_reset_file_handles();
+    ps64_set_cmdline(cmdline, name);
 
     NTSTATUS exit_st = STATUS_UNSUCCESSFUL;
     PE64_LOADED_IMAGE pe;
@@ -715,6 +884,7 @@ NTSTATUS Ps64RunNativePeImage(const uint8_t *raw_pe, SIZE_T raw_size, PCSTR name
     st = STATUS_SUCCESS;
 
 cleanup:
+    ps64_reset_file_handles();
     g_InUser64 = FALSE;
     __asm__ __volatile__ ("movq %0, %%cr3" : : "r"(saved_cr3) : "memory");
     Mm64DestroyAddressSpace(proc_cr3);

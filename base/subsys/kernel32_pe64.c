@@ -23,6 +23,14 @@
 #define SYSCALL64_LDR_FINISH_LOAD    0x000EULL
 #define SYSCALL64_LDR_GET_PROC       0x000FULL
 #define SYSCALL64_LDR_UNLOAD_DLL     0x0010ULL
+#define SYSCALL64_OPEN_FILE          0x0011ULL
+#define SYSCALL64_READ_FILE          0x0012ULL
+#define SYSCALL64_CLOSE_HANDLE       0x0013ULL
+#define SYSCALL64_GET_COMMAND_LINE   0x0014ULL
+#define ERROR_FILE_NOT_FOUND         2U
+#define ERROR_ACCESS_DENIED          5U
+#define STATUS_ACCESS_DENIED         ((int32_t)0xC0000022L)
+#define STATUS_OBJECT_NAME_NOT_FOUND ((int32_t)0xC0000034L)
 
 #define PAGE64_PRESENT               0x0000000000000001ULL
 #define PAGE64_RW                    0x0000000000000002ULL
@@ -164,6 +172,8 @@ static uint32_t ntstatus_to_win32_err(int32_t st) {
         case STATUS_PROCEDURE_NOT_FOUND:   return ERROR_PROC_NOT_FOUND;
         case STATUS_DLL_NOT_FOUND:         return ERROR_MOD_NOT_FOUND;
         case STATUS_DLL_INIT_FAILED:       return ERROR_DLL_INIT_FAILED;
+        case STATUS_ACCESS_DENIED:         return ERROR_ACCESS_DENIED;
+        case STATUS_OBJECT_NAME_NOT_FOUND: return ERROR_FILE_NOT_FOUND;
         default:                           return ERROR_NOACCESS;
     }
 }
@@ -603,4 +613,277 @@ void *GetModuleHandleA(const char *lpModuleName) {
     }
     k32_set_err(ERROR_MOD_NOT_FOUND);
     return NULL;
+}
+
+/* =========================================================================
+ * Milestone 13: File Input, Command Line, and MinGW CRT Startup Support APIs
+ * ========================================================================= */
+__attribute__((ms_abi))
+void *CreateFileA(const char *lpFileName, uint32_t dwDesiredAccess, uint32_t dwShareMode,
+                  void *lpSecurityAttributes, uint32_t dwCreationDisposition,
+                  uint32_t dwFlagsAndAttributes, void *hTemplateFile) {
+    (void)dwShareMode; (void)lpSecurityAttributes; (void)dwFlagsAndAttributes; (void)hTemplateFile;
+    if (!lpFileName || lpFileName[0] == '\0') {
+        k32_set_err(ERROR_INVALID_PARAMETER);
+        return (void *)(uintptr_t)0xFFFFFFFFFFFFFFFFULL;
+    }
+    uint64_t handle = 0ULL;
+    int32_t st = (int32_t)apex_syscall4(SYSCALL64_OPEN_FILE,
+                                        (uint64_t)(uintptr_t)lpFileName,
+                                        (uint64_t)dwDesiredAccess,
+                                        (uint64_t)dwCreationDisposition,
+                                        (uint64_t)(uintptr_t)&handle);
+    if (st < 0 || handle == 0ULL) {
+        k32_set_err(ntstatus_to_win32_err(st));
+        return (void *)(uintptr_t)0xFFFFFFFFFFFFFFFFULL;
+    }
+    k32_set_err(ERROR_SUCCESS);
+    return (void *)(uintptr_t)handle;
+}
+
+__attribute__((ms_abi))
+int32_t ReadFile(void *hFile, void *lpBuffer, uint32_t nNumberOfBytesToRead,
+                 uint32_t *lpNumberOfBytesRead, void *lpOverlapped) {
+    (void)lpOverlapped;
+    if (!lpNumberOfBytesRead || (nNumberOfBytesToRead > 0U && !lpBuffer)) {
+        k32_set_err(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    uint32_t got = 0U;
+    int32_t st = (int32_t)apex_syscall4(SYSCALL64_READ_FILE,
+                                        (uint64_t)(uintptr_t)hFile,
+                                        (uint64_t)(uintptr_t)lpBuffer,
+                                        (uint64_t)nNumberOfBytesToRead,
+                                        (uint64_t)(uintptr_t)&got);
+    if (st < 0) {
+        *lpNumberOfBytesRead = 0U;
+        k32_set_err(ntstatus_to_win32_err(st));
+        return 0;
+    }
+    *lpNumberOfBytesRead = got;
+    k32_set_err(ERROR_SUCCESS);
+    return 1;
+}
+
+__attribute__((ms_abi))
+int32_t WriteFile(void *hFile, const void *lpBuffer, uint32_t nNumberOfBytesToWrite,
+                  uint32_t *lpNumberOfBytesWritten, void *lpOverlapped) {
+    (void)lpOverlapped;
+    uint64_t h = (uint64_t)(uintptr_t)hFile;
+    if (h == 0xFFFFFFF5ULL || h == 0xFFFFFFF4ULL || h == 1ULL || h == 2ULL) {
+        return WriteConsoleA(h, (const char *)lpBuffer, nNumberOfBytesToWrite, lpNumberOfBytesWritten, NULL);
+    }
+    if (lpNumberOfBytesWritten) *lpNumberOfBytesWritten = 0U;
+    k32_set_err(ERROR_ACCESS_DENIED);
+    return 0;
+}
+
+__attribute__((ms_abi))
+int32_t CloseHandle(void *hObject) {
+    int32_t st = (int32_t)apex_syscall4(SYSCALL64_CLOSE_HANDLE,
+                                        (uint64_t)(uintptr_t)hObject, 0, 0, 0);
+    if (st < 0) {
+        k32_set_err(ntstatus_to_win32_err(st));
+        return 0;
+    }
+    k32_set_err(ERROR_SUCCESS);
+    return 1;
+}
+
+__attribute__((ms_abi))
+uint32_t GetFileType(void *hFile) {
+    uint64_t h = (uint64_t)(uintptr_t)hFile;
+    if (h == 0xFFFFFFF6ULL || h == 0xFFFFFFF5ULL || h == 0xFFFFFFF4ULL) return 2U; /* FILE_TYPE_CHAR */
+    if (h >= 0x100ULL && h < 0x110ULL) return 1U; /* FILE_TYPE_DISK */
+    return 0U;
+}
+
+__attribute__((ms_abi))
+char *GetCommandLineA(void) {
+    char *cmd = (char *)(k32_get_peb() + 0xA00U);
+    int32_t st = (int32_t)apex_syscall4(SYSCALL64_GET_COMMAND_LINE,
+                                        (uint64_t)(uintptr_t)cmd, 256ULL, 0, 0);
+    if (st < 0) cmd[0] = '\0';
+    return cmd;
+}
+
+__attribute__((ms_abi))
+void InitializeCriticalSection(void *lpCriticalSection) {
+    if (lpCriticalSection) {
+        uint8_t *p = (uint8_t *)lpCriticalSection;
+        for (uint32_t i = 0; i < 40U; ++i) p[i] = 0U;
+    }
+}
+
+__attribute__((ms_abi))
+void EnterCriticalSection(void *lpCriticalSection) { (void)lpCriticalSection; }
+
+__attribute__((ms_abi))
+void LeaveCriticalSection(void *lpCriticalSection) { (void)lpCriticalSection; }
+
+__attribute__((ms_abi))
+void DeleteCriticalSection(void *lpCriticalSection) { (void)lpCriticalSection; }
+
+__attribute__((ms_abi))
+void GetStartupInfoA(void *lpStartupInfo) {
+    if (!lpStartupInfo) return;
+    uint8_t *p = (uint8_t *)lpStartupInfo;
+    for (uint32_t i = 0; i < 104U; ++i) p[i] = 0U;
+    *(uint32_t *)p = 104U;
+}
+
+__attribute__((ms_abi))
+void *GetCurrentProcess(void) { return (void *)(uintptr_t)0xFFFFFFFFFFFFFFFFULL; }
+
+__attribute__((ms_abi))
+uint32_t GetCurrentProcessId(void) { return 1U; }
+
+__attribute__((ms_abi))
+uint32_t GetCurrentThreadId(void) { return 1U; }
+
+__attribute__((ms_abi))
+int32_t TerminateProcess(void *hProcess, uint32_t uExitCode) {
+    (void)hProcess;
+    ExitProcess(uExitCode);
+    return 1;
+}
+
+__attribute__((ms_abi))
+uint32_t GetTickCount(void) { return (uint32_t)GetTickCount64(); }
+
+__attribute__((ms_abi))
+void GetSystemTimeAsFileTime(uint64_t *lpFileTime) {
+    if (lpFileTime) *lpFileTime = GetTickCount64() * 10000ULL;
+}
+
+__attribute__((ms_abi))
+int32_t QueryPerformanceCounter(uint64_t *lpPerfCount) {
+    if (lpPerfCount) *lpPerfCount = GetTickCount64();
+    return 1;
+}
+
+__attribute__((ms_abi))
+void Sleep(uint32_t dwMilliseconds) { (void)dwMilliseconds; }
+
+__attribute__((ms_abi))
+void *TlsGetValue(uint32_t dwTlsIndex) {
+    if (dwTlsIndex >= 64U) {
+        k32_set_err(ERROR_INVALID_PARAMETER);
+        return NULL;
+    }
+    uint64_t val = 0ULL;
+    uint64_t off = 0x1480ULL + ((uint64_t)dwTlsIndex * 8ULL);
+    __asm__ __volatile__ ("movq %%gs:(%1), %0" : "=r"(val) : "r"(off));
+    k32_set_err(ERROR_SUCCESS);
+    return (void *)(uintptr_t)val;
+}
+
+__attribute__((ms_abi))
+void *SetUnhandledExceptionFilter(void *lpTopLevelExceptionFilter) {
+    (void)lpTopLevelExceptionFilter;
+    return NULL;
+}
+
+__attribute__((ms_abi))
+int32_t UnhandledExceptionFilter(void *ExceptionInfo) {
+    (void)ExceptionInfo;
+    return 0;
+}
+
+typedef struct _K32_MBI {
+    uint64_t BaseAddress;
+    uint64_t AllocationBase;
+    uint32_t AllocationProtect;
+    uint32_t PartitionId;
+    uint64_t RegionSize;
+    uint32_t State;
+    uint32_t Protect;
+    uint32_t Type;
+    uint32_t Pad;
+} K32_MBI;
+
+__attribute__((ms_abi))
+size_t VirtualQuery(const void *lpAddress, void *lpBuffer, size_t dwLength) {
+    if (!lpBuffer || dwLength < sizeof(K32_MBI)) {
+        k32_set_err(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    uint64_t pte = 0ULL;
+    int32_t st = (int32_t)apex_syscall4(SYSCALL64_QUERY_VM_PROT,
+                                        (uint64_t)(uintptr_t)lpAddress,
+                                        (uint64_t)(uintptr_t)&pte, 0, 0);
+    if (st < 0) {
+        k32_set_err(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    K32_MBI *mbi = (K32_MBI *)lpBuffer;
+    uint64_t base = ((uint64_t)(uintptr_t)lpAddress) & ~4095ULL;
+    uint32_t prot = pte_to_win32_prot(pte);
+    mbi->BaseAddress       = base;
+    mbi->AllocationBase    = base;
+    mbi->AllocationProtect = prot;
+    mbi->PartitionId       = 0U;
+    mbi->RegionSize        = 4096ULL;
+    mbi->State             = MEM_COMMIT;
+    mbi->Protect           = prot;
+    mbi->Type              = 0x20000U; /* MEM_PRIVATE */
+    mbi->Pad               = 0U;
+    return sizeof(K32_MBI);
+}
+
+__attribute__((ms_abi))
+int32_t RtlAddFunctionTable(void *FunctionTable, uint32_t EntryCount, uint64_t BaseAddress) {
+    (void)FunctionTable; (void)EntryCount; (void)BaseAddress;
+    return 1;
+}
+
+__attribute__((ms_abi))
+void RtlCaptureContext(void *ContextRecord) { (void)ContextRecord; }
+
+__attribute__((ms_abi))
+void *RtlLookupFunctionEntry(uint64_t ControlPc, uint64_t *ImageBase, void *HistoryTable) {
+    (void)ControlPc; (void)ImageBase; (void)HistoryTable;
+    return NULL;
+}
+
+__attribute__((ms_abi))
+void *RtlVirtualUnwind(uint32_t HandlerType, uint64_t ImageBase, uint64_t ControlPc,
+                       void *FunctionEntry, void *ContextRecord, void **HandlerData,
+                       uint64_t *EstablisherFrame, void *ContextPointers) {
+    (void)HandlerType; (void)ImageBase; (void)ControlPc; (void)FunctionEntry;
+    (void)ContextRecord; (void)HandlerData; (void)EstablisherFrame; (void)ContextPointers;
+    return NULL;
+}
+
+__attribute__((ms_abi))
+int32_t IsDBCSLeadByteEx(uint32_t CodePage, uint8_t TestChar) {
+    (void)CodePage; (void)TestChar;
+    return 0;
+}
+
+__attribute__((ms_abi))
+int32_t MultiByteToWideChar(uint32_t cp, uint32_t flags, const char *src, int32_t src_len,
+                            uint16_t *dst, int32_t dst_len) {
+    (void)cp; (void)flags;
+    if (!src) return 0;
+    int32_t len = src_len;
+    if (len < 0) { len = 0; while (src[len]) len++; len++; }
+    if (!dst || dst_len == 0) return len;
+    int32_t n = (len < dst_len) ? len : dst_len;
+    for (int32_t i = 0; i < n; ++i) dst[i] = (uint16_t)(uint8_t)src[i];
+    return n;
+}
+
+__attribute__((ms_abi))
+int32_t WideCharToMultiByte(uint32_t cp, uint32_t flags, const uint16_t *src, int32_t src_len,
+                            char *dst, int32_t dst_len, const char *def_ch, int32_t *used_def) {
+    (void)cp; (void)flags; (void)def_ch;
+    if (used_def) *used_def = 0;
+    if (!src) return 0;
+    int32_t len = src_len;
+    if (len < 0) { len = 0; while (src[len]) len++; len++; }
+    if (!dst || dst_len == 0) return len;
+    int32_t n = (len < dst_len) ? len : dst_len;
+    for (int32_t i = 0; i < n; ++i) dst[i] = (char)(src[i] & 0x7FU);
+    return n;
 }

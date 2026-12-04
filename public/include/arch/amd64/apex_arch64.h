@@ -175,6 +175,11 @@ void __attribute__((noreturn)) Ps64TerminateCurrentNative(NTSTATUS exit_status);
 #define SYSCALL64_LDR_FINISH_LOAD    0x000EU
 #define SYSCALL64_LDR_GET_PROC       0x000FU
 #define SYSCALL64_LDR_UNLOAD_DLL     0x0010U
+#define SYSCALL64_OPEN_FILE          0x0011U
+#define SYSCALL64_READ_FILE          0x0012U
+#define SYSCALL64_CLOSE_HANDLE       0x0013U
+#define SYSCALL64_GET_COMMAND_LINE   0x0014U
+NTSTATUS Ps64RunNativePeImageEx(const uint8_t *raw_pe, SIZE_T raw_size, PCSTR name, PCSTR cmdline, NTSTATUS *out_exit);
 
 typedef struct _APEX_LDR64_LOAD_INFO {
     uint64_t ImageBase;

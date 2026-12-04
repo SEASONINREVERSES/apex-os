@@ -956,6 +956,23 @@ static void mount_hive_and_exec_disk64(void) {
             (void)stale_loaded;
         }
     }
+    {
+        uint8_t *m13_raw = NULL;
+        SIZE_T m13_sz = 0;
+        if (NT_SUCCESS(Fat32ReadWholeFile("\\APEX\\EXTCKSUM.EXE", &m13_raw, &m13_sz))) {
+            uint64_t m13_pages_before = Mm64GetActivePages();
+            NTSTATUS m13_ex = STATUS_UNSUCCESSFUL;
+            NTSTATUS m13_r  = Ps64RunNativePeImageEx(m13_raw, m13_sz, "EXTCKSUM.EXE", "EXTCKSUM.EXE \\APEX\\M13FIX.TXT", &m13_ex);
+            ExFreePoolWithTag(m13_raw, FAT_POOL_TAG);
+            uint64_t m13_pages_after = Mm64GetActivePages();
+            if (NT_SUCCESS(m13_r) && m13_ex == STATUS_SUCCESS && m13_pages_before == m13_pages_after) {
+                Hal64Puts("[EXTM13_64] External CRT-linked EXTCKSUM.EXE PASS (0 leaked pages)\n");
+            } else {
+                Hal64Puts("[EXTM13_64] External CRT-linked EXTCKSUM.EXE FAIL\n");
+                r2 = STATUS_UNSUCCESSFUL;
+            }
+        }
+    }
     uint64_t pages_after = Mm64GetActivePages();
 
     static const uint8_t bad_pe[16] = { 'M', 'Z', 0, 0 };
