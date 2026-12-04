@@ -55,13 +55,14 @@ static void write_hex(uint64_t v) {
 
 static int64_t raw_syscall1(uint64_t num, uint64_t a0) {
     int64_t ret;
-    register uint64_t r10 __asm__("r10") = 0;
+    register uint64_t r10 __asm__("r10") = a0;
+    register uint64_t rdx __asm__("rdx") = 0;
     register uint64_t r8  __asm__("r8")  = 0;
     register uint64_t r9  __asm__("r9")  = 0;
     __asm__ __volatile__ (
         "syscall"
         : "=a"(ret)
-        : "a"(num), "D"(a0), "S"(0ULL), "d"(0ULL), "r"(r10), "r"(r8), "r"(r9)
+        : "a"(num), "r"(r10), "r"(rdx), "r"(r8), "r"(r9)
         : "rcx", "r11", "memory"
     );
     return ret;
