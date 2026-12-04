@@ -1043,7 +1043,7 @@ __attribute__((ms_abi))
 int32_t fileno(void *f) { return _fileno(f); }
 
 __attribute__((ms_abi))
-int32_t _isatty(int32_t fd) { return (fd >= 0 && fd <= 2) ? 1 : 0; }
+int32_t _isatty(int32_t fd) { (void)fd; return 0; }
 
 __attribute__((ms_abi))
 int32_t isatty(int32_t fd) { return _isatty(fd); }

@@ -392,7 +392,7 @@ $(XXD_EXE): $(XXD_SRC)
 	@mkdir -p $(dir $@)
 	x86_64-w64-mingw32-gcc -O2 -DWIN32 $< -o $@
 	@echo "[M16] Exercised PE32+ imports for unmodified XXD.EXE:"
-	x86_64-w64-mingw32-objdump -p $@ | grep -E 'DLL Name:|^[[:space:]]+[0-9a-fA-F]+[[:space:]]+[0-9a-fA-F]+[[:space:]]+[A-Za-z_]' || true
+	x86_64-w64-mingw32-objdump -p $@ | awk '/DLL Name:/ || /^[[:space:]]+[0-9a-fA-F]+[[:space:]]+[0-9a-fA-F]+[[:space:]]+[^0-9]/' || true
 
 $(EXTCKSUM_EXE): apps/ext_compat/ext_cksum.c
 	@mkdir -p $(dir $@)
