@@ -386,18 +386,18 @@ $(MSVCRT_BIN): $(MSVCRT_ELF)
 	$(OBJCOPY) -O binary $< $@
 
 $(MSVCRT_DLL): $(MSVCRT_ELF) $(MSVCRT_BIN) tools/mkpe64_dll.py
-	python3 tools/mkpe64_dll.py --image-base 0x184000000 MSVCRT.DLL $(MSVCRT_ELF) $(MSVCRT_BIN) $(MSVCRT_DLL) _fmode _commode _acmdln __initenv _iob __getmainargs __set_app_type __setusermatherr __lconv_init _initterm _initterm_e _onexit atexit __dllonexit _cexit exit _exit _amsg_exit abort __C_specific_handler __iob_func __acrt_iob_func _lock _unlock signal _set_invalid_parameter_handler __p__fmode __p__commode __p___argc __p___argv __p__acmdln _errno malloc calloc realloc free memcpy memmove memset memcmp strlen strcmp strncmp strcpy strchr strerror putchar fputc fputs puts fwrite fflush vfprintf fprintf printf snprintf sprintf __mb_cur_max ___lc_codepage_func ___mb_cur_max_func _fpreset _c_exit _setmode _fileno localeconv setlocale vsnprintf _vsnprintf _snprintf _vscprintf strnlen wcslen memchr strncpy strcat strrchr strstr mbrtowc wcrtomb _ismbblead raise getenv _matherr fgetc getc _filbuf putc _flsbuf ungetc fgets fread fseek ftell rewind fopen fclose ferror feof clearerr perror setmode fileno _isatty isatty __pctype_func _isctype isupper islower isalpha isdigit isalnum isxdigit isspace isprint toupper tolower strtol strtoul strtoll strtoull atoi atol
+	python3 tools/mkpe64_dll.py --image-base 0x184000000 MSVCRT.DLL $(MSVCRT_ELF) $(MSVCRT_BIN) $(MSVCRT_DLL) _fmode _commode _acmdln __initenv _iob __getmainargs __set_app_type __setusermatherr __lconv_init _initterm _initterm_e _onexit atexit __dllonexit _cexit exit _exit _amsg_exit abort __C_specific_handler __iob_func __acrt_iob_func _lock _unlock signal _set_invalid_parameter_handler __p__fmode __p__commode __p___argc __p___argv __p__acmdln _errno malloc calloc realloc free memcpy memmove memset memcmp strlen strcmp strncmp strcpy strchr strerror putchar fputc fputs puts fwrite fflush vfprintf fprintf printf snprintf sprintf __mb_cur_max ___lc_codepage_func ___mb_cur_max_func _fpreset _c_exit _setmode _fileno localeconv setlocale vsnprintf _vsnprintf _snprintf _vscprintf strnlen wcslen memchr strncpy strcat strrchr strstr mbrtowc wcrtomb _ismbblead raise getenv _matherr fgetc getc _filbuf putc _flsbuf ungetc fgets fread fseek ftell rewind fopen fclose ferror feof clearerr perror setmode fileno _isatty isatty __pctype_func _isctype isupper islower isalpha isdigit isalnum isxdigit isspace isprint toupper tolower strtol strtoul strtoll strtoull atoi atol _open open _close close _read read _write write _lseek lseek _fdopen fdopen _fseeki64 _ftelli64 vprintf vsprintf
 
 $(XXD_EXE): $(XXD_SRC)
 	@mkdir -p $(dir $@)
 	x86_64-w64-mingw32-gcc -O2 -DWIN32 $< -o $@
 	@echo "[M16] Exercised PE32+ imports for unmodified XXD.EXE:"
-	x86_64-w64-mingw32-objdump -p $@ | grep -E 'DLL Name:|^[[:space:]]+[0-9a-f]+[[:space:]]+[0-9]+[[:space:]]+' || true
+	x86_64-w64-mingw32-objdump -p $@ | grep -E 'DLL Name:|^[[:space:]]+[0-9a-fA-F]+[[:space:]]+[0-9a-fA-F]+[[:space:]]+[A-Za-z_]' || true
 
 $(EXTCKSUM_EXE): apps/ext_compat/ext_cksum.c
 	@mkdir -p $(dir $@)
 	x86_64-w64-mingw32-gcc -O2 -Wall -Wextra $< -o $@
-	x86_64-w64-mingw32-objdump -p $@ | grep -E 'DLL Name:|^[[:space:]]+[0-9a-f]+[[:space:]]+[0-9]+[[:space:]]+' || true
+	x86_64-w64-mingw32-objdump -p $@ | grep -E 'DLL Name:|^[[:space:]]+[0-9a-fA-F]+[[:space:]]+[0-9a-fA-F]+[[:space:]]+[A-Za-z_]' || true
 
 $(EXTMOD_DLL): apps/ext_compat/ext_mod.c
 	@mkdir -p $(dir $@)

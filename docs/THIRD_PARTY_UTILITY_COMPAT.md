@@ -6,7 +6,7 @@
 - **Source File:** `src/xxd/xxd.c` (unmodified)
 - **Pinned Version / Commit:** `v9.1.1616` (commit `eeef7c77436a78cd27047b0f5fa6925d56de3cb0`, which includes the CVE-2025-9390 fix)
 - **License:** Vim License (open-source, GPL-compatible, Juergen Weigert / Vim Project)
-- **Fetch Script:** `tools/fetch_m16_xxd.sh` downloads the exact pinned commit into `third_party/xxd/xxd.c` and logs its SHA-256 digest in CI.
+- **Fetch Script:** `tools/fetch_m16_xxd.sh` downloads the exact pinned commit into `third_party/xxd/xxd.c` and verifies its pinned SHA-256 digest (`722d845d0457d22648fb0a960f81c9098d59ad8df0a437a716edb8ac1a7d5fb3`) in CI.
 
 ## 2. Build Configuration (Zero Source Modifications)
 - **Compiler:** `x86_64-w64-mingw32-gcc` (Ubuntu CI MinGW-w64 cross-toolchain)
@@ -25,7 +25,7 @@
   ```
 
 ## 4. Exercised Runtime Surface vs. Known Limitations
-- **Exercised `MSVCRT.DLL` surface (121 exports):** `crt2.o` startup (`__getmainargs`, `_initterm`, `_initterm_e`, `atexit`, `exit`, `_cexit`, `_iob` 48-byte `_iobuf` ABI), buffered `FILE *` stdio (`fopen`, `fgetc`/`getc`/`_filbuf`, `fputc`/`putc`/`_flsbuf`, `fputs`, `fwrite`, `fprintf`/`vfprintf`, `fflush`, `fclose`, `feof`, `ferror`, `perror`, `_fileno`/`fileno`, `_setmode`/`setmode`), heap (`malloc`/`calloc`/`realloc`/`free`), string/ctype/parsing (`strlen`, `strcmp`, `strncmp`, `strtol`, `isalnum`, `tolower`, `toupper`, `__pctype_func`, `_isctype`).
+- **Exercised `MSVCRT.DLL` surface (138 exports):** `crt2.o` startup (`__getmainargs`, `_initterm`, `_initterm_e`, `atexit`, `exit`, `_cexit`, `_iob` 48-byte `_iobuf` ABI), buffered `FILE *` stdio (`fopen`, `fgetc`/`getc`/`_filbuf`, `fputc`/`putc`/`_flsbuf`, `fputs`, `fwrite`, `fprintf`/`vfprintf`, `fflush`, `fclose`, `feof`, `ferror`, `perror`, `_fileno`/`fileno`, `_setmode`/`setmode`), heap (`malloc`/`calloc`/`realloc`/`free`), string/ctype/parsing (`strlen`, `strcmp`, `strncmp`, `strtol`, `isalnum`, `tolower`, `toupper`, `__pctype_func`, `_isctype`).
 - **Exercised `KERNEL32.DLL` surface (78 exports):** `GetCommandLineA`, `GetStdHandle`, `WriteConsoleA`, `CreateFileA`, `ReadFile`, `CloseHandle`, `ExitProcess`, `VirtualAlloc`/`VirtualFree`/`VirtualProtect`, `SetConsoleMode`, `GetConsoleOutputCP`, plus MinGW startup hooks.
 - **Known Limitations (Explicitly Outside Milestone 16 Scope):**
   - Read-only FAT32 file I/O (`fopen(..., "wb")` output-file creation is not implemented yet; `xxd` writes to `stdout`).

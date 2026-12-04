@@ -1143,3 +1143,88 @@ int32_t atoi(const char *s) { return (int32_t)strtoll(s, NULL, 10); }
 
 __attribute__((ms_abi))
 long atol(const char *s) { return (long)strtoll(s, NULL, 10); }
+
+/* =========================================================================
+ * Low-level CRT fd I/O & 64-bit seek helpers (for unmodified upstream C utilities)
+ * ========================================================================= */
+__attribute__((ms_abi))
+int32_t _open(const char *path, int32_t oflag, ...) {
+    (void)path; (void)oflag;
+    g_errno_val = 13; /* EACCES (read-only FAT32) */
+    return -1;
+}
+
+__attribute__((ms_abi))
+int32_t open(const char *path, int32_t oflag, ...) {
+    (void)path; (void)oflag;
+    g_errno_val = 13;
+    return -1;
+}
+
+__attribute__((ms_abi))
+int32_t _close(int32_t fd) { (void)fd; return 0; }
+
+__attribute__((ms_abi))
+int32_t close(int32_t fd) { (void)fd; return 0; }
+
+__attribute__((ms_abi))
+int32_t _read(int32_t fd, void *buf, uint32_t count) {
+    (void)fd; (void)buf; (void)count;
+    return -1;
+}
+
+__attribute__((ms_abi))
+int32_t read(int32_t fd, void *buf, uint32_t count) { return _read(fd, buf, count); }
+
+__attribute__((ms_abi))
+int32_t _write(int32_t fd, const void *buf, uint32_t count) {
+    if ((fd == 1 || fd == 2) && buf && count > 0U) {
+        crt_write_stdout((const char *)buf, (size_t)count);
+        return (int32_t)count;
+    }
+    return -1;
+}
+
+__attribute__((ms_abi))
+int32_t write(int32_t fd, const void *buf, uint32_t count) { return _write(fd, buf, count); }
+
+__attribute__((ms_abi))
+long _lseek(int32_t fd, long off, int32_t whence) {
+    (void)fd; (void)off; (void)whence;
+    return -1L;
+}
+
+__attribute__((ms_abi))
+long lseek(int32_t fd, long off, int32_t whence) { return _lseek(fd, off, whence); }
+
+__attribute__((ms_abi))
+void *_fdopen(int32_t fd, const char *mode) {
+    (void)mode;
+    if (fd == 0) return &_iob[0];
+    if (fd == 1) return &_iob[1];
+    if (fd == 2) return &_iob[2];
+    return NULL;
+}
+
+__attribute__((ms_abi))
+void *fdopen(int32_t fd, const char *mode) { return _fdopen(fd, mode); }
+
+__attribute__((ms_abi))
+int32_t _fseeki64(void *stream, int64_t off, int32_t whence) {
+    return fseek(stream, (long)off, whence);
+}
+
+__attribute__((ms_abi))
+int64_t _ftelli64(void *stream) {
+    return (int64_t)ftell(stream);
+}
+
+__attribute__((ms_abi))
+int32_t vprintf(const char *fmt, __builtin_ms_va_list ap) {
+    return vfprintf(&_iob[1], fmt, ap);
+}
+
+__attribute__((ms_abi))
+int32_t vsprintf(char *dst, const char *fmt, __builtin_ms_va_list ap) {
+    return (int32_t)crt_vformat(dst, 1024U, fmt, ap);
+}
