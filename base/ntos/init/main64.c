@@ -992,6 +992,25 @@ static void mount_hive_and_exec_disk64(void) {
             }
         }
     }
+    {
+        uint8_t *m17_raw = NULL;
+        SIZE_T m17_sz = 0;
+        if (NT_SUCCESS(Fat32ReadWholeFile("\\APEX\\EXTM17.EXE", &m17_raw, &m17_sz))) {
+            ExFreePoolWithTag(m17_raw, FAT_POOL_TAG);
+            uint64_t m17_pages_before = Mm64GetActivePages();
+            NTSTATUS m17_ex = STATUS_UNSUCCESSFUL;
+            NTSTATUS m17_r  = launch_disk_pe64_ex("\\APEX\\EXTM17.EXE", &m17_ex);
+            uint64_t m17_pages_after = Mm64GetActivePages();
+            ULONG stale_loading = LdrGetLoadingModuleCount();
+            if (NT_SUCCESS(m17_r) && m17_ex == STATUS_SUCCESS &&
+                m17_pages_before == m17_pages_after && stale_loading == 0U) {
+                Hal64Puts("[EXTM17_64] Preemptive heap & loader concurrency PASS (0 leaked pages, 0 stale modules)\n");
+            } else {
+                Hal64Puts("[EXTM17_64] Preemptive heap & loader concurrency FAIL\n");
+                r2 = STATUS_UNSUCCESSFUL;
+            }
+        }
+    }
     uint64_t pages_after = Mm64GetActivePages();
 
     static const uint8_t bad_pe[16] = { 'M', 'Z', 0, 0 };

@@ -232,6 +232,8 @@ NTSTATUS LdrBeginModuleLoad(PCSTR name, PAPEX_LDR_MODULE *out_slot) {
             g_LdrModules[i].EntryPoint    = 0;
             g_LdrModules[i].SizeOfImage   = 0;
             g_LdrModules[i].RefCount      = 0U;
+            g_LdrModules[i].OwnerTid      = 0ULL;
+            g_LdrModules[i].TxId          = 0U;
             str_copy_safe(g_LdrModules[i].Name, resolved, APEX_LDR_MAX_NAME_LEN);
             *out_slot = &g_LdrModules[i];
             return STATUS_SUCCESS;
@@ -370,6 +372,106 @@ NTSTATUS LdrUnloadModule(PAPEX_LDR_MODULE mod,
     }
     if (out_unloaded) *out_unloaded = TRUE;
     return STATUS_SUCCESS;
+}
+
+PAPEX_LDR_MODULE LdrFindLoadingModuleByName(PCSTR name) {
+    if (!name || name[0] == '\0') return NULL;
+    PCSTR resolved = LdrResolveApiSet(name);
+    for (ULONG i = 0; i < APEX_LDR_MAX_MODULES; ++i) {
+        if (g_LdrModules[i].InUse &&
+            g_LdrModules[i].State == APEX_LDR_STATE_LOADING &&
+            str_ieq(g_LdrModules[i].Name, resolved)) {
+            return &g_LdrModules[i];
+        }
+    }
+    return NULL;
+}
+
+BOOLEAN LdrIsModuleUnloading(PCSTR name) {
+    if (!name || name[0] == '\0') return FALSE;
+    PCSTR resolved = LdrResolveApiSet(name);
+    for (ULONG i = 0; i < APEX_LDR_MAX_MODULES; ++i) {
+        if (g_LdrModules[i].InUse &&
+            g_LdrModules[i].State == APEX_LDR_STATE_UNLOADING &&
+            str_ieq(g_LdrModules[i].Name, resolved)) {
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+PAPEX_LDR_MODULE LdrFindUnloadingModuleByBase(uintptr_t image_base) {
+    if (image_base == 0) return NULL;
+    for (ULONG i = 0; i < APEX_LDR_MAX_MODULES; ++i) {
+        if (g_LdrModules[i].InUse &&
+            g_LdrModules[i].State == APEX_LDR_STATE_UNLOADING &&
+            g_LdrModules[i].ImageBase == image_base) {
+            return &g_LdrModules[i];
+        }
+    }
+    return NULL;
+}
+
+NTSTATUS LdrBeginModuleUnload(PAPEX_LDR_MODULE mod) {
+    if (!mod || mod < &g_LdrModules[0] || mod >= &g_LdrModules[APEX_LDR_MAX_MODULES]) {
+        return STATUS_INVALID_HANDLE;
+    }
+    if (!mod->InUse || mod->State != APEX_LDR_STATE_LOADED || mod->RefCount != 1U) {
+        return STATUS_INVALID_HANDLE;
+    }
+    mod->RefCount = 0U;
+    mod->State    = APEX_LDR_STATE_UNLOADING;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS LdrFinalizeModuleUnload(PAPEX_LDR_MODULE mod, APEX_LDR_EVICT_CB on_evict) {
+    if (!mod || mod < &g_LdrModules[0] || mod >= &g_LdrModules[APEX_LDR_MAX_MODULES]) {
+        return STATUS_INVALID_HANDLE;
+    }
+    if (!mod->InUse || mod->State != APEX_LDR_STATE_UNLOADING) {
+        return STATUS_INVALID_HANDLE;
+    }
+    uintptr_t base = mod->ImageBase;
+    ULONG     sz   = mod->SizeOfImage;
+    mod->InUse         = FALSE;
+    mod->State         = APEX_LDR_STATE_FREE;
+    mod->Is64Bit       = FALSE;
+    mod->DllMainCalled = FALSE;
+    mod->ImageBase     = 0;
+    mod->EntryPoint    = 0;
+    mod->SizeOfImage   = 0;
+    mod->RefCount      = 0U;
+    mod->OwnerTid      = 0ULL;
+    mod->TxId          = 0U;
+    mod->Name[0]       = '\0';
+    if (on_evict && base != 0 && sz > 0) {
+        on_evict(base, sz);
+    }
+    return STATUS_SUCCESS;
+}
+
+void LdrRollbackTransaction(uint32_t tx_id, APEX_LDR_EVICT_CB on_evict) {
+    if (tx_id == 0U) return;
+    for (ULONG i = 0; i < APEX_LDR_MAX_MODULES; ++i) {
+        if (g_LdrModules[i].InUse && g_LdrModules[i].TxId == tx_id) {
+            uintptr_t base = g_LdrModules[i].ImageBase;
+            ULONG     sz   = g_LdrModules[i].SizeOfImage;
+            g_LdrModules[i].InUse         = FALSE;
+            g_LdrModules[i].State         = APEX_LDR_STATE_FREE;
+            g_LdrModules[i].Is64Bit       = FALSE;
+            g_LdrModules[i].DllMainCalled = FALSE;
+            g_LdrModules[i].ImageBase     = 0;
+            g_LdrModules[i].EntryPoint    = 0;
+            g_LdrModules[i].SizeOfImage   = 0;
+            g_LdrModules[i].RefCount      = 0U;
+            g_LdrModules[i].OwnerTid      = 0ULL;
+            g_LdrModules[i].TxId          = 0U;
+            g_LdrModules[i].Name[0]       = '\0';
+            if (on_evict && base != 0 && sz > 0) {
+                on_evict(base, sz);
+            }
+        }
+    }
 }
 
 NTSTATUS LdrRegisterModule(PCSTR name,

@@ -25,9 +25,10 @@ typedef struct __attribute__((packed)) _IMAGE_IMPORT_BY_NAME {
 } IMAGE_IMPORT_BY_NAME;
 
 typedef enum _APEX_LDR_MOD_STATE {
-    APEX_LDR_STATE_FREE    = 0,
-    APEX_LDR_STATE_LOADING = 1,
-    APEX_LDR_STATE_LOADED  = 2
+    APEX_LDR_STATE_FREE      = 0,
+    APEX_LDR_STATE_LOADING   = 1,
+    APEX_LDR_STATE_LOADED    = 2,
+    APEX_LDR_STATE_UNLOADING = 3
 } APEX_LDR_MOD_STATE;
 
 typedef struct _APEX_LDR_MODULE {
@@ -39,6 +40,8 @@ typedef struct _APEX_LDR_MODULE {
     uintptr_t          EntryPoint;
     ULONG              SizeOfImage;
     ULONG              RefCount;
+    uint64_t           OwnerTid;
+    uint32_t           TxId;
     char               Name[APEX_LDR_MAX_NAME_LEN];
 } APEX_LDR_MODULE, *PAPEX_LDR_MODULE;
 
@@ -86,6 +89,12 @@ NTSTATUS         LdrFinalizeModuleLoad(PAPEX_LDR_MODULE slot,
 NTSTATUS         LdrUnloadModule(PAPEX_LDR_MODULE mod,
                                  APEX_LDR_EVICT_CB on_evict,
                                  BOOLEAN *out_unloaded);
+PAPEX_LDR_MODULE LdrFindLoadingModuleByName(PCSTR name);
+BOOLEAN          LdrIsModuleUnloading(PCSTR name);
+PAPEX_LDR_MODULE LdrFindUnloadingModuleByBase(uintptr_t image_base);
+NTSTATUS         LdrBeginModuleUnload(PAPEX_LDR_MODULE mod);
+NTSTATUS         LdrFinalizeModuleUnload(PAPEX_LDR_MODULE mod, APEX_LDR_EVICT_CB on_evict);
+void             LdrRollbackTransaction(uint32_t tx_id, APEX_LDR_EVICT_CB on_evict);
 
 /* Phase 15C DLL Provenance & Selective Wine LGPL-2.1 Load Policy */
 typedef enum _APEX_DLL_POLICY {

@@ -344,6 +344,8 @@ typedef struct _PS64_USER_THREAD {
     BOOLEAN       Exited;
     uint64_t      Tid;
     uint64_t      TebVa;
+    uint64_t      StackBase;
+    uint64_t      StackSize;
     NTSTATUS      ExitStatus;
     KTRAP_FRAME64 TrapFrame;
     uint8_t       FxSaveArea[512] __attribute__((aligned(16)));
@@ -415,6 +417,12 @@ void Ke64ReleaseSpinLockIrqRestore(KSPIN_LOCK64 *lock, const KLOCK_STATE64 *stat
 
 uint64_t Ke64GetPreemptSwitchCount(void) { return g_PreemptSwitches64; }
 uint64_t Ke64GetKernelDeferredPreemptCount(void) { return g_KernelDeferredPreempts64; }
+uint64_t Ke64GetCurrentUserTid(void) {
+    if (g_CurUserThreadIdx64 < MAX_USER_THREADS64 && g_UserThreads64[g_CurUserThreadIdx64].Active) {
+        return g_UserThreads64[g_CurUserThreadIdx64].Tid;
+    }
+    return 1ULL;
+}
 
 void KiTrapHandler64(PKTRAP_FRAME64 frame) {
     g_BspPcr64.InterruptCount++;
@@ -944,6 +952,143 @@ NTSTATUS KiDispatchSyscall64(uint64_t ordinal, uint64_t a0, uint64_t a1, uint64_
             Ke64ReleaseSpinLockIrqRestore(&g_SchedLock64, &ls);
             Ps64TerminateCurrentNative(STATUS_SUCCESS);
         }
+
+        case SYSCALL64_CREATE_THREAD: {
+            uint64_t entry_va  = a0;
+            uint64_t param     = a1;
+            uint64_t req_stack = (a2 >= 0x4000ULL && a2 <= 0x20000ULL) ? ((a2 + 4095ULL) & ~4095ULL) : 0x10000ULL;
+            if (entry_va == 0ULL || entry_va >= 0x0000800000000000ULL) {
+                return STATUS_INVALID_PARAMETER;
+            }
+            KLOCK_STATE64 ls;
+            Ke64AcquireSpinLockIrqSave(&g_SchedLock64, DISPATCH_LEVEL, &ls);
+            uint32_t slot = MAX_USER_THREADS64;
+            for (uint32_t i = 1U; i < MAX_USER_THREADS64; ++i) {
+                if (!g_UserThreads64[i].Active) {
+                    slot = i;
+                    break;
+                }
+            }
+            if (slot == MAX_USER_THREADS64) {
+                Ke64ReleaseSpinLockIrqRestore(&g_SchedLock64, &ls);
+                return STATUS_NO_MEMORY;
+            }
+            /* Reserve slot before releasing sched lock for page allocation */
+            g_UserThreads64[slot].Active = TRUE;
+            g_UserThreads64[slot].Exited = TRUE;
+            Ke64ReleaseSpinLockIrqRestore(&g_SchedLock64, &ls);
+
+            uint64_t w_stack_lo  = 0x0000000000900000ULL + ((uint64_t)slot * 0x00040000ULL);
+            uint64_t w_stack_top = w_stack_lo + req_stack;
+            uint64_t w_teb_va    = 0x000000007FFDF000ULL - ((uint64_t)slot * 0x2000ULL);
+            NTSTATUS st1 = Mm64AllocUserRegion(w_stack_lo, req_stack, PAGE64_USER | PAGE64_RW | PAGE64_NX);
+            if (!NT_SUCCESS(st1)) {
+                Ke64AcquireSpinLockIrqSave(&g_SchedLock64, DISPATCH_LEVEL, &ls);
+                g_UserThreads64[slot].Active = FALSE;
+                g_UserThreads64[slot].Exited = FALSE;
+                Ke64ReleaseSpinLockIrqRestore(&g_SchedLock64, &ls);
+                return st1;
+            }
+            NTSTATUS st2 = Mm64AllocUserRegion(w_teb_va, PAGE_SIZE, PAGE64_USER | PAGE64_RW | PAGE64_NX);
+            if (!NT_SUCCESS(st2)) {
+                Mm64FreeUserRegion(w_stack_lo, req_stack);
+                Ke64AcquireSpinLockIrqSave(&g_SchedLock64, DISPATCH_LEVEL, &ls);
+                g_UserThreads64[slot].Active = FALSE;
+                g_UserThreads64[slot].Exited = FALSE;
+                Ke64ReleaseSpinLockIrqRestore(&g_SchedLock64, &ls);
+                return st2;
+            }
+
+            uint64_t w_tid = 9ULL + (uint64_t)slot;
+            PTEB64 w_teb = (PTEB64)(uintptr_t)w_teb_va;
+            w_teb->ExceptionList           = 0xFFFFFFFFFFFFFFFFULL;
+            w_teb->StackBase               = w_stack_top;
+            w_teb->StackLimit              = w_stack_lo;
+            w_teb->Self                    = w_teb_va;
+            w_teb->UniqueProcess           = 8ULL;
+            w_teb->UniqueThread            = w_tid;
+            w_teb->ProcessEnvironmentBlock = 0x000000007FFE0000ULL;
+            w_teb->LastErrorValue          = 0U;
+
+            Ke64AcquireSpinLockIrqSave(&g_SchedLock64, DISPATCH_LEVEL, &ls);
+            g_UserThreads64[slot].Tid        = w_tid;
+            g_UserThreads64[slot].TebVa      = w_teb_va;
+            g_UserThreads64[slot].StackBase  = w_stack_lo;
+            g_UserThreads64[slot].StackSize  = req_stack;
+            g_UserThreads64[slot].ExitStatus = STATUS_PENDING;
+            init_user_fxsave64(g_UserThreads64[slot].FxSaveArea);
+            {
+                uint8_t *tf = (uint8_t *)&g_UserThreads64[slot].TrapFrame;
+                for (uint32_t j = 0; j < sizeof(KTRAP_FRAME64); ++j) tf[j] = 0;
+                g_UserThreads64[slot].TrapFrame.Rip    = entry_va;
+                g_UserThreads64[slot].TrapFrame.Rcx    = param;
+                g_UserThreads64[slot].TrapFrame.Cs     = 0x23ULL;
+                g_UserThreads64[slot].TrapFrame.Rflags = 0x202ULL;
+                g_UserThreads64[slot].TrapFrame.Rsp    = w_stack_top - 40ULL;
+                g_UserThreads64[slot].TrapFrame.Ss     = 0x1BULL;
+            }
+            g_UserThreads64[slot].Exited = FALSE;
+            g_PreemptMode64 = TRUE;
+            Ke64ReleaseSpinLockIrqRestore(&g_SchedLock64, &ls);
+
+            if (a3 != 0ULL) {
+                volatile NTSTATUS cp_st = STATUS_SUCCESS;
+                APEX_TRY {
+                    ProbeForWrite((void *)(uintptr_t)a3, sizeof(uint64_t), 1U);
+                    *(uint64_t *)(uintptr_t)a3 = w_tid;
+                } APEX_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
+                    cp_st = ApexGetExceptionCode();
+                } APEX_END;
+                (void)cp_st;
+            }
+            return (int64_t)(0x2000ULL + (uint64_t)slot);
+        }
+
+        case SYSCALL64_WAIT_THREAD: {
+            if (a0 < 0x2001ULL || a0 >= (0x2000ULL + MAX_USER_THREADS64)) {
+                return STATUS_INVALID_HANDLE;
+            }
+            uint32_t slot = (uint32_t)(a0 - 0x2000ULL);
+            KLOCK_STATE64 ls;
+            Ke64AcquireSpinLockIrqSave(&g_SchedLock64, DISPATCH_LEVEL, &ls);
+            if (!g_UserThreads64[slot].Active) {
+                Ke64ReleaseSpinLockIrqRestore(&g_SchedLock64, &ls);
+                return STATUS_INVALID_HANDLE;
+            }
+            if (!g_UserThreads64[slot].Exited) {
+                Ke64ReleaseSpinLockIrqRestore(&g_SchedLock64, &ls);
+                return STATUS_PENDING;
+            }
+            NTSTATUS ex_st  = g_UserThreads64[slot].ExitStatus;
+            uint64_t s_base = g_UserThreads64[slot].StackBase;
+            uint64_t s_size = g_UserThreads64[slot].StackSize;
+            uint64_t t_va   = g_UserThreads64[slot].TebVa;
+            g_UserThreads64[slot].Active    = FALSE;
+            g_UserThreads64[slot].Exited    = FALSE;
+            g_UserThreads64[slot].StackBase = 0ULL;
+            g_UserThreads64[slot].StackSize = 0ULL;
+            g_UserThreads64[slot].TebVa     = 0ULL;
+            BOOLEAN any_worker = FALSE;
+            for (uint32_t i = 1U; i < MAX_USER_THREADS64; ++i) {
+                if (g_UserThreads64[i].Active) { any_worker = TRUE; break; }
+            }
+            if (!any_worker) g_PreemptMode64 = FALSE;
+            Ke64ReleaseSpinLockIrqRestore(&g_SchedLock64, &ls);
+
+            if (s_base != 0ULL && s_size > 0ULL) Mm64FreeUserRegion(s_base, s_size);
+            if (t_va != 0ULL) Mm64FreeUserRegion(t_va, PAGE_SIZE);
+            if (a1 != 0ULL) {
+                volatile NTSTATUS cp_st = STATUS_SUCCESS;
+                APEX_TRY {
+                    ProbeForWrite((void *)(uintptr_t)a1, sizeof(uint32_t), 1U);
+                    *(uint32_t *)(uintptr_t)a1 = (uint32_t)ex_st;
+                } APEX_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
+                    cp_st = ApexGetExceptionCode();
+                } APEX_END;
+                (void)cp_st;
+            }
+            return STATUS_SUCCESS;
+        }
         case SYSCALL64_GET_COMMAND_LINE: {
             if (a0 == 0 || a1 == 0 || a1 > 1024ULL) return STATUS_INVALID_PARAMETER;
             SIZE_T len = 0;
@@ -1013,6 +1158,22 @@ NTSTATUS Ps64RunNativePeImageEx(const uint8_t *raw_pe, SIZE_T raw_size, PCSTR na
     teb->ProcessEnvironmentBlock = user_peb_va;
     teb->LastErrorValue          = 0;
 
+    for (uint32_t i = 0; i < MAX_USER_THREADS64; ++i) {
+        g_UserThreads64[i].Active    = FALSE;
+        g_UserThreads64[i].Exited    = FALSE;
+        g_UserThreads64[i].Tid       = 0ULL;
+        g_UserThreads64[i].TebVa     = 0ULL;
+        g_UserThreads64[i].StackBase = 0ULL;
+        g_UserThreads64[i].StackSize = 0ULL;
+    }
+    g_UserThreads64[0].Active = TRUE;
+    g_UserThreads64[0].Exited = FALSE;
+    g_UserThreads64[0].Tid    = 9ULL;
+    g_UserThreads64[0].TebVa  = user_teb_va;
+    init_user_fxsave64(g_UserThreads64[0].FxSaveArea);
+    g_CurUserThreadIdx64 = 0U;
+    g_PreemptMode64      = FALSE;
+
     KiSetUserTebGs64(user_teb_va);
 
     Hal64Puts("[PS64] Launching Ring 3 PE32+ '");
@@ -1031,6 +1192,11 @@ NTSTATUS Ps64RunNativePeImageEx(const uint8_t *raw_pe, SIZE_T raw_size, PCSTR na
     st = STATUS_SUCCESS;
 
 cleanup:
+    g_PreemptMode64 = FALSE;
+    for (uint32_t i = 0; i < MAX_USER_THREADS64; ++i) {
+        g_UserThreads64[i].Active = FALSE;
+        g_UserThreads64[i].Exited = FALSE;
+    }
     ps64_reset_file_handles();
     g_InUser64 = FALSE;
     __asm__ __volatile__ ("movq %0, %%cr3" : : "r"(saved_cr3) : "memory");
@@ -1040,6 +1206,7 @@ cleanup:
 }
 
 void __attribute__((noreturn)) Ps64TerminateCurrentNative(NTSTATUS exit_status) {
+    g_PreemptMode64 = FALSE;
     g_LastUserExitStatus64 = exit_status;
     if (g_InUser64) KiReturnFromUserMode64(g_NativeReturnCtx64, exit_status);
     __asm__ __volatile__ ("cli");

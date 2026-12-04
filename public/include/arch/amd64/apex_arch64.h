@@ -215,8 +215,11 @@ void     Ke64PreemptDisable(void);
 void     Ke64PreemptEnable(void);
 uint64_t Ke64GetPreemptSwitchCount(void);
 uint64_t Ke64GetKernelDeferredPreemptCount(void);
+uint64_t Ke64GetCurrentUserTid(void);
 
 #define SYSCALL64_EXIT_THREAD        0x0015U
+#define SYSCALL64_CREATE_THREAD      0x0016U
+#define SYSCALL64_WAIT_THREAD        0x0017U
 
 BOOLEAN  Ps64RunPreemptiveTest64(const uint8_t *code_bin, SIZE_T code_size);
 

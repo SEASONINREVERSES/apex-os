@@ -27,6 +27,8 @@ verify_log() {
         '[PREEMPT64] Timer-driven Ring 3 preemption PASS'
         '[EXTM16_64] END_OUTPUT'
         '[EXTM16_64] Unmodified third-party XXD.EXE PASS (0 leaked pages)'
+        '[EXTM17] Preemptive heap & coordinated DLL concurrency PASS (heap=OK, same_dll=OK, fail_interleave=OK, unload_vs_lookup=OK)'
+        '[EXTM17_64] Preemptive heap & loader concurrency PASS (0 leaked pages, 0 stale modules)'
         '[CI64] Guest completion signal: PASS (isa-debug-exit=33)'
         '[PS64] User-mode exception caught'
         '[SEC64] Security & W^X/NX tests PASS'
@@ -51,6 +53,19 @@ verify_log() {
     # Strict byte-for-byte Milestone 16 output oracle (exact lines, order, and no extra output)
     if [ ! -f "${EXPECTED_M16}" ]; then
         echo "[VERIFY_QEMU] Missing expected fixture: ${EXPECTED_M16}" >&2
+        return 1
+    fi
+    local start_cnt end_cnt start_ln end_ln
+    start_cnt="$(grep -Fc "[PS64] Launching Ring 3 PE32+ 'XXD.EXE'" "${log}" || true)"
+    end_cnt="$(grep -Fc '[EXTM16_64] END_OUTPUT' "${log}" || true)"
+    if [ "${start_cnt}" -ne 1 ] || [ "${end_cnt}" -ne 1 ]; then
+        echo "[VERIFY_QEMU] Milestone 16 delimiter count invalid (start=${start_cnt}, end=${end_cnt}, expected 1 each)" >&2
+        return 1
+    fi
+    start_ln="$(grep -Fn "[PS64] Launching Ring 3 PE32+ 'XXD.EXE'" "${log}" | head -n 1 | cut -d: -f1)"
+    end_ln="$(grep -Fn '[EXTM16_64] END_OUTPUT' "${log}" | head -n 1 | cut -d: -f1)"
+    if [ -z "${start_ln}" ] || [ -z "${end_ln}" ] || [ "${start_ln}" -ge "${end_ln}" ]; then
+        echo "[VERIFY_QEMU] Milestone 16 delimiters out of order (start_line=${start_ln}, end_line=${end_ln})" >&2
         return 1
     fi
     local m16_tmp
@@ -189,7 +204,41 @@ run_self_test() {
         echo "[HARNESS_SELF_TEST] FAIL: missing [EXTM16_64] PASS was not rejected" >&2; return 1
     fi
 
-    echo "[HARNESS_SELF_TEST] PASS (12/12 negative log mutations rejected)"
+    # 13. Duplicate XXD.EXE start delimiter
+    awk '
+        /\[PS64\] Launching Ring 3 PE32\+ '\''XXD\.EXE'\''/ { print; }
+        { print }
+    ' "${good_log}" > "${tmpdir}/m13.log"
+    if verify_log "${tmpdir}/m13.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST] FAIL: duplicate XXD.EXE start delimiter was not rejected" >&2; return 1
+    fi
+
+    # 14. Duplicate [EXTM16_64] END_OUTPUT delimiter
+    awk '
+        /\[EXTM16_64\] END_OUTPUT/ { print; }
+        { print }
+    ' "${good_log}" > "${tmpdir}/m14.log"
+    if verify_log "${tmpdir}/m14.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST] FAIL: duplicate END_OUTPUT delimiter was not rejected" >&2; return 1
+    fi
+
+    # 15. Out-of-order XXD.EXE delimiters (END_OUTPUT before start)
+    awk '
+        /\[PS64\] Launching Ring 3 PE32\+ '\''XXD\.EXE'\''/ { print "[EXTM16_64] END_OUTPUT"; print; next }
+        /\[EXTM16_64\] END_OUTPUT/ { next }
+        { print }
+    ' "${good_log}" > "${tmpdir}/m15.log"
+    if verify_log "${tmpdir}/m15.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST] FAIL: out-of-order XXD.EXE delimiters were not rejected" >&2; return 1
+    fi
+
+    # 16. Missing [EXTM17_64] concurrency PASS marker
+    grep -Fv '[EXTM17_64]' "${good_log}" > "${tmpdir}/m16.log" || true
+    if verify_log "${tmpdir}/m16.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST] FAIL: missing [EXTM17_64] was not rejected" >&2; return 1
+    fi
+
+    echo "[HARNESS_SELF_TEST] PASS (16/16 negative log mutations rejected)"
     return 0
 }
 
@@ -316,6 +365,51 @@ run_i386_self_test() {
     return 0
 }
 
+run_i386_fallbacks_self_test() {
+    local pae_log="$1"
+    local nopae_log="$2"
+    if ! verify_i386_pae_no_nx_log "${pae_log}"; then
+        echo "[HARNESS_SELF_TEST_I386_FALLBACKS] FAIL: baseline pae-no-nx log did not pass" >&2; return 1
+    fi
+    if ! verify_i386_no_pae_log "${nopae_log}"; then
+        echo "[HARNESS_SELF_TEST_I386_FALLBACKS] FAIL: baseline no-pae log did not pass" >&2; return 1
+    fi
+    local tmpdir
+    tmpdir="$(mktemp -d)"
+    trap 'rm -rf "${tmpdir}"' RETURN
+
+    # 1. Missing PAE-no-NX marker
+    grep -Fv 'PAE active without hardware NX' "${pae_log}" > "${tmpdir}/f1.log" || true
+    if verify_i386_pae_no_nx_log "${tmpdir}/f1.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_I386_FALLBACKS] FAIL: missing PAE-no-NX marker not rejected" >&2; return 1
+    fi
+    # 2. Missing [CI32] completion signal in PAE-no-NX log
+    grep -Fv '[CI32] Guest completion signal: PASS' "${pae_log}" > "${tmpdir}/f2.log" || true
+    if verify_i386_pae_no_nx_log "${tmpdir}/f2.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_I386_FALLBACKS] FAIL: missing [CI32] in PAE-no-NX not rejected" >&2; return 1
+    fi
+    # 3. Injected FAIL in PAE-no-NX log
+    cp "${pae_log}" "${tmpdir}/f3.log"
+    echo "[SYNTH] FAIL" >> "${tmpdir}/f3.log"
+    if verify_i386_pae_no_nx_log "${tmpdir}/f3.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_I386_FALLBACKS] FAIL: FAIL in PAE-no-NX not rejected" >&2; return 1
+    fi
+    # 4. Missing no-PAE halt diagnostic
+    grep -Fv 'FATAL: CPU lacks PAE' "${nopae_log}" > "${tmpdir}/f4.log" || true
+    if verify_i386_no_pae_log "${tmpdir}/f4.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_I386_FALLBACKS] FAIL: missing no-PAE diagnostic not rejected" >&2; return 1
+    fi
+    # 5. Kernel unexpectedly booted past PAE gate
+    cp "${nopae_log}" "${tmpdir}/f5.log"
+    echo "[CPU32] Ring 3 SSE/SSE2 enabled" >> "${tmpdir}/f5.log"
+    if verify_i386_no_pae_log "${tmpdir}/f5.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_I386_FALLBACKS] FAIL: [CPU32] after no-PAE not rejected" >&2; return 1
+    fi
+
+    echo "[HARNESS_SELF_TEST_I386_FALLBACKS] PASS (5/5 negative fallback log mutations rejected)"
+    return 0
+}
+
 case "${1:-}" in
     --self-test)
         run_self_test "${2:-}"
@@ -334,6 +428,9 @@ case "${1:-}" in
     --i386-no-pae)
         verify_i386_no_pae_log "${2:-}"
         echo "[VERIFY_QEMU_I386_NO_PAE] PASS: i386 no-PAE clean halt verified"
+        ;;
+    --i386-fallbacks-self-test)
+        run_i386_fallbacks_self_test "${2:-}" "${3:-}"
         ;;
     "")
         echo "Usage: $0 [--self-test|--i386|--i386-self-test|--i386-pae-no-nx|--i386-no-pae] <qemu_serial.log>" >&2

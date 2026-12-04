@@ -126,14 +126,18 @@ jobs:
           timeout 8s qemu-system-i386 -M pc -cpu pentium -m 256 -cdrom apex_os32.iso -boot d -serial stdio -display none > build/qemu_i386_no_pae.log 2>&1 || true
           cat build/qemu_i386_no_pae.log || true
           bash tools/verify_qemu_log.sh --i386-no-pae build/qemu_i386_no_pae.log
+          bash tools/verify_qemu_log.sh --i386-fallbacks-self-test build/qemu_i386_pae_no_nx.log build/qemu_i386_no_pae.log
       - name: Upload QEMU serial boot log
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: qemu-amd64-serial-log
-          path: qemu_serial.log
-          if-no-files-found: ignore
-
+          name: qemu-guest-logs
+          if-no-files-found: warn
+          path: |
+            qemu_serial.log
+            qemu_serial_i386.log
+            build/qemu_i386_pae_no_nx.log
+            build/qemu_i386_no_pae.log
       - name: Publish coverage summary
         run: |
           {

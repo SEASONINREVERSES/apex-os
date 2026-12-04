@@ -1,5 +1,11 @@
 # Changelog
 
+## [v0.2.33] - Milestone 17: Concurrency Correctness & CI Evidence
+- Implemented real recursive CRITICAL_SECTION, serialized GetProcessHeap/VirtualAlloc/HeapAlloc/HeapReAlloc/HeapFree/HeapDestroy in KERNEL32.DLL, and exposed CreateThread/WaitForSingleObject/ExitThread/GetCurrentThreadId.
+- Hardened dynamic loader state machine (FREE -> LOADING -> LOADED -> UNLOADING -> FREE) with cross-thread STATUS_PENDING wait, per-transaction DllMain failure rollback, and UNLOADING lookup/double-free rejection.
+- Added coordinated 2-thread Ring 3 test EXTM17.EXE (+ EXTM17A.DLL, EXTM17F.DLL) verifying preemptive heap, same-DLL load, interleaved failure rollback, and unload-vs-lookup.
+- Hardened Milestone 16 output delimiter framing (16/16 amd64 + 5/5 i386-fallback negative self-tests) and retained all 4 guest logs as CI artifacts on success and failure.
+
 ## [v0.2.32] - Hardening & Verification Closure (Milestones 12-16)
 - Tightened Milestone 16 output oracle to byte-for-byte comparison against `apps/ext_compat/m16_expected.txt` delimited by `[EXTM16_64] END_OUTPUT`, with 12/12 negative log-mutation self-tests (including extra and reordered `xxd` output).
 - Added CI verification for `i386` CPU feature-gating fallback paths (`-cpu pentium3` PAE-without-NX and `-cpu pentium` no-PAE clean halt).

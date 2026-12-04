@@ -27,6 +27,10 @@
 #define SYSCALL64_READ_FILE          0x0012ULL
 #define SYSCALL64_CLOSE_HANDLE       0x0013ULL
 #define SYSCALL64_GET_COMMAND_LINE   0x0014ULL
+#define SYSCALL64_EXIT_THREAD        0x0015ULL
+#define SYSCALL64_CREATE_THREAD      0x0016ULL
+#define SYSCALL64_WAIT_THREAD        0x0017ULL
+#define STATUS_PENDING               ((int32_t)0x00000103L)
 #define ERROR_FILE_NOT_FOUND         2U
 #define ERROR_ACCESS_DENIED          5U
 #define STATUS_ACCESS_DENIED         ((int32_t)0xC0000022L)
@@ -79,9 +83,11 @@ typedef struct _K32_VM_ENTRY {
 
 /* Stored at PEB64 + 0x200 inside the per-process 4 KiB RW+NX PEB page */
 typedef struct _K32_PROC_STATE {
-    uint32_t     Initialized;
-    uint32_t     Pad;
-    K32_VM_ENTRY VmRegions[K32_MAX_VM_REGIONS];
+    uint32_t          Initialized;
+    volatile uint32_t VmLock;
+    volatile uint32_t ProcHeapInitLock;
+    uint32_t          Pad;
+    K32_VM_ENTRY      VmRegions[K32_MAX_VM_REGIONS];
 } K32_PROC_STATE;
 
 typedef struct _K32_HEAP_BLOCK {
@@ -92,11 +98,42 @@ typedef struct _K32_HEAP_BLOCK {
 } K32_HEAP_BLOCK;
 
 typedef struct _K32_HEAP_HEADER {
-    uint32_t        Magic;
-    uint32_t        IsProcessHeap;
-    uint64_t        TotalSize;
-    K32_HEAP_BLOCK *Head;
+    uint32_t          Magic;
+    uint32_t          IsProcessHeap;
+    volatile uint32_t Lock;
+    uint32_t          Pad;
+    uint64_t          TotalSize;
+    K32_HEAP_BLOCK   *Head;
 } K32_HEAP_HEADER;
+
+typedef struct _K32_CRIT_SEC {
+    volatile uint32_t Lock;
+    uint32_t          OwnerTid;
+    uint32_t          RecursionCount;
+    uint32_t          Reserved[7];
+} K32_CRIT_SEC;
+
+typedef uint32_t (__attribute__((ms_abi)) *K32_THREAD_FN)(void *param);
+typedef struct _K32_THREAD_START {
+    K32_THREAD_FN Fn;
+    void         *Param;
+} K32_THREAD_START;
+
+static inline void k32_spin_lock(volatile uint32_t *lk) {
+    while (__sync_lock_test_and_set(lk, 1U) != 0U) {
+        __asm__ __volatile__ ("pause" ::: "memory");
+    }
+}
+
+static inline void k32_spin_unlock(volatile uint32_t *lk) {
+    __sync_lock_release(lk);
+}
+
+static inline uint32_t k32_current_tid(void) {
+    uint64_t tid = 0ULL;
+    __asm__ __volatile__ ("movq %%gs:0x48, %0" : "=r"(tid));
+    return (tid != 0ULL) ? (uint32_t)tid : 1U;
+}
 
 typedef struct _K32_LDR_LOAD_INFO {
     uint64_t ImageBase;
@@ -266,6 +303,7 @@ void *VirtualAlloc(void *lpAddress, size_t dwSize, uint32_t flAllocationType, ui
     }
 
     K32_PROC_STATE *st_tbl = k32_get_state();
+    k32_spin_lock(&st_tbl->VmLock);
     uint32_t free_slot = K32_MAX_VM_REGIONS;
     for (uint32_t i = 0; i < K32_MAX_VM_REGIONS; ++i) {
         if (st_tbl->VmRegions[i].Base == 0ULL) {
@@ -274,6 +312,7 @@ void *VirtualAlloc(void *lpAddress, size_t dwSize, uint32_t flAllocationType, ui
         }
     }
     if (free_slot == K32_MAX_VM_REGIONS) {
+        k32_spin_unlock(&st_tbl->VmLock);
         k32_set_err(ERROR_NOT_ENOUGH_MEMORY);
         return NULL;
     }
@@ -286,12 +325,14 @@ void *VirtualAlloc(void *lpAddress, size_t dwSize, uint32_t flAllocationType, ui
                                         pte_flags,
                                         (uint64_t)(uintptr_t)&base);
     if (st < 0 || base == 0ULL) {
+        k32_spin_unlock(&st_tbl->VmLock);
         k32_set_err(ntstatus_to_win32_err(st));
         return NULL;
     }
 
     st_tbl->VmRegions[free_slot].Base = base;
     st_tbl->VmRegions[free_slot].Size = aligned_sz;
+    k32_spin_unlock(&st_tbl->VmLock);
     k32_set_err(ERROR_SUCCESS);
     return (void *)(uintptr_t)base;
 }
@@ -304,20 +345,24 @@ int32_t VirtualFree(void *lpAddress, size_t dwSize, uint32_t dwFreeType) {
     }
     uint64_t base = (uint64_t)(uintptr_t)lpAddress;
     K32_PROC_STATE *st_tbl = k32_get_state();
+    k32_spin_lock(&st_tbl->VmLock);
     for (uint32_t i = 0; i < K32_MAX_VM_REGIONS; ++i) {
         if (st_tbl->VmRegions[i].Base == base && st_tbl->VmRegions[i].Size > 0ULL) {
             uint64_t sz = st_tbl->VmRegions[i].Size;
             int32_t st = (int32_t)apex_syscall4(SYSCALL64_FREE_VM, base, sz, 0, 0);
             if (st < 0) {
+                k32_spin_unlock(&st_tbl->VmLock);
                 k32_set_err(ntstatus_to_win32_err(st));
                 return 0;
             }
             st_tbl->VmRegions[i].Base = 0ULL;
             st_tbl->VmRegions[i].Size = 0ULL;
+            k32_spin_unlock(&st_tbl->VmLock);
             k32_set_err(ERROR_SUCCESS);
             return 1;
         }
     }
+    k32_spin_unlock(&st_tbl->VmLock);
     k32_set_err(ERROR_INVALID_PARAMETER);
     return 0;
 }
@@ -365,6 +410,8 @@ static void *k32_init_heap_arena(size_t arena_size, uint32_t is_proc_heap) {
     K32_HEAP_HEADER *hdr = (K32_HEAP_HEADER *)mem;
     hdr->Magic         = K32_HEAP_MAGIC;
     hdr->IsProcessHeap = is_proc_heap;
+    hdr->Lock          = 0U;
+    hdr->Pad           = 0U;
     hdr->TotalSize     = (uint64_t)((arena_size + 4095U) & ~4095U);
     K32_HEAP_BLOCK *first = (K32_HEAP_BLOCK *)((uint8_t *)mem + sizeof(K32_HEAP_HEADER));
     first->Magic = K32_BLK_MAGIC;
@@ -377,16 +424,27 @@ static void *k32_init_heap_arena(size_t arena_size, uint32_t is_proc_heap) {
 
 __attribute__((ms_abi))
 void *GetProcessHeap(void) {
-    uint64_t *peb_heap = (uint64_t *)(k32_get_peb() + 0x30U);
-    if (*peb_heap != 0ULL) {
+    volatile uint64_t *peb_heap = (volatile uint64_t *)(k32_get_peb() + 0x30U);
+    uint64_t existing = *peb_heap;
+    if (existing != 0ULL) {
         k32_set_err(ERROR_SUCCESS);
-        return (void *)(uintptr_t)(*peb_heap);
+        return (void *)(uintptr_t)existing;
     }
-    void *h = k32_init_heap_arena(K32_DEFAULT_HEAP_SIZE, 1U);
-    if (!h) return NULL;
-    *peb_heap = (uint64_t)(uintptr_t)h;
+    K32_PROC_STATE *st_tbl = k32_get_state();
+    k32_spin_lock(&st_tbl->ProcHeapInitLock);
+    existing = *peb_heap;
+    if (existing == 0ULL) {
+        void *h = k32_init_heap_arena(K32_DEFAULT_HEAP_SIZE, 1U);
+        if (!h) {
+            k32_spin_unlock(&st_tbl->ProcHeapInitLock);
+            return NULL;
+        }
+        existing = (uint64_t)(uintptr_t)h;
+        *peb_heap = existing;
+    }
+    k32_spin_unlock(&st_tbl->ProcHeapInitLock);
     k32_set_err(ERROR_SUCCESS);
-    return h;
+    return (void *)(uintptr_t)existing;
 }
 
 __attribute__((ms_abi))
@@ -407,26 +465,27 @@ int32_t HeapDestroy(void *hHeap) {
         k32_set_err(ERROR_INVALID_HANDLE);
         return 0;
     }
+    k32_spin_lock(&hdr->Lock);
+    if (hdr->Magic != K32_HEAP_MAGIC || hdr->IsProcessHeap) {
+        k32_spin_unlock(&hdr->Lock);
+        k32_set_err(ERROR_INVALID_HANDLE);
+        return 0;
+    }
     hdr->Magic = 0U;
+    k32_spin_unlock(&hdr->Lock);
     return VirtualFree(hHeap, 0, MEM_RELEASE);
 }
 
-__attribute__((ms_abi))
-void *HeapAlloc(void *hHeap, uint32_t dwFlags, size_t dwBytes) {
-    K32_HEAP_HEADER *hdr = (K32_HEAP_HEADER *)hHeap;
-    if (!hdr || hdr->Magic != K32_HEAP_MAGIC) {
-        k32_set_err(ERROR_INVALID_HANDLE);
-        return NULL;
-    }
+static void *k32_heap_alloc_locked(K32_HEAP_HEADER *hdr, uint32_t dwFlags, size_t dwBytes, uint32_t *out_err) {
     if (dwBytes > K32_MAX_HEAP_SIZE) {
-        k32_set_err(ERROR_NOT_ENOUGH_MEMORY);
+        *out_err = ERROR_NOT_ENOUGH_MEMORY;
         return NULL;
     }
     uint64_t need = (dwBytes == 0) ? 16ULL : (((uint64_t)dwBytes + 15ULL) & ~15ULL);
     K32_HEAP_BLOCK *cur = hdr->Head;
     while (cur) {
         if (cur->Magic != K32_BLK_MAGIC) {
-            k32_set_err(ERROR_INVALID_HANDLE);
+            *out_err = ERROR_INVALID_HANDLE;
             return NULL;
         }
         if (!cur->InUse && cur->Size >= need) {
@@ -444,13 +503,64 @@ void *HeapAlloc(void *hHeap, uint32_t dwFlags, size_t dwBytes) {
             if (dwFlags & HEAP_ZERO_MEMORY) {
                 for (uint64_t i = 0; i < need; ++i) payload[i] = 0U;
             }
-            k32_set_err(ERROR_SUCCESS);
+            *out_err = ERROR_SUCCESS;
             return payload;
         }
         cur = cur->Next;
     }
-    k32_set_err(ERROR_NOT_ENOUGH_MEMORY);
+    *out_err = ERROR_NOT_ENOUGH_MEMORY;
     return NULL;
+}
+
+static int32_t k32_heap_free_locked(K32_HEAP_HEADER *hdr, void *lpMem, uint32_t *out_err) {
+    if (!lpMem) {
+        *out_err = ERROR_SUCCESS;
+        return 1;
+    }
+    uint64_t arena_lo = (uint64_t)(uintptr_t)hdr + sizeof(K32_HEAP_HEADER) + sizeof(K32_HEAP_BLOCK);
+    uint64_t arena_hi = (uint64_t)(uintptr_t)hdr + hdr->TotalSize;
+    uint64_t p = (uint64_t)(uintptr_t)lpMem;
+    if (p < arena_lo || p >= arena_hi) {
+        *out_err = ERROR_INVALID_PARAMETER;
+        return 0;
+    }
+    K32_HEAP_BLOCK *blk = (K32_HEAP_BLOCK *)((uint8_t *)lpMem - sizeof(K32_HEAP_BLOCK));
+    if (blk->Magic != K32_BLK_MAGIC || !blk->InUse) {
+        *out_err = ERROR_INVALID_PARAMETER;
+        return 0;
+    }
+    blk->InUse = 0U;
+    K32_HEAP_BLOCK *cur = hdr->Head;
+    while (cur && cur->Next) {
+        if (!cur->InUse && !cur->Next->InUse) {
+            cur->Size += sizeof(K32_HEAP_BLOCK) + cur->Next->Size;
+            cur->Next  = cur->Next->Next;
+        } else {
+            cur = cur->Next;
+        }
+    }
+    *out_err = ERROR_SUCCESS;
+    return 1;
+}
+
+__attribute__((ms_abi))
+void *HeapAlloc(void *hHeap, uint32_t dwFlags, size_t dwBytes) {
+    K32_HEAP_HEADER *hdr = (K32_HEAP_HEADER *)hHeap;
+    if (!hdr || hdr->Magic != K32_HEAP_MAGIC) {
+        k32_set_err(ERROR_INVALID_HANDLE);
+        return NULL;
+    }
+    k32_spin_lock(&hdr->Lock);
+    uint32_t err = ERROR_SUCCESS;
+    void *res = NULL;
+    if (hdr->Magic != K32_HEAP_MAGIC) {
+        err = ERROR_INVALID_HANDLE;
+    } else {
+        res = k32_heap_alloc_locked(hdr, dwFlags, dwBytes, &err);
+    }
+    k32_spin_unlock(&hdr->Lock);
+    k32_set_err(err);
+    return res;
 }
 
 __attribute__((ms_abi))
@@ -461,35 +571,17 @@ int32_t HeapFree(void *hHeap, uint32_t dwFlags, void *lpMem) {
         k32_set_err(ERROR_INVALID_HANDLE);
         return 0;
     }
-    if (!lpMem) {
-        k32_set_err(ERROR_SUCCESS);
-        return 1;
+    k32_spin_lock(&hdr->Lock);
+    uint32_t err = ERROR_SUCCESS;
+    int32_t ok = 0;
+    if (hdr->Magic != K32_HEAP_MAGIC) {
+        err = ERROR_INVALID_HANDLE;
+    } else {
+        ok = k32_heap_free_locked(hdr, lpMem, &err);
     }
-    uint64_t arena_lo = (uint64_t)(uintptr_t)hdr + sizeof(K32_HEAP_HEADER) + sizeof(K32_HEAP_BLOCK);
-    uint64_t arena_hi = (uint64_t)(uintptr_t)hdr + hdr->TotalSize;
-    uint64_t p = (uint64_t)(uintptr_t)lpMem;
-    if (p < arena_lo || p >= arena_hi) {
-        k32_set_err(ERROR_INVALID_PARAMETER);
-        return 0;
-    }
-    K32_HEAP_BLOCK *blk = (K32_HEAP_BLOCK *)((uint8_t *)lpMem - sizeof(K32_HEAP_BLOCK));
-    if (blk->Magic != K32_BLK_MAGIC || !blk->InUse) {
-        k32_set_err(ERROR_INVALID_PARAMETER);
-        return 0;
-    }
-    blk->InUse = 0U;
-    /* Coalesce adjacent free blocks */
-    K32_HEAP_BLOCK *cur = hdr->Head;
-    while (cur && cur->Next) {
-        if (!cur->InUse && !cur->Next->InUse) {
-            cur->Size += sizeof(K32_HEAP_BLOCK) + cur->Next->Size;
-            cur->Next  = cur->Next->Next;
-        } else {
-            cur = cur->Next;
-        }
-    }
-    k32_set_err(ERROR_SUCCESS);
-    return 1;
+    k32_spin_unlock(&hdr->Lock);
+    k32_set_err(err);
+    return ok;
 }
 
 __attribute__((ms_abi))
@@ -500,19 +592,32 @@ void *HeapReAlloc(void *hHeap, uint32_t dwFlags, void *lpMem, size_t dwBytes) {
         return NULL;
     }
     if (!lpMem) return HeapAlloc(hHeap, dwFlags, dwBytes);
+    k32_spin_lock(&hdr->Lock);
+    if (hdr->Magic != K32_HEAP_MAGIC) {
+        k32_spin_unlock(&hdr->Lock);
+        k32_set_err(ERROR_INVALID_HANDLE);
+        return NULL;
+    }
     K32_HEAP_BLOCK *old_blk = (K32_HEAP_BLOCK *)((uint8_t *)lpMem - sizeof(K32_HEAP_BLOCK));
     if (old_blk->Magic != K32_BLK_MAGIC || !old_blk->InUse) {
+        k32_spin_unlock(&hdr->Lock);
         k32_set_err(ERROR_INVALID_PARAMETER);
         return NULL;
     }
     uint64_t old_sz = old_blk->Size;
-    void *new_mem = HeapAlloc(hHeap, dwFlags, dwBytes);
-    if (!new_mem) return NULL;
+    uint32_t err = ERROR_SUCCESS;
+    void *new_mem = k32_heap_alloc_locked(hdr, dwFlags, dwBytes, &err);
+    if (!new_mem) {
+        k32_spin_unlock(&hdr->Lock);
+        k32_set_err(err);
+        return NULL;
+    }
     uint64_t copy_sz = ((uint64_t)dwBytes < old_sz) ? (uint64_t)dwBytes : old_sz;
     uint8_t *dst = (uint8_t *)new_mem;
     const uint8_t *src = (const uint8_t *)lpMem;
     for (uint64_t i = 0; i < copy_sz; ++i) dst[i] = src[i];
-    HeapFree(hHeap, 0U, lpMem);
+    (void)k32_heap_free_locked(hdr, lpMem, &err);
+    k32_spin_unlock(&hdr->Lock);
     k32_set_err(ERROR_SUCCESS);
     return new_mem;
 }
@@ -527,10 +632,15 @@ void *LoadLibraryA(const char *lpLibFileName) {
         return NULL;
     }
     K32_LDR_LOAD_INFO info;
-    info.ImageBase = 0ULL; info.EntryPoint = 0ULL; info.SizeOfImage = 0U; info.NeedsDllMain = 0U;
-    int32_t st = (int32_t)apex_syscall4(SYSCALL64_LDR_LOAD_DLL,
-                                        (uint64_t)(uintptr_t)lpLibFileName,
-                                        (uint64_t)(uintptr_t)&info, 0, 0);
+    int32_t st = STATUS_PENDING;
+    for (uint32_t spin = 0; spin < 5000000U; ++spin) {
+        info.ImageBase = 0ULL; info.EntryPoint = 0ULL; info.SizeOfImage = 0U; info.NeedsDllMain = 0U;
+        st = (int32_t)apex_syscall4(SYSCALL64_LDR_LOAD_DLL,
+                                    (uint64_t)(uintptr_t)lpLibFileName,
+                                    (uint64_t)(uintptr_t)&info, 0, 0);
+        if (st != STATUS_PENDING) break;
+        __asm__ __volatile__ ("pause" ::: "memory");
+    }
     if (st < 0 || info.ImageBase == 0ULL) {
         k32_set_err(ntstatus_to_win32_err(st));
         return NULL;
@@ -716,13 +826,41 @@ void InitializeCriticalSection(void *lpCriticalSection) {
 }
 
 __attribute__((ms_abi))
-void EnterCriticalSection(void *lpCriticalSection) { (void)lpCriticalSection; }
+void EnterCriticalSection(void *lpCriticalSection) {
+    K32_CRIT_SEC *cs = (K32_CRIT_SEC *)lpCriticalSection;
+    if (!cs) return;
+    uint32_t tid = k32_current_tid();
+    if (cs->Lock != 0U && cs->OwnerTid == tid) {
+        cs->RecursionCount++;
+        return;
+    }
+    k32_spin_lock(&cs->Lock);
+    cs->OwnerTid = tid;
+    cs->RecursionCount = 1U;
+}
 
 __attribute__((ms_abi))
-void LeaveCriticalSection(void *lpCriticalSection) { (void)lpCriticalSection; }
+void LeaveCriticalSection(void *lpCriticalSection) {
+    K32_CRIT_SEC *cs = (K32_CRIT_SEC *)lpCriticalSection;
+    if (!cs) return;
+    uint32_t tid = k32_current_tid();
+    if (cs->OwnerTid != tid) return;
+    if (cs->RecursionCount > 1U) {
+        cs->RecursionCount--;
+        return;
+    }
+    cs->RecursionCount = 0U;
+    cs->OwnerTid = 0U;
+    k32_spin_unlock(&cs->Lock);
+}
 
 __attribute__((ms_abi))
-void DeleteCriticalSection(void *lpCriticalSection) { (void)lpCriticalSection; }
+void DeleteCriticalSection(void *lpCriticalSection) {
+    if (lpCriticalSection) {
+        uint8_t *p = (uint8_t *)lpCriticalSection;
+        for (uint32_t i = 0; i < 40U; ++i) p[i] = 0U;
+    }
+}
 
 __attribute__((ms_abi))
 void GetStartupInfoA(void *lpStartupInfo) {
@@ -739,7 +877,84 @@ __attribute__((ms_abi))
 uint32_t GetCurrentProcessId(void) { return 1U; }
 
 __attribute__((ms_abi))
-uint32_t GetCurrentThreadId(void) { return 1U; }
+uint32_t GetCurrentThreadId(void) { return k32_current_tid(); }
+
+__attribute__((ms_abi))
+void ExitThread(uint32_t dwExitCode) {
+    apex_syscall4(SYSCALL64_EXIT_THREAD, (uint64_t)dwExitCode, 0, 0, 0);
+    for (;;) {}
+}
+
+__attribute__((ms_abi))
+static void k32_thread_trampoline(void *raw_ctx) {
+    K32_THREAD_START *ctx = (K32_THREAD_START *)raw_ctx;
+    K32_THREAD_FN fn = ctx->Fn;
+    void *param = ctx->Param;
+    HeapFree(GetProcessHeap(), 0U, ctx);
+    uint32_t rc = fn ? fn(param) : 0U;
+    ExitThread(rc);
+}
+
+__attribute__((ms_abi))
+void *CreateThread(void *lpThreadAttributes, size_t dwStackSize,
+                   void *lpStartAddress, void *lpParameter,
+                   uint32_t dwCreationFlags, uint32_t *lpThreadId) {
+    (void)lpThreadAttributes;
+    (void)dwCreationFlags;
+    if (!lpStartAddress) {
+        k32_set_err(ERROR_INVALID_PARAMETER);
+        return NULL;
+    }
+    void *heap = GetProcessHeap();
+    if (!heap) return NULL;
+    K32_THREAD_START *ctx = (K32_THREAD_START *)HeapAlloc(heap, 0U, sizeof(K32_THREAD_START));
+    if (!ctx) return NULL;
+    ctx->Fn    = (K32_THREAD_FN)lpStartAddress;
+    ctx->Param = lpParameter;
+    uint64_t tid = 0ULL;
+    int64_t h = apex_syscall4(SYSCALL64_CREATE_THREAD,
+                              (uint64_t)(uintptr_t)k32_thread_trampoline,
+                              (uint64_t)(uintptr_t)ctx,
+                              (uint64_t)dwStackSize,
+                              (uint64_t)(uintptr_t)&tid);
+    if (h < 0) {
+        HeapFree(heap, 0U, ctx);
+        k32_set_err(ntstatus_to_win32_err((int32_t)h));
+        return NULL;
+    }
+    if (lpThreadId) *lpThreadId = (uint32_t)tid;
+    k32_set_err(ERROR_SUCCESS);
+    return (void *)(uintptr_t)(uint64_t)h;
+}
+
+__attribute__((ms_abi))
+uint32_t WaitForSingleObject(void *hHandle, uint32_t dwMilliseconds) {
+    (void)dwMilliseconds;
+    uint64_t h = (uint64_t)(uintptr_t)hHandle;
+    if (h < 0x2001ULL || h >= 0x2010ULL) {
+        k32_set_err(ERROR_INVALID_HANDLE);
+        return 0xFFFFFFFFU; /* WAIT_FAILED */
+    }
+    uint32_t exit_code = 0U;
+    for (;;) {
+        int32_t st = (int32_t)apex_syscall4(SYSCALL64_WAIT_THREAD, h, (uint64_t)(uintptr_t)&exit_code, 0, 0);
+        if (st == 0) {
+            k32_set_err(ERROR_SUCCESS);
+            return 0U; /* WAIT_OBJECT_0 */
+        }
+        if (st != STATUS_PENDING) {
+            k32_set_err(ntstatus_to_win32_err(st));
+            return 0xFFFFFFFFU;
+        }
+        __asm__ __volatile__ ("pause" ::: "memory");
+    }
+}
+
+__attribute__((ms_abi))
+int32_t SwitchToThread(void) {
+    __asm__ __volatile__ ("pause" ::: "memory");
+    return 1;
+}
 
 __attribute__((ms_abi))
 int32_t TerminateProcess(void *hProcess, uint32_t uExitCode) {

@@ -490,6 +490,9 @@ static void evict_module_region64(uintptr_t base, ULONG size) {
     Mm64FreeUserRegion((uint64_t)base, (SIZE_T)size);
 }
 
+static uint32_t g_NextLdrTxId64   = 0U;
+static uint32_t g_ActiveLdrTxId64 = 0U;
+
 static NTSTATUS on_demand_load_dll64(PCSTR dll_name, PAPEX_LDR_MODULE *out_mod) {
     if (!dll_name || !out_mod) return STATUS_INVALID_PARAMETER;
     PCSTR resolved = LdrResolveApiSet(dll_name);
@@ -505,6 +508,8 @@ static NTSTATUS on_demand_load_dll64(PCSTR dll_name, PAPEX_LDR_MODULE *out_mod) 
     PAPEX_LDR_MODULE loading_slot = NULL;
     NTSTATUS st = LdrBeginModuleLoad(resolved, &loading_slot);
     if (!NT_SUCCESS(st)) return st;
+    loading_slot->TxId     = g_ActiveLdrTxId64;
+    loading_slot->OwnerTid = Ke64GetCurrentUserTid();
 
     /* Build \APEX\<DLL_NAME> path (uppercase 8.3 FAT32) */
     char path[64];
@@ -803,16 +808,21 @@ out_unlock:
 #define APEX_MAX_PENDING_DYN_LOADS 8U
 typedef struct _APEX_PENDING_DYN_LOAD {
     BOOLEAN           InUse;
+    uint32_t          TxId;
+    uint64_t          OwnerTid;
     uint64_t          ImageBase;
     PAPEX_LDR_MODULE  Slot;
-    APEX_LDR_SNAPSHOT Snapshot;
 } APEX_PENDING_DYN_LOAD;
 
 static APEX_PENDING_DYN_LOAD g_PendingDynLoads[APEX_MAX_PENDING_DYN_LOADS];
 
 void Pe64ResetDynamicLoadState(void) {
+    g_NextLdrTxId64   = 0U;
+    g_ActiveLdrTxId64 = 0U;
     for (ULONG i = 0; i < APEX_MAX_PENDING_DYN_LOADS; ++i) {
         g_PendingDynLoads[i].InUse     = FALSE;
+        g_PendingDynLoads[i].TxId      = 0U;
+        g_PendingDynLoads[i].OwnerTid  = 0ULL;
         g_PendingDynLoads[i].ImageBase = 0;
         g_PendingDynLoads[i].Slot      = NULL;
     }
@@ -834,10 +844,23 @@ static NTSTATUS pe64_dynamic_load_dll_locked(PCSTR dll_name, APEX_LDR64_LOAD_INF
     if (!dll_name || dll_name[0] == '\0' || !out_info) {
         return STATUS_INVALID_PARAMETER;
     }
+    uint64_t cur_tid = Ke64GetCurrentUserTid();
     PCSTR resolved = LdrResolveApiSet(dll_name);
-    if (LdrIsModuleLoading(resolved)) {
-        return STATUS_DLL_INIT_FAILED;
+
+    /* Milestone 17: if another thread is currently unloading this module, wait for teardown */
+    if (LdrIsModuleUnloading(resolved)) {
+        return STATUS_PENDING;
     }
+
+    /* Milestone 17: distinguish cross-thread concurrent load (wait) vs same-thread cycle (fail) */
+    PAPEX_LDR_MODULE in_prog = LdrFindLoadingModuleByName(resolved);
+    if (in_prog) {
+        if (in_prog->OwnerTid == cur_tid) {
+            return STATUS_DLL_INIT_FAILED;
+        }
+        return STATUS_PENDING;
+    }
+
     PAPEX_LDR_MODULE existing = LdrFindModuleByName(resolved);
     if (existing) {
         existing->RefCount++;
@@ -859,12 +882,18 @@ static NTSTATUS pe64_dynamic_load_dll_locked(PCSTR dll_name, APEX_LDR64_LOAD_INF
         return STATUS_NO_MEMORY;
     }
 
-    APEX_LDR_SNAPSHOT pre_snap;
-    LdrSnapshotState(&pre_snap);
+    uint32_t tx_id = ++g_NextLdrTxId64;
+    if (tx_id == 0U) tx_id = ++g_NextLdrTxId64;
+    g_ActiveLdrTxId64 = tx_id;
 
     PAPEX_LDR_MODULE loading_slot = NULL;
     NTSTATUS st = LdrBeginModuleLoad(resolved, &loading_slot);
-    if (!NT_SUCCESS(st)) return st;
+    if (!NT_SUCCESS(st)) {
+        g_ActiveLdrTxId64 = 0U;
+        return st;
+    }
+    loading_slot->OwnerTid = cur_tid;
+    loading_slot->TxId     = tx_id;
 
     char path[64];
     const char *prefix = "\\APEX\\";
@@ -881,7 +910,8 @@ static NTSTATUS pe64_dynamic_load_dll_locked(PCSTR dll_name, APEX_LDR64_LOAD_INF
     SIZE_T   sz  = 0;
     st = Fat32ReadWholeFile(path, &raw, &sz);
     if (!NT_SUCCESS(st)) {
-        LdrRollbackState(&pre_snap, evict_module_region64);
+        LdrRollbackTransaction(tx_id, evict_module_region64);
+        g_ActiveLdrTxId64 = 0U;
         return STATUS_DLL_NOT_FOUND;
     }
 
@@ -889,9 +919,11 @@ static NTSTATUS pe64_dynamic_load_dll_locked(PCSTR dll_name, APEX_LDR64_LOAD_INF
     st = Pe64LoadImage(raw, sz, &dll_img);
     ExFreePoolWithTag(raw, LDR64_FAT_TAG);
     if (!NT_SUCCESS(st)) {
-        LdrRollbackState(&pre_snap, evict_module_region64);
+        LdrRollbackTransaction(tx_id, evict_module_region64);
+        g_ActiveLdrTxId64 = 0U;
         return st;
     }
+    g_ActiveLdrTxId64 = 0U;
 
     if (dll_img.EntryPoint != 0) {
         st = LdrStageLoadingModule(loading_slot,
@@ -901,13 +933,14 @@ static NTSTATUS pe64_dynamic_load_dll_locked(PCSTR dll_name, APEX_LDR64_LOAD_INF
                                    TRUE);
         if (!NT_SUCCESS(st)) {
             Mm64FreeUserRegion(dll_img.ImageBase, dll_img.SizeOfImage);
-            LdrRollbackState(&pre_snap, evict_module_region64);
+            LdrRollbackTransaction(tx_id, evict_module_region64);
             return st;
         }
         g_PendingDynLoads[pend_idx].InUse     = TRUE;
+        g_PendingDynLoads[pend_idx].TxId      = tx_id;
+        g_PendingDynLoads[pend_idx].OwnerTid  = cur_tid;
         g_PendingDynLoads[pend_idx].ImageBase = dll_img.ImageBase;
         g_PendingDynLoads[pend_idx].Slot      = loading_slot;
-        g_PendingDynLoads[pend_idx].Snapshot  = pre_snap;
         out_info->ImageBase    = dll_img.ImageBase;
         out_info->EntryPoint   = dll_img.EntryPoint;
         out_info->SizeOfImage  = dll_img.SizeOfImage;
@@ -922,7 +955,7 @@ static NTSTATUS pe64_dynamic_load_dll_locked(PCSTR dll_name, APEX_LDR64_LOAD_INF
                              TRUE);
     if (!NT_SUCCESS(st)) {
         Mm64FreeUserRegion(dll_img.ImageBase, dll_img.SizeOfImage);
-        LdrRollbackState(&pre_snap, evict_module_region64);
+        LdrRollbackTransaction(tx_id, evict_module_region64);
         return st;
     }
     out_info->ImageBase    = dll_img.ImageBase;
@@ -937,15 +970,17 @@ static NTSTATUS pe64_dynamic_finish_load_dll_locked(uint64_t image_base, BOOLEAN
     for (ULONG i = 0; i < APEX_MAX_PENDING_DYN_LOADS; ++i) {
         if (g_PendingDynLoads[i].InUse && g_PendingDynLoads[i].ImageBase == image_base) {
             PAPEX_LDR_MODULE slot = g_PendingDynLoads[i].Slot;
-            APEX_LDR_SNAPSHOT snap = g_PendingDynLoads[i].Snapshot;
+            uint32_t tx_id        = g_PendingDynLoads[i].TxId;
             g_PendingDynLoads[i].InUse     = FALSE;
+            g_PendingDynLoads[i].TxId      = 0U;
+            g_PendingDynLoads[i].OwnerTid  = 0ULL;
             g_PendingDynLoads[i].ImageBase = 0;
             g_PendingDynLoads[i].Slot      = NULL;
             if (init_ok) {
                 return LdrFinalizeModuleLoad(slot, TRUE, NULL);
             }
-            /* DllMain returned FALSE: roll back module + transitive deps and free all pages */
-            LdrRollbackState(&snap, evict_module_region64);
+            /* Milestone 17: per-transaction rollback leaves unrelated concurrent loads intact */
+            LdrRollbackTransaction(tx_id, evict_module_region64);
             return STATUS_DLL_INIT_FAILED;
         }
     }
@@ -955,7 +990,13 @@ static NTSTATUS pe64_dynamic_finish_load_dll_locked(uint64_t image_base, BOOLEAN
 static NTSTATUS pe64_dynamic_get_proc_address_locked(uint64_t image_base, BOOLEAN is_ordinal, uint16_t ordinal, PCSTR proc_name, uint64_t *out_va) {
     if (image_base == 0 || !out_va) return STATUS_INVALID_PARAMETER;
     PAPEX_LDR_MODULE mod = LdrFindModuleByBase((uintptr_t)image_base);
-    if (!mod) mod = LdrFindLoadingModuleByBase((uintptr_t)image_base);
+    if (!mod) {
+        PAPEX_LDR_MODULE loading = LdrFindLoadingModuleByBase((uintptr_t)image_base);
+        if (loading && loading->OwnerTid == Ke64GetCurrentUserTid()) {
+            mod = loading;
+        }
+    }
+    /* Modules in UNLOADING or FREE state (or LOADING by another thread) are rejected */
     if (!mod) return STATUS_INVALID_HANDLE;
 
     uintptr_t va = 0;
@@ -973,11 +1014,11 @@ static NTSTATUS pe64_dynamic_get_proc_address_locked(uint64_t image_base, BOOLEA
 
 static NTSTATUS pe64_dynamic_unload_dll_locked(uint64_t image_base, BOOLEAN finalize, uint64_t *out_detach_ep) {
     if (image_base == 0) return STATUS_INVALID_HANDLE;
-    PAPEX_LDR_MODULE mod = LdrFindModuleByBase((uintptr_t)image_base);
-    if (!mod) return STATUS_INVALID_HANDLE;
 
     if (!finalize) {
         if (!out_detach_ep) return STATUS_INVALID_PARAMETER;
+        PAPEX_LDR_MODULE mod = LdrFindModuleByBase((uintptr_t)image_base);
+        if (!mod) return STATUS_INVALID_HANDLE;
         if (mod->RefCount > 1U) {
             mod->RefCount--;
             *out_detach_ep = 0ULL;
@@ -988,15 +1029,16 @@ static NTSTATUS pe64_dynamic_unload_dll_locked(uint64_t image_base, BOOLEAN fina
             *out_detach_ep = 0ULL;
             return STATUS_SUCCESS;
         }
-        *out_detach_ep = (mod->EntryPoint != 0) ? (uint64_t)mod->EntryPoint : 1ULL;
+        uint64_t ep = (mod->EntryPoint != 0) ? (uint64_t)mod->EntryPoint : 1ULL;
+        NTSTATUS ust = LdrBeginModuleUnload(mod);
+        if (!NT_SUCCESS(ust)) return ust;
+        *out_detach_ep = ep;
         return STATUS_SUCCESS;
     }
 
-    if (ieq_ascii64(mod->Name, "kernel32.dll")) {
-        return STATUS_SUCCESS;
-    }
-    BOOLEAN unloaded = FALSE;
-    return LdrUnloadModule(mod, evict_module_region64, &unloaded);
+    PAPEX_LDR_MODULE umod = LdrFindUnloadingModuleByBase((uintptr_t)image_base);
+    if (!umod) return STATUS_INVALID_HANDLE;
+    return LdrFinalizeModuleUnload(umod, evict_module_region64);
 }
 
 /* Phase 13D: amd64 Guarded Page Allocations (right-aligned against trailing non-present guard page) */
