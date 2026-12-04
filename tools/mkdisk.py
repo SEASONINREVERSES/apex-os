@@ -80,15 +80,6 @@ def build_disk(native_exe: bytes, system_hiv: bytes, out_path: Path,
     img[part_off : part_off + 512] = bpb
     # Backup Boot Sector at sector 6 (BPB BackupBootSector=6)
     img[part_off + 6 * SECTOR_SIZE : part_off + 7 * SECTOR_SIZE] = bpb
-    # Valid FAT32 FSInfo sector at sector 1 and backup at sector 7 (0xFFFFFFFF = unknown/recompute)
-    fsinfo = bytearray(512)
-    struct.pack_into("<I", fsinfo, 0, 0x41615252)
-    struct.pack_into("<I", fsinfo, 484, 0x61417272)
-    struct.pack_into("<I", fsinfo, 488, 0xFFFFFFFF)
-    struct.pack_into("<I", fsinfo, 492, 0xFFFFFFFF)
-    struct.pack_into("<I", fsinfo, 508, 0xAA550000)
-    img[part_off + 1 * SECTOR_SIZE : part_off + 2 * SECTOR_SIZE] = fsinfo
-    img[part_off + 7 * SECTOR_SIZE : part_off + 8 * SECTOR_SIZE] = fsinfo
 
     fat = [0] * (FAT_SIZE_SECTORS * SECTOR_SIZE // 4)
     fat[0] = 0x0FFFFFF8
@@ -129,7 +120,8 @@ def build_disk(native_exe: bytes, system_hiv: bytes, out_path: Path,
     readme_cluster = write_cluster_data(readme_bytes)
 
     root_off = cluster_offset(2)
-    img[root_off : root_off + 32] = make_dir_entry(b"APEX       ", 0x10, 3, 0)
+    img[root_off : root_off + 32] = make_dir_entry(b"APEX_SYSTEM", 0x08, 0, 0)
+    img[root_off + 32 : root_off + 64] = make_dir_entry(b"APEX       ", 0x10, 3, 0)
 
     apex_entries = (
         make_dir_entry(b".          ", 0x10, 3, 0)
@@ -193,6 +185,18 @@ def build_disk(native_exe: bytes, system_hiv: bytes, out_path: Path,
     fat2_off = fat1_off + FAT_SIZE_SECTORS * SECTOR_SIZE
     img[fat1_off : fat1_off + len(fat_bytes)] = fat_bytes
     img[fat2_off : fat2_off + len(fat_bytes)] = fat_bytes
+
+    total_data_clusters = (PART_SECTORS - DATA_START_REL) // SPC
+    used_clusters = sum(1 for c in range(2, 2 + total_data_clusters) if fat[c] != 0)
+    free_clusters = total_data_clusters - used_clusters
+    fsinfo = bytearray(512)
+    struct.pack_into("<I", fsinfo, 0, 0x41615252)
+    struct.pack_into("<I", fsinfo, 484, 0x61417272)
+    struct.pack_into("<I", fsinfo, 488, free_clusters)
+    struct.pack_into("<I", fsinfo, 492, next_cluster)
+    struct.pack_into("<I", fsinfo, 508, 0xAA550000)
+    img[part_off + 1 * SECTOR_SIZE : part_off + 2 * SECTOR_SIZE] = fsinfo
+    img[part_off + 7 * SECTOR_SIZE : part_off + 8 * SECTOR_SIZE] = fsinfo
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_bytes(img)

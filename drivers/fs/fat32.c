@@ -414,6 +414,39 @@ static NTSTATUS fat32_set_entry(ULONG cluster, ULONG value) {
     return STATUS_SUCCESS;
 }
 
+static void fat32_update_fsinfo(void) {
+    ULONG free_cnt = 0U;
+    ULONG next_free = 0xFFFFFFFFU;
+    uint8_t sec[512];
+    for (ULONG s = 0; s < g_Vol.FatSize32; ++s) {
+        ULONG br = 0;
+        if (!NT_SUCCESS(IoSynchronousRead(g_Vol.StorageDevice,
+                                          (ULONGLONG)(g_Vol.FatStartLba + s) * g_Vol.BytesPerSector,
+                                          sec, 512, &br))) {
+            return;
+        }
+        const uint32_t *ents = (const uint32_t *)sec;
+        for (ULONG e = 0; e < 128U; ++e) {
+            ULONG c = s * 128U + e;
+            if (c < 2U) continue;
+            if (c > g_Vol.MaxCluster) break;
+            if ((ents[e] & 0x0FFFFFFFU) == 0U) {
+                free_cnt++;
+                if (next_free == 0xFFFFFFFFU) next_free = c;
+            }
+        }
+    }
+    for (ULONG i = 0; i < 512U; ++i) sec[i] = 0U;
+    *(uint32_t *)(sec + 0)   = 0x41615252U;
+    *(uint32_t *)(sec + 484) = 0x61417272U;
+    *(uint32_t *)(sec + 488) = (uint32_t)free_cnt;
+    *(uint32_t *)(sec + 492) = (uint32_t)next_free;
+    *(uint32_t *)(sec + 508) = 0xAA550000U;
+    ULONG bw = 0;
+    (void)IoSynchronousWrite(g_Vol.StorageDevice, (ULONGLONG)1U * g_Vol.BytesPerSector, sec, 512, &bw);
+    (void)IoSynchronousWrite(g_Vol.StorageDevice, (ULONGLONG)7U * g_Vol.BytesPerSector, sec, 512, &bw);
+}
+
 static void fat32_free_chain(ULONG start_cluster) {
     ULONG cur = start_cluster;
     ULONG guard = 0;
@@ -703,6 +736,7 @@ NTSTATUS Fat32WriteWholeFile(PCSTR path, const uint8_t *data, SIZE_T size, ULONG
         g_Fat32InjectWriteFailCountdown = saved;
     }
 
+    fat32_update_fsinfo();
     ExFreePoolWithTag(cbuf, FAT_POOL_TAG);
     return STATUS_SUCCESS;
 }
