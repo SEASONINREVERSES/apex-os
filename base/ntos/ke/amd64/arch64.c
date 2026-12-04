@@ -767,7 +767,7 @@ NTSTATUS KiDispatchSyscall64(uint64_t ordinal, uint64_t a0, uint64_t a1, uint64_
             APEX_LDR64_LOAD_INFO info;
             info.ImageBase = 0; info.EntryPoint = 0; info.SizeOfImage = 0; info.NeedsDllMain = 0;
             NTSTATUS st = Pe64DynamicLoadDll(dll_k, &info);
-            if (!NT_SUCCESS(st)) return st;
+            if (st == STATUS_PENDING || !NT_SUCCESS(st)) return st;
             volatile NTSTATUS cp_st = STATUS_SUCCESS;
             APEX_TRY {
                 ProbeForWrite((void *)(uintptr_t)a1, sizeof(APEX_LDR64_LOAD_INFO), 8U);
