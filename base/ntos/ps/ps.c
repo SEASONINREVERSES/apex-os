@@ -170,6 +170,7 @@ NTSTATUS PsRunNativePeImage(const uint8_t *raw_pe,
                                        stack_va + stack_size - 16U,
                                        g_NativeReturnCtx);
 
+    __asm__ __volatile__ ("sti"); /* SYSENTER clears EFLAGS.IF; restore kernel IRQs */
     g_InNativeUserMode = FALSE;
     g_CurrentProcess   = prev_proc;
     proc->ExitStatus   = exit_st;
