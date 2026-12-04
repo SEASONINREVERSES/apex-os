@@ -1,6 +1,6 @@
-# Auberon-OS Component Maturity Matrix (v0.2.33)
+# Auberon-OS Component Maturity Matrix (v0.2.34)
 
-This document summarizes the verified build, host-test, and QEMU guest-runtime status of **Auberon-OS** (formerly Project Monolith: Apex) across `amd64` and `i386` as of **v0.2.33** (Milestones 1–17 complete and verified).
+This document summarizes the verified build, host-test, and QEMU guest-runtime status of **Auberon-OS** (formerly Project Monolith: Apex) across `amd64` and `i386` as of **v0.2.34** (Milestones 1–17 complete and verified).
 
 ## 1. Architecture & Build Coverage
 

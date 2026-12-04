@@ -44,3 +44,5 @@ Loaded modules transition through four explicit states (`APEX_LDR_MOD_STATE`):
 3. Interleaved `EXTM17F.DLL` `DllMain` failure vs concurrent `EXTMOD.DLL` load verifying `EXTMOD.DLL` remains callable after `EXTM17F.DLL` rolls back.
 4. Coordinated unload-versus-lookup on `EXTM17A.DLL` verifying `GetProcAddress` and duplicate `FreeLibrary` fail with `ERROR_INVALID_HANDLE` during `UNLOADING`.
 5. Host-verified `0 leaked pages` and `0 stale modules` after `EXTM17.EXE` exits.
+
+- **Same-thread recursion during `UNLOADING` (v0.2.34):** `LdrBeginModuleUnload` records the unloading thread's `OwnerTid`; if that same thread recursively calls `LoadLibraryA` for the unloading module inside `DllMain(DLL_PROCESS_DETACH)`, the kernel immediately returns `STATUS_DLL_INIT_FAILED` instead of spinning on `STATUS_PENDING`.

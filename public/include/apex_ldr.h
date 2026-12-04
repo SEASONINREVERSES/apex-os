@@ -91,6 +91,7 @@ NTSTATUS         LdrUnloadModule(PAPEX_LDR_MODULE mod,
                                  BOOLEAN *out_unloaded);
 PAPEX_LDR_MODULE LdrFindLoadingModuleByName(PCSTR name);
 BOOLEAN          LdrIsModuleUnloading(PCSTR name);
+PAPEX_LDR_MODULE LdrFindUnloadingModuleByName(PCSTR name);
 PAPEX_LDR_MODULE LdrFindUnloadingModuleByBase(uintptr_t image_base);
 NTSTATUS         LdrBeginModuleUnload(PAPEX_LDR_MODULE mod);
 NTSTATUS         LdrFinalizeModuleUnload(PAPEX_LDR_MODULE mod, APEX_LDR_EVICT_CB on_evict);

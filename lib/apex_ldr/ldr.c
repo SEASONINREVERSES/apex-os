@@ -387,6 +387,19 @@ PAPEX_LDR_MODULE LdrFindLoadingModuleByName(PCSTR name) {
     return NULL;
 }
 
+PAPEX_LDR_MODULE LdrFindUnloadingModuleByName(PCSTR name) {
+    if (!name || name[0] == '\0') return NULL;
+    PCSTR resolved = LdrResolveApiSet(name);
+    for (ULONG i = 0; i < APEX_LDR_MAX_MODULES; ++i) {
+        if (g_LdrModules[i].InUse &&
+            g_LdrModules[i].State == APEX_LDR_STATE_UNLOADING &&
+            str_ieq(g_LdrModules[i].Name, resolved)) {
+            return &g_LdrModules[i];
+        }
+    }
+    return NULL;
+}
+
 BOOLEAN LdrIsModuleUnloading(PCSTR name) {
     if (!name || name[0] == '\0') return FALSE;
     PCSTR resolved = LdrResolveApiSet(name);

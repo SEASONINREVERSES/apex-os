@@ -847,8 +847,12 @@ static NTSTATUS pe64_dynamic_load_dll_locked(PCSTR dll_name, APEX_LDR64_LOAD_INF
     uint64_t cur_tid = Ke64GetCurrentUserTid();
     PCSTR resolved = LdrResolveApiSet(dll_name);
 
-    /* Milestone 17: if another thread is currently unloading this module, wait for teardown */
-    if (LdrIsModuleUnloading(resolved)) {
+    /* Milestone 17/v0.2.34: distinguish cross-thread unload wait vs same-thread recursion */
+    PAPEX_LDR_MODULE unloading = LdrFindUnloadingModuleByName(resolved);
+    if (unloading) {
+        if (unloading->OwnerTid == cur_tid) {
+            return STATUS_DLL_INIT_FAILED;
+        }
         return STATUS_PENDING;
     }
 
@@ -1032,6 +1036,7 @@ static NTSTATUS pe64_dynamic_unload_dll_locked(uint64_t image_base, BOOLEAN fina
         uint64_t ep = (mod->EntryPoint != 0) ? (uint64_t)mod->EntryPoint : 1ULL;
         NTSTATUS ust = LdrBeginModuleUnload(mod);
         if (!NT_SUCCESS(ust)) return ust;
+        mod->OwnerTid = Ke64GetCurrentUserTid();
         *out_detach_ep = ep;
         return STATUS_SUCCESS;
     }

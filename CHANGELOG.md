@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.2.34 — Milestone 17 Closure & Tightened M18–M21 Roadmap
+- Verified Milestone 17 (`EXTM17.EXE`) green in CI across all 13 steps (`0` leaked pages, `0` stale modules, 16/16 negative log mutations rejected, 4 guest logs uploaded under `if: always()`).
+- Hardened same-thread recursion during `UNLOADING` in `vmm64.c`/`ldr.c` (`OwnerTid` check returns `STATUS_DLL_INIT_FAILED` immediately instead of spinning on `STATUS_PENDING`).
+- Reconciled `VERSION`, `docs/STATUS.md`, `README.md`, and `CHANGELOG.md`, and published `docs/ROADMAP_M18_M21.md` incorporating rootless `dosfstools`/`mtools` FAT32 CI inspection, dual-CR3/PFN-baseline M19 criteria, serial-synced QMP `screendump`/`send-key` Ring 3 `DispatchMessageW` M20 architecture, and unmodified `XXD.EXE` integration in M21.
+
 ## [v0.2.33] - Milestone 17: Concurrency Correctness & CI Evidence
 - Implemented real recursive CRITICAL_SECTION, serialized GetProcessHeap/VirtualAlloc/HeapAlloc/HeapReAlloc/HeapFree/HeapDestroy in KERNEL32.DLL, and exposed CreateThread/WaitForSingleObject/ExitThread/GetCurrentThreadId.
 - Hardened dynamic loader state machine (FREE -> LOADING -> LOADED -> UNLOADING -> FREE) with cross-thread STATUS_PENDING wait, per-transaction DllMain failure rollback, and UNLOADING lookup/double-free rejection.
