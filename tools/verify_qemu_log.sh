@@ -140,12 +140,111 @@ run_self_test() {
     return 0
 }
 
+
+verify_i386_log() {
+    local log="$1"
+    if [ ! -f "${log}" ]; then
+        echo "[VERIFY_QEMU_I386] Missing log file: ${log}" >&2
+        return 1
+    fi
+
+    local required=(
+        '[MM32] i386 non-PAE protection policy PASS (RWX/overlap rejected, headers/.text RO PTE, .data RW PTE; non-PAE has no hardware NX)'
+        '[PS] Disk PE returned: Launch=0x00000000, ExitStatus=0x00000000'
+        '[TJF] MFT USA fixup & restore       : PASS'
+        '[TJF] Torn-write corruption detect  : PASS'
+        '[TJF] ARIES Redo/Undo WAL recovery  : PASS'
+        '[SE] NULL DACL allows all            : PASS'
+        '[SE] Empty DACL denies all           : PASS'
+        '[SE] Deny-only group precedence      : PASS'
+        '[SE] SACL privilege gate             : PASS'
+        '[COM] CoCreateInstance & QI Identity : PASS'
+        '[COM] Unknown IID -> E_NOINTERFACE   : PASS'
+        '[COM] RefCount 2 -> 1 -> 0 destroy   : PASS'
+        '[CI32] Guest completion signal: PASS (isa-debug-exit=33)'
+        'apex-krnl>'
+    )
+
+    local m
+    for m in "${required[@]}"; do
+        if ! grep -Fq "${m}" "${log}"; then
+            echo "[VERIFY_QEMU_I386] Missing required marker: ${m}" >&2
+            return 1
+        fi
+    done
+
+    local forbidden=(
+        'FAIL'
+        '*** STOP:'
+        'DOUBLE KERNEL EXCEPTION'
+    )
+    local f
+    for f in "${forbidden[@]}"; do
+        if grep -Fq "${f}" "${log}"; then
+            echo "[VERIFY_QEMU_I386] Forbidden error pattern found: ${f}" >&2
+            return 1
+        fi
+    done
+
+    return 0
+}
+
+run_i386_self_test() {
+    local good_log="$1"
+    if ! verify_i386_log "${good_log}"; then
+        echo "[HARNESS_SELF_TEST_I386] FAIL: baseline good i386 log did not pass" >&2
+        return 1
+    fi
+
+    local tmpdir
+    tmpdir="$(mktemp -d)"
+    trap 'rm -rf "${tmpdir}"' RETURN
+
+    # 1. Missing [MM32] policy marker
+    grep -Fv '[MM32]' "${good_log}" > "${tmpdir}/i1.log" || true
+    if verify_i386_log "${tmpdir}/i1.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_I386] FAIL: missing [MM32] was not rejected" >&2
+        return 1
+    fi
+
+    # 2. Missing [CI32] guest completion signal
+    grep -Fv '[CI32] Guest completion signal: PASS' "${good_log}" > "${tmpdir}/i2.log" || true
+    if verify_i386_log "${tmpdir}/i2.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_I386] FAIL: missing [CI32] was not rejected" >&2
+        return 1
+    fi
+
+    # 3. Injected FAIL marker
+    cp "${good_log}" "${tmpdir}/i3.log"
+    echo "[SYNTH] Deliberate FAIL marker" >> "${tmpdir}/i3.log"
+    if verify_i386_log "${tmpdir}/i3.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_I386] FAIL: injected FAIL marker was not rejected" >&2
+        return 1
+    fi
+
+    # 4. Injected STOP exception
+    cp "${good_log}" "${tmpdir}/i4.log"
+    echo "*** STOP: I386 KERNEL EXCEPTION ***" >> "${tmpdir}/i4.log"
+    if verify_i386_log "${tmpdir}/i4.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_I386] FAIL: injected STOP exception was not rejected" >&2
+        return 1
+    fi
+
+    echo "[HARNESS_SELF_TEST_I386] PASS (4/4 negative i386 log mutations rejected)"
+    return 0
+}
+
 if [ "$#" -eq 2 ] && [ "$1" = "--self-test" ]; then
     run_self_test "$2"
+elif [ "$#" -eq 2 ] && [ "$1" = "--i386" ]; then
+    verify_i386_log "$2"
+    echo "[VERIFY_QEMU_I386] PASS: all required i386 runtime & policy markers verified"
+elif [ "$#" -eq 2 ] && [ "$1" = "--i386-self-test" ]; then
+    run_i386_self_test "$2"
 elif [ "$#" -eq 1 ]; then
     verify_log "$1"
     echo "[VERIFY_QEMU] PASS: all required runtime & security markers verified"
 else
-    echo "Usage: $0 [--self-test] <qemu_serial.log>" >&2
+    echo "Usage: $0 [--self-test|--i386|--i386-self-test] <qemu_serial.log>" >&2
     exit 2
 fi

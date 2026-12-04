@@ -1,14 +1,40 @@
-# Apex OS Component Maturity Matrix (v0.2.8)
+# Auberon-OS Component Maturity Matrix (v0.2.26)
 
-| Component | Status | Verified Scope | Known Gaps |
-|---|---|---|---|
-| **AMD64 & i386 Boot / PML4 / GDT / IDT** | **Implemented & Boot-Tested (AMD64)** | Multiboot v1 boot, 4-level PML4 with EFER.NXE + CR0.WP, SSE/SSE2 + FXSAVE/FXRSTOR, PIT/PS2 IRQs | i386 boot not yet in CI; SMP on hold |
-| **Per-Process Address Space & VMM64** | **Implemented (Sequential, Uniform W^X)** | Active CR3 mapping, bitmap-guarded physical frame free-list, full 4-level teardown + guarded-page reclamation, collision rollback, large-page overwrite guard, uniform W^X across `Mm64MapPageInSpace`, `Mm64AllocUserRegion`, `Mm64ProtectUserRegion`, `SYSCALL64_ALLOC_VM`, and `Pe64LoadImage` | Single active Ring 3 launch context; empty intermediate PT cleanup on mid-process rollback and guarded VA reuse pending |
-| **AMD64 Scheduler (`sched64.c`)** | **Cooperative Prototype** | Explicit `Ke64YieldToNextThread()` round-robin switching with 512-byte FXSAVE/FXRSTOR | Timer IRQ increments ticks only; timer-driven preemption not yet implemented |
-| **AMD64 Syscalls & User Boundary** | **Hardened & Fault-Oracle Verified** | Bounded `copy_user_cstr64`, single-capture kernel-buffer `SYSCALL64_WRITE_CONSOLE`, RW+NX `SYSCALL64_ALLOC_VM`, boot-verified Ring 3 NULL (`RIP+CR2+ErrCode`), RO-`.text` (`RIP+CR2+ErrCode`), and NX-stack (`ErrCode+stack range`) fault oracles | Expanded Win32/NT syscall coverage still in progress |
-| **PE32+ Loader & Nested PE Parser (`apex_ldr`)** | **Bounds-Checked Loader + Rebase Fallback** | `PE_IMAGE_VIEW` RVA/range/string validation across data directories, imports, IAT writes, exports, forwarders (depth cap = 8), and relocations; alternate-base fallback relocation in `Pe64LoadImage`; OOB & cycle negative tests in `host_ldrtest` | Independently compiled external Windows PE execution next |
-| **Deployable `KERNEL32.DLL` (PE32+)** | **Minimal Core Exports** | `GetLastError`, `SetLastError`, `GetTickCount64`, chunked single-capture `WriteConsoleA`, `ExitProcess` | Small subset of full Win32 Kernel32 API |
-| **Win32/GDI32 Host & Kernel Subsys** | **Partial API Semantics** | Typed `GdiSelectObject`/`GdiDeleteObject`, full DC reset on slot reuse, font-aware `GdiGetTextMetricsW`, `U32ShowWindow` style tracking, 32-bpp DIB/BitBlt/StretchDIBits | Kernel-linked desktop apps; not yet deployed as standalone `USER32.DLL`/`GDI32.DLL` |
-| **Storage & Registry (`FAT32`, `TJF`, `CM`)** | **Implemented & Tested** | ATA PIO, FAT32 read/list, TJF WAL + USA fixups, binary `SYSTEM.HIV` mount | No AHCI/NVMe; FAT32 is read-focused |
-| **Networking (`NDIS`, `TCP/IP`, `WS2_32`)** | **Partial (ARP/ICMP/UDP)** | RTL8139/e1000 framing, ARP, ICMP ping, UDP sockets | Full TCP state machine planned |
-| **Qt 5.15 / Wine / VLC / Firefox** | **Planned / Out-of-Tree Staging** | `tools/stage_qt5_real.sh` downloads pinned upstream MSYS2 Qt 5.15 DLLs; no fake stub DLLs remain | Genuine Qt5/Wine application execution not yet achieved |
+This document summarizes the verified build, host-test, and QEMU guest-runtime status of **Auberon-OS** (formerly Project Monolith: Apex) across `amd64` and `i386` as of **v0.2.26** (Milestones 1–11 complete).
+
+## 1. Architecture & Build Coverage
+
+| Component | amd64 | i386 | Verification |
+| :--- | :--- | :--- | :--- |
+| Multiboot v1 -> Protected / Long Mode bootstrap | Verified | Verified | `qemu-system-x86_64`, `qemu-system-i386` in CI |
+| Freestanding Clang / GCC kernel builds | Verified (`RELEASE` + `RELAY=1`) | Verified | CI Steps 5–7 |
+| FAT32 disk image & Registry Hive (`SYSTEM.HIV`) | Verified | Verified | `tools/mkdisk.py`, `host_mkhive --verify`, guest mount |
+| TJF journaled FS (USA fixup, torn-write, ARIES WAL) | Verified | Verified | `host_tjfutil` + guest `[TJF]` PASS on both arches |
+| Security Reference Monitor (DACL/SACL/Deny precedence) | Verified | Verified | Guest `[SE]` PASS on both arches |
+| COM `IUnknown` vtable ABI self-test | N/A | Verified | Guest `[COM]` PASS on `i386` |
+
+## 2. Memory Management & Protection
+
+| Capability | amd64 | i386 | Notes |
+| :--- | :--- | :--- | :--- |
+| Strict W^X image loading (RW -> final section perms) | Verified | Verified | RWX sections and pairwise page-rounded overlaps rejected |
+| Hardware NX enforcement | Verified (`EFER.NXE`, bit 63) | Not supported on non-PAE | Documented in `docs/I386_MEMORY_PROTECTION_POLICY.md`; non-PAE 32-bit paging enforces RO on headers/`.text` and RW on `.data`, but lacks a hardware NX bit |
+| Atomic `Mm64ProtectUserRegion` (preflight + apply) | Verified (`[PROT64]`) | N/A | Interrupts masked across both passes; mapped-hole-mapped leaves prior PTEs & Ring 3 writability intact |
+| Mid-process failure rollback & PT reclamation | Verified (`[ROLLBACK64]`, `[ADV64]`) | Partial (VAD/frame free) | `amd64` sweeps alloc (`0..15`), map (`0..5`), and protect (`0..2`) across 2 MiB PD boundary with 0 leaked frames and unrelated mappings intact |
+| Ring 3 `RW+NX -> RX` transition & fault verification | Verified (`[WXTRANS64]`) | Host `mprotect` `SIGSEGV` (`host_pe32test`) | `amd64` proves live RX execution (`0x1337`) and post-RX write `#PF` (`CR2=0x171000000`) |
+
+## 3. PE Loader, Dependencies & Ring 3 Execution
+
+| Capability | amd64 | i386 | Notes |
+| :--- | :--- | :--- | :--- |
+| Shared `lib/apex_ldr/ldr.c` bounds & overflow safety | Verified (64-bit ASan+UBSan) | Verified (`-m32`) | `host_ldrtest` + `host_ldrfuzz` (20,000 per-op invariant checks) |
+| Raw `base/ntos/mm/pe.c` validation & relocations | Host 64-bit ASan+UBSan | Host `-m32` + Guest `[MM32]` | Rejects truncated headers/section tables, overflowing ranges, malformed reloc blocks, OOB patch targets |
+| Zero-RVA export rejection & cyclic import rejection | Verified (`[DEPS64]`) | Verified (`host_ldrtest32`) | Documented in `docs/LDR_DEPENDENCY_POLICY.md`; explicit `LOADING`/`LOADED` states + `RefCount` rollback |
+| Ring 3 `SYSCALL` / `SYSENTER` exit-status fidelity | Verified (`[EXIT64]`) | Verified (`[PS] Disk PE`) | `amd64` preserves SysV caller-saved GPRs; `i386` restores `EFLAGS.IF` (`sti`) on `SYSENTER` exit |
+| External MinGW-w64 PE32+ target (`EXTHELLO.EXE`) | Verified (`[EXTCOMPAT64]`) | Not yet implemented | Independently compiled via `x86_64-w64-mingw32-gcc`; binds 6 `KERNEL32.dll` imports; see `docs/EXTERNAL_COMPATIBILITY_TARGET.md` for scope limits |
+
+## 4. CI Verification & Known Limitations
+
+- **Deterministic Guest Completion:** Both `qemu-system-x86_64` (`[CI64]`) and `qemu-system-i386` (`[CI32]`) signal completion via QEMU's `isa-debug-exit` device (exit code `33` on pass, `35` on fail), verified alongside `tools/verify_qemu_log.sh` and negative log-mutation self-tests.
+- **Cooperative Scheduling / Uniprocessor Synchronization:** Kernel scheduling remains cooperative (`Ke64YieldToNextThread`) with uniprocessor `cli`/`sti` critical sections; timer-driven preemption and SMP spinlocks are planned for future milestones.
+- **Win32 API Surface:** Ring 3 `KERNEL32.DLL` currently exports 6 functions (`GetStdHandle`, `WriteConsoleA`, `SetLastError`, `GetLastError`, `GetTickCount64`, `ExitProcess`). CRT DLLs (`msvcrt.dll`/`ucrtbase.dll`), `DllMain` invocation, TLS callbacks, and `.pdata` SEH unwind registration are not yet implemented.
