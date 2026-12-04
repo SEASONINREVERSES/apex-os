@@ -78,7 +78,7 @@ void Preempt64TestEntry(void) {
     uint64_t priv_va = (tid == 1ULL) ? 0x0000000061000000ULL : 0x0000000062000000ULL;
     static const char missing_dll[] = "NONEXISTENT_M14.DLL";
     uint64_t dummy_info[4];
-    const uint64_t target = 32ULL;
+    const uint64_t target = 64ULL;
 
     /*
      * Mutual-progress contention loop with ZERO voluntary yields or sleeps.
@@ -88,7 +88,7 @@ void Preempt64TestEntry(void) {
     while (shm->a_iters < target || shm->b_iters < target) {
         /* Pure Ring 3 compute burst so IRQ0 preempts inside user code */
         volatile uint64_t spin = 0;
-        for (uint64_t k = 0; k < 25000ULL; ++k) {
+        for (uint64_t k = 0; k < 100000ULL; ++k) {
             spin += k ^ tid;
         }
         (void)spin;

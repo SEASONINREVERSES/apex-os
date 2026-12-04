@@ -1162,9 +1162,9 @@ BOOLEAN Ps64RunPreemptiveTest64(const uint8_t *code_bin, SIZE_T code_size) {
     M14_SHARED_STATE res = *(const M14_SHARED_STATE *)(uintptr_t)shm_va;
     ok = (!g_LastUserFault64.Faulted &&
           g_PreemptSwitches64 >= 4ULL &&
-          res.a_iters >= 32ULL && res.b_iters >= 32ULL &&
-          res.a_syscalls >= 32ULL && res.b_syscalls >= 32ULL &&
-          res.a_failpaths >= 32ULL && res.b_failpaths >= 32ULL &&
+          res.a_iters >= 64ULL && res.b_iters >= 64ULL &&
+          res.a_syscalls >= 64ULL && res.b_syscalls >= 64ULL &&
+          res.a_failpaths >= 64ULL && res.b_failpaths >= 64ULL &&
           res.a_simd_ok == 1ULL && res.b_simd_ok == 1ULL &&
           res.a_teb_ok == 1ULL && res.b_teb_ok == 1ULL &&
           res.a_done == 1ULL && res.b_done == 1ULL);
@@ -1186,6 +1186,10 @@ done:
     } else {
         Hal64Puts("[PREEMPT64] Timer-driven Ring 3 preemption FAIL (switches=");
         Hal64PrintDec(g_PreemptSwitches64);
+        Hal64Puts(", A="); Hal64PrintDec(res.a_iters);
+        Hal64Puts(", B="); Hal64PrintDec(res.b_iters);
+        Hal64Puts(", simd="); Hal64PrintDec(res.a_simd_ok & res.b_simd_ok);
+        Hal64Puts(", teb="); Hal64PrintDec(res.a_teb_ok & res.b_teb_ok);
         Hal64Puts(", pages ");
         Hal64PrintDec(pages_before);
         Hal64Puts("->");
