@@ -1696,6 +1696,95 @@ int64_t _ftelli64(void *stream) {
     return s ? (int64_t)s->Pos : -1LL;
 }
 
+static uint64_t crt_resolve_fd_handle(int32_t fd, CRT_STREAM **out_stream) {
+    if (out_stream) *out_stream = NULL;
+    CRT_FD_SLOT *sl = crt_get_fd_slot(fd);
+    if (sl) return sl->Handle;
+    for (uint32_t i = 0U; i < CRT_MAX_OPEN_STREAMS; ++i) {
+        CRT_STREAM *s = g_open_streams[i];
+        if (s && s->Magic == CRT_STREAM_MAGIC && s->File._file == fd) {
+            if (out_stream) *out_stream = s;
+            return s->Handle;
+        }
+    }
+    return 0ULL;
+}
+
+__attribute__((ms_abi))
+int64_t _filelengthi64(int32_t fd) {
+    CRT_STREAM *s = NULL;
+    uint64_t h = crt_resolve_fd_handle(fd, &s);
+    if (h == 0ULL) { g_errno_val = 9; /* EBADF */ return -1LL; }
+    if (s && s->WrLen > 0U && crt_flush_stream(s) != 0) return -1LL;
+    uint64_t sz = 0ULL;
+    int32_t st = (int32_t)crt_syscall4(SYSCALL64_SEEK_FILE,
+                                       h, 0ULL, CRT_FILE_OP_GET_SIZE,
+                                       (uint64_t)(uintptr_t)&sz);
+    if (st < 0) { g_errno_val = crt_ntstatus_to_errno(st); return -1LL; }
+    return (int64_t)sz;
+}
+
+__attribute__((ms_abi))
+int32_t _filelength(int32_t fd) {
+    int64_t sz = _filelengthi64(fd);
+    if (sz < 0LL) return -1;
+    if (sz > 0x7FFFFFFFLL) { g_errno_val = 132; /* EOVERFLOW */ return -1; }
+    return (int32_t)sz;
+}
+
+__attribute__((ms_abi))
+int64_t _lseeki64(int32_t fd, int64_t off, int32_t whence) {
+    CRT_STREAM *s = NULL;
+    uint64_t h = crt_resolve_fd_handle(fd, &s);
+    if (h == 0ULL) { g_errno_val = 9; return -1LL; }
+    if (whence < 0 || whence > 2) { g_errno_val = 22; return -1LL; }
+    if (s && s->WrLen > 0U && crt_flush_stream(s) != 0) return -1LL;
+    uint64_t new_pos = 0ULL;
+    int32_t st = (int32_t)crt_syscall4(SYSCALL64_SEEK_FILE,
+                                       h, (uint64_t)off, (uint64_t)whence,
+                                       (uint64_t)(uintptr_t)&new_pos);
+    if (st < 0) { g_errno_val = crt_ntstatus_to_errno(st); return -1LL; }
+    if (s) {
+        s->BufPos  = 0U;
+        s->BufLen  = 0U;
+        s->UngetCh = -1;
+        s->Eof     = 0U;
+        s->Pos     = new_pos;
+    }
+    return (int64_t)new_pos;
+}
+
+__attribute__((ms_abi))
+intptr_t _get_osfhandle(int32_t fd) {
+    if (fd == 0) return (intptr_t)CRT_STD_INPUT_HANDLE;
+    if (fd == 1) return (intptr_t)(uint64_t)(int64_t)-11;
+    if (fd == 2) return (intptr_t)(uint64_t)(int64_t)-12;
+    uint64_t h = crt_resolve_fd_handle(fd, NULL);
+    if (h == 0ULL) { g_errno_val = 9; return (intptr_t)-1; }
+    return (intptr_t)h;
+}
+
+__attribute__((ms_abi))
+int32_t fgetpos(void *stream, int64_t *pos) {
+    if (!pos) { g_errno_val = 22; return -1; }
+    CRT_STREAM *s = crt_as_read_stream(stream);
+    if (!s) { g_errno_val = 9; return -1; }
+    *pos = (int64_t)s->Pos;
+    return 0;
+}
+
+__attribute__((ms_abi))
+int32_t fsetpos(void *stream, const int64_t *pos) {
+    if (!pos || *pos < 0LL) { g_errno_val = 22; return -1; }
+    return crt_fseek_common(stream, *pos, 0);
+}
+
+__attribute__((ms_abi))
+void _lock_file(void *stream) { (void)stream; }
+
+__attribute__((ms_abi))
+void _unlock_file(void *stream) { (void)stream; }
+
 __attribute__((ms_abi))
 int32_t remove(const char *path) {
     if (!path || !path[0]) { g_errno_val = 22; return -1; }
