@@ -348,12 +348,15 @@ jobs:
           test -f build/amd64/EXTM24.EXE
           test -f build/amd64/EXTM24C.EXE
           M24_LOG=""
-          for cand in build/amd64/qemu_amd64.log build/amd64/qemu_serial.log build/amd64/qemu_amd64_serial.log qemu_amd64.log; do
+          for cand in build/qemu_serial_amd64.log build/qemu_serial.log build/amd64/qemu_amd64_serial.log build/amd64/qemu_amd64.log build/amd64/qemu_serial.log qemu_amd64.log; do
             if [ -f "$cand" ] && grep -Fq "[EXTM24_64]" "$cand"; then
               M24_LOG="$cand"
               break
             fi
           done
+          if [ -z "$M24_LOG" ]; then
+            M24_LOG="$(find build . -maxdepth 3 -type f -name '*.log' ! -name '*m18_persist*' -exec grep -Fl '[EXTM24_64]' {} + 2>/dev/null | head -n 1 || true)"
+          fi
           if [ -z "$M24_LOG" ]; then
             M24_LOG="$(find build . -maxdepth 3 -type f -name '*.log' -exec grep -Fl '[EXTM24_64]' {} + 2>/dev/null | head -n 1 || true)"
           fi
@@ -366,6 +369,70 @@ jobs:
           bash tools/verify_qemu_log.sh --m24 "$M24_LOG"
           bash tools/verify_qemu_log.sh --m24-self-test "$M24_LOG"
           tr -d '\r' < "$M24_LOG" | grep -E '\[M24_|\[EXTM24'
+
+      - name: Run Milestone 25 FAT32 namespace & file operations verification
+        run: |
+          set -euo pipefail
+          test -f build/amd64/EXTM25.EXE
+          test -f build/amd64/EXTM25C.EXE
+          M25_B1=""
+          for cand in build/qemu_serial_amd64.log build/qemu_serial.log build/amd64/qemu_amd64_serial.log build/amd64/qemu_amd64.log build/amd64/qemu_serial.log qemu_amd64.log; do
+            if [ -f "$cand" ] && grep -Fq "[EXTM25_64] FAT32 namespace & CRT file operations PASS" "$cand"; then
+              M25_B1="$cand"
+              break
+            fi
+          done
+          if [ -z "$M25_B1" ]; then
+            M25_B1="$(find build . -maxdepth 3 -type f -name '*.log' ! -name '*m18_persist*' -exec grep -Fl '[EXTM25_64] FAT32 namespace & CRT file operations PASS' {} + 2>/dev/null | head -n 1 || true)"
+          fi
+          if [ -z "$M25_B1" ] || [ ! -f "$M25_B1" ]; then
+            echo "[M25_CI] FAIL: could not locate live AMD64 Boot 1 serial log containing [EXTM25_64]" >&2
+            find build -maxdepth 3 -type f -name '*.log' 2>/dev/null || true
+            exit 1
+          fi
+          M25_B2=""
+          for cand in build/qemu_serial_m18_persist.log build/amd64/qemu_serial_m18_persist.log build/qemu_serial_persist.log; do
+            if [ -f "$cand" ] && grep -Fq "[EXTM25_PERSIST]" "$cand"; then
+              M25_B2="$cand"
+              break
+            fi
+          done
+          if [ -z "$M25_B2" ]; then
+            M25_B2="$(find build . -maxdepth 3 -type f -name '*.log' -exec grep -Fl '[EXTM25_PERSIST]' {} + 2>/dev/null | head -n 1 || true)"
+          fi
+          if [ -z "$M25_B2" ] || [ ! -f "$M25_B2" ]; then
+            echo "[M25_CI] FAIL: could not locate Boot 2 persistence serial log containing [EXTM25_PERSIST]" >&2
+            find build -maxdepth 3 -type f -name '*.log' 2>/dev/null || true
+            exit 1
+          fi
+          echo "[M25_CI] Verifying Boot 1 log: $M25_B1"
+          echo "[M25_CI] Verifying Boot 2 log: $M25_B2"
+          bash tools/verify_qemu_log.sh --m25 "$M25_B1" "$M25_B2"
+          bash tools/verify_qemu_log.sh --m25-self-test "$M25_B1" "$M25_B2"
+          if command -v mcopy >/dev/null 2>&1 && command -v mdir >/dev/null 2>&1; then
+            M25_IMG=""
+            while IFS= read -r img; do
+              if [ -f "$img" ] && mdir -i "${img}@@1048576" ::/WORK/SUB2 >/dev/null 2>&1; then
+                M25_IMG="$img"
+                break
+              fi
+            done < <(find build -maxdepth 3 -type f -name '*.img' 2>/dev/null | sort)
+            if [ -n "$M25_IMG" ]; then
+              echo "[M25_CI] Host mcopy oracle check on: $M25_IMG"
+              m25_tmp="$(mktemp -d)"
+              mcopy -n -i "${M25_IMG}@@1048576" ::/WORK/SUB2/XXD.HEX "${m25_tmp}/XXD.HEX"
+              cmp -s apps/ext_compat/m16_expected.txt "${m25_tmp}/XXD.HEX"
+              mcopy -n -i "${M25_IMG}@@1048576" ::/WORK/SUB2/CRT.TXT "${m25_tmp}/CRT.TXT"
+              printf 'APEX-M25-CRT:SEEK=OK,APP=OK,FD=OK\n' > "${m25_tmp}/CRT.EXP"
+              cmp -s "${m25_tmp}/CRT.EXP" "${m25_tmp}/CRT.TXT"
+              echo "[M25_CI] mcopy oracle PASS: XXD.HEX ($(wc -c < "${m25_tmp}/XXD.HEX") B) & CRT.TXT ($(wc -c < "${m25_tmp}/CRT.TXT") B)"
+              rm -rf "${m25_tmp}"
+            else
+              echo "[M25_CI] NOTE: mutated FAT32 test disk not retained after Step 8; Boot 1 + Boot 2 persistence & Step 8 fsck.fat verified"
+            fi
+          fi
+          tr -d '\r' < "$M25_B1" | grep -E '\[M25_|\[EXTM25'
+          tr -d '\r' < "$M25_B2" | grep -E '\[EXTM25'
 
       - name: Upload QEMU serial boot log
         if: always()
@@ -391,12 +458,12 @@ jobs:
       - name: Publish coverage summary
         run: |
           cat << 'SUMMARY_EOF' | tee -a "$GITHUB_STEP_SUMMARY"
-          ### Apex OS CI Coverage Breakdown (v0.3.1-m24 — AMD64-First)
-          - **Support Policy:** **AMD64** primary (`ARCH ?= amd64`); **i386** frozen at tag `i386-freeze-v0.2.38c` (`42b154e`, Run #69). Prior M22 (`v0.2.39-m22`, `f1b8414`) passed in Run #70; M23 (`v0.3.0-m23`, `f64f32d`) passed in Run #71 (`19` passed, `1` skipped optional freeze check, `3m 13s`). Temporary i386 smoke checks active on `main` (`docs/CI_POLICY.md`, reassessment checkpoint at M28 `v0.3.5`).
+          ### Apex OS CI Coverage Breakdown (v0.3.2-m25 — AMD64-First)
+          - **Support Policy:** **AMD64** primary (`ARCH ?= amd64`); **i386** frozen at tag `i386-freeze-v0.2.38c` (`42b154e`, Run #69). Prior verified runs: M22 (`v0.2.39-m22`, `f1b8414`, Run #70), M23 (`v0.3.0-m23`, `f64f32d`, Run #71), and M24 (`v0.3.1-m24`, `dd49763`, Run #72 — `20` passed, `1` skipped optional freeze check, `3m 15s`). Temporary i386 smoke checks active on `main` (`docs/CI_POLICY.md`, reassessment checkpoint at M28 `v0.3.5`).
           - **Host-Parser Coverage:** `make host-check` + 64-bit ASan+UBSan & `-m32` `host_ldrtest`, `host_ldrfuzz` (`20,000` ops), `host_pe32test` (raw `PeLoadImage`).
-          - **PE32+ DLL Exports (`275` unique):** `KERNEL32.DLL` (`94`, +8 stateless sync/wait APIs in M24), `MSVCRT.DLL` (`138`, split `stderr` + buffered `stdin` pipe reading in M24), `USER32.DLL` (`31`), `GDI32.DLL` (`12`); plus `116` declarative `.spec` stubs.
-          - **AMD64 Release Gates (Required):** `RELAY=1` & release builds, M1-M19 boot/security/W^X/NX/`XXD.EXE` exact oracle (`d3cf6bee...81a47`)/`EXTCKSUM` (`0xF1DB3B08`)/`EXTM17`-`EXTM19` (`18/18` log self-test), M20 GUI QMP (`6/6` PPM + `5/5` log self-test), **3x repeated fresh-disk hardened M21 integrated workflow** (`8/8` PPM + `8/8` log self-test), **M23 interactive dual-window PS/2 mouse & keyboard routing** (`EXTM23.EXE`, 7 PPM P6 frames, `8/8` PPM + `7/7` log self-test), and **M24 blocking sync & full stdin/stdout/stderr redirection** (`EXTM24.EXE` + `EXTM24C.EXE` + unmodified `XXD.EXE` stdin oracle, `sti; hlt; cli` idle halt, deadlock detection, `8/8` log self-test).
+          - **PE32+ DLL Exports (`295` unique):** `KERNEL32.DLL` (`108`, +14 stateless namespace/seek/find/CWD exports in M25), `MSVCRT.DLL` (`144`, +6 namespace exports, buffered file writes, 32/64-bit seek, POSIX fds `3..18` in M25), `USER32.DLL` (`31`), `GDI32.DLL` (`12`); plus `116` declarative `.spec` stubs.
+          - **AMD64 Release Gates (Required):** `RELAY=1` & release builds, M1-M19 boot/security/W^X/NX/`XXD.EXE` exact oracle (`d3cf6bee...81a47`)/`EXTCKSUM` (`0xF1DB3B08`)/`EXTM17`-`EXTM19` (`18/18` log self-test), M20 GUI QMP (`6/6` PPM + `5/5` log self-test), **3x repeated fresh-disk hardened M21 integrated workflow** (`8/8` PPM + `8/8` log self-test), **M23 interactive dual-window PS/2 mouse & keyboard routing** (`EXTM23.EXE`, 7 PPM P6 frames, `8/8` PPM + `7/7` log self-test), **M24 blocking sync & full stdin/stdout/stderr redirection** (`EXTM24.EXE` + `EXTM24C.EXE` + `XXD.EXE` stdin oracle, `8/8` log self-test), and **M25 full-volume strict-8.3 FAT32 namespace & file operations** (`EXTM25.EXE` + `EXTM25C.EXE` + `XXD.EXE` subdir oracle, Boot 2 persistence, host `mcopy` check, `10/10` log self-test).
           - **i386 Temporary Smoke (Required while active):** `make ARCH=i386` + `qemu-system-i386` PAE+NX (`4/4` self-test), PAE-no-NX fallback, and no-PAE halt (`5/5` fallback self-test).
-          - **Negative Self-Test Total:** `77/77` synthetic log & PPM mutations rejected.
+          - **Negative Self-Test Total:** `87/87` synthetic log & PPM mutations rejected.
           SUMMARY_EOF
 

@@ -35,6 +35,8 @@ verify_log() {
         '[EXTM19_64] Child processes & dual-CR3 isolation PASS (0 leaked pages)'
         '[EXTM24] Blocking sync & console redirection PASS (sync=0, pipes=0, files=0, procs=0, leaked_pfn=0,'
         '[EXTM24_64] Blocking sync & stdin/stdout/stderr redirection PASS (0 leaked sync, 0 leaked pipes, 0 leaked pages)'
+        '[EXTM25] PASS files=0 finds=0 pipes=0 procs=0 sync=0 leaked_pfn=0'
+        '[EXTM25_64] FAT32 namespace & CRT file operations PASS (0 leaked finds, 0 leaked files, 0 leaked pages)'
         '[CI64] Guest completion signal: PASS (isa-debug-exit=33)'
         '[PS64] User-mode exception caught'
         '[SEC64] Security & W^X/NX tests PASS'
@@ -970,6 +972,203 @@ M24_GOOD_EOF
     return 0
 }
 
+
+verify_m25_log() {
+    local log="$1"
+    local persist_log="${2:-}"
+    if [ ! -f "${log}" ]; then
+        echo "[VERIFY_QEMU_M25] Missing Boot 1 log file: ${log}" >&2
+        return 1
+    fi
+    local clean
+    clean="$(tr -d '\r' < "${log}")"
+
+    local required=(
+        '[M25_DIR] work=OK dup_err=183 notempty_err=145 deldir_err=5 bad83_err=3 rmdir=OK root_err=5'
+        '[M25_CWD] init=C:\APEX rel=OK full=C:\WORK\SUB2\NOTE.TXT part=NOTE.TXT busy_err=32 notdir_err=267'
+        '[M25_SEEK] oa_new=0 oa_ex=183 neg_err=131 grow=5004 trunc=20 ext=32 append=36 shrink=256'
+        '[M25_RENAME] share_del=32 share_mv=32 exists_err=183 same_dir=OK replace=OK xdir_file=OK xdir_dir=OK cycle_err=87'
+        '[M25_ENUM] all=6 star_dot_star=6 txt=2 qmark=2 nomatch_err=2 end_err=18 dclose_err=6'
+        '[M25_FAULT] mkdir_rb=29 del_rb=29 mv_rb=29 wr_rb=29 intact=OK'
+        '[M25_CRT] bad_cwd_err=3 exit=0 crt_bytes=34 exact=OK'
+        '[M25_XXD_SUB] cwd=C:\WORK\SUB2 out_bytes=204 exact=OK exit=0'
+        '[EXTM25] PASS files=0 finds=0 pipes=0 procs=0 sync=0 leaked_pfn=0'
+        '[EXTM25_64] FAT32 namespace & CRT file operations PASS (0 leaked finds, 0 leaked files, 0 leaked pages)'
+        '[CI64] Guest completion signal: PASS (isa-debug-exit=33)'
+    )
+    local m
+    for m in "${required[@]}"; do
+        if ! printf '%s\n' "${clean}" | grep -Fq "${m}"; then
+            echo "[VERIFY_QEMU_M25] Missing required Boot 1 marker: ${m}" >&2
+            return 1
+        fi
+    done
+
+    local forbidden=(
+        '[EXTM25] FAIL'
+        '[EXTM25C] FAIL'
+        '[EXTM25_64] FAT32 namespace & CRT file operations FAIL'
+        '*** STOP:'
+        'DOUBLE KERNEL EXCEPTION'
+    )
+    for m in "${forbidden[@]}"; do
+        if printf '%s\n' "${clean}" | grep -Fq "${m}"; then
+            echo "[VERIFY_QEMU_M25] Forbidden error marker found in Boot 1 log: ${m}" >&2
+            return 1
+        fi
+    done
+
+    local seq=(
+        '[M25_DIR]'
+        '[M25_CWD]'
+        '[M25_SEEK]'
+        '[M25_RENAME]'
+        '[M25_ENUM]'
+        '[M25_FAULT]'
+        '[M25_CRT]'
+        '[M25_XXD_SUB]'
+        '[EXTM25] PASS'
+        '[EXTM25_64] FAT32 namespace & CRT file operations PASS'
+    )
+    local prev_ln=0 cur_ln
+    for m in "${seq[@]}"; do
+        cur_ln="$(printf '%s\n' "${clean}" | grep -Fn "${m}" | head -n 1 | cut -d: -f1)"
+        if [ -z "${cur_ln}" ] || [ "${cur_ln}" -le "${prev_ln}" ]; then
+            echo "[VERIFY_QEMU_M25] Out-of-order marker: ${m} (line ${cur_ln:-none} <= ${prev_ln})" >&2
+            return 1
+        fi
+        prev_ln="${cur_ln}"
+    done
+
+    if [ -n "${persist_log}" ]; then
+        if [ ! -f "${persist_log}" ]; then
+            echo "[VERIFY_QEMU_M25] Missing Boot 2 persistence log file: ${persist_log}" >&2
+            return 1
+        fi
+        local pclean
+        pclean="$(tr -d '\r' < "${persist_log}")"
+        local preq=(
+            '[EXTM25_PERSIST] PASS persist=256 crt=34 xxd=204 mv1=16 inside=16 enum=7 absent=6 finds=0 files=0'
+            '[EXTM25_64] Fresh-boot FAT32 namespace persistence PASS (0 leaked finds, 0 leaked files, 0 leaked pages)'
+            '[CI64] Guest completion signal: PASS (isa-debug-exit=33)'
+        )
+        for m in "${preq[@]}"; do
+            if ! printf '%s\n' "${pclean}" | grep -Fq "${m}"; then
+                echo "[VERIFY_QEMU_M25] Missing required Boot 2 persistence marker: ${m}" >&2
+                return 1
+            fi
+        done
+        for m in "${forbidden[@]}"; do
+            if printf '%s\n' "${pclean}" | grep -Fq "${m}"; then
+                echo "[VERIFY_QEMU_M25] Forbidden error marker found in Boot 2 log: ${m}" >&2
+                return 1
+            fi
+        done
+    fi
+    return 0
+}
+
+run_m25_self_test() {
+    local good_log="${1:-}"
+    local good_persist="${2:-}"
+    local tmpdir
+    tmpdir="$(mktemp -d)"
+    trap 'rm -rf "${tmpdir}"' RETURN
+
+    if [ -z "${good_log}" ] || [ ! -f "${good_log}" ]; then
+        good_log="${tmpdir}/good_m25_b1.log"
+        cat << 'M25_GOOD_EOF' > "${good_log}"
+[M25_DIR] work=OK dup_err=183 notempty_err=145 deldir_err=5 bad83_err=3 rmdir=OK root_err=5
+[M25_CWD] init=C:\APEX rel=OK full=C:\WORK\SUB2\NOTE.TXT part=NOTE.TXT busy_err=32 notdir_err=267
+[M25_SEEK] oa_new=0 oa_ex=183 neg_err=131 grow=5004 trunc=20 ext=32 append=36 shrink=256
+[M25_RENAME] share_del=32 share_mv=32 exists_err=183 same_dir=OK replace=OK xdir_file=OK xdir_dir=OK cycle_err=87
+[M25_ENUM] all=6 star_dot_star=6 txt=2 qmark=2 nomatch_err=2 end_err=18 dclose_err=6
+[M25_FAULT] mkdir_rb=29 del_rb=29 mv_rb=29 wr_rb=29 intact=OK
+[M25_CRT] bad_cwd_err=3 exit=0 crt_bytes=34 exact=OK
+[M25_XXD_SUB] cwd=C:\WORK\SUB2 out_bytes=204 exact=OK exit=0
+[EXTM25] PASS files=0 finds=0 pipes=0 procs=0 sync=0 leaked_pfn=0
+[EXTM25_64] FAT32 namespace & CRT file operations PASS (0 leaked finds, 0 leaked files, 0 leaked pages)
+[CI64] Guest completion signal: PASS (isa-debug-exit=33)
+M25_GOOD_EOF
+    fi
+
+    if [ -z "${good_persist}" ] || [ ! -f "${good_persist}" ]; then
+        good_persist="${tmpdir}/good_m25_b2.log"
+        cat << 'M25_PERSIST_EOF' > "${good_persist}"
+[EXTM25_PERSIST] PASS persist=256 crt=34 xxd=204 mv1=16 inside=16 enum=7 absent=6 finds=0 files=0
+[EXTM25_64] Fresh-boot FAT32 namespace persistence PASS (0 leaked finds, 0 leaked files, 0 leaked pages)
+[CI64] Guest completion signal: PASS (isa-debug-exit=33)
+M25_PERSIST_EOF
+    fi
+
+    if ! verify_m25_log "${good_log}" "${good_persist}"; then
+        echo "[HARNESS_SELF_TEST_M25] FAIL: good M25 Boot1+Boot2 logs were rejected" >&2; return 1
+    fi
+
+    # 1. Duplicate CreateDirectoryA error code regression (183 -> 80)
+    sed 's/dup_err=183/dup_err=80/' "${good_log}" > "${tmpdir}/m1.log"
+    if verify_m25_log "${tmpdir}/m1.log" "${good_persist}" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M25] FAIL: dup_err regression not rejected" >&2; return 1
+    fi
+
+    # 2. Non-empty RemoveDirectoryA error code regression (145 -> 5)
+    sed 's/notempty_err=145/notempty_err=5/' "${good_log}" > "${tmpdir}/m2.log"
+    if verify_m25_log "${tmpdir}/m2.log" "${good_persist}" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M25] FAIL: notempty_err regression not rejected" >&2; return 1
+    fi
+
+    # 3. CWD sharing-violation regression (busy_err=32 -> 0)
+    sed 's/busy_err=32/busy_err=0/' "${good_log}" > "${tmpdir}/m3.log"
+    if verify_m25_log "${tmpdir}/m3.log" "${good_persist}" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M25] FAIL: CWD busy_err regression not rejected" >&2; return 1
+    fi
+
+    # 4. Append size regression (append=36 -> append=4)
+    sed 's/append=36/append=4/' "${good_log}" > "${tmpdir}/m4.log"
+    if verify_m25_log "${tmpdir}/m4.log" "${good_persist}" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M25] FAIL: append size regression not rejected" >&2; return 1
+    fi
+
+    # 5. Cross-dir subdirectory move regression
+    sed 's/xdir_dir=OK/xdir_dir=FAIL/' "${good_log}" > "${tmpdir}/m5.log"
+    if verify_m25_log "${tmpdir}/m5.log" "${good_persist}" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M25] FAIL: xdir_dir regression not rejected" >&2; return 1
+    fi
+
+    # 6. Directory enumeration terminal error regression (18 -> 0)
+    sed 's/end_err=18/end_err=0/' "${good_log}" > "${tmpdir}/m6.log"
+    if verify_m25_log "${tmpdir}/m6.log" "${good_persist}" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M25] FAIL: enum end_err regression not rejected" >&2; return 1
+    fi
+
+    # 7. Fault rollback corruption regression
+    sed 's/intact=OK/intact=CORRUPT/' "${good_log}" > "${tmpdir}/m7.log"
+    if verify_m25_log "${tmpdir}/m7.log" "${good_persist}" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M25] FAIL: fault rollback corruption not rejected" >&2; return 1
+    fi
+
+    # 8. Missing unmodified XXD.EXE subdir oracle
+    grep -Fv '[M25_XXD_SUB]' "${good_log}" > "${tmpdir}/m8.log" || true
+    if verify_m25_log "${tmpdir}/m8.log" "${good_persist}" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M25] FAIL: missing [M25_XXD_SUB] not rejected" >&2; return 1
+    fi
+
+    # 9. Leaked find handle (finds=0 -> finds=1)
+    sed '/\[EXTM25\] PASS/s/finds=0/finds=1/' "${good_log}" > "${tmpdir}/m9.log"
+    if verify_m25_log "${tmpdir}/m9.log" "${good_persist}" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M25] FAIL: leaked finds=1 not rejected" >&2; return 1
+    fi
+
+    # 10. Boot 2 fresh-boot persistence regression (persist=256 -> persist=0)
+    sed 's/persist=256/persist=0/' "${good_persist}" > "${tmpdir}/m10_b2.log"
+    if verify_m25_log "${good_log}" "${tmpdir}/m10_b2.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M25] FAIL: Boot 2 persistence regression not rejected" >&2; return 1
+    fi
+
+    echo "[HARNESS_SELF_TEST_M25] PASS (10/10 negative M25 log mutations rejected)"
+    return 0
+}
+
 case "${1:-}" in
     --self-test)
         run_self_test "${2:-}"
@@ -1020,8 +1219,15 @@ case "${1:-}" in
     --m24-self-test)
         run_m24_self_test "${2:-}"
         ;;
+    --m25)
+        verify_m25_log "${2:-}" "${3:-}"
+        echo "[VERIFY_QEMU_M25] PASS: all required Milestone 25 filesystem namespace markers verified"
+        ;;
+    --m25-self-test)
+        run_m25_self_test "${2:-}" "${3:-}"
+        ;;
     "")
-        echo "Usage: $0 [--self-test|--i386|--i386-self-test|--i386-pae-no-nx|--i386-no-pae|--m20|--m20-self-test|--m21|--m21-self-test|--m23|--m23-self-test|--m24|--m24-self-test] <qemu_serial.log>" >&2
+        echo "Usage: $0 [--self-test|--i386|--i386-self-test|--i386-pae-no-nx|--i386-no-pae|--m20|--m20-self-test|--m21|--m21-self-test|--m23|--m23-self-test|--m24|--m24-self-test|--m25|--m25-self-test] <qemu_serial.log>" >&2
         exit 2
         ;;
     *)

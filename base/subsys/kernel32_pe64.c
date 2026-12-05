@@ -41,6 +41,39 @@
 #define SYSCALL64_SYNC_OP            0x0020ULL
 #define SYSCALL64_WAIT_OBJECTS       0x0021ULL
 #define SYSCALL64_SLEEP              0x0022ULL
+#define SYSCALL64_SEEK_FILE          0x0023ULL
+#define SYSCALL64_FS_OP              0x0024ULL
+#define SYSCALL64_FIND_FIRST         0x0025ULL
+#define SYSCALL64_FIND_NEXT          0x0026ULL
+#define SYSCALL64_FIND_CLOSE         0x0027ULL
+#define APEX64_FILE_OP_GET_SIZE      0x10ULL
+#define APEX64_FILE_OP_SET_EOF       0x11ULL
+#define APEX64_FILE_OP_FLUSH         0x12ULL
+#define APEX64_FS_OP_GET_ATTR        1ULL
+#define APEX64_FS_OP_CREATE_DIR      2ULL
+#define APEX64_FS_OP_REMOVE_DIR      3ULL
+#define APEX64_FS_OP_DELETE          4ULL
+#define APEX64_FS_OP_MOVE            5ULL
+#define APEX64_FS_OP_GET_CWD         6ULL
+#define APEX64_FS_OP_SET_CWD         7ULL
+#define APEX64_FS_OP_FULL_PATH       8ULL
+#define STATUS_OBJECT_NAME_EXISTS    ((int32_t)0x40000000L)
+#define STATUS_NO_MORE_FILES         ((int32_t)0x80000006L)
+#define STATUS_SHARING_VIOLATION     ((int32_t)0xC0000043L)
+#define STATUS_FILE_IS_A_DIRECTORY   ((int32_t)0xC00000BAL)
+#define STATUS_NEGATIVE_SEEK         ((int32_t)0xC00000F2L)
+#define STATUS_DIRECTORY_NOT_EMPTY   ((int32_t)0xC0000101L)
+#define STATUS_NOT_A_DIRECTORY       ((int32_t)0xC0000103L)
+#define ERROR_NO_MORE_FILES          18U
+#define ERROR_SHARING_VIOLATION      32U
+#define ERROR_NEGATIVE_SEEK          131U
+#define ERROR_DIR_NOT_EMPTY          145U
+#define ERROR_ALREADY_EXISTS         183U
+#define ERROR_DIRECTORY              267U
+#define INVALID_FILE_ATTRIBUTES      0xFFFFFFFFU
+#define INVALID_SET_FILE_POINTER     0xFFFFFFFFU
+#define MOVEFILE_REPLACE_EXISTING    0x00000001U
+#define MOVEFILE_WRITE_THROUGH       0x00000008U
 #define APEX64_PROC_INFO_STD_FLAGS   12ULL
 #define APEX64_MAX_WAIT_HANDLES      8U
 #define APEX64_SYNC_TYPE_EVENT       1ULL
@@ -267,6 +300,12 @@ static uint32_t ntstatus_to_win32_err(int32_t st) {
         case STATUS_SEMAPHORE_LIMIT_EXCEEDED: return ERROR_TOO_MANY_POSTS;
         case STATUS_MUTANT_LIMIT_EXCEEDED: return ERROR_TOO_MANY_POSTS;
         case STATUS_POSSIBLE_DEADLOCK:     return ERROR_POSSIBLE_DEADLOCK;
+        case STATUS_NO_MORE_FILES:         return ERROR_NO_MORE_FILES;
+        case STATUS_SHARING_VIOLATION:     return ERROR_SHARING_VIOLATION;
+        case STATUS_FILE_IS_A_DIRECTORY:   return ERROR_ACCESS_DENIED;
+        case STATUS_NEGATIVE_SEEK:         return ERROR_NEGATIVE_SEEK;
+        case STATUS_DIRECTORY_NOT_EMPTY:   return ERROR_DIR_NOT_EMPTY;
+        case STATUS_NOT_A_DIRECTORY:       return ERROR_DIRECTORY;
         default:                           return ERROR_NOACCESS;
     }
 }
@@ -818,7 +857,7 @@ void *CreateFileA(const char *lpFileName, uint32_t dwDesiredAccess, uint32_t dwS
         k32_set_err(ntstatus_to_win32_err(st));
         return (void *)(uintptr_t)0xFFFFFFFFFFFFFFFFULL;
     }
-    k32_set_err(ERROR_SUCCESS);
+    k32_set_err((st == STATUS_OBJECT_NAME_EXISTS) ? ERROR_ALREADY_EXISTS : ERROR_SUCCESS);
     return (void *)(uintptr_t)handle;
 }
 
@@ -1345,28 +1384,87 @@ int32_t FreeEnvironmentStringsW(uint16_t *p) { (void)p; return 1; }
 
 __attribute__((ms_abi))
 uint32_t GetFileSize(void *hfile, uint32_t *high) {
-    (void)hfile;
-    if (high) *high = 0U;
-    return 0xFFFFFFFFU;
+    uint64_t sz = 0ULL;
+    int32_t st = (int32_t)apex_syscall4(SYSCALL64_SEEK_FILE,
+                                        (uint64_t)(uintptr_t)hfile,
+                                        0ULL,
+                                        APEX64_FILE_OP_GET_SIZE,
+                                        (uint64_t)(uintptr_t)&sz);
+    if (st < 0) {
+        if (high) *high = 0U;
+        k32_set_err(ntstatus_to_win32_err(st));
+        return 0xFFFFFFFFU;
+    }
+    if (high) *high = (uint32_t)(sz >> 32);
+    k32_set_err(ERROR_SUCCESS);
+    return (uint32_t)(sz & 0xFFFFFFFFULL);
 }
 
 __attribute__((ms_abi))
 int32_t GetFileSizeEx(void *hfile, int64_t *out_size) {
-    (void)hfile;
-    if (out_size) *out_size = 0;
-    return 0;
+    if (!out_size) {
+        k32_set_err(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    uint64_t sz = 0ULL;
+    int32_t st = (int32_t)apex_syscall4(SYSCALL64_SEEK_FILE,
+                                        (uint64_t)(uintptr_t)hfile,
+                                        0ULL,
+                                        APEX64_FILE_OP_GET_SIZE,
+                                        (uint64_t)(uintptr_t)&sz);
+    if (st < 0) {
+        *out_size = 0;
+        k32_set_err(ntstatus_to_win32_err(st));
+        return 0;
+    }
+    *out_size = (int64_t)sz;
+    k32_set_err(ERROR_SUCCESS);
+    return 1;
 }
 
 __attribute__((ms_abi))
 uint32_t SetFilePointer(void *hfile, int32_t dist, int32_t *dist_hi, uint32_t method) {
-    (void)hfile; (void)dist; (void)dist_hi; (void)method;
-    return 0xFFFFFFFFU;
+    if (method > 2U) {
+        k32_set_err(ERROR_INVALID_PARAMETER);
+        return INVALID_SET_FILE_POINTER;
+    }
+    int64_t d = dist_hi
+        ? (int64_t)(((uint64_t)(uint32_t)(*dist_hi) << 32) | (uint64_t)(uint32_t)dist)
+        : (int64_t)dist;
+    uint64_t pos = 0ULL;
+    int32_t st = (int32_t)apex_syscall4(SYSCALL64_SEEK_FILE,
+                                        (uint64_t)(uintptr_t)hfile,
+                                        (uint64_t)d,
+                                        (uint64_t)method,
+                                        (uint64_t)(uintptr_t)&pos);
+    if (st < 0) {
+        k32_set_err(ntstatus_to_win32_err(st));
+        return INVALID_SET_FILE_POINTER;
+    }
+    if (dist_hi) *dist_hi = (int32_t)(uint32_t)(pos >> 32);
+    k32_set_err(ERROR_SUCCESS);
+    return (uint32_t)(pos & 0xFFFFFFFFULL);
 }
 
 __attribute__((ms_abi))
 int32_t SetFilePointerEx(void *hfile, int64_t dist, int64_t *new_pos, uint32_t method) {
-    (void)hfile; (void)dist; (void)new_pos; (void)method;
-    return 0;
+    if (method > 2U) {
+        k32_set_err(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    uint64_t pos = 0ULL;
+    int32_t st = (int32_t)apex_syscall4(SYSCALL64_SEEK_FILE,
+                                        (uint64_t)(uintptr_t)hfile,
+                                        (uint64_t)dist,
+                                        (uint64_t)method,
+                                        (uint64_t)(uintptr_t)&pos);
+    if (st < 0) {
+        k32_set_err(ntstatus_to_win32_err(st));
+        return 0;
+    }
+    if (new_pos) *new_pos = (int64_t)pos;
+    k32_set_err(ERROR_SUCCESS);
+    return 1;
 }
 
 __attribute__((ms_abi))
@@ -1510,6 +1608,7 @@ typedef struct _K32_CREATE_PROC_REQ {
     uint64_t StdInputHandle;
     uint64_t StdOutputHandle;
     uint64_t StdErrorHandle;
+    uint64_t CurrentDirPtr;
 } K32_CREATE_PROC_REQ;
 
 typedef struct _K32_CREATE_PROC_OUT {
@@ -1582,7 +1681,7 @@ int32_t CreateProcessA(const char *lpApplicationName, char *lpCommandLine,
                        K32_STARTUPINFOA *lpStartupInfo,
                        K32_PROCESS_INFORMATION *lpProcessInformation) {
     (void)lpProcessAttributes; (void)lpThreadAttributes;
-    (void)dwCreationFlags; (void)lpEnvironment; (void)lpCurrentDirectory;
+    (void)dwCreationFlags; (void)lpEnvironment;
     if (!lpStartupInfo || !lpProcessInformation || (!lpApplicationName && !lpCommandLine)) {
         k32_set_err(ERROR_INVALID_PARAMETER);
         return 0;
@@ -1595,6 +1694,7 @@ int32_t CreateProcessA(const char *lpApplicationName, char *lpCommandLine,
     req.StdInputHandle  = (uint64_t)(uintptr_t)lpStartupInfo->hStdInput;
     req.StdOutputHandle = (uint64_t)(uintptr_t)lpStartupInfo->hStdOutput;
     req.StdErrorHandle  = (uint64_t)(uintptr_t)lpStartupInfo->hStdError;
+    req.CurrentDirPtr   = (uint64_t)(uintptr_t)lpCurrentDirectory;
 
     K32_CREATE_PROC_OUT out;
     out.ProcessHandle = 0ULL;
@@ -1773,4 +1873,320 @@ int32_t ReleaseSemaphore(void *hSemaphore, int32_t lReleaseCount, int32_t *lpPre
     }
     k32_set_err(ERROR_SUCCESS);
     return 1;
+}
+
+/* =========================================================================
+ * Milestone 25: Filesystem Namespace, Seek/Truncate, CWD & Enumeration
+ * (Zero new static writable globals — pure RX .text stateless syscalls)
+ * ========================================================================= */
+typedef struct _K32_FIND_INFO {
+    uint32_t Attributes;
+    uint32_t FileSize;
+    char     Name[16];
+} K32_FIND_INFO;
+
+typedef struct _K32_WIN32_FIND_DATAA {
+    uint32_t dwFileAttributes;       /* 0x00 */
+    uint32_t ftCreationTime[2];      /* 0x04 */
+    uint32_t ftLastAccessTime[2];    /* 0x0C */
+    uint32_t ftLastWriteTime[2];     /* 0x14 */
+    uint32_t nFileSizeHigh;          /* 0x1C */
+    uint32_t nFileSizeLow;           /* 0x20 */
+    uint32_t dwReserved0;            /* 0x24 */
+    uint32_t dwReserved1;            /* 0x28 */
+    char     cFileName[260];         /* 0x2C */
+    char     cAlternateFileName[14]; /* 0x130 */
+    uint16_t Pad0;                   /* 0x13E */
+} K32_WIN32_FIND_DATAA;
+
+_Static_assert(sizeof(K32_WIN32_FIND_DATAA) == 320, "Win64 WIN32_FIND_DATAA must be 320 bytes");
+_Static_assert(offsetof(K32_WIN32_FIND_DATAA, nFileSizeLow) == 0x20, "WIN32_FIND_DATAA.nFileSizeLow offset");
+_Static_assert(offsetof(K32_WIN32_FIND_DATAA, cFileName) == 0x2C, "WIN32_FIND_DATAA.cFileName offset");
+_Static_assert(offsetof(K32_WIN32_FIND_DATAA, cAlternateFileName) == 0x130, "WIN32_FIND_DATAA.cAlternateFileName offset");
+
+static void k32_fill_find_data(K32_WIN32_FIND_DATAA *dst, const K32_FIND_INFO *src) {
+    uint8_t *p = (uint8_t *)dst;
+    for (uint32_t i = 0U; i < (uint32_t)sizeof(*dst); ++i) p[i] = 0U;
+    dst->dwFileAttributes = src->Attributes ? src->Attributes : 0x80U; /* FILE_ATTRIBUTE_NORMAL fallback */
+    dst->nFileSizeHigh    = 0U;
+    dst->nFileSizeLow     = src->FileSize;
+    uint32_t n = 0U;
+    while (n < 12U && src->Name[n] != '\0') {
+        dst->cFileName[n] = src->Name[n];
+        n++;
+    }
+    dst->cFileName[n] = '\0';
+    int is_dot = (n == 1U && dst->cFileName[0] == '.') ||
+                 (n == 2U && dst->cFileName[0] == '.' && dst->cFileName[1] == '.');
+    if (!is_dot) {
+        for (uint32_t i = 0U; i <= n && i < 14U; ++i) {
+            dst->cAlternateFileName[i] = dst->cFileName[i];
+        }
+    }
+}
+
+__attribute__((ms_abi))
+int32_t SetEndOfFile(void *hFile) {
+    int32_t st = (int32_t)apex_syscall4(SYSCALL64_SEEK_FILE,
+                                        (uint64_t)(uintptr_t)hFile,
+                                        0ULL,
+                                        APEX64_FILE_OP_SET_EOF,
+                                        0ULL);
+    if (st < 0) {
+        k32_set_err(ntstatus_to_win32_err(st));
+        return 0;
+    }
+    k32_set_err(ERROR_SUCCESS);
+    return 1;
+}
+
+__attribute__((ms_abi))
+int32_t FlushFileBuffers(void *hFile) {
+    uint64_t h = (uint64_t)(uintptr_t)hFile;
+    if (h == 0xFFFFFFF5ULL || h == 0xFFFFFFF4ULL || h == 1ULL || h == 2ULL ||
+        (h >= 0x500ULL && h < 0x508ULL)) {
+        k32_set_err(ERROR_SUCCESS);
+        return 1;
+    }
+    int32_t st = (int32_t)apex_syscall4(SYSCALL64_SEEK_FILE,
+                                        h,
+                                        0ULL,
+                                        APEX64_FILE_OP_FLUSH,
+                                        0ULL);
+    if (st < 0) {
+        k32_set_err(ntstatus_to_win32_err(st));
+        return 0;
+    }
+    k32_set_err(ERROR_SUCCESS);
+    return 1;
+}
+
+__attribute__((ms_abi))
+uint32_t GetFileAttributesA(const char *lpFileName) {
+    if (!lpFileName || lpFileName[0] == '\0') {
+        k32_set_err(ERROR_INVALID_PARAMETER);
+        return INVALID_FILE_ATTRIBUTES;
+    }
+    uint32_t attr = 0U;
+    int32_t st = (int32_t)apex_syscall4(SYSCALL64_FS_OP,
+                                        APEX64_FS_OP_GET_ATTR,
+                                        (uint64_t)(uintptr_t)lpFileName,
+                                        (uint64_t)(uintptr_t)&attr,
+                                        0ULL);
+    if (st < 0) {
+        k32_set_err(ntstatus_to_win32_err(st));
+        return INVALID_FILE_ATTRIBUTES;
+    }
+    k32_set_err(ERROR_SUCCESS);
+    return attr ? attr : 0x80U;
+}
+
+__attribute__((ms_abi))
+int32_t CreateDirectoryA(const char *lpPathName, void *lpSecurityAttributes) {
+    (void)lpSecurityAttributes;
+    if (!lpPathName || lpPathName[0] == '\0') {
+        k32_set_err(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    int32_t st = (int32_t)apex_syscall4(SYSCALL64_FS_OP,
+                                        APEX64_FS_OP_CREATE_DIR,
+                                        (uint64_t)(uintptr_t)lpPathName,
+                                        0ULL, 0ULL);
+    if (st < 0) {
+        k32_set_err((st == STATUS_OBJECT_NAME_COLLISION)
+                    ? ERROR_ALREADY_EXISTS
+                    : ntstatus_to_win32_err(st));
+        return 0;
+    }
+    k32_set_err(ERROR_SUCCESS);
+    return 1;
+}
+
+__attribute__((ms_abi))
+int32_t RemoveDirectoryA(const char *lpPathName) {
+    if (!lpPathName || lpPathName[0] == '\0') {
+        k32_set_err(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    int32_t st = (int32_t)apex_syscall4(SYSCALL64_FS_OP,
+                                        APEX64_FS_OP_REMOVE_DIR,
+                                        (uint64_t)(uintptr_t)lpPathName,
+                                        0ULL, 0ULL);
+    if (st < 0) {
+        k32_set_err(ntstatus_to_win32_err(st));
+        return 0;
+    }
+    k32_set_err(ERROR_SUCCESS);
+    return 1;
+}
+
+__attribute__((ms_abi))
+int32_t DeleteFileA(const char *lpFileName) {
+    if (!lpFileName || lpFileName[0] == '\0') {
+        k32_set_err(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    int32_t st = (int32_t)apex_syscall4(SYSCALL64_FS_OP,
+                                        APEX64_FS_OP_DELETE,
+                                        (uint64_t)(uintptr_t)lpFileName,
+                                        0ULL, 0ULL);
+    if (st < 0) {
+        k32_set_err(ntstatus_to_win32_err(st));
+        return 0;
+    }
+    k32_set_err(ERROR_SUCCESS);
+    return 1;
+}
+
+__attribute__((ms_abi))
+int32_t MoveFileExA(const char *lpExistingFileName, const char *lpNewFileName, uint32_t dwFlags) {
+    if (!lpExistingFileName || lpExistingFileName[0] == '\0' ||
+        !lpNewFileName || lpNewFileName[0] == '\0') {
+        k32_set_err(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    if ((dwFlags & ~(MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) != 0U) {
+        k32_set_err(ERROR_NOT_SUPPORTED);
+        return 0;
+    }
+    uint64_t kflags = (dwFlags & MOVEFILE_REPLACE_EXISTING) ? 1ULL : 0ULL;
+    int32_t st = (int32_t)apex_syscall4(SYSCALL64_FS_OP,
+                                        APEX64_FS_OP_MOVE,
+                                        (uint64_t)(uintptr_t)lpExistingFileName,
+                                        (uint64_t)(uintptr_t)lpNewFileName,
+                                        kflags);
+    if (st < 0) {
+        k32_set_err((st == STATUS_OBJECT_NAME_COLLISION)
+                    ? ERROR_ALREADY_EXISTS
+                    : ntstatus_to_win32_err(st));
+        return 0;
+    }
+    k32_set_err(ERROR_SUCCESS);
+    return 1;
+}
+
+__attribute__((ms_abi))
+int32_t MoveFileA(const char *lpExistingFileName, const char *lpNewFileName) {
+    return MoveFileExA(lpExistingFileName, lpNewFileName, 0U);
+}
+
+__attribute__((ms_abi))
+void *FindFirstFileA(const char *lpFileName, K32_WIN32_FIND_DATAA *lpFindFileData) {
+    if (!lpFileName || lpFileName[0] == '\0' || !lpFindFileData) {
+        k32_set_err(ERROR_INVALID_PARAMETER);
+        return (void *)(uintptr_t)0xFFFFFFFFFFFFFFFFULL;
+    }
+    uint64_t handle = 0ULL;
+    K32_FIND_INFO info;
+    int32_t st = (int32_t)apex_syscall4(SYSCALL64_FIND_FIRST,
+                                        (uint64_t)(uintptr_t)lpFileName,
+                                        (uint64_t)(uintptr_t)&handle,
+                                        (uint64_t)(uintptr_t)&info,
+                                        0ULL);
+    if (st < 0 || handle == 0ULL) {
+        k32_set_err(ntstatus_to_win32_err(st));
+        return (void *)(uintptr_t)0xFFFFFFFFFFFFFFFFULL;
+    }
+    k32_fill_find_data(lpFindFileData, &info);
+    k32_set_err(ERROR_SUCCESS);
+    return (void *)(uintptr_t)handle;
+}
+
+__attribute__((ms_abi))
+int32_t FindNextFileA(void *hFindFile, K32_WIN32_FIND_DATAA *lpFindFileData) {
+    if (!lpFindFileData) {
+        k32_set_err(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    K32_FIND_INFO info;
+    int32_t st = (int32_t)apex_syscall4(SYSCALL64_FIND_NEXT,
+                                        (uint64_t)(uintptr_t)hFindFile,
+                                        (uint64_t)(uintptr_t)&info,
+                                        0ULL, 0ULL);
+    if (st < 0) {
+        k32_set_err(ntstatus_to_win32_err(st));
+        return 0;
+    }
+    k32_fill_find_data(lpFindFileData, &info);
+    k32_set_err(ERROR_SUCCESS);
+    return 1;
+}
+
+__attribute__((ms_abi))
+int32_t FindClose(void *hFindFile) {
+    int32_t st = (int32_t)apex_syscall4(SYSCALL64_FIND_CLOSE,
+                                        (uint64_t)(uintptr_t)hFindFile,
+                                        0ULL, 0ULL, 0ULL);
+    if (st < 0) {
+        k32_set_err(ntstatus_to_win32_err(st));
+        return 0;
+    }
+    k32_set_err(ERROR_SUCCESS);
+    return 1;
+}
+
+__attribute__((ms_abi))
+uint32_t GetCurrentDirectoryA(uint32_t nBufferLength, char *lpBuffer) {
+    uint32_t out_len = 0U;
+    uint64_t cap = lpBuffer ? (uint64_t)nBufferLength : 0ULL;
+    int32_t st = (int32_t)apex_syscall4(SYSCALL64_FS_OP,
+                                        APEX64_FS_OP_GET_CWD,
+                                        (uint64_t)(uintptr_t)lpBuffer,
+                                        cap,
+                                        (uint64_t)(uintptr_t)&out_len);
+    if (st < 0) {
+        k32_set_err(ntstatus_to_win32_err(st));
+        return 0U;
+    }
+    k32_set_err(ERROR_SUCCESS);
+    return out_len;
+}
+
+__attribute__((ms_abi))
+int32_t SetCurrentDirectoryA(const char *lpPathName) {
+    if (!lpPathName || lpPathName[0] == '\0') {
+        k32_set_err(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    int32_t st = (int32_t)apex_syscall4(SYSCALL64_FS_OP,
+                                        APEX64_FS_OP_SET_CWD,
+                                        (uint64_t)(uintptr_t)lpPathName,
+                                        0ULL, 0ULL);
+    if (st < 0) {
+        k32_set_err(ntstatus_to_win32_err(st));
+        return 0;
+    }
+    k32_set_err(ERROR_SUCCESS);
+    return 1;
+}
+
+__attribute__((ms_abi))
+uint32_t GetFullPathNameA(const char *lpFileName, uint32_t nBufferLength,
+                          char *lpBuffer, char **lpFilePart) {
+    if (lpFilePart) *lpFilePart = NULL;
+    if (!lpFileName || lpFileName[0] == '\0') {
+        k32_set_err(ERROR_INVALID_PARAMETER);
+        return 0U;
+    }
+    uint32_t io_len = lpBuffer ? nBufferLength : 0U;
+    int32_t st = (int32_t)apex_syscall4(SYSCALL64_FS_OP,
+                                        APEX64_FS_OP_FULL_PATH,
+                                        (uint64_t)(uintptr_t)lpFileName,
+                                        (uint64_t)(uintptr_t)lpBuffer,
+                                        (uint64_t)(uintptr_t)&io_len);
+    if (st < 0) {
+        k32_set_err(ntstatus_to_win32_err(st));
+        return 0U;
+    }
+    if (lpFilePart && lpBuffer && nBufferLength > 0U && io_len < nBufferLength) {
+        char *last = NULL;
+        for (uint32_t i = 0U; i < io_len; ++i) {
+            if (lpBuffer[i] == '\\') last = &lpBuffer[i];
+        }
+        if (last && last[1] != '\0') {
+            *lpFilePart = last + 1;
+        }
+    }
+    k32_set_err(ERROR_SUCCESS);
+    return io_len;
 }

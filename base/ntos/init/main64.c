@@ -1100,6 +1100,60 @@ static void mount_hive_and_exec_disk64(void) {
                 r2 = STATUS_UNSUCCESSFUL;
             }
         }
+        uint8_t *m25_raw = NULL;
+        SIZE_T m25_sz = 0;
+        if (NT_SUCCESS(Fat32ReadWholeFile("\\APEX\\EXTM25.EXE", &m25_raw, &m25_sz))) {
+            ExFreePoolWithTag(m25_raw, FAT_POOL_TAG);
+            uint8_t *m25_probe = NULL;
+            SIZE_T m25_probe_sz = 0;
+            BOOLEAN m25_persist = FALSE;
+            if (NT_SUCCESS(Fat32ReadWholeFile("\\WORK\\PERSIST.BIN", &m25_probe, &m25_probe_sz))) {
+                ExFreePoolWithTag(m25_probe, FAT_POOL_TAG);
+                m25_persist = TRUE;
+            }
+            uint64_t m25_pages_before = Mm64GetActivePages();
+            NTSTATUS m25_ex = STATUS_UNSUCCESSFUL;
+            NTSTATUS m25_r;
+            if (m25_persist) {
+                uint8_t *pe_buf = NULL;
+                SIZE_T pe_sz = 0;
+                m25_r = Fat32ReadWholeFile("\\APEX\\EXTM25.EXE", &pe_buf, &pe_sz);
+                if (NT_SUCCESS(m25_r)) {
+                    m25_r = Ps64RunNativePeImageEx(pe_buf, pe_sz, "EXTM25.EXE",
+                                                   "\\APEX\\EXTM25.EXE --verify-persist", &m25_ex);
+                    ExFreePoolWithTag(pe_buf, FAT_POOL_TAG);
+                }
+            } else {
+                m25_r = launch_disk_pe64_ex("\\APEX\\EXTM25.EXE", &m25_ex);
+            }
+            uint64_t m25_pages_after = Mm64GetActivePages();
+            uint32_t m25_files = 0U, m25_pipes = 0U, m25_procs = 0U;
+            Ps64QueryResourceCounts(&m25_files, &m25_pipes, &m25_procs);
+            uint32_t m25_sync  = Ps64QueryActiveSyncCount();
+            uint32_t m25_finds = Ps64QueryActiveFindCount();
+            if (NT_SUCCESS(m25_r) && m25_ex == STATUS_SUCCESS &&
+                m25_pages_before == m25_pages_after &&
+                m25_files == 0U && m25_finds == 0U && m25_pipes == 0U &&
+                m25_procs == 0U && m25_sync == 0U) {
+                if (m25_persist) {
+                    Hal64Puts("[EXTM25_64] Fresh-boot FAT32 namespace persistence PASS (0 leaked finds, 0 leaked files, 0 leaked pages)\n");
+                } else {
+                    Hal64Puts("[EXTM25_64] FAT32 namespace & CRT file operations PASS (0 leaked finds, 0 leaked files, 0 leaked pages)\n");
+                }
+            } else {
+                Hal64Puts("[EXTM25_64] FAT32 namespace & CRT file operations FAIL (pages ");
+                Hal64PrintDec(m25_pages_before);
+                Hal64Puts("->");
+                Hal64PrintDec(m25_pages_after);
+                Hal64Puts(" files="); Hal64PrintDec(m25_files);
+                Hal64Puts(" finds="); Hal64PrintDec(m25_finds);
+                Hal64Puts(" pipes="); Hal64PrintDec(m25_pipes);
+                Hal64Puts(" procs="); Hal64PrintDec(m25_procs);
+                Hal64Puts(" sync=");  Hal64PrintDec(m25_sync);
+                Hal64Puts(")\n");
+                r2 = STATUS_UNSUCCESSFUL;
+            }
+        }
     }
     uint64_t pages_after = Mm64GetActivePages();
 
@@ -1398,7 +1452,7 @@ void KiSystemStartup64(uint64_t multiboot_magic, uint64_t mbi_phys, uint64_t ker
     (void)mbi_phys;
     Hal64InitSerial();
     Hal64Puts("\n============================================================\n");
-    Hal64Puts("  Apex OS v0.3.1 (amd64 Graphical Server)\n");
+    Hal64Puts("  Apex OS v0.3.2 (amd64 Graphical Server)\n");
     Hal64Puts("  64-bit Long Mode | BGA 800x600x32 | Ring 3 CMD & GUIAPP\n");
     Hal64Puts("============================================================\n");
     if (multiboot_magic == 0x2BADB002ULL) {

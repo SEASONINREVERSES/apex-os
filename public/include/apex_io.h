@@ -206,4 +206,29 @@ NTSTATUS Fat32ReadWholeFile(PCSTR path, uint8_t **out_buffer, SIZE_T *out_size);
 NTSTATUS Fat32WriteWholeFile(PCSTR path, const uint8_t *data, SIZE_T size, ULONG disposition);
 void     Fat32InjectWriteFailure(ULONG countdown);
 
+/* Milestone 25: Full-volume 8.3 namespace & directory operations */
+#define FAT32_MAX_PATH_DEPTH        8U
+#define FAT32_MOVE_REPLACE_EXISTING 0x00000001U
+#define FAT32_MAX_WRITE_BYTES       (256U * 1024U)
+#define FAT32_ATTR_DIRECTORY        0x10U
+#define FAT32_ATTR_ARCHIVE          0x20U
+
+typedef struct _FAT32_ENUM_ENTRY {
+    char     Name[13];
+    uint8_t  Attr;
+    uint16_t Reserved;
+    uint32_t FileSize;
+} FAT32_ENUM_ENTRY;
+
+NTSTATUS Fat32GetAttributes(PCSTR path, ULONG *out_attr, ULONG *out_size);
+NTSTATUS Fat32CreateDirectory(PCSTR path);
+NTSTATUS Fat32RemoveDirectory(PCSTR path);
+NTSTATUS Fat32DeleteFile(PCSTR path);
+NTSTATUS Fat32MovePath(PCSTR src_path, PCSTR dst_path, ULONG flags);
+NTSTATUS Fat32EnumDirectory(PCSTR dir_path, PCSTR pattern,
+                            FAT32_ENUM_ENTRY *out_entries, ULONG max_entries,
+                            ULONG *out_count);
+BOOLEAN  Fat32IsValid83Segment(PCSTR seg, SIZE_T len);
+BOOLEAN  Fat32MatchWildcard(PCSTR pattern, PCSTR name);
+
 #endif /* APEX_IO_H */

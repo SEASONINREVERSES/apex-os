@@ -235,6 +235,11 @@ uint64_t Ke64GetCurrentUserTid(void);
 #define SYSCALL64_SYNC_OP            0x0020U
 #define SYSCALL64_WAIT_OBJECTS       0x0021U
 #define SYSCALL64_SLEEP              0x0022U
+#define SYSCALL64_SEEK_FILE          0x0023U
+#define SYSCALL64_FS_OP              0x0024U
+#define SYSCALL64_FIND_FIRST         0x0025U
+#define SYSCALL64_FIND_NEXT          0x0026U
+#define SYSCALL64_FIND_CLOSE         0x0027U
 
 /* Milestone 19: Dual-CR3 Child Processes & Anonymous Pipes */
 #define APEX64_PIPE_BUF_SIZE         2048U
@@ -256,6 +261,7 @@ uint64_t Ke64GetCurrentUserTid(void);
 #define APEX64_PROC_INFO_BLOCK_SWITCH 10ULL
 #define APEX64_PROC_INFO_IDLE_HLT     11ULL
 #define APEX64_PROC_INFO_STD_FLAGS    12ULL
+#define APEX64_PROC_INFO_ACTIVE_FINDS 13ULL
 
 /* Milestone 24: Bounded Blocking Synchronization Primitives */
 #define APEX64_MAX_SYNC_OBJS          32U
@@ -280,6 +286,29 @@ uint64_t Ke64GetCurrentUserTid(void);
 #define STATUS_MUTANT_LIMIT_EXCEEDED  ((NTSTATUS)0xC0000191L)
 #define STATUS_POSSIBLE_DEADLOCK      ((NTSTATUS)0xC0000194L)
 
+/* Milestone 25: Practical Filesystem Namespace & File Operations */
+#define APEX64_MAX_FIND_HANDLES       8U
+#define APEX64_MAX_FIND_ENTRIES       128U
+#define APEX64_FIND_HANDLE_BASE       0x7200ULL
+#define APEX64_FILE_OP_GET_SIZE       0x10ULL
+#define APEX64_FILE_OP_SET_EOF        0x11ULL
+#define APEX64_FILE_OP_FLUSH          0x12ULL
+#define APEX64_FS_OP_GET_ATTR         1ULL
+#define APEX64_FS_OP_CREATE_DIR       2ULL
+#define APEX64_FS_OP_REMOVE_DIR       3ULL
+#define APEX64_FS_OP_DELETE           4ULL
+#define APEX64_FS_OP_MOVE             5ULL
+#define APEX64_FS_OP_GET_CWD          6ULL
+#define APEX64_FS_OP_SET_CWD          7ULL
+#define APEX64_FS_OP_FULL_PATH        8ULL
+#define STATUS_OBJECT_NAME_EXISTS     ((NTSTATUS)0x40000000L)
+#define STATUS_NO_MORE_FILES          ((NTSTATUS)0x80000006L)
+#define STATUS_SHARING_VIOLATION      ((NTSTATUS)0xC0000043L)
+#define STATUS_FILE_IS_A_DIRECTORY    ((NTSTATUS)0xC00000BAL)
+#define STATUS_DIRECTORY_NOT_EMPTY    ((NTSTATUS)0xC0000101L)
+#define STATUS_NOT_A_DIRECTORY        ((NTSTATUS)0xC0000103L)
+#define STATUS_NEGATIVE_SEEK          ((NTSTATUS)0xC00000F2L)
+
 typedef struct _APEX64_CREATE_PROC_REQ {
     uint64_t AppNamePtr;
     uint64_t CmdLinePtr;
@@ -288,7 +317,14 @@ typedef struct _APEX64_CREATE_PROC_REQ {
     uint64_t StdInputHandle;
     uint64_t StdOutputHandle;
     uint64_t StdErrorHandle;
+    uint64_t CurrentDirPtr;
 } APEX64_CREATE_PROC_REQ;
+
+typedef struct _APEX64_FIND_INFO {
+    uint32_t Attributes;
+    uint32_t FileSize;
+    char     Name[16];
+} APEX64_FIND_INFO;
 
 typedef struct _APEX64_CREATE_PROC_OUT {
     uint64_t ProcessHandle;
@@ -362,6 +398,7 @@ void Win32k64QueryLastProcessLeaks(uint32_t *out_wins, uint32_t *out_brushes, ui
 void Win32k64ResetAllState(void);
 void Ps64QueryResourceCounts(uint32_t *out_files, uint32_t *out_pipes, uint32_t *out_procs);
 uint32_t Ps64QueryActiveSyncCount(void);
+uint32_t Ps64QueryActiveFindCount(void);
 
 BOOLEAN  Ps64RunPreemptiveTest64(const uint8_t *code_bin, SIZE_T code_size);
 

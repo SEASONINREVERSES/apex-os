@@ -38,11 +38,19 @@ extern uint64_t Mm64CreateAddressSpace(void);
 typedef struct _APEX64_FILE_SLOT {
     BOOLEAN  InUse;
     BOOLEAN  Writable;
+    BOOLEAN  AppendOnly;
     uint8_t *Buffer;
     SIZE_T   Size;
     SIZE_T   Offset;
     char     NormPath[128];
 } APEX64_FILE_SLOT;
+
+typedef struct _APEX64_FIND_SLOT {
+    BOOLEAN           InUse;
+    ULONG             Count;
+    ULONG             Index;
+    FAT32_ENUM_ENTRY *Entries;
+} APEX64_FIND_SLOT;
 
 typedef struct _APEX64_PIPE {
     BOOLEAN  InUse;
@@ -75,7 +83,9 @@ typedef struct _PS64_USER_PROCESS {
     uint32_t         WorkerThrHandleMask;
     uint32_t         SyncHandleMask;
     char             CmdLine[256];
+    char             Cwd[128];
     APEX64_FILE_SLOT FileHandles[APEX64_MAX_FILE_HANDLES];
+    APEX64_FIND_SLOT FindHandles[APEX64_MAX_FIND_HANDLES];
     APEX_LDR_MODULE  LdrModules[APEX_LDR_MAX_MODULES];
 } PS64_USER_PROCESS;
 
@@ -98,10 +108,21 @@ static void ps64_reset_proc_file_handles(uint32_t pidx) {
         }
         slots[i].InUse       = FALSE;
         slots[i].Writable    = FALSE;
+        slots[i].AppendOnly  = FALSE;
         slots[i].Buffer      = NULL;
         slots[i].Size        = 0;
         slots[i].Offset      = 0;
         slots[i].NormPath[0] = '\0';
+    }
+    APEX64_FIND_SLOT *fnds = g_UserProcs64[pidx].FindHandles;
+    for (ULONG i = 0; i < APEX64_MAX_FIND_HANDLES; ++i) {
+        if (fnds[i].InUse && fnds[i].Entries) {
+            ExFreePoolWithTag(fnds[i].Entries, FAT_POOL_TAG);
+        }
+        fnds[i].InUse   = FALSE;
+        fnds[i].Count   = 0U;
+        fnds[i].Index   = 0U;
+        fnds[i].Entries = NULL;
     }
 }
 
@@ -140,26 +161,144 @@ static BOOLEAN ps64_extract_first_token(PCSTR cmdline, char *out, SIZE_T out_cap
     return (pos > 0U) ? TRUE : FALSE;
 }
 
-static BOOLEAN normalize_fat32_path64(PCSTR raw, char *out, SIZE_T out_cap) {
-    if (!raw || raw[0] == '\0' || !out || out_cap < 8U) return FALSE;
-    /* Strip optional drive prefix like C: */
+static BOOLEAN is_valid_wildcard_seg64(PCSTR seg, SIZE_T len) {
+    if (!seg || len == 0U || len > 24U) return FALSE;
+    for (SIZE_T i = 0; i < len; ++i) {
+        char c = seg[i];
+        BOOLEAN ok = ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+                      (c >= '0' && c <= '9') || c == '_' || c == '-' ||
+                      c == '.' || c == '*' || c == '?');
+        if (!ok) return FALSE;
+    }
+    return TRUE;
+}
+
+static __attribute__((noinline)) BOOLEAN canonicalize_fat32_path64(PCSTR raw, PCSTR cwd, char *out,
+                                         SIZE_T out_cap, BOOLEAN allow_wild_leaf) {
+    if (!raw || raw[0] == '\0' || !out || out_cap < 4U) return FALSE;
     if (((raw[0] >= 'A' && raw[0] <= 'Z') || (raw[0] >= 'a' && raw[0] <= 'z')) && raw[1] == ':') {
+        if (raw[0] != 'C' && raw[0] != 'c') return FALSE;
         raw += 2;
+        if (raw[0] == '\0') {
+            raw = ".";
+        }
     }
-    SIZE_T pos = 0;
+
+    char segs[FAT32_MAX_PATH_DEPTH][28];
+    ULONG seg_cnt = 0U;
+
     if (raw[0] != '\\' && raw[0] != '/') {
-        const char *pfx = "\\APEX\\";
-        for (SIZE_T k = 0; pfx[k] && pos + 1U < out_cap; ++k) out[pos++] = pfx[k];
+        PCSTR base = (cwd && cwd[0] == '\\') ? cwd : "\\APEX";
+        PCSTR bp = base;
+        while (*bp) {
+            while (*bp == '\\' || *bp == '/') bp++;
+            if (*bp == '\0') break;
+            PCSTR s = bp;
+            while (*bp && *bp != '\\' && *bp != '/') bp++;
+            SIZE_T sl = (SIZE_T)(bp - s);
+            if (sl == 0U) continue;
+            if (seg_cnt >= FAT32_MAX_PATH_DEPTH || sl >= sizeof(segs[0])) return FALSE;
+            for (SIZE_T k = 0; k < sl; ++k) {
+                char ch = s[k];
+                if (ch >= 'a' && ch <= 'z') ch = (char)(ch - ('a' - 'A'));
+                segs[seg_cnt][k] = ch;
+            }
+            segs[seg_cnt][sl] = '\0';
+            seg_cnt++;
+        }
     }
-    for (SIZE_T i = 0; raw[i]; ++i) {
+
+    PCSTR p = raw;
+    while (*p) {
+        while (*p == '\\' || *p == '/') p++;
+        if (*p == '\0') break;
+        PCSTR s = p;
+        while (*p && *p != '\\' && *p != '/') p++;
+        SIZE_T sl = (SIZE_T)(p - s);
+        PCSTR after = p;
+        while (*after == '\\' || *after == '/') after++;
+        BOOLEAN is_leaf = (*after == '\0') ? TRUE : FALSE;
+
+        if (sl == 1U && s[0] == '.') {
+            continue;
+        }
+        if (sl == 2U && s[0] == '.' && s[1] == '.') {
+            if (seg_cnt > 0U) seg_cnt--;
+            continue;
+        }
+        if (is_leaf && allow_wild_leaf) {
+            if (!is_valid_wildcard_seg64(s, sl)) return FALSE;
+        } else {
+            if (!Fat32IsValid83Segment(s, sl)) return FALSE;
+        }
+        if (seg_cnt >= FAT32_MAX_PATH_DEPTH || sl >= sizeof(segs[0])) return FALSE;
+        for (SIZE_T k = 0; k < sl; ++k) {
+            char ch = s[k];
+            if (ch >= 'a' && ch <= 'z') ch = (char)(ch - ('a' - 'A'));
+            segs[seg_cnt][k] = ch;
+        }
+        segs[seg_cnt][sl] = '\0';
+        seg_cnt++;
+    }
+
+    if (seg_cnt == 0U) {
+        out[0] = '\\';
+        out[1] = '\0';
+        return TRUE;
+    }
+    SIZE_T pos = 0U;
+    for (ULONG i = 0; i < seg_cnt; ++i) {
         if (pos + 1U >= out_cap) return FALSE;
-        char c = raw[i];
-        if (c == '/') c = '\\';
-        if (c >= 'a' && c <= 'z') c = (char)(c - ('a' - 'A'));
-        out[pos++] = c;
+        out[pos++] = '\\';
+        for (SIZE_T k = 0; segs[i][k]; ++k) {
+            if (pos + 1U >= out_cap) return FALSE;
+            out[pos++] = segs[i][k];
+        }
     }
     out[pos] = '\0';
-    return (pos > 1U) ? TRUE : FALSE;
+    return TRUE;
+}
+
+static BOOLEAN normalize_fat32_path64_cwd(PCSTR raw, PCSTR cwd, char *out, SIZE_T out_cap) {
+    return canonicalize_fat32_path64(raw, cwd, out, out_cap, FALSE);
+}
+
+static BOOLEAN path64_eq_or_under(PCSTR target, PCSTR candidate) {
+    if (!target || !candidate || target[0] == '\0' || candidate[0] == '\0') return FALSE;
+    if (target[0] == '\\' && target[1] == '\0') return TRUE;
+    SIZE_T i = 0U;
+    while (target[i]) {
+        char a = target[i];
+        char b = candidate[i];
+        if (a >= 'a' && a <= 'z') a = (char)(a - ('a' - 'A'));
+        if (b >= 'a' && b <= 'z') b = (char)(b - ('a' - 'A'));
+        if (a != b) return FALSE;
+        i++;
+    }
+    return (candidate[i] == '\0' || candidate[i] == '\\') ? TRUE : FALSE;
+}
+
+static BOOLEAN ps64_path_is_busy(PCSTR canon_path, BOOLEAN check_cwd) {
+    for (uint32_t p = 0U; p < MAX_USER_PROCS64; ++p) {
+        const PS64_USER_PROCESS *pr = &g_UserProcs64[p];
+        if (!pr->InUse || pr->Exited) continue;
+        for (ULONG f = 0U; f < APEX64_MAX_FILE_HANDLES; ++f) {
+            if (pr->FileHandles[f].InUse && path64_eq_or_under(canon_path, pr->FileHandles[f].NormPath)) {
+                return TRUE;
+            }
+        }
+        if (check_cwd && path64_eq_or_under(canon_path, pr->Cwd)) {
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+static void ps64_copy_cwd(char dst[128], PCSTR src) {
+    PCSTR s = (src && src[0] == '\\') ? src : "\\APEX";
+    SIZE_T i = 0U;
+    while (s[i] && i + 1U < 128U) { dst[i] = s[i]; i++; }
+    dst[i] = '\0';
 }
 
 static BOOLEAN copy_user_cstr64(uint64_t user_ptr, char *kbuf, SIZE_T kbuf_sz) {
@@ -955,13 +1094,21 @@ static void ps64_init_proc_slot(uint32_t pidx) {
     pr->WorkerThrHandleMask = 0U;
     pr->SyncHandleMask      = 0U;
     pr->CmdLine[0]          = '\0';
+    ps64_copy_cwd(pr->Cwd, "\\APEX");
     for (ULONG i = 0; i < APEX64_MAX_FILE_HANDLES; ++i) {
         pr->FileHandles[i].InUse       = FALSE;
         pr->FileHandles[i].Writable    = FALSE;
+        pr->FileHandles[i].AppendOnly  = FALSE;
         pr->FileHandles[i].Buffer      = NULL;
         pr->FileHandles[i].Size        = 0;
         pr->FileHandles[i].Offset      = 0;
         pr->FileHandles[i].NormPath[0] = '\0';
+    }
+    for (ULONG i = 0; i < APEX64_MAX_FIND_HANDLES; ++i) {
+        pr->FindHandles[i].InUse   = FALSE;
+        pr->FindHandles[i].Count   = 0U;
+        pr->FindHandles[i].Index   = 0U;
+        pr->FindHandles[i].Entries = NULL;
     }
 }
 
@@ -1737,6 +1884,337 @@ uint32_t Ps64QueryActiveSyncCount(void) {
     }
     Ke64ReleaseSpinLockIrqRestore(&g_SchedLock64, &ls);
     return cnt;
+}
+
+uint32_t Ps64QueryActiveFindCount(void) {
+    uint32_t cnt = 0U;
+    KLOCK_STATE64 ls;
+    Ke64AcquireSpinLockIrqSave(&g_SchedLock64, DISPATCH_LEVEL, &ls);
+    for (uint32_t p = 0U; p < MAX_USER_PROCS64; ++p) {
+        if (g_UserProcs64[p].InUse) {
+            for (ULONG i = 0U; i < APEX64_MAX_FIND_HANDLES; ++i) {
+                if (g_UserProcs64[p].FindHandles[i].InUse) cnt++;
+            }
+        }
+    }
+    Ke64ReleaseSpinLockIrqRestore(&g_SchedLock64, &ls);
+    return cnt;
+}
+
+static __attribute__((noinline)) NTSTATUS ps64_handle_seek_file(uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3) {
+    if (a0 < APEX64_FILE_HANDLE_BASE || a0 >= APEX64_FILE_HANDLE_BASE + APEX64_MAX_FILE_HANDLES) {
+        return STATUS_INVALID_HANDLE;
+    }
+    uint32_t cp = ps64_current_proc_idx();
+    APEX64_FILE_SLOT *fs = &g_UserProcs64[cp].FileHandles[(ULONG)(a0 - APEX64_FILE_HANDLE_BASE)];
+    if (!fs->InUse) return STATUS_INVALID_HANDLE;
+
+    if (a2 == APEX64_FILE_OP_GET_SIZE) {
+        if (a3 == 0ULL) return STATUS_INVALID_PARAMETER;
+        volatile NTSTATUS cp_st = STATUS_SUCCESS;
+        APEX_TRY {
+            ProbeForWrite((void *)(uintptr_t)a3, sizeof(uint64_t), 8U);
+            *(uint64_t *)(uintptr_t)a3 = (uint64_t)fs->Size;
+        } APEX_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
+            cp_st = ApexGetExceptionCode();
+        } APEX_END;
+        return cp_st;
+    }
+    if (a2 == APEX64_FILE_OP_FLUSH) {
+        if (!fs->Writable) return STATUS_ACCESS_DENIED;
+        return STATUS_SUCCESS;
+    }
+    if (a2 == APEX64_FILE_OP_SET_EOF) {
+        if (!fs->Writable) return STATUS_ACCESS_DENIED;
+        if (fs->Offset > FAT32_MAX_WRITE_BYTES) return (NTSTATUS)0xC000007FL;
+        SIZE_T new_sz = fs->Offset;
+        uint8_t *tmp = NULL;
+        if (new_sz > 0U) {
+            tmp = (uint8_t *)ExAllocatePoolWithTag(new_sz, FAT_POOL_TAG);
+            if (!tmp) return STATUS_NO_MEMORY;
+            for (SIZE_T i = 0U; i < new_sz; ++i) tmp[i] = 0U;
+            SIZE_T copy_n = (fs->Size < new_sz) ? fs->Size : new_sz;
+            if (fs->Buffer && copy_n > 0U) {
+                for (SIZE_T i = 0U; i < copy_n; ++i) tmp[i] = fs->Buffer[i];
+            }
+        }
+        NTSTATUS wst = Fat32WriteWholeFile(fs->NormPath, tmp, new_sz, 2U);
+        if (!NT_SUCCESS(wst)) {
+            if (tmp) ExFreePoolWithTag(tmp, FAT_POOL_TAG);
+            return wst;
+        }
+        if (fs->Buffer) ExFreePoolWithTag(fs->Buffer, FAT_POOL_TAG);
+        fs->Buffer = tmp;
+        fs->Size   = new_sz;
+        return STATUS_SUCCESS;
+    }
+
+    int64_t dist = (int64_t)a1;
+    int64_t base = 0;
+    if (a2 == 0ULL) {
+        base = 0;
+    } else if (a2 == 1ULL) {
+        base = (int64_t)fs->Offset;
+    } else if (a2 == 2ULL) {
+        base = (int64_t)fs->Size;
+    } else {
+        return STATUS_INVALID_PARAMETER;
+    }
+    if (dist < -base) return STATUS_NEGATIVE_SEEK;
+    int64_t target = base + dist;
+    if (target < 0) return STATUS_NEGATIVE_SEEK;
+    if ((uint64_t)target > (uint64_t)FAT32_MAX_WRITE_BYTES) return STATUS_INVALID_PARAMETER;
+    fs->Offset = (SIZE_T)target;
+    if (a3 != 0ULL) {
+        volatile NTSTATUS cp_st = STATUS_SUCCESS;
+        APEX_TRY {
+            ProbeForWrite((void *)(uintptr_t)a3, sizeof(uint64_t), 8U);
+            *(uint64_t *)(uintptr_t)a3 = (uint64_t)target;
+        } APEX_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
+            cp_st = ApexGetExceptionCode();
+        } APEX_END;
+        return cp_st;
+    }
+    return STATUS_SUCCESS;
+}
+
+static __attribute__((noinline)) NTSTATUS ps64_copy_dos_path_out(PCSTR canon, uint64_t u_buf,
+                                                                 uint64_t u_cap, uint64_t u_out_len) {
+    char full[132];
+    full[0] = 'C';
+    full[1] = ':';
+    SIZE_T flen = 2U;
+    for (SIZE_T i = 0U; canon[i] && flen + 1U < sizeof(full); ++i) {
+        full[flen++] = canon[i];
+    }
+    full[flen] = '\0';
+
+    volatile NTSTATUS cp_st = STATUS_SUCCESS;
+    APEX_TRY {
+        ProbeForWrite((void *)(uintptr_t)u_out_len, sizeof(uint32_t), 4U);
+        if (u_buf == 0ULL || u_cap < (uint64_t)(flen + 1U)) {
+            *(uint32_t *)(uintptr_t)u_out_len = (uint32_t)(flen + 1U);
+        } else {
+            ProbeForWrite((void *)(uintptr_t)u_buf, flen + 1U, 1U);
+            char *dst = (char *)(uintptr_t)u_buf;
+            for (SIZE_T i = 0U; i <= flen; ++i) dst[i] = full[i];
+            *(uint32_t *)(uintptr_t)u_out_len = (uint32_t)flen;
+        }
+    } APEX_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
+        cp_st = ApexGetExceptionCode();
+    } APEX_END;
+    return cp_st;
+}
+
+static __attribute__((noinline)) NTSTATUS ps64_handle_fs_op(uint64_t op, uint64_t a1, uint64_t a2, uint64_t a3) {
+    uint32_t cp = ps64_current_proc_idx();
+    PS64_USER_PROCESS *pr = &g_UserProcs64[cp];
+
+    if (op == APEX64_FS_OP_GET_CWD) {
+        if (a3 == 0ULL) return STATUS_INVALID_PARAMETER;
+        return ps64_copy_dos_path_out(pr->Cwd, a1, a2, a3);
+    }
+
+    char raw1[128];
+    char canon1[128];
+    if (!copy_user_cstr64(a1, raw1, sizeof(raw1))) return STATUS_INVALID_PARAMETER;
+    if (raw1[0] == '\0') return STATUS_INVALID_PARAMETER;
+
+    if (op == APEX64_FS_OP_FULL_PATH) {
+        if (a3 == 0ULL) return STATUS_INVALID_PARAMETER;
+        if (!normalize_fat32_path64_cwd(raw1, pr->Cwd, canon1, sizeof(canon1))) {
+            return (NTSTATUS)0xC000003AL;
+        }
+        uint32_t cap = 0U;
+        volatile NTSTATUS cp_st = STATUS_SUCCESS;
+        APEX_TRY {
+            ProbeForRead((const void *)(uintptr_t)a3, sizeof(uint32_t), 4U);
+            cap = *(const uint32_t *)(uintptr_t)a3;
+        } APEX_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
+            cp_st = ApexGetExceptionCode();
+        } APEX_END;
+        if (!NT_SUCCESS(cp_st)) return cp_st;
+        return ps64_copy_dos_path_out(canon1, a2, (uint64_t)cap, a3);
+    }
+
+    if (!normalize_fat32_path64_cwd(raw1, pr->Cwd, canon1, sizeof(canon1))) {
+        return (NTSTATUS)0xC000003AL;
+    }
+
+    if (op == APEX64_FS_OP_GET_ATTR) {
+        if (a2 == 0ULL) return STATUS_INVALID_PARAMETER;
+        ULONG attr = 0U;
+        NTSTATUS st = Fat32GetAttributes(canon1, &attr, NULL);
+        if (!NT_SUCCESS(st)) return st;
+        volatile NTSTATUS cp_st = STATUS_SUCCESS;
+        APEX_TRY {
+            ProbeForWrite((void *)(uintptr_t)a2, sizeof(uint32_t), 4U);
+            *(uint32_t *)(uintptr_t)a2 = (uint32_t)attr;
+        } APEX_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
+            cp_st = ApexGetExceptionCode();
+        } APEX_END;
+        return cp_st;
+    }
+    if (op == APEX64_FS_OP_SET_CWD) {
+        ULONG attr = 0U;
+        NTSTATUS st = Fat32GetAttributes(canon1, &attr, NULL);
+        if (!NT_SUCCESS(st)) return (NTSTATUS)0xC000003AL;
+        if ((attr & FAT32_ATTR_DIRECTORY) == 0U) return STATUS_NOT_A_DIRECTORY;
+        ps64_copy_cwd(pr->Cwd, canon1);
+        return STATUS_SUCCESS;
+    }
+    if (op == APEX64_FS_OP_CREATE_DIR) {
+        return Fat32CreateDirectory(canon1);
+    }
+    if (op == APEX64_FS_OP_REMOVE_DIR) {
+        if (canon1[0] == '\\' && canon1[1] == '\0') return STATUS_ACCESS_DENIED;
+        if (ps64_path_is_busy(canon1, TRUE)) return STATUS_SHARING_VIOLATION;
+        return Fat32RemoveDirectory(canon1);
+    }
+    if (op == APEX64_FS_OP_DELETE) {
+        if (canon1[0] == '\\' && canon1[1] == '\0') return STATUS_ACCESS_DENIED;
+        if (ps64_path_is_busy(canon1, FALSE)) return STATUS_SHARING_VIOLATION;
+        return Fat32DeleteFile(canon1);
+    }
+    if (op == APEX64_FS_OP_MOVE) {
+        char raw2[128];
+        char canon2[128];
+        if (!copy_user_cstr64(a2, raw2, sizeof(raw2)) || raw2[0] == '\0') {
+            return STATUS_INVALID_PARAMETER;
+        }
+        if (!normalize_fat32_path64_cwd(raw2, pr->Cwd, canon2, sizeof(canon2))) {
+            return (NTSTATUS)0xC000003AL;
+        }
+        if (ps64_path_is_busy(canon1, TRUE) || ps64_path_is_busy(canon2, FALSE)) {
+            return STATUS_SHARING_VIOLATION;
+        }
+        return Fat32MovePath(canon1, canon2, (ULONG)a3);
+    }
+    return STATUS_INVALID_PARAMETER;
+}
+
+static __attribute__((noinline)) NTSTATUS ps64_write_find_info(uint64_t u_ptr, const FAT32_ENUM_ENTRY *e) {
+    APEX64_FIND_INFO info;
+    info.Attributes = (uint32_t)e->Attr;
+    info.FileSize   = e->FileSize;
+    for (SIZE_T i = 0U; i < sizeof(info.Name); ++i) info.Name[i] = '\0';
+    for (SIZE_T i = 0U; i < 12U && e->Name[i]; ++i) info.Name[i] = e->Name[i];
+    volatile NTSTATUS cp_st = STATUS_SUCCESS;
+    APEX_TRY {
+        ProbeForWrite((void *)(uintptr_t)u_ptr, sizeof(APEX64_FIND_INFO), 4U);
+        *(APEX64_FIND_INFO *)(uintptr_t)u_ptr = info;
+    } APEX_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
+        cp_st = ApexGetExceptionCode();
+    } APEX_END;
+    return cp_st;
+}
+
+static __attribute__((noinline)) NTSTATUS ps64_handle_find_first(uint64_t a0, uint64_t a1, uint64_t a2) {
+    if (a0 == 0ULL || a1 == 0ULL || a2 == 0ULL) return STATUS_INVALID_PARAMETER;
+    char raw[128];
+    char canon[128];
+    if (!copy_user_cstr64(a0, raw, sizeof(raw)) || raw[0] == '\0') return STATUS_INVALID_PARAMETER;
+    SIZE_T rlen = 0U;
+    while (raw[rlen]) rlen++;
+    if (raw[rlen - 1U] == '\\' || raw[rlen - 1U] == '/') return STATUS_OBJECT_NAME_NOT_FOUND;
+
+    uint32_t cp = ps64_current_proc_idx();
+    PS64_USER_PROCESS *pr = &g_UserProcs64[cp];
+    if (!canonicalize_fat32_path64(raw, pr->Cwd, canon, sizeof(canon), TRUE)) {
+        return (NTSTATUS)0xC000003AL;
+    }
+    if (canon[0] == '\\' && canon[1] == '\0') return STATUS_OBJECT_NAME_NOT_FOUND;
+
+    SIZE_T last_sep = 0U;
+    for (SIZE_T i = 0U; canon[i]; ++i) {
+        if (canon[i] == '\\') last_sep = i;
+    }
+    char dir_path[128];
+    char pat[32];
+    if (last_sep == 0U) {
+        dir_path[0] = '\\'; dir_path[1] = '\0';
+    } else {
+        for (SIZE_T i = 0U; i < last_sep; ++i) dir_path[i] = canon[i];
+        dir_path[last_sep] = '\0';
+    }
+    SIZE_T pi = 0U;
+    for (SIZE_T i = last_sep + 1U; canon[i] && pi + 1U < sizeof(pat); ++i) pat[pi++] = canon[i];
+    pat[pi] = '\0';
+    if (pat[0] == '\0') return STATUS_OBJECT_NAME_NOT_FOUND;
+
+    ULONG slot = APEX64_MAX_FIND_HANDLES;
+    for (ULONG i = 0U; i < APEX64_MAX_FIND_HANDLES; ++i) {
+        if (!pr->FindHandles[i].InUse) { slot = i; break; }
+    }
+    if (slot == APEX64_MAX_FIND_HANDLES) return STATUS_NO_MEMORY;
+
+    FAT32_ENUM_ENTRY *ents = (FAT32_ENUM_ENTRY *)ExAllocatePoolWithTag(
+        APEX64_MAX_FIND_ENTRIES * sizeof(FAT32_ENUM_ENTRY), FAT_POOL_TAG);
+    if (!ents) return STATUS_NO_MEMORY;
+
+    ULONG cnt = 0U;
+    NTSTATUS st = Fat32EnumDirectory(dir_path, pat, ents, APEX64_MAX_FIND_ENTRIES, &cnt);
+    if (!NT_SUCCESS(st)) {
+        ExFreePoolWithTag(ents, FAT_POOL_TAG);
+        return st;
+    }
+    if (cnt == 0U) {
+        ExFreePoolWithTag(ents, FAT_POOL_TAG);
+        return STATUS_OBJECT_NAME_NOT_FOUND;
+    }
+
+    st = ps64_write_find_info(a2, &ents[0]);
+    if (!NT_SUCCESS(st)) {
+        ExFreePoolWithTag(ents, FAT_POOL_TAG);
+        return st;
+    }
+    uint64_t handle = APEX64_FIND_HANDLE_BASE + (uint64_t)slot;
+    volatile NTSTATUS cp_st = STATUS_SUCCESS;
+    APEX_TRY {
+        ProbeForWrite((void *)(uintptr_t)a1, sizeof(uint64_t), 8U);
+        *(uint64_t *)(uintptr_t)a1 = handle;
+    } APEX_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
+        cp_st = ApexGetExceptionCode();
+    } APEX_END;
+    if (!NT_SUCCESS(cp_st)) {
+        ExFreePoolWithTag(ents, FAT_POOL_TAG);
+        return cp_st;
+    }
+    pr->FindHandles[slot].InUse   = TRUE;
+    pr->FindHandles[slot].Count   = cnt;
+    pr->FindHandles[slot].Index   = 1U;
+    pr->FindHandles[slot].Entries = ents;
+    return STATUS_SUCCESS;
+}
+
+static __attribute__((noinline)) NTSTATUS ps64_handle_find_next(uint64_t a0, uint64_t a1) {
+    if (a1 == 0ULL) return STATUS_INVALID_PARAMETER;
+    if (a0 < APEX64_FIND_HANDLE_BASE || a0 >= APEX64_FIND_HANDLE_BASE + APEX64_MAX_FIND_HANDLES) {
+        return STATUS_INVALID_HANDLE;
+    }
+    uint32_t cp = ps64_current_proc_idx();
+    APEX64_FIND_SLOT *fs = &g_UserProcs64[cp].FindHandles[(ULONG)(a0 - APEX64_FIND_HANDLE_BASE)];
+    if (!fs->InUse || !fs->Entries) return STATUS_INVALID_HANDLE;
+    if (fs->Index >= fs->Count) return STATUS_NO_MORE_FILES;
+    NTSTATUS st = ps64_write_find_info(a1, &fs->Entries[fs->Index]);
+    if (!NT_SUCCESS(st)) return st;
+    fs->Index++;
+    return STATUS_SUCCESS;
+}
+
+static __attribute__((noinline)) NTSTATUS ps64_handle_find_close(uint64_t a0) {
+    if (a0 < APEX64_FIND_HANDLE_BASE || a0 >= APEX64_FIND_HANDLE_BASE + APEX64_MAX_FIND_HANDLES) {
+        return STATUS_INVALID_HANDLE;
+    }
+    uint32_t cp = ps64_current_proc_idx();
+    APEX64_FIND_SLOT *fs = &g_UserProcs64[cp].FindHandles[(ULONG)(a0 - APEX64_FIND_HANDLE_BASE)];
+    if (!fs->InUse) return STATUS_INVALID_HANDLE;
+    if (fs->Entries) ExFreePoolWithTag(fs->Entries, FAT_POOL_TAG);
+    fs->InUse   = FALSE;
+    fs->Count   = 0U;
+    fs->Index   = 0U;
+    fs->Entries = NULL;
+    return STATUS_SUCCESS;
 }
 
 static int64_t ki_dispatch_syscall64_impl(uint64_t ordinal, uint64_t a0, uint64_t a1,
@@ -2540,20 +3018,28 @@ static int64_t ki_dispatch_syscall64_impl(uint64_t ordinal, uint64_t a0, uint64_
             if (!copy_user_cstr64(a0, user_path, sizeof(user_path)) || a3 == 0) {
                 return STATUS_INVALID_PARAMETER;
             }
-            BOOLEAN want_write = ((a1 & 0x40000000ULL) != 0ULL) ? TRUE : FALSE;
+            BOOLEAN has_gen_wr  = ((a1 & (0x40000000ULL | 0x00000002ULL)) != 0ULL) ? TRUE : FALSE;
+            BOOLEAN has_append  = ((a1 & 0x00000004ULL) != 0ULL) ? TRUE : FALSE;
+            BOOLEAN want_write  = (has_gen_wr || has_append) ? TRUE : FALSE;
+            BOOLEAN append_only = (has_append && !has_gen_wr) ? TRUE : FALSE;
             if (!want_write) {
                 if (a2 != 3ULL && a2 != 4ULL) {
                     return (NTSTATUS)0xC00000BBL; /* STATUS_NOT_SUPPORTED */
                 }
             } else {
-                if (a2 != 1ULL && a2 != 2ULL && a2 != 3ULL && a2 != 5ULL) {
+                if (a2 < 1ULL || a2 > 5ULL) {
                     return (NTSTATUS)0xC00000BBL; /* STATUS_NOT_SUPPORTED */
                 }
             }
-            if (!normalize_fat32_path64(user_path, norm_path, sizeof(norm_path))) {
-                return STATUS_INVALID_PARAMETER;
+            uint32_t cur_p = ps64_current_proc_idx();
+            PS64_USER_PROCESS *cur_pr = &g_UserProcs64[cur_p];
+            if (!normalize_fat32_path64_cwd(user_path, cur_pr->Cwd, norm_path, sizeof(norm_path))) {
+                return (NTSTATUS)0xC000003AL; /* STATUS_OBJECT_PATH_NOT_FOUND */
             }
-            APEX64_FILE_SLOT *fslots = g_UserProcs64[ps64_current_proc_idx()].FileHandles;
+            if (norm_path[0] == '\\' && norm_path[1] == '\0') {
+                return STATUS_ACCESS_DENIED;
+            }
+            APEX64_FILE_SLOT *fslots = cur_pr->FileHandles;
             ULONG slot = APEX64_MAX_FILE_HANDLES;
             for (ULONG i = 0; i < APEX64_MAX_FILE_HANDLES; ++i) {
                 if (!fslots[i].InUse) { slot = i; break; }
@@ -2562,15 +3048,40 @@ static int64_t ki_dispatch_syscall64_impl(uint64_t ordinal, uint64_t a0, uint64_
 
             uint8_t *buf = NULL;
             SIZE_T   sz  = 0;
-            if (!want_write) {
+            NTSTATUS ok_status = STATUS_SUCCESS;
+            if (!want_write || a2 == 3ULL) {
                 NTSTATUS fst = Fat32ReadWholeFile(norm_path, &buf, &sz);
-                if (!NT_SUCCESS(fst)) return STATUS_OBJECT_NAME_NOT_FOUND;
-            } else if (a2 == 3ULL) {
+                if (!NT_SUCCESS(fst)) {
+                    if (fst == STATUS_FILE_IS_A_DIRECTORY) return STATUS_ACCESS_DENIED;
+                    if (fst == (NTSTATUS)0xC000003AL) return fst;
+                    return STATUS_OBJECT_NAME_NOT_FOUND;
+                }
+            } else if (a2 == 4ULL) {
                 NTSTATUS fst = Fat32ReadWholeFile(norm_path, &buf, &sz);
-                if (!NT_SUCCESS(fst)) return STATUS_OBJECT_NAME_NOT_FOUND;
+                if (NT_SUCCESS(fst)) {
+                    ok_status = STATUS_OBJECT_NAME_EXISTS;
+                } else if (fst == STATUS_FILE_IS_A_DIRECTORY) {
+                    return STATUS_ACCESS_DENIED;
+                } else if (fst == (NTSTATUS)0xC000003AL) {
+                    return fst;
+                } else {
+                    NTSTATUS wst = Fat32WriteWholeFile(norm_path, NULL, 0U, 1U);
+                    if (!NT_SUCCESS(wst)) return wst;
+                    buf = NULL;
+                    sz  = 0U;
+                }
             } else {
+                BOOLEAN existed = FALSE;
+                if (a2 == 2ULL) {
+                    ULONG prev_attr = 0U;
+                    if (NT_SUCCESS(Fat32GetAttributes(norm_path, &prev_attr, NULL))) {
+                        if (prev_attr & FAT32_ATTR_DIRECTORY) return STATUS_ACCESS_DENIED;
+                        existed = TRUE;
+                    }
+                }
                 NTSTATUS wst = Fat32WriteWholeFile(norm_path, NULL, 0U, (ULONG)a2);
                 if (!NT_SUCCESS(wst)) return wst;
+                if (existed) ok_status = STATUS_OBJECT_NAME_EXISTS;
                 buf = NULL;
                 sz  = 0U;
             }
@@ -2587,18 +3098,19 @@ static int64_t ki_dispatch_syscall64_impl(uint64_t ordinal, uint64_t a0, uint64_
                 if (buf) ExFreePoolWithTag(buf, FAT_POOL_TAG);
                 return cp_st;
             }
-            fslots[slot].InUse    = TRUE;
-            fslots[slot].Writable = want_write;
-            fslots[slot].Buffer   = buf;
-            fslots[slot].Size     = sz;
-            fslots[slot].Offset   = 0;
+            fslots[slot].InUse      = TRUE;
+            fslots[slot].Writable   = want_write;
+            fslots[slot].AppendOnly = append_only;
+            fslots[slot].Buffer     = buf;
+            fslots[slot].Size       = sz;
+            fslots[slot].Offset     = append_only ? sz : 0U;
             SIZE_T pi = 0;
             while (norm_path[pi] && pi + 1U < sizeof(fslots[slot].NormPath)) {
                 fslots[slot].NormPath[pi] = norm_path[pi];
                 pi++;
             }
             fslots[slot].NormPath[pi] = '\0';
-            return STATUS_SUCCESS;
+            return ok_status;
         }
 
         case SYSCALL64_READ_FILE: {
@@ -2879,6 +3391,7 @@ static int64_t ki_dispatch_syscall64_impl(uint64_t ordinal, uint64_t a0, uint64_
             }
             fslots[slot].InUse       = FALSE;
             fslots[slot].Writable    = FALSE;
+            fslots[slot].AppendOnly  = FALSE;
             fslots[slot].Buffer      = NULL;
             fslots[slot].Size        = 0;
             fslots[slot].Offset      = 0;
@@ -2903,9 +3416,11 @@ static int64_t ki_dispatch_syscall64_impl(uint64_t ordinal, uint64_t a0, uint64_
             if (!fslots[slot].InUse) return STATUS_INVALID_HANDLE;
             if (!fslots[slot].Writable) return STATUS_ACCESS_DENIED;
             if (a3 == 0 || (a2 > 0 && a1 == 0)) return STATUS_INVALID_PARAMETER;
-            if (a2 > (256ULL * 1024ULL) || fslots[slot].Offset + (SIZE_T)a2 > (256U * 1024U)) {
+            SIZE_T wr_off = fslots[slot].AppendOnly ? fslots[slot].Size : fslots[slot].Offset;
+            if (a2 > (256ULL * 1024ULL) || wr_off + (SIZE_T)a2 > (256U * 1024U)) {
                 return (NTSTATUS)0xC000007FL; /* STATUS_DISK_FULL */
             }
+            fslots[slot].Offset = wr_off;
             SIZE_T write_len = (SIZE_T)a2;
             SIZE_T new_end   = fslots[slot].Offset + write_len;
             SIZE_T new_size  = (new_end > fslots[slot].Size) ? new_end : fslots[slot].Size;
@@ -2960,6 +3475,21 @@ static int64_t ki_dispatch_syscall64_impl(uint64_t ordinal, uint64_t a0, uint64_
             Fat32InjectWriteFailure((ULONG)a0);
             return STATUS_SUCCESS;
         }
+
+        case SYSCALL64_SEEK_FILE:
+            return (int64_t)ps64_handle_seek_file(a0, a1, a2, a3);
+
+        case SYSCALL64_FS_OP:
+            return (int64_t)ps64_handle_fs_op(a0, a1, a2, a3);
+
+        case SYSCALL64_FIND_FIRST:
+            return (int64_t)ps64_handle_find_first(a0, a1, a2);
+
+        case SYSCALL64_FIND_NEXT:
+            return (int64_t)ps64_handle_find_next(a0, a1);
+
+        case SYSCALL64_FIND_CLOSE:
+            return (int64_t)ps64_handle_find_close(a0);
 
         case SYSCALL64_CREATE_PIPE: {
             if (a0 == 0ULL || a1 == 0ULL) return STATUS_INVALID_PARAMETER;
@@ -3078,6 +3608,7 @@ static int64_t ki_dispatch_syscall64_impl(uint64_t ordinal, uint64_t a0, uint64_
             req.StdInputHandle  = 0ULL;
             req.StdOutputHandle = 0ULL;
             req.StdErrorHandle  = 0ULL;
+            req.CurrentDirPtr   = 0ULL;
             volatile NTSTATUS cp_st = STATUS_SUCCESS;
             APEX_TRY {
                 ProbeForRead((const void *)(uintptr_t)a0, sizeof(APEX64_CREATE_PROC_REQ), 8U);
@@ -3112,13 +3643,27 @@ static int64_t ki_dispatch_syscall64_impl(uint64_t ordinal, uint64_t a0, uint64_
                     return STATUS_INVALID_PARAMETER;
                 }
             }
-            char norm_path[128];
-            if (!normalize_fat32_path64(raw_exe, norm_path, sizeof(norm_path))) {
-                return STATUS_INVALID_PARAMETER;
-            }
-
             uint32_t parent_idx = ps64_current_proc_idx();
             PS64_USER_PROCESS *parent = &g_UserProcs64[parent_idx];
+            char norm_path[128];
+            if (!normalize_fat32_path64_cwd(raw_exe, parent->Cwd, norm_path, sizeof(norm_path))) {
+                return (NTSTATUS)0xC000003AL;
+            }
+            char child_cwd[128];
+            ps64_copy_cwd(child_cwd, parent->Cwd);
+            if (req.CurrentDirPtr != 0ULL) {
+                char raw_cwd[128];
+                if (!copy_user_cstr64(req.CurrentDirPtr, raw_cwd, sizeof(raw_cwd))) {
+                    return STATUS_ACCESS_VIOLATION;
+                }
+                if (!normalize_fat32_path64_cwd(raw_cwd, parent->Cwd, child_cwd, sizeof(child_cwd))) {
+                    return (NTSTATUS)0xC000003AL;
+                }
+                ULONG cwd_attr = 0U;
+                NTSTATUS cst = Fat32GetAttributes(child_cwd, &cwd_attr, NULL);
+                if (!NT_SUCCESS(cst)) return (NTSTATUS)0xC000003AL;
+                if ((cwd_attr & FAT32_ATTR_DIRECTORY) == 0U) return STATUS_NOT_A_DIRECTORY;
+            }
             BOOLEAN inherit_handles = (req.InheritHandles != 0U) ? TRUE : FALSE;
             int32_t child_stdin_pipe  = -1;
             int32_t child_stdout_pipe = -1;
@@ -3342,6 +3887,7 @@ static int64_t ki_dispatch_syscall64_impl(uint64_t ordinal, uint64_t a0, uint64_
             }
 
             ps64_set_proc_cmdline(cidx, (cmd_buf[0] != '\0') ? cmd_buf : norm_path, norm_path);
+            ps64_copy_cwd(g_UserProcs64[cidx].Cwd, child_cwd);
 
             Ke64AcquireSpinLockIrqSave(&g_SchedLock64, DISPATCH_LEVEL, &ls);
             g_UserProcs64[cidx].Pid              = child_pid;
@@ -3478,6 +4024,9 @@ static int64_t ki_dispatch_syscall64_impl(uint64_t ordinal, uint64_t a0, uint64_
                 }
                 case APEX64_PROC_INFO_ACTIVE_SYNC:
                     val = (uint64_t)Ps64QueryActiveSyncCount();
+                    break;
+                case APEX64_PROC_INFO_ACTIVE_FINDS:
+                    val = (uint64_t)Ps64QueryActiveFindCount();
                     break;
                 case APEX64_PROC_INFO_BLOCK_SWITCH:
                     val = g_BlockSwitches64;
