@@ -3,7 +3,7 @@
 #include "apex_ke.h"
 #include "arch/amd64/apex_arch64.h"
 
-#define POOL64_SIZE (512U * 1024U)
+#define POOL64_SIZE (1024U * 1024U)
 
 typedef struct _POOL64_HDR {
     SIZE_T Size;

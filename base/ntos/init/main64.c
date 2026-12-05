@@ -1154,6 +1154,76 @@ static void mount_hive_and_exec_disk64(void) {
                 r2 = STATUS_UNSUCCESSFUL;
             }
         }
+        /* Milestone 27: Third-party unmodified C utility suite (EXTM27.EXE) */
+        BOOLEAN m27_ready = TRUE;
+        static const char *const m27_req_bins[4] = {
+            "\\APEX\\EXTM27.EXE",
+            "\\APEX\\MINIGZIP.EXE",
+            "\\APEX\\MD2HTML.EXE",
+            "\\APEX\\XXD.EXE"
+        };
+        for (uint32_t m27_i = 0U; m27_i < 4U; ++m27_i) {
+            uint8_t *m27_p = NULL;
+            SIZE_T m27_psz = 0;
+            if (NT_SUCCESS(Fat32ReadWholeFile(m27_req_bins[m27_i], &m27_p, &m27_psz))) {
+                ExFreePoolWithTag(m27_p, FAT_POOL_TAG);
+            } else {
+                m27_ready = FALSE;
+                break;
+            }
+        }
+        if (m27_ready) {
+            uint8_t *m27_probe = NULL;
+            SIZE_T m27_probe_sz = 0;
+            BOOLEAN m27_persist = FALSE;
+            if (NT_SUCCESS(Fat32ReadWholeFile("\\M27\\MANIFEST.TXT", &m27_probe, &m27_probe_sz))) {
+                ExFreePoolWithTag(m27_probe, FAT_POOL_TAG);
+                m27_persist = TRUE;
+            }
+            uint64_t m27_pages_before = Mm64GetActivePages();
+            NTSTATUS m27_ex = STATUS_UNSUCCESSFUL;
+            NTSTATUS m27_r;
+            if (m27_persist) {
+                uint8_t *pe_buf = NULL;
+                SIZE_T pe_sz = 0;
+                m27_r = Fat32ReadWholeFile("\\APEX\\EXTM27.EXE", &pe_buf, &pe_sz);
+                if (NT_SUCCESS(m27_r)) {
+                    m27_r = Ps64RunNativePeImageEx(pe_buf, pe_sz, "EXTM27.EXE",
+                                                   "\\APEX\\EXTM27.EXE --verify-persist", &m27_ex);
+                    ExFreePoolWithTag(pe_buf, FAT_POOL_TAG);
+                }
+            } else {
+                m27_r = launch_disk_pe64_ex("\\APEX\\EXTM27.EXE", &m27_ex);
+            }
+            uint64_t m27_pages_after = Mm64GetActivePages();
+            uint32_t m27_files = 0U, m27_pipes = 0U, m27_procs = 0U;
+            Ps64QueryResourceCounts(&m27_files, &m27_pipes, &m27_procs);
+            uint32_t m27_sync  = Ps64QueryActiveSyncCount();
+            uint32_t m27_finds = Ps64QueryActiveFindCount();
+            if (NT_SUCCESS(m27_r) && m27_ex == STATUS_SUCCESS &&
+                m27_pages_before == m27_pages_after &&
+                m27_files == 0U && m27_finds == 0U && m27_pipes == 0U &&
+                m27_procs == 0U && m27_sync == 0U) {
+                if (m27_persist) {
+                    Hal64Puts("[EXTM27_64] Fresh-boot third-party utility persistence PASS (0 leaked finds, 0 leaked files, 0 leaked pages)\n");
+                } else {
+                    Hal64Puts("[EXTM27_64] Third-party utilities (md2html/minigzip/xxd) PASS (0 leaked finds, 0 leaked files, 0 leaked pipes, 0 leaked procs, 0 leaked sync, 0 leaked pages)\n");
+                }
+            } else {
+                Hal64Puts("[EXTM27_64] Third-party utilities FAIL (st=");
+                Hal64PrintDec((uint64_t)(uint32_t)m27_r);
+                Hal64Puts(" ex="); Hal64PrintDec((uint64_t)(uint32_t)m27_ex);
+                Hal64Puts(" pages "); Hal64PrintDec(m27_pages_before);
+                Hal64Puts("->"); Hal64PrintDec(m27_pages_after);
+                Hal64Puts(" files="); Hal64PrintDec(m27_files);
+                Hal64Puts(" finds="); Hal64PrintDec(m27_finds);
+                Hal64Puts(" pipes="); Hal64PrintDec(m27_pipes);
+                Hal64Puts(" procs="); Hal64PrintDec(m27_procs);
+                Hal64Puts(" sync=");  Hal64PrintDec(m27_sync);
+                Hal64Puts(")\n");
+                r2 = STATUS_UNSUCCESSFUL;
+            }
+        }
     }
     uint64_t pages_after = Mm64GetActivePages();
 
@@ -1489,7 +1559,7 @@ void KiSystemStartup64(uint64_t multiboot_magic, uint64_t mbi_phys, uint64_t ker
     (void)mbi_phys;
     Hal64InitSerial();
     Hal64Puts("\n============================================================\n");
-    Hal64Puts("  Apex OS v0.3.3 (amd64 Graphical Server)\n");
+    Hal64Puts("  Apex OS v0.3.4 (amd64 Graphical Server)\n");
     Hal64Puts("  64-bit Long Mode | BGA 800x600x32 | Ring 3 CMD & GUIAPP\n");
     Hal64Puts("============================================================\n");
     if (multiboot_magic == 0x2BADB002ULL) {

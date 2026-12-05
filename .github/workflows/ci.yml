@@ -44,6 +44,11 @@ jobs:
           gcc -m32 -O2 -Wall -Wextra -Werror -Ipublic/include tools/host_pe32test.c base/ntos/mm/pe.c -o build/host/host_pe32test32
           ./build/host/host_pe32test32
 
+      - name: Fetch pinned unmodified upstream M27 utilities (zlib & md4c)
+        run: |
+          set -euo pipefail
+          bash tools/fetch_m27_utils.sh
+
       - name: Build amd64 with clean Win32 RELAY=1 API tracing
         run: |
           make ARCH=amd64 clean
@@ -488,6 +493,73 @@ jobs:
             build/amd64/m26_frame4b_occluded.ppm
             build/amd64/m26_frame5_closed.ppm
 
+      - name: Run Milestone 27 third-party utilities & host oracle verification
+        run: |
+          set -euo pipefail
+          test -f build/amd64/EXTM27.EXE
+          test -f build/amd64/MINIGZIP.EXE
+          test -f build/amd64/MD2HTML.EXE
+          test -f build/amd64/XXD.EXE
+          M27_B1=""
+          for cand in qemu_serial.log build/qemu_serial_amd64.log build/qemu_serial.log build/amd64/qemu_amd64_serial.log build/amd64/qemu_amd64.log build/amd64/qemu_serial.log qemu_amd64.log; do
+            if [ -f "$cand" ] && grep -Fq "[EXTM27_64] Third-party utilities (md2html/minigzip/xxd) PASS" "$cand"; then
+              M27_B1="$cand"
+              break
+            fi
+          done
+          if [ -z "$M27_B1" ]; then
+            M27_B1="$(find build . -maxdepth 3 -type f -name '*.log' ! -name '*m18_persist*' -exec grep -Fl '[EXTM27_64] Third-party utilities (md2html/minigzip/xxd) PASS' {} + 2>/dev/null | head -n 1 || true)"
+          fi
+          if [ -z "$M27_B1" ] || [ ! -f "$M27_B1" ]; then
+            echo "[M27_CI] FAIL: could not locate live AMD64 Boot 1 serial log containing [EXTM27_64]" >&2
+            find build . -maxdepth 3 -type f -name '*.log' 2>/dev/null || true
+            exit 1
+          fi
+          M27_B2=""
+          for cand in build/qemu_serial_m18_persist.log build/amd64/qemu_serial_m18_persist.log build/qemu_serial_persist.log qemu_serial_m18_persist.log; do
+            if [ -f "$cand" ] && grep -Fq "[EXTM27_PERSIST]" "$cand"; then
+              M27_B2="$cand"
+              break
+            fi
+          done
+          if [ -z "$M27_B2" ]; then
+            M27_B2="$(find build . -maxdepth 3 -type f -name '*.log' -exec grep -Fl '[EXTM27_PERSIST]' {} + 2>/dev/null | head -n 1 || true)"
+          fi
+          if [ -z "$M27_B2" ] || [ ! -f "$M27_B2" ]; then
+            echo "[M27_CI] FAIL: could not locate Boot 2 persistence serial log containing [EXTM27_PERSIST]" >&2
+            find build . -maxdepth 3 -type f -name '*.log' 2>/dev/null || true
+            exit 1
+          fi
+          echo "[M27_CI] Verifying Boot 1 log: $M27_B1"
+          echo "[M27_CI] Verifying Boot 2 log: $M27_B2"
+          bash tools/verify_qemu_log.sh --m27 "$M27_B1" "$M27_B2"
+          bash tools/verify_qemu_log.sh --m27-self-test "$M27_B1" "$M27_B2"
+          python3 -B tools/verify_m27_oracles.py --self-test
+          M27_IMG=""
+          for cand in build/amd64/apex_disk64.img build/amd64/apex_disk64_m18.img build/apex_disk64.img; do
+            if [ -f "$cand" ] && mdir -i "${cand}@@1048576" ::/M27/MANIFEST.TXT >/dev/null 2>&1; then
+              M27_IMG="$cand"
+              break
+            fi
+          done
+          if [ -z "$M27_IMG" ]; then
+            while IFS= read -r img; do
+              if [ -f "$img" ] && mdir -i "${img}@@1048576" ::/M27/MANIFEST.TXT >/dev/null 2>&1; then
+                M27_IMG="$img"
+                break
+              fi
+            done < <(find build . -maxdepth 3 -type f -name '*.img' 2>/dev/null | sort)
+          fi
+          if [ -z "$M27_IMG" ] || [ ! -f "$M27_IMG" ]; then
+            echo "[M27_CI] FAIL: could not locate mutated FAT32 disk image containing ::/M27/MANIFEST.TXT" >&2
+            find build . -maxdepth 3 -type f -name '*.img' 2>/dev/null || true
+            exit 1
+          fi
+          echo "[M27_CI] Running independent host gcc reference oracle against: $M27_IMG"
+          python3 -B tools/verify_m27_oracles.py --disk "$M27_IMG" --repo-root .
+          tr -d '\r' < "$M27_B1" | grep -E '\[M27_|\[EXTM27'
+          tr -d '\r' < "$M27_B2" | grep -E '\[EXTM27'
+
       - name: Upload QEMU serial boot log
         if: always()
         uses: actions/upload-artifact@v4
@@ -512,12 +584,13 @@ jobs:
       - name: Publish coverage summary
         run: |
           cat << 'SUMMARY_EOF' | tee -a "$GITHUB_STEP_SUMMARY"
-          ### Apex OS CI Coverage Breakdown (v0.3.3-m26 — AMD64-First)
-          - **Support Policy:** **AMD64** primary (`ARCH ?= amd64`); **i386** frozen at tag `i386-freeze-v0.2.38c` (`42b154e`, Run #69). Prior verified runs: M22 (`v0.2.39-m22`, `f1b8414`, Run #70), M23 (`v0.3.0-m23`, `f64f32d`, Run #71), M24 (`v0.3.1-m24`, `dd49763`, Run #72 — `20` passed, `1` skipped, `3m 15s`), and M25 (`v0.3.2-m25`, `2c5e846`, Run #75 — `21` passed, `1` skipped optional freeze check, `0` failed, `2m 58s`). Temporary i386 smoke checks active on `main` (`docs/CI_POLICY.md`, reassessment checkpoint at M28 `v0.3.5`).
+          ### Apex OS CI Coverage Breakdown (v0.3.4-m27 — AMD64-First)
+          - **Support Policy:** **AMD64** primary (`ARCH ?= amd64`); **i386** frozen at tag `i386-freeze-v0.2.38c` (`42b154e`, Run #69). Prior verified runs: M22 (`v0.2.39-m22`, `f1b8414`, Run #70), M23 (`v0.3.0-m23`, `f64f32d`, Run #71), M24 (`v0.3.1-m24`, `dd49763`, Run #72 — `20/1/0`, `3m 15s`), M25 (`v0.3.2-m25`, `2c5e846`, Run #75 — `21/1/0`, `2m 58s`), and M26 (`v0.3.3-m26`, `37fbf62`, Run #79 — `23` passed, `1` skipped optional freeze check, `0` failed, `3m 50s`, Step 18 `6s`). Temporary i386 smoke checks active on `main` (`docs/CI_POLICY.md`, reassessment checkpoint at M28 `v0.3.5`).
           - **Host-Parser Coverage:** `make host-check` + 64-bit ASan+UBSan & `-m32` `host_ldrtest`, `host_ldrfuzz` (`20,000` ops), `host_pe32test` (raw `PeLoadImage`).
-          - **PE32+ DLL Exports (`324` unique):** `KERNEL32.DLL` (`108`), `MSVCRT.DLL` (`152`), `USER32.DLL` (`42`, +11 pure Ring 3 child-control exports in M26), `GDI32.DLL` (`22`, +10 stateless bitmap/clipping exports in M26; 2 PE sections `.text` + `.edata`); plus `116` declarative `.spec` stubs.
-          - **AMD64 Release Gates (Required):** `RELAY=1` & release builds (`check_pe64_imports.py` incl. `EXTM20`/`EXTM21`/`EXTM23`/`EXTM26`), M1-M19 boot/security/W^X/NX/`XXD.EXE` exact oracle (`d3cf6bee...81a47`)/`EXTCKSUM` (`0xF1DB3B08`)/`EXTM17`-`EXTM19` (`18/18` log self-test), M20 GUI QMP (`6/6` PPM + `5/5` log self-test), **3x repeated fresh-disk hardened M21 integrated workflow** (`8/8` PPM + `8/8` log self-test), **M23 interactive dual-window PS/2 mouse & keyboard routing** (`EXTM23.EXE`, 7 PPM P6 frames, `8/8` PPM + `7/7` log self-test), **M24 blocking sync & full stdin/stdout/stderr redirection** (`EXTM24.EXE` + `EXTM24C.EXE` + `XXD.EXE` stdin oracle, `8/8` log self-test), **M25 full-volume strict-8.3 FAT32 namespace & file operations** (`EXTM25.EXE` + `EXTM25C.EXE` + `XXD.EXE` subdir oracle, Boot 2 persistence, host `mcopy` check, `10/10` log self-test), and **M26 bitmap-backed GUI & reusable pure Ring 3 controls** (`EXTM26.EXE`, zero `KeUserModeCallback`, 7 PPM P6 frames, `8/8` PPM + `8/8` log self-test).
+          - **PE32+ DLL Exports (`330` unique):** `KERNEL32.DLL` (`108`), `MSVCRT.DLL` (`158`, +6 exercised exports in M27: `bsearch`, `clock`, `_unlink`, `unlink`, `wcstombs`, `_wopen`; `2 MiB` heap arena), `USER32.DLL` (`42`), `GDI32.DLL` (`22`, stateless 2 PE sections `.text` + `.edata`); plus `116` declarative `.spec` stubs.
+          - **Pinned Unmodified Upstream Utilities (`3` total, zero source edits):** `XXD.EXE` (`vim/vim` `v9.1.1616`), `MINIGZIP.EXE` (`madler/zlib` `v1.3.2`, fixes CVE-2026-27171), and `MD2HTML.EXE` (`mity/md4c` `v0.6.0`).
+          - **AMD64 Release Gates (Required):** `RELAY=1` & release builds (`check_pe64_imports.py` incl. `EXTM20`-`EXTM27`, `XXD`, `MINIGZIP`, `MD2HTML`), M1-M19 boot/security/W^X/NX/`XXD.EXE` oracle/`EXTCKSUM`/`EXTM17`-`EXTM19` (`18/18` log self-test), M20 GUI QMP (`6/6` PPM + `5/5` log self-test), **3x repeated fresh-disk hardened M21 integrated workflow** (`8/8` PPM + `8/8` log self-test), **M23 interactive dual-window PS/2 routing** (`EXTM23.EXE`, 7 PPM frames, `8/8` PPM + `7/7` log self-test), **M24 blocking sync & full stdin/stdout/stderr redirection** (`8/8` log self-test), **M25 full-volume strict-8.3 FAT32 namespace & file operations** (`10/10` log self-test), **M26 bitmap-backed GUI & reusable pure Ring 3 controls** (`EXTM26.EXE`, zero `KeUserModeCallback`, 7 PPM frames, `8/8` PPM + `8/8` log self-test), and **M27 third-party utilities & native host `gcc` byte-for-byte reference oracles** (`EXTM27.EXE`, `11/11` `mcopy` artifacts, Boot 2 persistence, `10/10` log + `6/6` oracle self-test).
           - **i386 Temporary Smoke (Required while active):** `make ARCH=i386` + `qemu-system-i386` PAE+NX (`4/4` self-test), PAE-no-NX fallback, and no-PAE halt (`5/5` fallback self-test).
-          - **Negative Self-Test Total:** `103/103` synthetic log & PPM mutations rejected.
+          - **Negative Self-Test Total:** `119/119` synthetic log, PPM, and oracle mutations rejected.
           SUMMARY_EOF
 

@@ -21,3 +21,5 @@ upstream_stage/
 __pycache__/
 *.pyc
 .DS_Store
+
+!apps/ext_compat/m27_data.bin

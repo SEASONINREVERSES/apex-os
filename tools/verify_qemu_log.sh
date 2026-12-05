@@ -1312,6 +1312,215 @@ M26_GOOD_EOF
     return 0
 }
 
+
+verify_m27_log() {
+    local log="$1"
+    local persist_log="${2:-}"
+    if [ ! -f "${log}" ]; then
+        echo "[VERIFY_QEMU_M27] Missing Boot 1 log file: ${log}" >&2
+        return 1
+    fi
+    local clean
+    clean="$(tr -d '\r' < "${log}")"
+
+    local req_fixed=(
+        '[EXTM27_64] Third-party utilities (md2html/minigzip/xxd) PASS (0 leaked finds, 0 leaked files, 0 leaked pipes, 0 leaked procs, 0 leaked sync, 0 leaked pages)'
+        '[CI64] Guest completion signal: PASS (isa-debug-exit=33)'
+    )
+    local m
+    for m in "${req_fixed[@]}"; do
+        if ! printf '%s\n' "${clean}" | grep -Fq "${m}"; then
+            echo "[VERIFY_QEMU_M27] Missing required Boot 1 marker: ${m}" >&2
+            return 1
+        fi
+    done
+
+    local req_regex=(
+        '^\[M27_MD4C\] ver=0\.6\.0 gfm=[1-9][0-9]*:[0-9A-F]{8} xhtml=[1-9][0-9]*:[0-9A-F]{8} sub=[1-9][0-9]*:[0-9A-F]{8}$'
+        '^\[M27_ZLIB\] ver=1\.3\.2 bin_gz=[1-9][0-9]*:[0-9A-F]{8} rt=4096 os=10 file_gz=[1-9][0-9]*:[0-9A-F]{8} unlink=OK$'
+        '^\[M27_CHAIN\] htm=[1-9][0-9]* gz=[1-9][0-9]*:[0-9A-F]{8} rt=OK xxd=204:[0-9A-F]{8}$'
+        '^\[M27_NEG\] md_flag=[1-9][0-9]* md_miss=[1-9][0-9]* gz_miss=[1-9][0-9]* gz_bad=[1-9][0-9]* stderr_all=OK$'
+        '^\[EXTM27\] PASS utils=3 artifacts=11 neg=4 manifest_crc=[0-9A-F]{8} files=0 finds=0 pipes=0 procs=0 sync=0$'
+    )
+    for m in "${req_regex[@]}"; do
+        if ! printf '%s\n' "${clean}" | grep -Eq "${m}"; then
+            echo "[VERIFY_QEMU_M27] Missing or malformed Boot 1 marker matching: ${m}" >&2
+            return 1
+        fi
+    done
+
+    local forbidden=(
+        '[EXTM27] FAIL'
+        '[EXTM27_64] Third-party utilities FAIL'
+        '*** STOP:'
+        'DOUBLE KERNEL EXCEPTION'
+    )
+    for m in "${forbidden[@]}"; do
+        if printf '%s\n' "${clean}" | grep -Fq "${m}"; then
+            echo "[VERIFY_QEMU_M27] Forbidden error marker found in Boot 1 log: ${m}" >&2
+            return 1
+        fi
+    done
+
+    local seq=(
+        '[M27_MD4C]'
+        '[M27_ZLIB]'
+        '[M27_CHAIN]'
+        '[M27_NEG]'
+        '[EXTM27] PASS'
+        '[EXTM27_64] Third-party utilities (md2html/minigzip/xxd) PASS'
+    )
+    local prev_ln=0 cur_ln
+    for m in "${seq[@]}"; do
+        cur_ln="$(printf '%s\n' "${clean}" | grep -Fn "${m}" | head -n 1 | cut -d: -f1)"
+        if [ -z "${cur_ln}" ] || [ "${cur_ln}" -le "${prev_ln}" ]; then
+            echo "[VERIFY_QEMU_M27] Out-of-order marker: ${m} (line ${cur_ln:-none} <= ${prev_ln})" >&2
+            return 1
+        fi
+        prev_ln="${cur_ln}"
+    done
+
+    local b1_crc
+    b1_crc="$(printf '%s\n' "${clean}" | grep -E '^\[EXTM27\] PASS ' | head -n 1 | sed -n 's/.*manifest_crc=\([0-9A-F]\{8\}\).*/\1/p')"
+    if [ -z "${b1_crc}" ]; then
+        echo "[VERIFY_QEMU_M27] Could not extract Boot 1 manifest_crc" >&2
+        return 1
+    fi
+
+    if [ -n "${persist_log}" ]; then
+        if [ ! -f "${persist_log}" ]; then
+            echo "[VERIFY_QEMU_M27] Missing Boot 2 persistence log file: ${persist_log}" >&2
+            return 1
+        fi
+        local pclean
+        pclean="$(tr -d '\r' < "${persist_log}")"
+        local preq=(
+            "[EXTM27_PERSIST] PASS files=11 unlinked_absent=OK manifest_crc=${b1_crc} leaks=0"
+            '[EXTM27_64] Fresh-boot third-party utility persistence PASS (0 leaked finds, 0 leaked files, 0 leaked pages)'
+            '[CI64] Guest completion signal: PASS (isa-debug-exit=33)'
+        )
+        for m in "${preq[@]}"; do
+            if ! printf '%s\n' "${pclean}" | grep -Fq "${m}"; then
+                echo "[VERIFY_QEMU_M27] Missing required Boot 2 persistence marker: ${m}" >&2
+                return 1
+            fi
+        done
+        for m in "${forbidden[@]}"; do
+            if printf '%s\n' "${pclean}" | grep -Fq "${m}"; then
+                echo "[VERIFY_QEMU_M27] Forbidden error marker found in Boot 2 log: ${m}" >&2
+                return 1
+            fi
+        done
+    fi
+    return 0
+}
+
+run_m27_self_test() {
+    local good_log="${1:-}"
+    local good_persist="${2:-}"
+    local tmpdir
+    tmpdir="$(mktemp -d)"
+    trap 'rm -rf "${tmpdir}"' RETURN
+
+    if [ -z "${good_log}" ] || [ ! -f "${good_log}" ]; then
+        good_log="${tmpdir}/good_m27_b1.log"
+        cat << 'M27_GOOD_EOF' > "${good_log}"
+[M27_MD4C] ver=0.6.0 gfm=3912:1A2B3C4D xhtml=4220:5E6F7081 sub=3880:9ABCDEF0
+[M27_ZLIB] ver=1.3.2 bin_gz=954:11223344 rt=4096 os=10 file_gz=1042:55667788 unlink=OK
+[M27_CHAIN] htm=3912 gz=1410:AABBCCDD rt=OK xxd=204:12345678
+[M27_NEG] md_flag=1 md_miss=1 gz_miss=1 gz_bad=1 stderr_all=OK
+[EXTM27] PASS utils=3 artifacts=11 neg=4 manifest_crc=CAFEBABE files=0 finds=0 pipes=0 procs=0 sync=0
+[EXTM27_64] Third-party utilities (md2html/minigzip/xxd) PASS (0 leaked finds, 0 leaked files, 0 leaked pipes, 0 leaked procs, 0 leaked sync, 0 leaked pages)
+[CI64] Guest completion signal: PASS (isa-debug-exit=33)
+M27_GOOD_EOF
+    fi
+
+    if [ -z "${good_persist}" ] || [ ! -f "${good_persist}" ]; then
+        local b1_crc
+        b1_crc="$(tr -d '\r' < "${good_log}" | grep -E '^\[EXTM27\] PASS ' | head -n 1 | sed -n 's/.*manifest_crc=\([0-9A-F]\{8\}\).*/\1/p')"
+        good_persist="${tmpdir}/good_m27_b2.log"
+        cat << M27_PERSIST_EOF > "${good_persist}"
+[EXTM27_PERSIST] PASS files=11 unlinked_absent=OK manifest_crc=${b1_crc} leaks=0
+[EXTM27_64] Fresh-boot third-party utility persistence PASS (0 leaked finds, 0 leaked files, 0 leaked pages)
+[CI64] Guest completion signal: PASS (isa-debug-exit=33)
+M27_PERSIST_EOF
+    fi
+
+    if ! verify_m27_log "${good_log}" "${good_persist}"; then
+        echo "[HARNESS_SELF_TEST_M27] FAIL: good M27 Boot1+Boot2 logs were rejected" >&2; return 1
+    fi
+
+    # 1. md4c version drift (0.6.0 -> 0.5.0)
+    sed 's/ver=0\.6\.0/ver=0.5.0/' "${good_log}" > "${tmpdir}/m1.log"
+    if verify_m27_log "${tmpdir}/m1.log" "${good_persist}" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M27] FAIL: md4c version drift not rejected" >&2; return 1
+    fi
+
+    # 2. zlib binary round-trip length regression (rt=4096 -> rt=4095)
+    sed 's/rt=4096/rt=4095/' "${good_log}" > "${tmpdir}/m2.log"
+    if verify_m27_log "${tmpdir}/m2.log" "${good_persist}" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M27] FAIL: zlib rt=4095 regression not rejected" >&2; return 1
+    fi
+
+    # 3. zlib RFC 1952 OS byte mismatch (os=10 -> os=3)
+    sed 's/os=10/os=3/' "${good_log}" > "${tmpdir}/m3.log"
+    if verify_m27_log "${tmpdir}/m3.log" "${good_persist}" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M27] FAIL: zlib os=3 regression not rejected" >&2; return 1
+    fi
+
+    # 4. In-place compress/decompress unlink failure
+    sed 's/unlink=OK/unlink=FAIL/' "${good_log}" > "${tmpdir}/m4.log"
+    if verify_m27_log "${tmpdir}/m4.log" "${good_persist}" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M27] FAIL: unlink=FAIL not rejected" >&2; return 1
+    fi
+
+    # 5. Chained xxd output byte length drift (xxd=204: -> xxd=100:)
+    sed 's/xxd=204:/xxd=100:/' "${good_log}" > "${tmpdir}/m5.log"
+    if verify_m27_log "${tmpdir}/m5.log" "${good_persist}" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M27] FAIL: xxd=100 length drift not rejected" >&2; return 1
+    fi
+
+    # 6. Negative error-exit regression (corrupt gzip returns 0)
+    sed 's/gz_bad=[0-9][0-9]*/gz_bad=0/' "${good_log}" > "${tmpdir}/m6.log"
+    if verify_m27_log "${tmpdir}/m6.log" "${good_persist}" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M27] FAIL: gz_bad=0 regression not rejected" >&2; return 1
+    fi
+
+    # 7. Missing chained pipeline marker
+    grep -Fv '[M27_CHAIN]' "${good_log}" > "${tmpdir}/m7.log" || true
+    if verify_m27_log "${tmpdir}/m7.log" "${good_persist}" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M27] FAIL: missing [M27_CHAIN] not rejected" >&2; return 1
+    fi
+
+    # 8. Leaked pipe handle (pipes=0 -> pipes=1)
+    sed '/\[EXTM27\] PASS/s/pipes=0/pipes=1/' "${good_log}" > "${tmpdir}/m8.log"
+    if verify_m27_log "${tmpdir}/m8.log" "${good_persist}" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M27] FAIL: leaked pipes=1 not rejected" >&2; return 1
+    fi
+
+    # 9. Out-of-order marker sequence ([M27_ZLIB] emitted before [M27_MD4C])
+    awk '
+        /^\[M27_MD4C\]/ { md=$0; next }
+        /^\[M27_ZLIB\]/ { print $0; if (md != "") { print md; md="" } next }
+        { print }
+    ' "${good_log}" > "${tmpdir}/m9.log"
+    if verify_m27_log "${tmpdir}/m9.log" "${good_persist}" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M27] FAIL: out-of-order [M27_ZLIB]/[M27_MD4C] not rejected" >&2; return 1
+    fi
+
+    # 10. Boot 2 fresh-boot manifest_crc mismatch
+    sed 's/manifest_crc=[0-9A-F]\{8\}/manifest_crc=00000000/' "${good_persist}" > "${tmpdir}/m10_b2.log"
+    if grep -Fq 'manifest_crc=00000000' "${good_log}"; then
+        sed 's/manifest_crc=[0-9A-F]\{8\}/manifest_crc=FFFFFFFF/' "${good_persist}" > "${tmpdir}/m10_b2.log"
+    fi
+    if verify_m27_log "${good_log}" "${tmpdir}/m10_b2.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M27] FAIL: Boot 2 manifest_crc mismatch not rejected" >&2; return 1
+    fi
+
+    echo "[HARNESS_SELF_TEST_M27] PASS (10/10 negative M27 log mutations rejected)"
+    return 0
+}
+
 case "${1:-}" in
     --self-test)
         run_self_test "${2:-}"
@@ -1376,8 +1585,15 @@ case "${1:-}" in
     --m26-self-test)
         run_m26_self_test "${2:-}"
         ;;
+    --m27)
+        verify_m27_log "${2:-}" "${3:-}"
+        echo "[VERIFY_QEMU_M27] PASS: all required Milestone 27 third-party utility markers verified"
+        ;;
+    --m27-self-test)
+        run_m27_self_test "${2:-}" "${3:-}"
+        ;;
     "")
-        echo "Usage: $0 [--self-test|--i386|--i386-self-test|--i386-pae-no-nx|--i386-no-pae|--m20|--m20-self-test|--m21|--m21-self-test|--m23|--m23-self-test|--m24|--m24-self-test|--m25|--m25-self-test|--m26|--m26-self-test] <qemu_serial.log>" >&2
+        echo "Usage: $0 [--self-test|--i386|--i386-self-test|--i386-pae-no-nx|--i386-no-pae|--m20|--m20-self-test|--m21|--m21-self-test|--m23|--m23-self-test|--m24|--m24-self-test|--m25|--m25-self-test|--m26|--m26-self-test|--m27|--m27-self-test] <qemu_serial.log>" >&2
         exit 2
         ;;
     *)

@@ -6,6 +6,7 @@
 #include <stdint.h>
 #include <stddef.h>
 
+#define SYSCALL64_QUERY_SYSTEM_TIME  0x0001ULL
 #define SYSCALL64_TERMINATE_PROCESS  0x0003ULL
 #define SYSCALL64_WRITE_CONSOLE      0x0008ULL
 #define SYSCALL64_ALLOC_VM_EX        0x000CULL
@@ -137,8 +138,8 @@ typedef int  (__attribute__((ms_abi)) *CRT_INIT_E_FN)(void);
 static CRT_ATEXIT_FN g_atexit_tbl[32];
 static uint32_t      g_atexit_cnt = 0U;
 
-/* Internal 256 KiB CRT heap arena */
-#define CRT_HEAP_ARENA_SZ (256U * 1024U)
+/* Internal 2 MiB lazy CRT heap arena (reclaimed on process exit) */
+#define CRT_HEAP_ARENA_SZ (2048U * 1024U)
 #define CRT_BLK_MAGIC     0x4D535643U
 
 typedef struct _CRT_BLK {
@@ -1626,6 +1627,7 @@ int32_t _read(int32_t fd, void *buf, uint32_t count) {
                                        (uint64_t)(uintptr_t)buf,
                                        (uint64_t)count,
                                        (uint64_t)(uintptr_t)&got);
+    if (st == CRT_STATUS_END_OF_FILE) return 0;
     if (st < 0) { g_errno_val = crt_ntstatus_to_errno(st); return -1; }
     return (int32_t)got;
 }
@@ -1956,4 +1958,120 @@ int32_t vprintf(const char *fmt, __builtin_ms_va_list ap) {
 __attribute__((ms_abi))
 int32_t vsprintf(char *dst, const char *fmt, __builtin_ms_va_list ap) {
     return (int32_t)crt_vformat(dst, 1024U, fmt, ap);
+}
+
+/* =========================================================================
+ * Milestone 27: Exercised Upstream Utility CRT Surface (+6 exports)
+ *   - bsearch, clock        (mity/md4c v0.6.0 md2html)
+ *   - _unlink, unlink,
+ *     wcstombs, _wopen      (madler/zlib v1.3.2 minigzip / gzlib)
+ * ========================================================================= */
+typedef int32_t (__attribute__((ms_abi)) *CRT_CMP_FN)(const void *, const void *);
+
+__attribute__((ms_abi))
+void *bsearch(const void *key, const void *base, size_t nmemb, size_t size, CRT_CMP_FN compar) {
+    if (!key || !base || !compar || nmemb == 0U || size == 0U) return NULL;
+    const uint8_t *arr = (const uint8_t *)base;
+    size_t lo = 0U;
+    size_t hi = nmemb;
+    while (lo < hi) {
+        size_t mid = lo + ((hi - lo) >> 1);
+        const void *elem = (const void *)(arr + mid * size);
+        int32_t cmp = compar(key, elem);
+        if (cmp == 0) return (void *)elem;
+        if (cmp < 0) hi = mid;
+        else lo = mid + 1U;
+    }
+    return NULL;
+}
+
+__attribute__((ms_abi))
+int32_t clock(void) {
+    uint64_t ticks = 0ULL;
+    int32_t st = (int32_t)crt_syscall4(SYSCALL64_QUERY_SYSTEM_TIME,
+                                       (uint64_t)(uintptr_t)&ticks,
+                                       0ULL, 0ULL, 0ULL);
+    if (st < 0) return -1;
+    /* AMD64 PIT runs at 200 Hz (5 ms/tick); Win64 MSVCRT CLOCKS_PER_SEC == 1000. */
+    uint64_t ms = ticks * 5ULL;
+    return (int32_t)(ms & 0x7FFFFFFFULL);
+}
+
+__attribute__((ms_abi))
+int32_t _unlink(const char *path) {
+    return remove(path);
+}
+
+__attribute__((ms_abi))
+int32_t unlink(const char *path) {
+    return remove(path);
+}
+
+__attribute__((ms_abi))
+size_t wcstombs(char *dst, const uint16_t *src, size_t n) {
+    if (!src) { g_errno_val = 22; /* EINVAL */ return (size_t)-1; }
+    size_t out = 0U;
+    size_t i = 0U;
+    while (src[i] != 0U) {
+        uint32_t cp = (uint32_t)src[i++];
+        if (cp >= 0xD800U && cp <= 0xDBFFU) {
+            uint32_t lo = (uint32_t)src[i];
+            if (lo < 0xDC00U || lo > 0xDFFFU) {
+                g_errno_val = 42; /* EILSEQ */
+                return (size_t)-1;
+            }
+            i++;
+            cp = 0x10000U + (((cp - 0xD800U) << 10) | (lo - 0xDC00U));
+        } else if (cp >= 0xDC00U && cp <= 0xDFFFU) {
+            g_errno_val = 42; /* EILSEQ */
+            return (size_t)-1;
+        }
+        uint8_t enc[4];
+        size_t elen = 0U;
+        if (cp <= 0x7FU) {
+            enc[0] = (uint8_t)cp;
+            elen = 1U;
+        } else if (cp <= 0x7FFU) {
+            enc[0] = (uint8_t)(0xC0U | (cp >> 6));
+            enc[1] = (uint8_t)(0x80U | (cp & 0x3FU));
+            elen = 2U;
+        } else if (cp <= 0xFFFFU) {
+            enc[0] = (uint8_t)(0xE0U | (cp >> 12));
+            enc[1] = (uint8_t)(0x80U | ((cp >> 6) & 0x3FU));
+            enc[2] = (uint8_t)(0x80U | (cp & 0x3FU));
+            elen = 3U;
+        } else {
+            enc[0] = (uint8_t)(0xF0U | (cp >> 18));
+            enc[1] = (uint8_t)(0x80U | ((cp >> 12) & 0x3FU));
+            enc[2] = (uint8_t)(0x80U | ((cp >> 6) & 0x3FU));
+            enc[3] = (uint8_t)(0x80U | (cp & 0x3FU));
+            elen = 4U;
+        }
+        if (dst) {
+            if (out + elen > n) break;
+            for (size_t k = 0U; k < elen; ++k) dst[out + k] = (char)enc[k];
+        }
+        out += elen;
+    }
+    if (dst && src[i] == 0U && out < n) {
+        dst[out] = '\0';
+    }
+    return out;
+}
+
+__attribute__((ms_abi))
+int32_t _wopen(const uint16_t *wpath, int32_t oflag, ...) {
+    if (!wpath || wpath[0] == 0U) { g_errno_val = 22; /* EINVAL */ return -1; }
+    size_t need = wcstombs(NULL, wpath, 0U);
+    if (need == (size_t)-1) return -1; /* errno already EILSEQ */
+    if (need == 0U) { g_errno_val = 22; return -1; }
+    if (need >= 256U) { g_errno_val = 38; /* ENAMETOOLONG */ return -1; }
+    char path[256];
+    size_t wrote = wcstombs(path, wpath, sizeof(path));
+    if (wrote == (size_t)-1 || wrote >= sizeof(path)) {
+        g_errno_val = 22;
+        return -1;
+    }
+    path[wrote] = '\0';
+    return crt_open_impl(path, oflag);
 }
