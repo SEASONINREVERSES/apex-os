@@ -595,7 +595,7 @@ def run_live(args: argparse.Namespace) -> int:
             rc = proc.wait(timeout=20.0)
             if rc != 33:
                 raise RuntimeError(f"Expected isa-debug-exit rc=33, got {rc}")
-            print("[M23_QMP] PASS: all 6 screendumps, mouse/key routing, z-order, occlusion, focus transfer, and exit=33 verified")
+            print("[M23_QMP] PASS: all 7 screendumps, mouse/key routing, z-order, occlusion, focus transfer, and exit=33 verified")
             return 0
         finally:
             if qmp is not None:

@@ -33,6 +33,8 @@ verify_log() {
         '[EXTM18_64] Writable FAT32 application file tests PASS (0 leaked pages)'
         '[EXTM19] Child processes & redirected stdout PASS (iso=dual_cr3, echo=OK, stream=12288B>2048B, exit=42, repeat=3x, missing=ERR2, leaked_pfn=0)'
         '[EXTM19_64] Child processes & dual-CR3 isolation PASS (0 leaked pages)'
+        '[EXTM24] Blocking sync & console redirection PASS (sync=0, pipes=0, files=0, procs=0, leaked_pfn=0,'
+        '[EXTM24_64] Blocking sync & stdin/stdout/stderr redirection PASS (0 leaked sync, 0 leaked pipes, 0 leaked pages)'
         '[CI64] Guest completion signal: PASS (isa-debug-exit=33)'
         '[PS64] User-mode exception caught'
         '[SEC64] Security & W^X/NX tests PASS'
@@ -795,6 +797,179 @@ M23_GOOD_EOF
     return 0
 }
 
+
+verify_m24_log() {
+    local log="$1"
+    if [ ! -f "${log}" ]; then
+        echo "[VERIFY_QEMU_M24] Missing log file: ${log}" >&2
+        return 1
+    fi
+    local clean
+    clean="$(tr -d '\r' < "${log}")"
+
+    local required=(
+        '[M24_SYNC] event_bcast=2 auto_single=1 mutex_rec=OK mutex_not_owner=288 mutex_abandoned=0x80 sem_prev=1 sem_overflow=298 sem_bad=87'
+        '[M24_WAIT] any_idx=1 all_partial_preserved=1 all_ok=0 dup_err=87 timeout=0x102 named_err=50 bad_handle=6'
+        '[M24_BLOCK] sleep_ms=20 wait_ms=20 idle_hlt='
+        ' deadlock_err=1131'
+        '[M24_REDIR_NEG] unredir_stdin_eof=0 bad_in_dir=6 bad_out_dir=6 bad_err_dir=6 non_inherit=6 missing_exe=2 pipe_leak=0'
+        '[M24_STREAM] cycles=2 bytes=6144 buf_sz=2048 blk_wr='
+        ' stdout_xor=OK stderr_iso=OK exit=0'
+        '[M24_BROKEN] direct_err=109 early_reader_exit=13 early_child_exit=7 early_child_wr_err=109'
+        '[M24_XXD_STDIN] in_bytes=48 out_bytes=204 exact=OK exit=0'
+        '[EXTM24] Blocking sync & console redirection PASS (sync=0, pipes=0, files=0, procs=0, leaked_pfn=0, idle_hlt='
+        '[EXTM24_64] Blocking sync & stdin/stdout/stderr redirection PASS (0 leaked sync, 0 leaked pipes, 0 leaked pages)'
+        '[CI64] Guest completion signal: PASS (isa-debug-exit=33)'
+    )
+    local m
+    for m in "${required[@]}"; do
+        if ! printf '%s\n' "${clean}" | grep -Fq "${m}"; then
+            echo "[VERIFY_QEMU_M24] Missing required marker: ${m}" >&2
+            return 1
+        fi
+    done
+
+    local forbidden=(
+        '[EXTM24] FAIL:'
+        '[EXTM24_64] Blocking sync & stdin/stdout/stderr redirection FAIL'
+        '*** STOP:'
+        'DOUBLE KERNEL EXCEPTION'
+    )
+    for m in "${forbidden[@]}"; do
+        if printf '%s\n' "${clean}" | grep -Fq "${m}"; then
+            echo "[VERIFY_QEMU_M24] Forbidden error marker found: ${m}" >&2
+            return 1
+        fi
+    done
+
+    # Assert strictly positive idle_hlt, blk_wr, and blk_sw counters
+    local block_line stream_line idle_val bsw_val bwr_val ssw_val
+    block_line="$(printf '%s\n' "${clean}" | grep -F '[M24_BLOCK]' | head -n 1)"
+    stream_line="$(printf '%s\n' "${clean}" | grep -F '[M24_STREAM]' | head -n 1)"
+    idle_val="$(printf '%s\n' "${block_line}" | sed -n 's/.*idle_hlt=\([0-9][0-9]*\).*/\1/p')"
+    bsw_val="$(printf '%s\n' "${block_line}" | sed -n 's/.*blk_sw=\([0-9][0-9]*\).*/\1/p')"
+    bwr_val="$(printf '%s\n' "${stream_line}" | sed -n 's/.*blk_wr=\([0-9][0-9]*\).*/\1/p')"
+    ssw_val="$(printf '%s\n' "${stream_line}" | sed -n 's/.*blk_sw=\([0-9][0-9]*\).*/\1/p')"
+    if [ -z "${idle_val}" ] || [ "${idle_val}" -lt 1 ]; then
+        echo "[VERIFY_QEMU_M24] Expected idle_hlt >= 1 in [M24_BLOCK], got '${idle_val:-none}'" >&2
+        return 1
+    fi
+    if [ -z "${bsw_val}" ] || [ "${bsw_val}" -lt 1 ]; then
+        echo "[VERIFY_QEMU_M24] Expected blk_sw >= 1 in [M24_BLOCK], got '${bsw_val:-none}'" >&2
+        return 1
+    fi
+    if [ -z "${bwr_val}" ] || [ "${bwr_val}" -lt 1 ]; then
+        echo "[VERIFY_QEMU_M24] Expected blk_wr >= 1 in [M24_STREAM], got '${bwr_val:-none}'" >&2
+        return 1
+    fi
+    if [ -z "${ssw_val}" ] || [ "${ssw_val}" -lt 1 ]; then
+        echo "[VERIFY_QEMU_M24] Expected blk_sw >= 1 in [M24_STREAM], got '${ssw_val:-none}'" >&2
+        return 1
+    fi
+
+    # Strict ordering across the 9 M24 markers
+    local seq=(
+        '[M24_SYNC]'
+        '[M24_WAIT]'
+        '[M24_BLOCK]'
+        '[M24_REDIR_NEG]'
+        '[M24_STREAM]'
+        '[M24_BROKEN]'
+        '[M24_XXD_STDIN]'
+        '[EXTM24] Blocking sync & console redirection PASS'
+        '[EXTM24_64] Blocking sync & stdin/stdout/stderr redirection PASS'
+    )
+    local prev_ln=0 cur_ln
+    for m in "${seq[@]}"; do
+        cur_ln="$(printf '%s\n' "${clean}" | grep -Fn "${m}" | head -n 1 | cut -d: -f1)"
+        if [ -z "${cur_ln}" ] || [ "${cur_ln}" -le "${prev_ln}" ]; then
+            echo "[VERIFY_QEMU_M24] Out-of-order marker: ${m} (line ${cur_ln:-none} <= ${prev_ln})" >&2
+            return 1
+        fi
+        prev_ln="${cur_ln}"
+    done
+    return 0
+}
+
+run_m24_self_test() {
+    local good_log="${1:-}"
+    local tmpdir
+    tmpdir="$(mktemp -d)"
+    trap 'rm -rf "${tmpdir}"' RETURN
+
+    if [ -z "${good_log}" ] || [ ! -f "${good_log}" ]; then
+        good_log="${tmpdir}/good_m24.log"
+        cat << 'M24_GOOD_EOF' > "${good_log}"
+[M24_SYNC] event_bcast=2 auto_single=1 mutex_rec=OK mutex_not_owner=288 mutex_abandoned=0x80 sem_prev=1 sem_overflow=298 sem_bad=87
+[M24_WAIT] any_idx=1 all_partial_preserved=1 all_ok=0 dup_err=87 timeout=0x102 named_err=50 bad_handle=6
+[M24_BLOCK] sleep_ms=20 wait_ms=20 idle_hlt=4 blk_sw=2 deadlock_err=1131
+[M24_REDIR_NEG] unredir_stdin_eof=0 bad_in_dir=6 bad_out_dir=6 bad_err_dir=6 non_inherit=6 missing_exe=2 pipe_leak=0
+[M24_STREAM] cycles=2 bytes=6144 buf_sz=2048 blk_wr=6 blk_rd=4 blk_sw=12 stdout_xor=OK stderr_iso=OK exit=0
+[M24_BROKEN] direct_err=109 early_reader_exit=13 early_child_exit=7 early_child_wr_err=109
+[M24_XXD_STDIN] in_bytes=48 out_bytes=204 exact=OK exit=0
+[EXTM24] Blocking sync & console redirection PASS (sync=0, pipes=0, files=0, procs=0, leaked_pfn=0, idle_hlt=9, blk_wr=6, blk_sw=24)
+[EXTM24_64] Blocking sync & stdin/stdout/stderr redirection PASS (0 leaked sync, 0 leaked pipes, 0 leaked pages)
+[CI64] Guest completion signal: PASS (isa-debug-exit=33)
+M24_GOOD_EOF
+    fi
+
+    if ! verify_m24_log "${good_log}"; then
+        echo "[HARNESS_SELF_TEST_M24] FAIL: good M24 log was rejected" >&2; return 1
+    fi
+
+    # 1. Abandoned mutex status regression (0x80 -> 0x00)
+    sed 's/mutex_abandoned=0x80/mutex_abandoned=0x00/' "${good_log}" > "${tmpdir}/m1.log"
+    if verify_m24_log "${tmpdir}/m1.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M24] FAIL: abandoned mutex regression not rejected" >&2; return 1
+    fi
+
+    # 2. Non-atomic bWaitAll partial-signal consumption
+    sed 's/all_partial_preserved=1/all_partial_preserved=0/' "${good_log}" > "${tmpdir}/m2.log"
+    if verify_m24_log "${tmpdir}/m2.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M24] FAIL: partial bWaitAll consumption not rejected" >&2; return 1
+    fi
+
+    # 3. Busy-polling regression (idle_hlt=0 in [M24_BLOCK])
+    sed '/\[M24_BLOCK\]/s/idle_hlt=[0-9][0-9]*/idle_hlt=0/' "${good_log}" > "${tmpdir}/m3.log"
+    if verify_m24_log "${tmpdir}/m3.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M24] FAIL: idle_hlt=0 not rejected" >&2; return 1
+    fi
+
+    # 4. Missing pipe write backpressure (blk_wr=0 in [M24_STREAM])
+    sed '/\[M24_STREAM\]/s/blk_wr=[0-9][0-9]*/blk_wr=0/' "${good_log}" > "${tmpdir}/m4.log"
+    if verify_m24_log "${tmpdir}/m4.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M24] FAIL: blk_wr=0 not rejected" >&2; return 1
+    fi
+
+    # 5. stderr stream isolation failure
+    sed 's/stderr_iso=OK/stderr_iso=MIXED/' "${good_log}" > "${tmpdir}/m5.log"
+    if verify_m24_log "${tmpdir}/m5.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M24] FAIL: stderr_iso=MIXED not rejected" >&2; return 1
+    fi
+
+    # 6. Missing unmodified XXD.EXE stdin pipe oracle
+    grep -Fv '[M24_XXD_STDIN]' "${good_log}" > "${tmpdir}/m6.log" || true
+    if verify_m24_log "${tmpdir}/m6.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M24] FAIL: missing [M24_XXD_STDIN] not rejected" >&2; return 1
+    fi
+
+    # 7. Sync object leak (sync=1 instead of sync=0)
+    sed 's/sync=0,/sync=1,/' "${good_log}" > "${tmpdir}/m7.log"
+    if verify_m24_log "${tmpdir}/m7.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M24] FAIL: leaked sync=1 not rejected" >&2; return 1
+    fi
+
+    # 8. Injected [EXTM24] FAIL marker
+    cp "${good_log}" "${tmpdir}/m8.log"
+    echo "[EXTM24] FAIL: injected failure" >> "${tmpdir}/m8.log"
+    if verify_m24_log "${tmpdir}/m8.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M24] FAIL: injected [EXTM24] FAIL not rejected" >&2; return 1
+    fi
+
+    echo "[HARNESS_SELF_TEST_M24] PASS (8/8 negative M24 log mutations rejected)"
+    return 0
+}
+
 case "${1:-}" in
     --self-test)
         run_self_test "${2:-}"
@@ -838,8 +1013,15 @@ case "${1:-}" in
     --m23-self-test)
         run_m23_self_test "${2:-}"
         ;;
+    --m24)
+        verify_m24_log "${2:-}"
+        echo "[VERIFY_QEMU_M24] PASS: all required Milestone 24 sync & console redirection markers verified"
+        ;;
+    --m24-self-test)
+        run_m24_self_test "${2:-}"
+        ;;
     "")
-        echo "Usage: $0 [--self-test|--i386|--i386-self-test|--i386-pae-no-nx|--i386-no-pae|--m20|--m20-self-test|--m21|--m21-self-test|--m23|--m23-self-test] <qemu_serial.log>" >&2
+        echo "Usage: $0 [--self-test|--i386|--i386-self-test|--i386-pae-no-nx|--i386-no-pae|--m20|--m20-self-test|--m21|--m21-self-test|--m23|--m23-self-test|--m24|--m24-self-test] <qemu_serial.log>" >&2
         exit 2
         ;;
     *)

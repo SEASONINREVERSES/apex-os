@@ -1068,6 +1068,38 @@ static void mount_hive_and_exec_disk64(void) {
                 r2 = STATUS_UNSUCCESSFUL;
             }
         }
+        uint8_t *m24_raw = NULL;
+        SIZE_T m24_sz = 0;
+        if (NT_SUCCESS(Fat32ReadWholeFile("\\APEX\\EXTM24.EXE", &m24_raw, &m24_sz))) {
+            ExFreePoolWithTag(m24_raw, FAT_POOL_TAG);
+            uint64_t m24_pages_before = Mm64GetActivePages();
+            NTSTATUS m24_ex = STATUS_UNSUCCESSFUL;
+            NTSTATUS m24_r  = launch_disk_pe64_ex("\\APEX\\EXTM24.EXE", &m24_ex);
+            uint64_t m24_pages_after = Mm64GetActivePages();
+            uint32_t m24_files = 0U, m24_pipes = 0U, m24_procs = 0U;
+            Ps64QueryResourceCounts(&m24_files, &m24_pipes, &m24_procs);
+            uint32_t m24_sync = Ps64QueryActiveSyncCount();
+            if (NT_SUCCESS(m24_r) && m24_ex == STATUS_SUCCESS &&
+                m24_pages_before == m24_pages_after &&
+                m24_sync == 0U && m24_files == 0U && m24_pipes == 0U && m24_procs == 0U) {
+                Hal64Puts("[EXTM24_64] Blocking sync & stdin/stdout/stderr redirection PASS (0 leaked sync, 0 leaked pipes, 0 leaked pages)\n");
+            } else {
+                Hal64Puts("[EXTM24_64] Blocking sync & stdin/stdout/stderr redirection FAIL (pages ");
+                Hal64PrintDec(m24_pages_before);
+                Hal64Puts("->");
+                Hal64PrintDec(m24_pages_after);
+                Hal64Puts(" sync=");
+                Hal64PrintDec(m24_sync);
+                Hal64Puts(" pipes=");
+                Hal64PrintDec(m24_pipes);
+                Hal64Puts(" files=");
+                Hal64PrintDec(m24_files);
+                Hal64Puts(" procs=");
+                Hal64PrintDec(m24_procs);
+                Hal64Puts(")\n");
+                r2 = STATUS_UNSUCCESSFUL;
+            }
+        }
     }
     uint64_t pages_after = Mm64GetActivePages();
 
@@ -1366,7 +1398,7 @@ void KiSystemStartup64(uint64_t multiboot_magic, uint64_t mbi_phys, uint64_t ker
     (void)mbi_phys;
     Hal64InitSerial();
     Hal64Puts("\n============================================================\n");
-    Hal64Puts("  Apex OS v0.3.0 (amd64 Graphical Server)\n");
+    Hal64Puts("  Apex OS v0.3.1 (amd64 Graphical Server)\n");
     Hal64Puts("  64-bit Long Mode | BGA 800x600x32 | Ring 3 CMD & GUIAPP\n");
     Hal64Puts("============================================================\n");
     if (multiboot_magic == 0x2BADB002ULL) {

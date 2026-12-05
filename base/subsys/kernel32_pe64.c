@@ -37,10 +37,34 @@
 #define SYSCALL64_WAIT_PROCESS       0x001CULL
 #define SYSCALL64_QUERY_PROC_INFO    0x001DULL
 #define SYSCALL64_SET_HANDLE_INFO    0x001EULL
+#define SYSCALL64_SYNC_CREATE        0x001FULL
+#define SYSCALL64_SYNC_OP            0x0020ULL
+#define SYSCALL64_WAIT_OBJECTS       0x0021ULL
+#define SYSCALL64_SLEEP              0x0022ULL
+#define APEX64_PROC_INFO_STD_FLAGS   12ULL
+#define APEX64_MAX_WAIT_HANDLES      8U
+#define APEX64_SYNC_TYPE_EVENT       1ULL
+#define APEX64_SYNC_TYPE_MUTEX       2ULL
+#define APEX64_SYNC_TYPE_SEMAPHORE   3ULL
+#define APEX64_SYNC_OP_EVENT_SET     1ULL
+#define APEX64_SYNC_OP_EVENT_RESET   2ULL
+#define APEX64_SYNC_OP_MUTEX_RELEASE 3ULL
+#define APEX64_SYNC_OP_SEM_RELEASE   4ULL
+#define STATUS_ABANDONED_WAIT_0      ((int32_t)0x00000080L)
+#define STATUS_TIMEOUT               ((int32_t)0x00000102L)
 #define STATUS_PENDING               ((int32_t)0x00000103L)
+#define STATUS_END_OF_FILE           ((int32_t)0xC0000011L)
+#define STATUS_MUTANT_NOT_OWNED      ((int32_t)0xC0000046L)
+#define STATUS_SEMAPHORE_LIMIT_EXCEEDED ((int32_t)0xC0000047L)
 #define STATUS_PIPE_BROKEN           ((int32_t)0xC000014BL)
+#define STATUS_MUTANT_LIMIT_EXCEEDED ((int32_t)0xC0000191L)
+#define STATUS_POSSIBLE_DEADLOCK     ((int32_t)0xC0000194L)
 #define ERROR_BROKEN_PIPE            109U
+#define ERROR_NOT_OWNER              288U
+#define ERROR_TOO_MANY_POSTS         298U
+#define ERROR_POSSIBLE_DEADLOCK      1131U
 #define WAIT_OBJECT_0                0U
+#define WAIT_ABANDONED_0             0x00000080U
 #define WAIT_TIMEOUT                 0x00000102U
 #define WAIT_FAILED                  0xFFFFFFFFU
 #define ERROR_FILE_NOT_FOUND         2U
@@ -239,6 +263,10 @@ static uint32_t ntstatus_to_win32_err(int32_t st) {
         case STATUS_DISK_FULL:             return ERROR_DISK_FULL;
         case STATUS_NOT_SUPPORTED:         return ERROR_NOT_SUPPORTED;
         case STATUS_PIPE_BROKEN:           return ERROR_BROKEN_PIPE;
+        case STATUS_MUTANT_NOT_OWNED:      return ERROR_NOT_OWNER;
+        case STATUS_SEMAPHORE_LIMIT_EXCEEDED: return ERROR_TOO_MANY_POSTS;
+        case STATUS_MUTANT_LIMIT_EXCEEDED: return ERROR_TOO_MANY_POSTS;
+        case STATUS_POSSIBLE_DEADLOCK:     return ERROR_POSSIBLE_DEADLOCK;
         default:                           return ERROR_NOACCESS;
     }
 }
@@ -278,9 +306,7 @@ uint64_t GetStdHandle(uint32_t std_handle) {
 }
 
 static inline void k32_pending_backoff(void) {
-    for (volatile uint32_t w = 0; w < 8192U; ++w) {
-        __asm__ __volatile__ ("pause" ::: "memory");
-    }
+    (void)apex_syscall4(SYSCALL64_SLEEP, 0ULL, 0ULL, 0ULL, 0ULL);
 }
 
 __attribute__((ms_abi))
@@ -896,7 +922,20 @@ int32_t CloseHandle(void *hObject) {
 __attribute__((ms_abi))
 uint32_t GetFileType(void *hFile) {
     uint64_t h = (uint64_t)(uintptr_t)hFile;
-    if (h == 0xFFFFFFF6ULL || h == 0xFFFFFFF5ULL || h == 0xFFFFFFF4ULL) return 2U; /* FILE_TYPE_CHAR */
+    if (h == 0xFFFFFFF6ULL || h == 0xFFFFFFF5ULL || h == 0xFFFFFFF4ULL) {
+        uint64_t flags = 0ULL;
+        int32_t st = (int32_t)apex_syscall4(SYSCALL64_QUERY_PROC_INFO,
+                                            APEX64_PROC_INFO_STD_FLAGS,
+                                            0ULL,
+                                            (uint64_t)(uintptr_t)&flags,
+                                            0ULL);
+        if (st >= 0) {
+            if (h == 0xFFFFFFF6ULL && (flags & 0x1ULL)) return 3U; /* FILE_TYPE_PIPE */
+            if (h == 0xFFFFFFF5ULL && (flags & 0x2ULL)) return 3U; /* FILE_TYPE_PIPE */
+            if (h == 0xFFFFFFF4ULL && (flags & 0x4ULL)) return 3U; /* FILE_TYPE_PIPE */
+        }
+        return 2U; /* FILE_TYPE_CHAR */
+    }
     if (h >= 0x100ULL && h < 0x110ULL) return 1U; /* FILE_TYPE_DISK */
     if ((h >= 0x400ULL && h < 0x408ULL) || (h >= 0x500ULL && h < 0x508ULL)) return 3U; /* FILE_TYPE_PIPE */
     return 0U;
@@ -1026,38 +1065,53 @@ void *CreateThread(void *lpThreadAttributes, size_t dwStackSize,
 }
 
 __attribute__((ms_abi))
-uint32_t WaitForSingleObject(void *hHandle, uint32_t dwMilliseconds) {
-    uint64_t h = (uint64_t)(uintptr_t)hHandle;
-    int is_child = ((h >= 0x3001ULL && h < 0x3004ULL) || (h >= 0x2801ULL && h < 0x2804ULL));
-    int is_thr   = (h >= 0x2001ULL && h < 0x2010ULL);
-    if (!is_child && !is_thr) {
-        k32_set_err(ERROR_INVALID_HANDLE);
+uint32_t WaitForMultipleObjects(uint32_t nCount, void *const *lpHandles,
+                                int32_t bWaitAll, uint32_t dwMilliseconds) {
+    if (!lpHandles || nCount == 0U || nCount > APEX64_MAX_WAIT_HANDLES) {
+        k32_set_err(ERROR_INVALID_PARAMETER);
         return WAIT_FAILED;
     }
-    uint32_t exit_code = 0U;
+    uint64_t handles[APEX64_MAX_WAIT_HANDLES];
+    for (uint32_t i = 0U; i < nCount; ++i) {
+        handles[i] = (uint64_t)(uintptr_t)lpHandles[i];
+    }
     for (;;) {
-        int32_t st = is_child
-            ? (int32_t)apex_syscall4(SYSCALL64_WAIT_PROCESS, h, (uint64_t)(uintptr_t)&exit_code, 0ULL, 0ULL)
-            : (int32_t)apex_syscall4(SYSCALL64_WAIT_THREAD,  h, (uint64_t)(uintptr_t)&exit_code, 0ULL, 0ULL);
-        if (st == 0) {
-            k32_set_err(ERROR_SUCCESS);
-            return WAIT_OBJECT_0;
+        int32_t st = (int32_t)apex_syscall4(SYSCALL64_WAIT_OBJECTS,
+                                            (uint64_t)(uintptr_t)handles,
+                                            (uint64_t)nCount,
+                                            (bWaitAll != 0) ? 1ULL : 0ULL,
+                                            (uint64_t)dwMilliseconds);
+        if (st == STATUS_PENDING) {
+            if (dwMilliseconds == 0U) {
+                k32_set_err(ERROR_SUCCESS);
+                return WAIT_TIMEOUT;
+            }
+            k32_pending_backoff();
+            continue;
         }
-        if (st != STATUS_PENDING) {
+        if (st < 0) {
             k32_set_err(ntstatus_to_win32_err(st));
             return WAIT_FAILED;
         }
-        if (dwMilliseconds == 0U) {
+        if (st == STATUS_TIMEOUT) {
             k32_set_err(ERROR_SUCCESS);
             return WAIT_TIMEOUT;
         }
-        k32_pending_backoff();
+        k32_set_err(ERROR_SUCCESS);
+        return (uint32_t)st;
     }
 }
 
 __attribute__((ms_abi))
+uint32_t WaitForSingleObject(void *hHandle, uint32_t dwMilliseconds) {
+    void *arr[1];
+    arr[0] = hHandle;
+    return WaitForMultipleObjects(1U, arr, 0, dwMilliseconds);
+}
+
+__attribute__((ms_abi))
 int32_t SwitchToThread(void) {
-    __asm__ __volatile__ ("pause" ::: "memory");
+    (void)apex_syscall4(SYSCALL64_SLEEP, 0ULL, 0ULL, 0ULL, 0ULL);
     return 1;
 }
 
@@ -1083,7 +1137,9 @@ int32_t QueryPerformanceCounter(uint64_t *lpPerfCount) {
 }
 
 __attribute__((ms_abi))
-void Sleep(uint32_t dwMilliseconds) { (void)dwMilliseconds; }
+void Sleep(uint32_t dwMilliseconds) {
+    (void)apex_syscall4(SYSCALL64_SLEEP, (uint64_t)dwMilliseconds, 0ULL, 0ULL, 0ULL);
+}
 
 __attribute__((ms_abi))
 void *TlsGetValue(uint32_t dwTlsIndex) {
@@ -1582,6 +1638,139 @@ int32_t GetExitCodeProcess(void *hProcess, uint32_t *lpExitCode) {
         return 0;
     }
     *lpExitCode = code;
+    k32_set_err(ERROR_SUCCESS);
+    return 1;
+}
+
+/* =========================================================================
+ * Milestone 24: Kernel Synchronization Primitives (Zero static globals)
+ * ========================================================================= */
+__attribute__((ms_abi))
+void *CreateEventA(void *lpEventAttributes, int32_t bManualReset,
+                   int32_t bInitialState, const char *lpName) {
+    (void)lpEventAttributes;
+    if (lpName && lpName[0] != '\0') {
+        k32_set_err(ERROR_NOT_SUPPORTED);
+        return NULL;
+    }
+    uint64_t h = 0ULL;
+    int32_t st = (int32_t)apex_syscall4(SYSCALL64_SYNC_CREATE,
+                                        APEX64_SYNC_TYPE_EVENT,
+                                        (bManualReset != 0) ? 1ULL : 0ULL,
+                                        (bInitialState != 0) ? 1ULL : 0ULL,
+                                        (uint64_t)(uintptr_t)&h);
+    if (st < 0 || h == 0ULL) {
+        k32_set_err(ntstatus_to_win32_err(st));
+        return NULL;
+    }
+    k32_set_err(ERROR_SUCCESS);
+    return (void *)(uintptr_t)h;
+}
+
+__attribute__((ms_abi))
+int32_t SetEvent(void *hEvent) {
+    int32_t st = (int32_t)apex_syscall4(SYSCALL64_SYNC_OP,
+                                        (uint64_t)(uintptr_t)hEvent,
+                                        APEX64_SYNC_OP_EVENT_SET,
+                                        0ULL, 0ULL);
+    if (st < 0) {
+        k32_set_err(ntstatus_to_win32_err(st));
+        return 0;
+    }
+    k32_set_err(ERROR_SUCCESS);
+    return 1;
+}
+
+__attribute__((ms_abi))
+int32_t ResetEvent(void *hEvent) {
+    int32_t st = (int32_t)apex_syscall4(SYSCALL64_SYNC_OP,
+                                        (uint64_t)(uintptr_t)hEvent,
+                                        APEX64_SYNC_OP_EVENT_RESET,
+                                        0ULL, 0ULL);
+    if (st < 0) {
+        k32_set_err(ntstatus_to_win32_err(st));
+        return 0;
+    }
+    k32_set_err(ERROR_SUCCESS);
+    return 1;
+}
+
+__attribute__((ms_abi))
+void *CreateMutexA(void *lpMutexAttributes, int32_t bInitialOwner, const char *lpName) {
+    (void)lpMutexAttributes;
+    if (lpName && lpName[0] != '\0') {
+        k32_set_err(ERROR_NOT_SUPPORTED);
+        return NULL;
+    }
+    uint64_t h = 0ULL;
+    int32_t st = (int32_t)apex_syscall4(SYSCALL64_SYNC_CREATE,
+                                        APEX64_SYNC_TYPE_MUTEX,
+                                        (bInitialOwner != 0) ? 1ULL : 0ULL,
+                                        0ULL,
+                                        (uint64_t)(uintptr_t)&h);
+    if (st < 0 || h == 0ULL) {
+        k32_set_err(ntstatus_to_win32_err(st));
+        return NULL;
+    }
+    k32_set_err(ERROR_SUCCESS);
+    return (void *)(uintptr_t)h;
+}
+
+__attribute__((ms_abi))
+int32_t ReleaseMutex(void *hMutex) {
+    int32_t st = (int32_t)apex_syscall4(SYSCALL64_SYNC_OP,
+                                        (uint64_t)(uintptr_t)hMutex,
+                                        APEX64_SYNC_OP_MUTEX_RELEASE,
+                                        0ULL, 0ULL);
+    if (st < 0) {
+        k32_set_err(ntstatus_to_win32_err(st));
+        return 0;
+    }
+    k32_set_err(ERROR_SUCCESS);
+    return 1;
+}
+
+__attribute__((ms_abi))
+void *CreateSemaphoreA(void *lpSemaphoreAttributes, int32_t lInitialCount,
+                       int32_t lMaximumCount, const char *lpName) {
+    (void)lpSemaphoreAttributes;
+    if (lpName && lpName[0] != '\0') {
+        k32_set_err(ERROR_NOT_SUPPORTED);
+        return NULL;
+    }
+    if (lMaximumCount <= 0 || lInitialCount < 0 || lInitialCount > lMaximumCount) {
+        k32_set_err(ERROR_INVALID_PARAMETER);
+        return NULL;
+    }
+    uint64_t h = 0ULL;
+    int32_t st = (int32_t)apex_syscall4(SYSCALL64_SYNC_CREATE,
+                                        APEX64_SYNC_TYPE_SEMAPHORE,
+                                        (uint64_t)(uint32_t)lInitialCount,
+                                        (uint64_t)(uint32_t)lMaximumCount,
+                                        (uint64_t)(uintptr_t)&h);
+    if (st < 0 || h == 0ULL) {
+        k32_set_err(ntstatus_to_win32_err(st));
+        return NULL;
+    }
+    k32_set_err(ERROR_SUCCESS);
+    return (void *)(uintptr_t)h;
+}
+
+__attribute__((ms_abi))
+int32_t ReleaseSemaphore(void *hSemaphore, int32_t lReleaseCount, int32_t *lpPreviousCount) {
+    if (lReleaseCount <= 0) {
+        k32_set_err(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    int32_t st = (int32_t)apex_syscall4(SYSCALL64_SYNC_OP,
+                                        (uint64_t)(uintptr_t)hSemaphore,
+                                        APEX64_SYNC_OP_SEM_RELEASE,
+                                        (uint64_t)(uint32_t)lReleaseCount,
+                                        (uint64_t)(uintptr_t)lpPreviousCount);
+    if (st < 0) {
+        k32_set_err(ntstatus_to_win32_err(st));
+        return 0;
+    }
     k32_set_err(ERROR_SUCCESS);
     return 1;
 }

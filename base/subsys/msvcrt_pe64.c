@@ -13,6 +13,11 @@
 #define SYSCALL64_READ_FILE          0x0012ULL
 #define SYSCALL64_CLOSE_HANDLE       0x0013ULL
 #define SYSCALL64_GET_COMMAND_LINE   0x0014ULL
+#define SYSCALL64_SLEEP              0x0022ULL
+#define CRT_STATUS_PENDING           ((int32_t)0x00000103L)
+#define CRT_STATUS_END_OF_FILE       ((int32_t)0xC0000011L)
+#define CRT_STATUS_PIPE_BROKEN       ((int32_t)0xC000014BL)
+#define CRT_STD_INPUT_HANDLE         0xFFFFFFF6ULL
 
 #define PAGE64_RW                    0x0000000000000002ULL
 #define PAGE64_USER                  0x0000000000000004ULL
@@ -97,7 +102,34 @@ static inline int64_t crt_syscall4(uint64_t ord, uint64_t a0, uint64_t a1, uint6
     return ret;
 }
 
-static void crt_write_stdout(const char *s, size_t len) {
+static CRT_STREAM g_stdin_stream;
+static int32_t    g_stdin_init = 0;
+
+static CRT_STREAM *crt_get_stdin_stream(void) {
+    if (!g_stdin_init) {
+        g_stdin_stream.File._file = 0;
+        g_stdin_stream.File._flag = 1;
+        g_stdin_stream.Magic      = CRT_STREAM_MAGIC;
+        g_stdin_stream.Eof        = 0U;
+        g_stdin_stream.Err        = 0U;
+        g_stdin_stream.UngetCh    = -1;
+        g_stdin_stream.Handle     = CRT_STD_INPUT_HANDLE;
+        g_stdin_stream.Pos        = 0ULL;
+        g_stdin_stream.BufPos     = 0U;
+        g_stdin_stream.BufLen     = 0U;
+        g_stdin_init = 1;
+    }
+    return &g_stdin_stream;
+}
+
+static inline uint64_t crt_is_stderr(void *stream) {
+    if (!stream) return 0ULL;
+    if (stream == &_iob[2]) return 1ULL;
+    if (((const CRT_FILE *)stream)->_file == 2) return 1ULL;
+    return 0ULL;
+}
+
+static void crt_write_stream(uint64_t is_stderr, const char *s, size_t len) {
     size_t off = 0;
     while (off < len) {
         size_t chunk = len - off;
@@ -107,16 +139,18 @@ static void crt_write_stdout(const char *s, size_t len) {
                                            (uint64_t)(uintptr_t)(s + off),
                                            (uint64_t)chunk,
                                            (uint64_t)(uintptr_t)&got_w,
-                                           0ULL);
-        if (st == (int32_t)0x00000103L) {
-            for (volatile uint32_t w = 0; w < 8192U; ++w) {
-                __asm__ __volatile__ ("pause" ::: "memory");
-            }
+                                           is_stderr);
+        if (st == CRT_STATUS_PENDING) {
+            (void)crt_syscall4(SYSCALL64_SLEEP, 0ULL, 0ULL, 0ULL, 0ULL);
             continue;
         }
         if (st < 0) break;
         off += (got_w > 0U) ? (size_t)got_w : chunk;
     }
+}
+
+static void crt_write_stdout(const char *s, size_t len) {
+    crt_write_stream(0ULL, s, len);
 }
 
 static void crt_ensure_heap(void) {
@@ -611,29 +645,32 @@ int32_t putchar(int32_t c) {
 }
 
 __attribute__((ms_abi))
-int32_t fputc(int32_t c, void *stream) { (void)stream; return putchar(c); }
+int32_t fputc(int32_t c, void *stream) {
+    if (stream) ((CRT_FILE *)stream)->_cnt = 0;
+    char ch = (char)c;
+    crt_write_stream(crt_is_stderr(stream), &ch, 1U);
+    return (int32_t)(uint8_t)ch;
+}
 
 __attribute__((ms_abi))
 int32_t fputs(const char *s, void *stream) {
-    (void)stream;
     if (!s) return -1;
-    crt_write_stdout(s, strlen(s));
+    crt_write_stream(crt_is_stderr(stream), s, strlen(s));
     return 0;
 }
 
 __attribute__((ms_abi))
 int32_t puts(const char *s) {
     if (!s) return -1;
-    crt_write_stdout(s, strlen(s));
-    crt_write_stdout("\n", 1U);
+    crt_write_stream(0ULL, s, strlen(s));
+    crt_write_stream(0ULL, "\n", 1U);
     return 0;
 }
 
 __attribute__((ms_abi))
 size_t fwrite(const void *ptr, size_t size, size_t nmemb, void *stream) {
-    (void)stream;
     if (!ptr || size == 0 || nmemb == 0) return 0;
-    crt_write_stdout((const char *)ptr, size * nmemb);
+    crt_write_stream(crt_is_stderr(stream), (const char *)ptr, size * nmemb);
     return nmemb;
 }
 
@@ -642,11 +679,10 @@ int32_t fflush(void *stream) { (void)stream; return 0; }
 
 __attribute__((ms_abi))
 int32_t vfprintf(void *stream, const char *fmt, __builtin_ms_va_list ap) {
-    (void)stream;
     char buf[1024];
     size_t n = crt_vformat(buf, sizeof(buf), fmt, ap);
     size_t out_n = (n < sizeof(buf) - 1U) ? n : (sizeof(buf) - 1U);
-    crt_write_stdout(buf, out_n);
+    crt_write_stream(crt_is_stderr(stream), buf, out_n);
     return (int32_t)out_n;
 }
 
@@ -862,6 +898,14 @@ static CRT_STREAM *crt_as_stream(void *fp) {
     return (s->Magic == CRT_STREAM_MAGIC) ? s : NULL;
 }
 
+static CRT_STREAM *crt_as_read_stream(void *fp) {
+    if (!fp) return NULL;
+    if (fp == &_iob[0] || ((const CRT_FILE *)fp)->_file == 0) {
+        if (fp == &_iob[0]) return crt_get_stdin_stream();
+    }
+    return crt_as_stream(fp);
+}
+
 __attribute__((ms_abi))
 void *fopen(const char *path, const char *mode) {
     if (!path || !path[0]) { g_errno_val = 22; return NULL; }
@@ -893,7 +937,8 @@ void *fopen(const char *path, const char *mode) {
 
 __attribute__((ms_abi))
 int32_t fgetc(void *stream) {
-    CRT_STREAM *s = crt_as_stream(stream);
+    if (stream == &_iob[0]) _iob[0]._cnt = 0;
+    CRT_STREAM *s = crt_as_read_stream(stream);
     if (!s) return -1;
     s->File._cnt = 0;
     if (s->UngetCh >= 0) {
@@ -906,24 +951,34 @@ int32_t fgetc(void *stream) {
         s->Pos++;
         return (int32_t)s->Buf[s->BufPos++];
     }
-    uint64_t got = 0ULL;
-    int32_t st = (int32_t)crt_syscall4(SYSCALL64_READ_FILE,
-                                       s->Handle,
-                                       (uint64_t)(uintptr_t)s->Buf,
-                                       sizeof(s->Buf),
-                                       (uint64_t)(uintptr_t)&got);
-    if (st < 0) {
-        s->Err = 1U;
-        return -1;
+    for (;;) {
+        uint32_t got = 0U;
+        int32_t st = (int32_t)crt_syscall4(SYSCALL64_READ_FILE,
+                                           s->Handle,
+                                           (uint64_t)(uintptr_t)s->Buf,
+                                           sizeof(s->Buf),
+                                           (uint64_t)(uintptr_t)&got);
+        if (st == CRT_STATUS_PENDING) {
+            (void)crt_syscall4(SYSCALL64_SLEEP, 0ULL, 0ULL, 0ULL, 0ULL);
+            continue;
+        }
+        if (st == CRT_STATUS_PIPE_BROKEN || st == CRT_STATUS_END_OF_FILE) {
+            s->Eof = 1U;
+            return -1;
+        }
+        if (st < 0) {
+            s->Err = 1U;
+            return -1;
+        }
+        if (got == 0U) {
+            s->Eof = 1U;
+            return -1;
+        }
+        s->BufPos = 0U;
+        s->BufLen = got;
+        s->Pos++;
+        return (int32_t)s->Buf[s->BufPos++];
     }
-    if (got == 0ULL) {
-        s->Eof = 1U;
-        return -1;
-    }
-    s->BufPos = 0U;
-    s->BufLen = (uint32_t)got;
-    s->Pos++;
-    return (int32_t)s->Buf[s->BufPos++];
 }
 
 __attribute__((ms_abi))
@@ -943,7 +998,7 @@ int32_t _flsbuf(int32_t c, void *stream) {
 
 __attribute__((ms_abi))
 int32_t ungetc(int32_t c, void *stream) {
-    CRT_STREAM *s = crt_as_stream(stream);
+    CRT_STREAM *s = crt_as_read_stream(stream);
     if (!s || c < 0) return -1;
     s->UngetCh = c & 0xFF;
     s->Eof = 0U;
@@ -982,7 +1037,7 @@ size_t fread(void *ptr, size_t sz, size_t nm, void *stream) {
 
 __attribute__((ms_abi))
 int32_t fseek(void *stream, long off, int32_t whence) {
-    CRT_STREAM *s = crt_as_stream(stream);
+    CRT_STREAM *s = crt_as_read_stream(stream);
     if (!s) return -1;
     if (whence == 1 /* SEEK_CUR */ && off >= 0) {
         for (long i = 0; i < off; ++i) {
@@ -1002,7 +1057,7 @@ int32_t fseek(void *stream, long off, int32_t whence) {
 
 __attribute__((ms_abi))
 long ftell(void *stream) {
-    CRT_STREAM *s = crt_as_stream(stream);
+    CRT_STREAM *s = crt_as_read_stream(stream);
     return s ? (long)s->Pos : -1L;
 }
 
@@ -1023,29 +1078,29 @@ int32_t fclose(void *stream) {
 
 __attribute__((ms_abi))
 int32_t ferror(void *stream) {
-    CRT_STREAM *s = crt_as_stream(stream);
+    CRT_STREAM *s = crt_as_read_stream(stream);
     return s ? (int32_t)s->Err : 0;
 }
 
 __attribute__((ms_abi))
 int32_t feof(void *stream) {
-    CRT_STREAM *s = crt_as_stream(stream);
+    CRT_STREAM *s = crt_as_read_stream(stream);
     return s ? (int32_t)s->Eof : 0;
 }
 
 __attribute__((ms_abi))
 void clearerr(void *stream) {
-    CRT_STREAM *s = crt_as_stream(stream);
+    CRT_STREAM *s = crt_as_read_stream(stream);
     if (s) { s->Eof = 0U; s->Err = 0U; }
 }
 
 __attribute__((ms_abi))
 void perror(const char *msg) {
     if (msg && msg[0]) {
-        crt_write_stdout(msg, strlen(msg));
-        crt_write_stdout(": ", 2U);
+        crt_write_stream(1ULL, msg, strlen(msg));
+        crt_write_stream(1ULL, ": ", 2U);
     }
-    crt_write_stdout("error\n", 6U);
+    crt_write_stream(1ULL, "error\n", 6U);
 }
 
 __attribute__((ms_abi))
@@ -1181,8 +1236,48 @@ int32_t close(int32_t fd) { (void)fd; return 0; }
 
 __attribute__((ms_abi))
 int32_t _read(int32_t fd, void *buf, uint32_t count) {
-    (void)fd; (void)buf; (void)count;
-    return -1;
+    if (fd != 0 || (!buf && count > 0U)) {
+        g_errno_val = 9; /* EBADF */
+        return -1;
+    }
+    if (count == 0U) return 0;
+    uint8_t *dst = (uint8_t *)buf;
+    uint32_t drained = 0U;
+    CRT_STREAM *si = crt_get_stdin_stream();
+    if (si->UngetCh >= 0 && drained < count) {
+        dst[drained++] = (uint8_t)si->UngetCh;
+        si->UngetCh = -1;
+        si->Pos++;
+    }
+    while (si->BufPos < si->BufLen && drained < count) {
+        dst[drained++] = si->Buf[si->BufPos++];
+        si->Pos++;
+    }
+    if (drained > 0U) return (int32_t)drained;
+    for (;;) {
+        uint32_t got = 0U;
+        int32_t st = (int32_t)crt_syscall4(SYSCALL64_READ_FILE,
+                                           CRT_STD_INPUT_HANDLE,
+                                           (uint64_t)(uintptr_t)dst,
+                                           (uint64_t)count,
+                                           (uint64_t)(uintptr_t)&got);
+        if (st == CRT_STATUS_PENDING) {
+            (void)crt_syscall4(SYSCALL64_SLEEP, 0ULL, 0ULL, 0ULL, 0ULL);
+            continue;
+        }
+        if (st == CRT_STATUS_PIPE_BROKEN || st == CRT_STATUS_END_OF_FILE) {
+            si->Eof = 1U;
+            return 0;
+        }
+        if (st < 0) {
+            si->Err = 1U;
+            g_errno_val = 5; /* EIO */
+            return -1;
+        }
+        si->Pos += (uint64_t)got;
+        if (got == 0U) si->Eof = 1U;
+        return (int32_t)got;
+    }
 }
 
 __attribute__((ms_abi))
@@ -1190,10 +1285,13 @@ int32_t read(int32_t fd, void *buf, uint32_t count) { return _read(fd, buf, coun
 
 __attribute__((ms_abi))
 int32_t _write(int32_t fd, const void *buf, uint32_t count) {
-    if ((fd == 1 || fd == 2) && buf && count > 0U) {
-        crt_write_stdout((const char *)buf, (size_t)count);
+    if ((fd == 1 || fd == 2) && (buf || count == 0U)) {
+        if (count > 0U) {
+            crt_write_stream((fd == 2) ? 1ULL : 0ULL, (const char *)buf, (size_t)count);
+        }
         return (int32_t)count;
     }
+    g_errno_val = 9; /* EBADF */
     return -1;
 }
 

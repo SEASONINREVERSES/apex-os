@@ -65,6 +65,7 @@ typedef struct _PS64_USER_PROCESS {
     uint64_t         PrimaryTid;
     uint64_t         Cr3Phys;
     NTSTATUS         ExitStatus;
+    int32_t          StdInPipe;
     int32_t          StdOutPipe;
     int32_t          StdErrPipe;
     uint32_t         PipeRdMask;
@@ -72,6 +73,7 @@ typedef struct _PS64_USER_PROCESS {
     uint32_t         NonInheritRdMask;
     uint32_t         NonInheritWrMask;
     uint32_t         WorkerThrHandleMask;
+    uint32_t         SyncHandleMask;
     char             CmdLine[256];
     APEX64_FILE_SLOT FileHandles[APEX64_MAX_FILE_HANDLES];
     APEX_LDR_MODULE  LdrModules[APEX_LDR_MAX_MODULES];
@@ -255,7 +257,10 @@ char Hal64ReadSerialChar(void) {
     return (char)inb(COM1_PORT);
 }
 
+static uint32_t g_PitHz64 = 100U;
+
 void Hal64InitPicAndPit(ULONG hz) {
+    g_PitHz64 = (hz != 0U) ? (uint32_t)hz : 100U;
     outb(0x20, 0x11); outb(0x80, 0);
     outb(0xA0, 0x11); outb(0x80, 0);
     outb(0x21, 0x20); outb(0x80, 0);
@@ -417,24 +422,459 @@ static volatile uint64_t g_PreemptSwitches64        = 0;
 static volatile uint64_t g_KernelDeferredPreempts64 = 0;
 static KSPIN_LOCK64      g_SchedLock64              = { 0U, 0U };
 
+typedef enum _THR64_STATE {
+    THR64_READY           = 0,
+    THR64_BLOCKED_SYNC    = 1,
+    THR64_BLOCKED_SLEEP   = 2,
+    THR64_BLOCKED_PIPE_RD = 3,
+    THR64_BLOCKED_PIPE_WR = 4
+} THR64_STATE;
+
+typedef struct _APEX64_SYNC_OBJ {
+    BOOLEAN  InUse;
+    BOOLEAN  ManualReset;
+    BOOLEAN  Signaled;
+    BOOLEAN  Abandoned;
+    uint32_t Type;
+    uint32_t OwnerProcIdx;
+    uint32_t MutexOwnerProcIdx;
+    uint32_t Recursion;
+    uint64_t MutexOwnerTid;
+    int32_t  Count;
+    int32_t  MaxCount;
+} APEX64_SYNC_OBJ;
+
 typedef struct _PS64_USER_THREAD {
     BOOLEAN       Active;
     BOOLEAN       Exited;
+    BOOLEAN       HasTimeout;
+    BOOLEAN       WaitAll;
+    uint8_t       WaitCount;
+    THR64_STATE   State;
     uint32_t      ProcIdx;
+    uint32_t      WaitPipeIdx;
     uint64_t      Cr3Phys;
     uint64_t      Tid;
     uint64_t      TebVa;
     uint64_t      StackBase;
     uint64_t      StackSize;
+    uint64_t      WakeTick;
+    uint64_t      WaitSeq;
+    uint64_t      WaitHandles[APEX64_MAX_WAIT_HANDLES];
     NTSTATUS      ExitStatus;
     KTRAP_FRAME64 TrapFrame;
     uint8_t       FxSaveArea[512] __attribute__((aligned(16)));
 } PS64_USER_THREAD;
 
-static PS64_USER_THREAD g_UserThreads64[MAX_USER_THREADS64];
-static uint32_t         g_CurUserThreadIdx64 = 0;
-static KTRAP_FRAME64    g_BounceFrame64;
-static uint8_t          g_BounceFx64[512] __attribute__((aligned(16)));
+static PS64_USER_THREAD  g_UserThreads64[MAX_USER_THREADS64];
+static APEX64_SYNC_OBJ   g_SyncObjs64[APEX64_MAX_SYNC_OBJS];
+static uint32_t          g_CurUserThreadIdx64 = 0;
+static uint64_t          g_NextWaitSeq64      = 1ULL;
+static volatile uint64_t g_BlockSwitches64    = 0ULL;
+static volatile uint64_t g_IdleHltCount64     = 0ULL;
+static KTRAP_FRAME64     g_BounceFrame64;
+static uint8_t           g_BounceFx64[512] __attribute__((aligned(16)));
+
+static inline void ps64_clear_thread_wait(PS64_USER_THREAD *t) {
+    t->State       = THR64_READY;
+    t->HasTimeout  = FALSE;
+    t->WaitAll     = FALSE;
+    t->WaitCount   = 0U;
+    t->WaitPipeIdx = 0U;
+    t->WakeTick    = 0ULL;
+    t->WaitSeq     = 0ULL;
+}
+
+static inline void ps64_snapshot_frame_to_thread(PS64_USER_THREAD *t, const KTRAP_FRAME64 *frame) {
+    t->TrapFrame        = *frame;
+    t->TrapFrame.Cs     = 0x23ULL;
+    t->TrapFrame.Ss     = 0x1BULL;
+    t->TrapFrame.Rflags = (frame->Rflags | 0x202ULL);
+    __asm__ __volatile__ ("fxsave64 %0" : "=m"(t->FxSaveArea) :: "memory");
+}
+
+static inline uint64_t ps64_ms_to_ticks(uint32_t ms) {
+    if (ms == 0U) return 0ULL;
+    uint64_t hz = (g_PitHz64 != 0U) ? (uint64_t)g_PitHz64 : 100ULL;
+    uint64_t ticks = ((uint64_t)ms * hz + 999ULL) / 1000ULL;
+    return (ticks == 0ULL) ? 1ULL : ticks;
+}
+
+static BOOLEAN ps64_can_restart_syscall(const KTRAP_FRAME64 *frame) {
+    if (!frame || !g_InUser64 || frame->Rip < 0x1002ULL || frame->Rip >= MM_USER_PROBE_ADDRESS64) {
+        return FALSE;
+    }
+    volatile BOOLEAN ok = FALSE;
+    APEX_TRY {
+        const uint8_t *code = (const uint8_t *)(uintptr_t)(frame->Rip - 2ULL);
+        ProbeForRead(code, 2U, 1U);
+        if (code[0] == 0x0FU && code[1] == 0x05U) ok = TRUE;
+    } APEX_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
+        ok = FALSE;
+    } APEX_END;
+    return ok;
+}
+
+static void ps64_reset_all_sync_objs(void) {
+    KLOCK_STATE64 ls;
+    Ke64AcquireSpinLockIrqSave(&g_SchedLock64, DISPATCH_LEVEL, &ls);
+    for (uint32_t i = 0U; i < APEX64_MAX_SYNC_OBJS; ++i) {
+        g_SyncObjs64[i].InUse             = FALSE;
+        g_SyncObjs64[i].ManualReset       = FALSE;
+        g_SyncObjs64[i].Signaled          = FALSE;
+        g_SyncObjs64[i].Abandoned         = FALSE;
+        g_SyncObjs64[i].Type              = 0U;
+        g_SyncObjs64[i].OwnerProcIdx      = 0U;
+        g_SyncObjs64[i].MutexOwnerProcIdx = 0U;
+        g_SyncObjs64[i].Recursion         = 0U;
+        g_SyncObjs64[i].MutexOwnerTid     = 0ULL;
+        g_SyncObjs64[i].Count             = 0;
+        g_SyncObjs64[i].MaxCount          = 0;
+    }
+    g_NextWaitSeq64   = 1ULL;
+    g_BlockSwitches64 = 0ULL;
+    g_IdleHltCount64  = 0ULL;
+    Ke64ReleaseSpinLockIrqRestore(&g_SchedLock64, &ls);
+}
+
+static void ps64_refresh_preempt_flag_locked(void) {
+    BOOLEAN any_extra = FALSE;
+    for (uint32_t i = 1U; i < MAX_USER_THREADS64; ++i) {
+        if (g_UserThreads64[i].Active) { any_extra = TRUE; break; }
+    }
+    g_PreemptMode64 = any_extra;
+}
+
+static BOOLEAN ps64_handle_check_locked(uint32_t pidx, uint64_t tid, uint64_t h,
+                                        BOOLEAN *out_signaled, BOOLEAN *out_abandoned) {
+    *out_signaled  = FALSE;
+    *out_abandoned = FALSE;
+    if (pidx >= MAX_USER_PROCS64) return FALSE;
+    const PS64_USER_PROCESS *pr = &g_UserProcs64[pidx];
+    if (h >= APEX64_SYNC_HANDLE_BASE && h < APEX64_SYNC_HANDLE_BASE + APEX64_MAX_SYNC_OBJS) {
+        uint32_t si = (uint32_t)(h - APEX64_SYNC_HANDLE_BASE);
+        if ((pr->SyncHandleMask & (1U << si)) == 0U) return FALSE;
+        const APEX64_SYNC_OBJ *so = &g_SyncObjs64[si];
+        if (!so->InUse || so->OwnerProcIdx != pidx) return FALSE;
+        if (so->Type == APEX64_SYNC_TYPE_EVENT) {
+            *out_signaled = so->Signaled;
+        } else if (so->Type == APEX64_SYNC_TYPE_MUTEX) {
+            if (so->Recursion == 0U) {
+                *out_signaled  = TRUE;
+                *out_abandoned = so->Abandoned;
+            } else if (so->MutexOwnerProcIdx == pidx && so->MutexOwnerTid == tid) {
+                *out_signaled = (so->Recursion < APEX64_MAX_MUTEX_RECURSION) ? TRUE : FALSE;
+            }
+        } else if (so->Type == APEX64_SYNC_TYPE_SEMAPHORE) {
+            *out_signaled = (so->Count > 0) ? TRUE : FALSE;
+        } else {
+            return FALSE;
+        }
+        return TRUE;
+    }
+    if (h >= 0x2001ULL && h < (0x2000ULL + MAX_USER_THREADS64)) {
+        uint32_t slot = (uint32_t)(h - 0x2000ULL);
+        if ((pr->WorkerThrHandleMask & (1U << slot)) == 0U) return FALSE;
+        if (!g_UserThreads64[slot].Active || g_UserThreads64[slot].ProcIdx != pidx) return FALSE;
+        *out_signaled = g_UserThreads64[slot].Exited;
+        return TRUE;
+    }
+    if (h >= APEX64_CHILD_PROC_BASE + 1ULL && h < APEX64_CHILD_PROC_BASE + MAX_USER_PROCS64) {
+        uint32_t cidx = (uint32_t)(h - APEX64_CHILD_PROC_BASE);
+        if (cidx == pidx || !g_UserProcs64[cidx].InUse || !g_UserProcs64[cidx].ProcHandleOpen) return FALSE;
+        *out_signaled = g_UserProcs64[cidx].Exited;
+        return TRUE;
+    }
+    if (h >= APEX64_CHILD_THREAD_BASE + 1ULL && h < APEX64_CHILD_THREAD_BASE + MAX_USER_PROCS64) {
+        uint32_t cidx = (uint32_t)(h - APEX64_CHILD_THREAD_BASE);
+        if (cidx == pidx || !g_UserProcs64[cidx].InUse || !g_UserProcs64[cidx].ThreadHandleOpen) return FALSE;
+        *out_signaled = g_UserProcs64[cidx].Exited;
+        return TRUE;
+    }
+    return FALSE;
+}
+
+static void ps64_handle_acquire_locked(uint32_t pidx, uint64_t tid, uint64_t h, BOOLEAN *out_abandoned) {
+    if (out_abandoned) *out_abandoned = FALSE;
+    if (h >= APEX64_SYNC_HANDLE_BASE && h < APEX64_SYNC_HANDLE_BASE + APEX64_MAX_SYNC_OBJS) {
+        uint32_t si = (uint32_t)(h - APEX64_SYNC_HANDLE_BASE);
+        APEX64_SYNC_OBJ *so = &g_SyncObjs64[si];
+        if (so->Type == APEX64_SYNC_TYPE_EVENT) {
+            if (!so->ManualReset) so->Signaled = FALSE;
+        } else if (so->Type == APEX64_SYNC_TYPE_MUTEX) {
+            if (so->Recursion == 0U) {
+                if (out_abandoned) *out_abandoned = so->Abandoned;
+                so->Abandoned         = FALSE;
+                so->MutexOwnerProcIdx = pidx;
+                so->MutexOwnerTid     = tid;
+                so->Recursion         = 1U;
+            } else if (so->MutexOwnerProcIdx == pidx && so->MutexOwnerTid == tid) {
+                so->Recursion++;
+            }
+        } else if (so->Type == APEX64_SYNC_TYPE_SEMAPHORE) {
+            if (so->Count > 0) so->Count--;
+        }
+    }
+}
+
+static int ps64_try_satisfy_wait_locked(uint32_t pidx, uint64_t tid,
+                                        const uint64_t *handles, uint32_t count,
+                                        BOOLEAN wait_all, NTSTATUS *out_status) {
+    if (count == 0U || count > APEX64_MAX_WAIT_HANDLES) {
+        *out_status = STATUS_INVALID_PARAMETER;
+        return -1;
+    }
+    uint32_t first_idx = count;
+    BOOLEAN  all_sig   = TRUE;
+    for (uint32_t i = 0U; i < count; ++i) {
+        BOOLEAN sig = FALSE, ab = FALSE;
+        if (!ps64_handle_check_locked(pidx, tid, handles[i], &sig, &ab)) {
+            *out_status = STATUS_INVALID_HANDLE;
+            return -1;
+        }
+        if (sig && first_idx == count) first_idx = i;
+        if (!sig) all_sig = FALSE;
+    }
+    if (wait_all) {
+        if (!all_sig) return 0;
+        BOOLEAN any_ab = FALSE;
+        for (uint32_t i = 0U; i < count; ++i) {
+            BOOLEAN ab = FALSE;
+            ps64_handle_acquire_locked(pidx, tid, handles[i], &ab);
+            if (ab) any_ab = TRUE;
+        }
+        *out_status = any_ab ? STATUS_ABANDONED_WAIT_0 : STATUS_SUCCESS;
+        return 1;
+    }
+    if (first_idx < count) {
+        BOOLEAN ab = FALSE;
+        ps64_handle_acquire_locked(pidx, tid, handles[first_idx], &ab);
+        *out_status = ab ? (NTSTATUS)(STATUS_ABANDONED_WAIT_0 + (NTSTATUS)first_idx)
+                         : (NTSTATUS)first_idx;
+        return 1;
+    }
+    return 0;
+}
+
+static void ps64_wake_sync_waiters_locked(void) {
+    for (;;) {
+        uint32_t best = MAX_USER_THREADS64;
+        uint64_t best_seq = 0xFFFFFFFFFFFFFFFFULL;
+        for (uint32_t i = 0U; i < MAX_USER_THREADS64; ++i) {
+            PS64_USER_THREAD *t = &g_UserThreads64[i];
+            if (!t->Active || t->Exited || t->State != THR64_BLOCKED_SYNC) continue;
+            BOOLEAN all_sig = TRUE;
+            BOOLEAN any_sig = FALSE;
+            BOOLEAN invalid = FALSE;
+            for (uint32_t k = 0U; k < (uint32_t)t->WaitCount; ++k) {
+                BOOLEAN sig = FALSE, ab = FALSE;
+                if (!ps64_handle_check_locked(t->ProcIdx, t->Tid, t->WaitHandles[k], &sig, &ab)) {
+                    invalid = TRUE;
+                    break;
+                }
+                if (sig) any_sig = TRUE;
+                else     all_sig = FALSE;
+            }
+            if (invalid || (t->WaitAll ? all_sig : any_sig)) {
+                if (t->WaitSeq < best_seq) {
+                    best_seq = t->WaitSeq;
+                    best = i;
+                }
+            }
+        }
+        if (best == MAX_USER_THREADS64) break;
+        PS64_USER_THREAD *w = &g_UserThreads64[best];
+        NTSTATUS wst = STATUS_INVALID_HANDLE;
+        int rc = ps64_try_satisfy_wait_locked(w->ProcIdx, w->Tid, w->WaitHandles,
+                                              (uint32_t)w->WaitCount, w->WaitAll, &wst);
+        if (rc != 0) {
+            w->TrapFrame.Rax = (uint64_t)(int64_t)wst;
+            ps64_clear_thread_wait(w);
+        } else {
+            break;
+        }
+    }
+}
+
+static void ps64_fail_waiters_on_handle_locked(uint32_t pidx, uint64_t closed_handle) {
+    for (uint32_t i = 0U; i < MAX_USER_THREADS64; ++i) {
+        PS64_USER_THREAD *t = &g_UserThreads64[i];
+        if (!t->Active || t->Exited || t->State != THR64_BLOCKED_SYNC) continue;
+        if (t->ProcIdx != pidx) continue;
+        for (uint32_t k = 0U; k < (uint32_t)t->WaitCount; ++k) {
+            if (t->WaitHandles[k] == closed_handle) {
+                t->TrapFrame.Rax = (uint64_t)(int64_t)STATUS_INVALID_HANDLE;
+                ps64_clear_thread_wait(t);
+                break;
+            }
+        }
+    }
+}
+
+static void ps64_abandon_thread_mutexes_locked(uint32_t pidx, uint64_t tid) {
+    BOOLEAN any = FALSE;
+    for (uint32_t i = 0U; i < APEX64_MAX_SYNC_OBJS; ++i) {
+        APEX64_SYNC_OBJ *so = &g_SyncObjs64[i];
+        if (so->InUse && so->Type == APEX64_SYNC_TYPE_MUTEX &&
+            so->Recursion > 0U && so->MutexOwnerProcIdx == pidx && so->MutexOwnerTid == tid) {
+            so->Recursion         = 0U;
+            so->MutexOwnerTid     = 0ULL;
+            so->MutexOwnerProcIdx = 0U;
+            so->Abandoned         = TRUE;
+            any = TRUE;
+        }
+    }
+    if (any) ps64_wake_sync_waiters_locked();
+}
+
+static void ps64_release_proc_sync(uint32_t pidx) {
+    if (pidx >= MAX_USER_PROCS64) return;
+    KLOCK_STATE64 ls;
+    Ke64AcquireSpinLockIrqSave(&g_SchedLock64, DISPATCH_LEVEL, &ls);
+    PS64_USER_PROCESS *pr = &g_UserProcs64[pidx];
+    for (uint32_t i = 0U; i < APEX64_MAX_SYNC_OBJS; ++i) {
+        uint32_t bit = (1U << i);
+        if ((pr->SyncHandleMask & bit) || (g_SyncObjs64[i].InUse && g_SyncObjs64[i].OwnerProcIdx == pidx)) {
+            pr->SyncHandleMask &= ~bit;
+            ps64_fail_waiters_on_handle_locked(pidx, APEX64_SYNC_HANDLE_BASE + (uint64_t)i);
+            g_SyncObjs64[i].InUse             = FALSE;
+            g_SyncObjs64[i].ManualReset       = FALSE;
+            g_SyncObjs64[i].Signaled          = FALSE;
+            g_SyncObjs64[i].Abandoned         = FALSE;
+            g_SyncObjs64[i].Type              = 0U;
+            g_SyncObjs64[i].OwnerProcIdx      = 0U;
+            g_SyncObjs64[i].MutexOwnerProcIdx = 0U;
+            g_SyncObjs64[i].Recursion         = 0U;
+            g_SyncObjs64[i].MutexOwnerTid     = 0ULL;
+            g_SyncObjs64[i].Count             = 0;
+            g_SyncObjs64[i].MaxCount          = 0;
+        }
+    }
+    Ke64ReleaseSpinLockIrqRestore(&g_SchedLock64, &ls);
+}
+
+static void ps64_wake_pipe_waiters_under_pipelock(uint32_t pipe_idx, BOOLEAN wake_readers, BOOLEAN wake_writers) {
+    KLOCK_STATE64 ls;
+    Ke64AcquireSpinLockIrqSave(&g_SchedLock64, DISPATCH_LEVEL, &ls);
+    for (uint32_t i = 0U; i < MAX_USER_THREADS64; ++i) {
+        PS64_USER_THREAD *t = &g_UserThreads64[i];
+        if (!t->Active || t->Exited) continue;
+        if (t->WaitPipeIdx != pipe_idx) continue;
+        if (wake_readers && t->State == THR64_BLOCKED_PIPE_RD) {
+            ps64_clear_thread_wait(t);
+        } else if (wake_writers && t->State == THR64_BLOCKED_PIPE_WR) {
+            ps64_clear_thread_wait(t);
+        }
+    }
+    Ke64ReleaseSpinLockIrqRestore(&g_SchedLock64, &ls);
+}
+
+static void ps64_wake_expired_timers_locked(void) {
+    uint64_t now = g_BspPcr64.TickCount;
+    for (uint32_t i = 0U; i < MAX_USER_THREADS64; ++i) {
+        PS64_USER_THREAD *t = &g_UserThreads64[i];
+        if (!t->Active || t->Exited || !t->HasTimeout) continue;
+        if ((int64_t)(now - t->WakeTick) >= 0) {
+            if (t->State == THR64_BLOCKED_SLEEP) {
+                t->TrapFrame.Rax = (uint64_t)(int64_t)STATUS_SUCCESS;
+                ps64_clear_thread_wait(t);
+            } else if (t->State == THR64_BLOCKED_SYNC) {
+                t->TrapFrame.Rax = (uint64_t)(int64_t)STATUS_TIMEOUT;
+                ps64_clear_thread_wait(t);
+            }
+        }
+    }
+}
+
+static BOOLEAN ps64_has_other_live_progress_locked(uint32_t exclude_slot) {
+    for (uint32_t i = 0U; i < MAX_USER_THREADS64; ++i) {
+        if (i == exclude_slot) continue;
+        const PS64_USER_THREAD *t = &g_UserThreads64[i];
+        if (t->Active && !t->Exited && (t->State == THR64_READY || t->HasTimeout)) {
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+static void __attribute__((noreturn))
+ps64_switch_or_idle_noreturn(KLOCK_STATE64 *ls, uint32_t from_slot,
+                             uint64_t from_cr3, BOOLEAN count_block_switch) {
+    for (;;) {
+        ps64_wake_expired_timers_locked();
+        uint32_t next = MAX_USER_THREADS64;
+        for (uint32_t step = 1U; step <= MAX_USER_THREADS64; ++step) {
+            uint32_t cand = (from_slot + step) % MAX_USER_THREADS64;
+            if (g_UserThreads64[cand].Active && !g_UserThreads64[cand].Exited &&
+                g_UserThreads64[cand].State == THR64_READY) {
+                next = cand;
+                break;
+            }
+        }
+        if (next < MAX_USER_THREADS64) {
+            ps64_refresh_preempt_flag_locked();
+            uint64_t cur_hw_cr3 = 0ULL;
+            __asm__ __volatile__ ("movq %%cr3, %0" : "=r"(cur_hw_cr3));
+            cur_hw_cr3 &= ~0xFFFULL;
+            uint64_t new_cr3 = g_UserThreads64[next].Cr3Phys & ~0xFFFULL;
+            g_CurUserThreadIdx64 = next;
+            if (count_block_switch) {
+                g_BlockSwitches64++;
+            }
+            g_BounceFrame64 = g_UserThreads64[next].TrapFrame;
+            for (uint32_t bi = 0U; bi < 512U; ++bi) {
+                g_BounceFx64[bi] = g_UserThreads64[next].FxSaveArea[bi];
+            }
+            if (new_cr3 != 0ULL && new_cr3 != cur_hw_cr3) {
+                __asm__ __volatile__ ("movq %0, %%cr3" : : "r"(new_cr3) : "memory");
+                g_CrossCr3Switches64++;
+            } else if (from_cr3 != 0ULL && new_cr3 != 0ULL && (from_cr3 & ~0xFFFULL) != new_cr3) {
+                g_CrossCr3Switches64++;
+            }
+            KiSetUserTebGs64(g_UserThreads64[next].TebVa);
+            ls->SavedRflags &= ~0x200ULL;
+            Ke64ReleaseSpinLockIrqRestore(&g_SchedLock64, ls);
+            KiResumeUserTrapFrame64(&g_BounceFrame64, g_BounceFx64);
+        }
+
+        BOOLEAN any_timed = FALSE;
+        uint32_t victim = MAX_USER_THREADS64;
+        uint64_t victim_seq = 0xFFFFFFFFFFFFFFFFULL;
+        for (uint32_t i = 0U; i < MAX_USER_THREADS64; ++i) {
+            const PS64_USER_THREAD *t = &g_UserThreads64[i];
+            if (!t->Active || t->Exited) continue;
+            if (t->HasTimeout) {
+                any_timed = TRUE;
+                break;
+            }
+            if (t->WaitSeq < victim_seq) {
+                victim_seq = t->WaitSeq;
+                victim = i;
+            }
+        }
+        if (any_timed) {
+            ls->SavedRflags &= ~0x200ULL;
+            ls->OldIrql      = PASSIVE_LEVEL;
+            Ke64ReleaseSpinLockIrqRestore(&g_SchedLock64, ls);
+            __asm__ __volatile__ ("sti; hlt; cli" ::: "memory");
+            g_IdleHltCount64++;
+            Ke64AcquireSpinLockIrqSave(&g_SchedLock64, DISPATCH_LEVEL, ls);
+            continue;
+        }
+        if (victim < MAX_USER_THREADS64) {
+            PS64_USER_THREAD *vt = &g_UserThreads64[victim];
+            if (vt->State == THR64_BLOCKED_PIPE_RD || vt->State == THR64_BLOCKED_PIPE_WR) {
+                vt->TrapFrame.Rip += 2ULL;
+            }
+            vt->TrapFrame.Rax = (uint64_t)(int64_t)STATUS_POSSIBLE_DEADLOCK;
+            ps64_clear_thread_wait(vt);
+            continue;
+        }
+        g_PreemptMode64 = FALSE;
+        Ke64ReleaseSpinLockIrqRestore(&g_SchedLock64, ls);
+        Ps64TerminateCurrentNative(STATUS_SUCCESS);
+    }
+}
 
 static inline uint32_t ps64_current_proc_idx(void) {
     uint32_t t = g_CurUserThreadIdx64;
@@ -462,13 +902,20 @@ static void ps64_release_proc_handles(uint32_t pidx) {
     PS64_USER_PROCESS *pr = &g_UserProcs64[pidx];
     for (uint32_t pi = 0; pi < APEX64_MAX_PIPES; ++pi) {
         uint32_t bit = (1U << pi);
+        BOOLEAN rd_closed = FALSE;
+        BOOLEAN wr_closed = FALSE;
         if (pr->PipeRdMask & bit) {
             pr->PipeRdMask &= ~bit;
             if (g_Pipes64[pi].Readers > 0U) g_Pipes64[pi].Readers--;
+            if (g_Pipes64[pi].Readers == 0U) rd_closed = TRUE;
         }
         if (pr->PipeWrMask & bit) {
             pr->PipeWrMask &= ~bit;
             if (g_Pipes64[pi].Writers > 0U) g_Pipes64[pi].Writers--;
+            if (g_Pipes64[pi].Writers == 0U) wr_closed = TRUE;
+        }
+        if (rd_closed || wr_closed) {
+            ps64_wake_pipe_waiters_under_pipelock(pi, wr_closed, rd_closed);
         }
         if (g_Pipes64[pi].InUse && g_Pipes64[pi].Readers == 0U && g_Pipes64[pi].Writers == 0U) {
             g_Pipes64[pi].InUse = FALSE;
@@ -480,9 +927,11 @@ static void ps64_release_proc_handles(uint32_t pidx) {
     pr->NonInheritRdMask    = 0U;
     pr->NonInheritWrMask    = 0U;
     pr->WorkerThrHandleMask = 0U;
-    pr->StdOutPipe       = -1;
-    pr->StdErrPipe       = -1;
+    pr->StdInPipe           = -1;
+    pr->StdOutPipe          = -1;
+    pr->StdErrPipe          = -1;
     Ke64ReleaseSpinLockIrqRestore(&g_PipeLock64, &pls);
+    ps64_release_proc_sync(pidx);
 }
 
 static void ps64_init_proc_slot(uint32_t pidx) {
@@ -496,13 +945,15 @@ static void ps64_init_proc_slot(uint32_t pidx) {
     pr->PrimaryTid       = 0ULL;
     pr->Cr3Phys          = 0ULL;
     pr->ExitStatus       = STATUS_UNSUCCESSFUL;
-    pr->StdOutPipe       = -1;
-    pr->StdErrPipe       = -1;
-    pr->PipeRdMask       = 0U;
-    pr->PipeWrMask       = 0U;
+    pr->StdInPipe           = -1;
+    pr->StdOutPipe          = -1;
+    pr->StdErrPipe          = -1;
+    pr->PipeRdMask          = 0U;
+    pr->PipeWrMask          = 0U;
     pr->NonInheritRdMask    = 0U;
     pr->NonInheritWrMask    = 0U;
     pr->WorkerThrHandleMask = 0U;
+    pr->SyncHandleMask      = 0U;
     pr->CmdLine[0]          = '\0';
     for (ULONG i = 0; i < APEX64_MAX_FILE_HANDLES; ++i) {
         pr->FileHandles[i].InUse       = FALSE;
@@ -547,8 +998,39 @@ static void ps64_reset_all_pipes(void) {
     Ke64ReleaseSpinLockIrqRestore(&g_PipeLock64, &pls);
 }
 
+static NTSTATUS ps64_block_on_pipe_locked(KLOCK_STATE64 *pls, uint32_t pipe_idx,
+                                          THR64_STATE bstate, const KTRAP_FRAME64 *frame,
+                                          BOOLEAN can_restart) {
+    uint32_t cur = g_CurUserThreadIdx64;
+    if (!can_restart || !frame || cur >= MAX_USER_THREADS64 || !g_UserThreads64[cur].Active) {
+        Ke64ReleaseSpinLockIrqRestore(&g_PipeLock64, pls);
+        return STATUS_PENDING;
+    }
+    KLOCK_STATE64 sls;
+    Ke64AcquireSpinLockIrqSave(&g_SchedLock64, DISPATCH_LEVEL, &sls);
+    if (!ps64_has_other_live_progress_locked(cur)) {
+        Ke64ReleaseSpinLockIrqRestore(&g_SchedLock64, &sls);
+        Ke64ReleaseSpinLockIrqRestore(&g_PipeLock64, pls);
+        return STATUS_POSSIBLE_DEADLOCK;
+    }
+    PS64_USER_THREAD *t = &g_UserThreads64[cur];
+    ps64_snapshot_frame_to_thread(t, frame);
+    t->TrapFrame.Rip -= 2ULL;
+    ps64_clear_thread_wait(t);
+    t->State       = bstate;
+    t->WaitPipeIdx = pipe_idx;
+    t->WaitSeq     = g_NextWaitSeq64++;
+    uint64_t cur_cr3 = t->Cr3Phys;
+    __sync_lock_release(&g_PipeLock64.Locked);
+    Ke64PreemptEnable();
+    sls.SavedRflags = pls->SavedRflags;
+    sls.OldIrql     = pls->OldIrql;
+    ps64_switch_or_idle_noreturn(&sls, cur, cur_cr3, TRUE);
+}
+
 static NTSTATUS ps64_pipe_write_user(uint32_t pipe_idx, uint64_t user_buf,
-                                     uint64_t req_len, uint64_t user_out_written) {
+                                     uint64_t req_len, uint64_t user_out_written,
+                                     const KTRAP_FRAME64 *frame) {
     if (pipe_idx >= APEX64_MAX_PIPES) return STATUS_INVALID_HANDLE;
     if (req_len > 0ULL && (user_buf == 0ULL || user_buf >= MM_USER_PROBE_ADDRESS64)) {
         return STATUS_INVALID_PARAMETER;
@@ -573,6 +1055,8 @@ static NTSTATUS ps64_pipe_write_user(uint32_t pipe_idx, uint64_t user_buf,
         return STATUS_SUCCESS;
     }
 
+    BOOLEAN can_restart = ps64_can_restart_syscall(frame);
+
     KLOCK_STATE64 pls;
     Ke64AcquireSpinLockIrqSave(&g_PipeLock64, DISPATCH_LEVEL, &pls);
     APEX64_PIPE *pipe = &g_Pipes64[pipe_idx];
@@ -588,8 +1072,7 @@ static NTSTATUS ps64_pipe_write_user(uint32_t pipe_idx, uint64_t user_buf,
     if (space == 0U) {
         pipe->BlockWriteCount++;
         g_TotalPipeBlkWr64++;
-        Ke64ReleaseSpinLockIrqRestore(&g_PipeLock64, &pls);
-        return STATUS_PENDING;
+        return ps64_block_on_pipe_locked(&pls, pipe_idx, THR64_BLOCKED_PIPE_WR, frame, can_restart);
     }
     uint32_t to_write = (req_len < (uint64_t)space) ? (uint32_t)req_len : space;
     Ke64ReleaseSpinLockIrqRestore(&g_PipeLock64, &pls);
@@ -623,14 +1106,14 @@ static NTSTATUS ps64_pipe_write_user(uint32_t pipe_idx, uint64_t user_buf,
     if (to_write == 0U) {
         pipe->BlockWriteCount++;
         g_TotalPipeBlkWr64++;
-        Ke64ReleaseSpinLockIrqRestore(&g_PipeLock64, &pls);
-        return STATUS_PENDING;
+        return ps64_block_on_pipe_locked(&pls, pipe_idx, THR64_BLOCKED_PIPE_WR, frame, can_restart);
     }
     for (uint32_t i = 0; i < to_write; ++i) {
         pipe->Buf[pipe->Tail] = g_PipeCopyBuf64[i];
         pipe->Tail = (pipe->Tail + 1U) % APEX64_PIPE_BUF_SIZE;
     }
     pipe->Count += to_write;
+    ps64_wake_pipe_waiters_under_pipelock(pipe_idx, TRUE, FALSE);
     Ke64ReleaseSpinLockIrqRestore(&g_PipeLock64, &pls);
 
     if (user_out_written != 0ULL) {
@@ -720,11 +1203,13 @@ void KiTrapHandler64(PKTRAP_FRAME64 frame) {
                 g_PreemptDisableCount64 == 0U &&
                 g_BspPcr64.Irql < DISPATCH_LEVEL &&
                 g_SchedLock64.Locked == 0U) {
+                ps64_wake_expired_timers_locked();
                 uint32_t cur = g_CurUserThreadIdx64;
                 uint32_t next = cur;
                 for (uint32_t step = 1U; step < MAX_USER_THREADS64; ++step) {
                     uint32_t cand = (cur + step) % MAX_USER_THREADS64;
-                    if (g_UserThreads64[cand].Active && !g_UserThreads64[cand].Exited) {
+                    if (g_UserThreads64[cand].Active && !g_UserThreads64[cand].Exited &&
+                        g_UserThreads64[cand].State == THR64_READY) {
                         next = cand;
                         break;
                     }
@@ -1243,7 +1728,31 @@ void Ps64QueryResourceCounts(uint32_t *out_files, uint32_t *out_pipes, uint32_t 
     if (out_procs) *out_procs = procs;
 }
 
+uint32_t Ps64QueryActiveSyncCount(void) {
+    uint32_t cnt = 0U;
+    KLOCK_STATE64 ls;
+    Ke64AcquireSpinLockIrqSave(&g_SchedLock64, DISPATCH_LEVEL, &ls);
+    for (uint32_t i = 0U; i < APEX64_MAX_SYNC_OBJS; ++i) {
+        if (g_SyncObjs64[i].InUse) cnt++;
+    }
+    Ke64ReleaseSpinLockIrqRestore(&g_SchedLock64, &ls);
+    return cnt;
+}
+
+static int64_t ki_dispatch_syscall64_impl(uint64_t ordinal, uint64_t a0, uint64_t a1,
+                                          uint64_t a2, uint64_t a3, PKTRAP_FRAME64 frame);
+
+int64_t KiDispatchSyscall64Ex(uint64_t ordinal, uint64_t a0, uint64_t a1,
+                              uint64_t a2, uint64_t a3, PKTRAP_FRAME64 frame) {
+    return ki_dispatch_syscall64_impl(ordinal, a0, a1, a2, a3, frame);
+}
+
 NTSTATUS KiDispatchSyscall64(uint64_t ordinal, uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3) {
+    return (NTSTATUS)ki_dispatch_syscall64_impl(ordinal, a0, a1, a2, a3, NULL);
+}
+
+static int64_t ki_dispatch_syscall64_impl(uint64_t ordinal, uint64_t a0, uint64_t a1,
+                                          uint64_t a2, uint64_t a3, PKTRAP_FRAME64 frame) {
     g_BspPcr64.SystemCalls++;
 
     /* Shadow SSDT Table 1 (0x1000+): Kernel Graphics & Windowing Engine */
@@ -1765,7 +2274,7 @@ NTSTATUS KiDispatchSyscall64(uint64_t ordinal, uint64_t a0, uint64_t a1, uint64_
                 }
             }
             if (redir_pipe >= 0 && (uint32_t)redir_pipe < APEX64_MAX_PIPES) {
-                return ps64_pipe_write_user((uint32_t)redir_pipe, a0, a1, a2);
+                return (int64_t)ps64_pipe_write_user((uint32_t)redir_pipe, a0, a1, a2, frame);
             }
             /* Single-capture copy into kernel-owned buffer before emitting any output */
             volatile NTSTATUS st = STATUS_SUCCESS;
@@ -2095,9 +2604,30 @@ NTSTATUS KiDispatchSyscall64(uint64_t ordinal, uint64_t a0, uint64_t a1, uint64_
         case SYSCALL64_READ_FILE: {
             uint32_t cur_pidx = ps64_current_proc_idx();
             PS64_USER_PROCESS *cur_pr = &g_UserProcs64[cur_pidx];
-            if (a0 >= APEX64_PIPE_RD_BASE && a0 < APEX64_PIPE_RD_BASE + APEX64_MAX_PIPES) {
-                uint32_t pi = (uint32_t)(a0 - APEX64_PIPE_RD_BASE);
-                if ((cur_pr->PipeRdMask & (1U << pi)) == 0U) return STATUS_INVALID_HANDLE;
+            int32_t read_pipe_idx = -1;
+            if (a0 == 0xFFFFFFF6ULL || a0 == 0ULL) {
+                if (a3 == 0 || (a2 > 0 && a1 == 0) || a2 > (4ULL * 1024ULL * 1024ULL)) {
+                    return STATUS_INVALID_PARAMETER;
+                }
+                if (cur_pr->StdInPipe < 0) {
+                    volatile NTSTATUS zst = STATUS_SUCCESS;
+                    APEX_TRY {
+                        ProbeForWrite((void *)(uintptr_t)a3, sizeof(uint32_t), 4U);
+                        *(uint32_t *)(uintptr_t)a3 = 0U;
+                    } APEX_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
+                        zst = ApexGetExceptionCode();
+                    } APEX_END;
+                    return zst;
+                }
+                read_pipe_idx = cur_pr->StdInPipe;
+            } else if (a0 >= APEX64_PIPE_RD_BASE && a0 < APEX64_PIPE_RD_BASE + APEX64_MAX_PIPES) {
+                read_pipe_idx = (int32_t)(a0 - APEX64_PIPE_RD_BASE);
+            }
+            if (read_pipe_idx >= 0) {
+                uint32_t pi = (uint32_t)read_pipe_idx;
+                if (pi >= APEX64_MAX_PIPES || (cur_pr->PipeRdMask & (1U << pi)) == 0U) {
+                    return STATUS_INVALID_HANDLE;
+                }
                 if (a3 == 0 || (a2 > 0 && a1 == 0) || a2 > (4ULL * 1024ULL * 1024ULL)) {
                     return STATUS_INVALID_PARAMETER;
                 }
@@ -2111,6 +2641,7 @@ NTSTATUS KiDispatchSyscall64(uint64_t ordinal, uint64_t a0, uint64_t a1, uint64_
                     } APEX_END;
                     return zst;
                 }
+                BOOLEAN can_restart = ps64_can_restart_syscall(frame);
                 KLOCK_STATE64 pls;
                 Ke64AcquireSpinLockIrqSave(&g_PipeLock64, DISPATCH_LEVEL, &pls);
                 APEX64_PIPE *pipe = &g_Pipes64[pi];
@@ -2130,8 +2661,7 @@ NTSTATUS KiDispatchSyscall64(uint64_t ordinal, uint64_t a0, uint64_t a1, uint64_
                     }
                     pipe->BlockReadCount++;
                     g_TotalPipeBlkRd64++;
-                    Ke64ReleaseSpinLockIrqRestore(&g_PipeLock64, &pls);
-                    return STATUS_PENDING;
+                    return (int64_t)ps64_block_on_pipe_locked(&pls, pi, THR64_BLOCKED_PIPE_RD, frame, can_restart);
                 }
                 uint32_t to_read = (a2 < (uint64_t)pipe->Count) ? (uint32_t)a2 : pipe->Count;
                 if (to_read > APEX64_PIPE_BUF_SIZE) to_read = APEX64_PIPE_BUF_SIZE;
@@ -2156,6 +2686,7 @@ NTSTATUS KiDispatchSyscall64(uint64_t ordinal, uint64_t a0, uint64_t a1, uint64_
                 if (pipe->InUse && pipe->Count >= to_read) {
                     pipe->Head   = (pipe->Head + to_read) % APEX64_PIPE_BUF_SIZE;
                     pipe->Count -= to_read;
+                    ps64_wake_pipe_waiters_under_pipelock(pi, FALSE, TRUE);
                 }
                 Ke64ReleaseSpinLockIrqRestore(&g_PipeLock64, &pls);
                 return STATUS_SUCCESS;
@@ -2205,7 +2736,11 @@ NTSTATUS KiDispatchSyscall64(uint64_t ordinal, uint64_t a0, uint64_t a1, uint64_
                 }
                 cur_pr->PipeRdMask &= ~bit;
                 cur_pr->NonInheritRdMask &= ~bit;
+                if (cur_pr->StdInPipe == (int32_t)pi) cur_pr->StdInPipe = -1;
                 if (g_Pipes64[pi].Readers > 0U) g_Pipes64[pi].Readers--;
+                if (g_Pipes64[pi].Readers == 0U) {
+                    ps64_wake_pipe_waiters_under_pipelock(pi, FALSE, TRUE);
+                }
                 if (g_Pipes64[pi].Readers == 0U && g_Pipes64[pi].Writers == 0U) {
                     g_Pipes64[pi].InUse = FALSE;
                     g_Pipes64[pi].Head  = 0U;
@@ -2229,6 +2764,9 @@ NTSTATUS KiDispatchSyscall64(uint64_t ordinal, uint64_t a0, uint64_t a1, uint64_
                 if (cur_pr->StdOutPipe == (int32_t)pi) cur_pr->StdOutPipe = -1;
                 if (cur_pr->StdErrPipe == (int32_t)pi) cur_pr->StdErrPipe = -1;
                 if (g_Pipes64[pi].Writers > 0U) g_Pipes64[pi].Writers--;
+                if (g_Pipes64[pi].Writers == 0U) {
+                    ps64_wake_pipe_waiters_under_pipelock(pi, TRUE, FALSE);
+                }
                 if (g_Pipes64[pi].Readers == 0U && g_Pipes64[pi].Writers == 0U) {
                     g_Pipes64[pi].InUse = FALSE;
                     g_Pipes64[pi].Head  = 0U;
@@ -2236,6 +2774,32 @@ NTSTATUS KiDispatchSyscall64(uint64_t ordinal, uint64_t a0, uint64_t a1, uint64_
                     g_Pipes64[pi].Count = 0U;
                 }
                 Ke64ReleaseSpinLockIrqRestore(&g_PipeLock64, &pls);
+                return STATUS_SUCCESS;
+            }
+            if (a0 >= APEX64_SYNC_HANDLE_BASE && a0 < APEX64_SYNC_HANDLE_BASE + APEX64_MAX_SYNC_OBJS) {
+                uint32_t si = (uint32_t)(a0 - APEX64_SYNC_HANDLE_BASE);
+                uint32_t bit = (1U << si);
+                KLOCK_STATE64 ls;
+                Ke64AcquireSpinLockIrqSave(&g_SchedLock64, DISPATCH_LEVEL, &ls);
+                if ((cur_pr->SyncHandleMask & bit) == 0U || !g_SyncObjs64[si].InUse ||
+                    g_SyncObjs64[si].OwnerProcIdx != cur_pidx) {
+                    Ke64ReleaseSpinLockIrqRestore(&g_SchedLock64, &ls);
+                    return STATUS_INVALID_HANDLE;
+                }
+                cur_pr->SyncHandleMask &= ~bit;
+                ps64_fail_waiters_on_handle_locked(cur_pidx, a0);
+                g_SyncObjs64[si].InUse             = FALSE;
+                g_SyncObjs64[si].ManualReset       = FALSE;
+                g_SyncObjs64[si].Signaled          = FALSE;
+                g_SyncObjs64[si].Abandoned         = FALSE;
+                g_SyncObjs64[si].Type              = 0U;
+                g_SyncObjs64[si].OwnerProcIdx      = 0U;
+                g_SyncObjs64[si].MutexOwnerProcIdx = 0U;
+                g_SyncObjs64[si].Recursion         = 0U;
+                g_SyncObjs64[si].MutexOwnerTid     = 0ULL;
+                g_SyncObjs64[si].Count             = 0;
+                g_SyncObjs64[si].MaxCount          = 0;
+                Ke64ReleaseSpinLockIrqRestore(&g_SchedLock64, &ls);
                 return STATUS_SUCCESS;
             }
             if (a0 >= APEX64_CHILD_PROC_BASE + 1ULL && a0 < APEX64_CHILD_PROC_BASE + MAX_USER_PROCS64) {
@@ -2249,6 +2813,7 @@ NTSTATUS KiDispatchSyscall64(uint64_t ordinal, uint64_t a0, uint64_t a1, uint64_
                     return STATUS_INVALID_HANDLE;
                 }
                 g_UserProcs64[cidx].ProcHandleOpen = FALSE;
+                ps64_fail_waiters_on_handle_locked(cur_pidx, a0);
                 ps64_try_reap_child_locked(cidx, &cr3_to_free);
                 Ke64ReleaseSpinLockIrqRestore(&g_SchedLock64, &ls);
                 if (cr3_to_free != 0ULL) Mm64DestroyAddressSpace(cr3_to_free);
@@ -2265,6 +2830,7 @@ NTSTATUS KiDispatchSyscall64(uint64_t ordinal, uint64_t a0, uint64_t a1, uint64_
                     return STATUS_INVALID_HANDLE;
                 }
                 g_UserProcs64[cidx].ThreadHandleOpen = FALSE;
+                ps64_fail_waiters_on_handle_locked(cur_pidx, a0);
                 ps64_try_reap_child_locked(cidx, &cr3_to_free);
                 Ke64ReleaseSpinLockIrqRestore(&g_SchedLock64, &ls);
                 if (cr3_to_free != 0ULL) Mm64DestroyAddressSpace(cr3_to_free);
@@ -2273,6 +2839,7 @@ NTSTATUS KiDispatchSyscall64(uint64_t ordinal, uint64_t a0, uint64_t a1, uint64_
             if (a0 >= 0x2001ULL && a0 < (0x2000ULL + MAX_USER_THREADS64)) {
                 uint32_t slot = (uint32_t)(a0 - 0x2000ULL);
                 uint32_t bit  = (1U << slot);
+                uint64_t s_base = 0ULL, s_size = 0ULL, t_va = 0ULL;
                 KLOCK_STATE64 ls;
                 Ke64AcquireSpinLockIrqSave(&g_SchedLock64, DISPATCH_LEVEL, &ls);
                 if ((cur_pr->WorkerThrHandleMask & bit) == 0U) {
@@ -2280,7 +2847,25 @@ NTSTATUS KiDispatchSyscall64(uint64_t ordinal, uint64_t a0, uint64_t a1, uint64_
                     return STATUS_INVALID_HANDLE;
                 }
                 cur_pr->WorkerThrHandleMask &= ~bit;
+                ps64_fail_waiters_on_handle_locked(cur_pidx, a0);
+                if (g_UserThreads64[slot].Active && g_UserThreads64[slot].Exited &&
+                    g_UserThreads64[slot].ProcIdx == cur_pidx) {
+                    s_base = g_UserThreads64[slot].StackBase;
+                    s_size = g_UserThreads64[slot].StackSize;
+                    t_va   = g_UserThreads64[slot].TebVa;
+                    g_UserThreads64[slot].Active    = FALSE;
+                    g_UserThreads64[slot].Exited    = FALSE;
+                    g_UserThreads64[slot].ProcIdx   = 0U;
+                    g_UserThreads64[slot].Cr3Phys   = 0ULL;
+                    g_UserThreads64[slot].StackBase = 0ULL;
+                    g_UserThreads64[slot].StackSize = 0ULL;
+                    g_UserThreads64[slot].TebVa     = 0ULL;
+                    ps64_clear_thread_wait(&g_UserThreads64[slot]);
+                    ps64_refresh_preempt_flag_locked();
+                }
                 Ke64ReleaseSpinLockIrqRestore(&g_SchedLock64, &ls);
+                if (s_base != 0ULL && s_size > 0ULL) Mm64FreeUserRegion(s_base, s_size);
+                if (t_va != 0ULL) Mm64FreeUserRegion(t_va, PAGE_SIZE);
                 return STATUS_SUCCESS;
             }
             if (a0 < APEX64_FILE_HANDLE_BASE || a0 >= APEX64_FILE_HANDLE_BASE + APEX64_MAX_FILE_HANDLES) {
@@ -2308,7 +2893,7 @@ NTSTATUS KiDispatchSyscall64(uint64_t ordinal, uint64_t a0, uint64_t a1, uint64_
                 uint32_t pi = (uint32_t)(a0 - APEX64_PIPE_WR_BASE);
                 if ((cur_pr->PipeWrMask & (1U << pi)) == 0U) return STATUS_INVALID_HANDLE;
                 if (a3 == 0 || (a2 > 0 && a1 == 0)) return STATUS_INVALID_PARAMETER;
-                return ps64_pipe_write_user(pi, a1, a2, a3);
+                return (int64_t)ps64_pipe_write_user(pi, a1, a2, a3, frame);
             }
             if (a0 < APEX64_FILE_HANDLE_BASE || a0 >= APEX64_FILE_HANDLE_BASE + APEX64_MAX_FILE_HANDLES) {
                 return STATUS_INVALID_HANDLE;
@@ -2535,6 +3120,7 @@ NTSTATUS KiDispatchSyscall64(uint64_t ordinal, uint64_t a0, uint64_t a1, uint64_
             uint32_t parent_idx = ps64_current_proc_idx();
             PS64_USER_PROCESS *parent = &g_UserProcs64[parent_idx];
             BOOLEAN inherit_handles = (req.InheritHandles != 0U) ? TRUE : FALSE;
+            int32_t child_stdin_pipe  = -1;
             int32_t child_stdout_pipe = -1;
             int32_t child_stderr_pipe = -1;
             uint32_t inh_rd_mask = 0U;
@@ -2546,8 +3132,24 @@ NTSTATUS KiDispatchSyscall64(uint64_t ordinal, uint64_t a0, uint64_t a1, uint64_
                 inh_rd_mask = parent->PipeRdMask & ~parent->NonInheritRdMask;
                 inh_wr_mask = parent->PipeWrMask & ~parent->NonInheritWrMask;
                 if (req.StartupFlags & APEX64_STARTF_USESTDHANDLES) {
+                    uint64_t hi = req.StdInputHandle;
                     uint64_t ho = req.StdOutputHandle;
                     uint64_t he = req.StdErrorHandle;
+                    if (hi >= APEX64_PIPE_RD_BASE && hi < APEX64_PIPE_RD_BASE + APEX64_MAX_PIPES) {
+                        uint32_t pi_in = (uint32_t)(hi - APEX64_PIPE_RD_BASE);
+                        if ((inh_rd_mask & (1U << pi_in)) == 0U || !g_Pipes64[pi_in].InUse) {
+                            Ke64ReleaseSpinLockIrqRestore(&g_PipeLock64, &pls);
+                            return STATUS_INVALID_HANDLE;
+                        }
+                        child_stdin_pipe = (int32_t)pi_in;
+                    } else if (hi == 0xFFFFFFF6ULL) {
+                        if (parent->StdInPipe >= 0 && (inh_rd_mask & (1U << (uint32_t)parent->StdInPipe))) {
+                            child_stdin_pipe = parent->StdInPipe;
+                        }
+                    } else if (hi != 0ULL && hi != 0xFFFFFFFFFFFFFFFFULL) {
+                        Ke64ReleaseSpinLockIrqRestore(&g_PipeLock64, &pls);
+                        return STATUS_INVALID_HANDLE;
+                    }
                     if (ho >= APEX64_PIPE_WR_BASE && ho < APEX64_PIPE_WR_BASE + APEX64_MAX_PIPES) {
                         uint32_t po = (uint32_t)(ho - APEX64_PIPE_WR_BASE);
                         if ((inh_wr_mask & (1U << po)) == 0U || !g_Pipes64[po].InUse) {
@@ -2733,6 +3335,7 @@ NTSTATUS KiDispatchSyscall64(uint64_t ordinal, uint64_t a0, uint64_t a1, uint64_
                         g_Pipes64[pi].Writers++;
                     }
                 }
+                g_UserProcs64[cidx].StdInPipe  = child_stdin_pipe;
                 g_UserProcs64[cidx].StdOutPipe = child_stdout_pipe;
                 g_UserProcs64[cidx].StdErrPipe = child_stderr_pipe;
                 Ke64ReleaseSpinLockIrqRestore(&g_PipeLock64, &pls);
@@ -2766,6 +3369,7 @@ NTSTATUS KiDispatchSyscall64(uint64_t ordinal, uint64_t a0, uint64_t a1, uint64_
                 g_UserThreads64[tidx].TrapFrame.Rsp    = c_stack_top - 40ULL;
                 g_UserThreads64[tidx].TrapFrame.Ss     = 0x1BULL;
             }
+            ps64_clear_thread_wait(&g_UserThreads64[tidx]);
             g_UserThreads64[tidx].Exited = FALSE;
             g_PreemptMode64 = TRUE;
             Ke64ReleaseSpinLockIrqRestore(&g_SchedLock64, &ls);
@@ -2872,6 +3476,24 @@ NTSTATUS KiDispatchSyscall64(uint64_t ordinal, uint64_t a0, uint64_t a1, uint64_
                     val = (uint64_t)prcnt;
                     break;
                 }
+                case APEX64_PROC_INFO_ACTIVE_SYNC:
+                    val = (uint64_t)Ps64QueryActiveSyncCount();
+                    break;
+                case APEX64_PROC_INFO_BLOCK_SWITCH:
+                    val = g_BlockSwitches64;
+                    break;
+                case APEX64_PROC_INFO_IDLE_HLT:
+                    val = g_IdleHltCount64;
+                    break;
+                case APEX64_PROC_INFO_STD_FLAGS: {
+                    uint32_t cp = ps64_current_proc_idx();
+                    uint64_t flags = 0ULL;
+                    if (g_UserProcs64[cp].StdInPipe  >= 0) flags |= APEX64_STD_FLAG_STDIN_PIPE;
+                    if (g_UserProcs64[cp].StdOutPipe >= 0) flags |= APEX64_STD_FLAG_STDOUT_PIPE;
+                    if (g_UserProcs64[cp].StdErrPipe >= 0) flags |= APEX64_STD_FLAG_STDERR_PIPE;
+                    val = flags;
+                    break;
+                }
                 default:
                     return STATUS_INVALID_PARAMETER;
             }
@@ -2907,37 +3529,17 @@ NTSTATUS KiDispatchSyscall64(uint64_t ordinal, uint64_t a0, uint64_t a1, uint64_
                     Ps64TerminateCurrentNative((NTSTATUS)a0);
                 }
             }
+            uint64_t old_cr3 = 0ULL;
             if (cur < MAX_USER_THREADS64) {
+                old_cr3 = g_UserThreads64[cur].Cr3Phys;
+                uint64_t cur_tid = g_UserThreads64[cur].Tid;
                 g_UserThreads64[cur].Exited = TRUE;
                 g_UserThreads64[cur].ExitStatus = (NTSTATUS)a0;
+                ps64_clear_thread_wait(&g_UserThreads64[cur]);
+                ps64_abandon_thread_mutexes_locked(cur_pidx, cur_tid);
+                ps64_wake_sync_waiters_locked();
             }
-            uint32_t next = MAX_USER_THREADS64;
-            for (uint32_t step = 1U; step <= MAX_USER_THREADS64; ++step) {
-                uint32_t cand = (cur + step) % MAX_USER_THREADS64;
-                if (g_UserThreads64[cand].Active && !g_UserThreads64[cand].Exited) {
-                    next = cand;
-                    break;
-                }
-            }
-            if (next < MAX_USER_THREADS64) {
-                uint64_t old_cr3 = g_UserThreads64[cur].Cr3Phys;
-                uint64_t new_cr3 = g_UserThreads64[next].Cr3Phys;
-                g_CurUserThreadIdx64 = next;
-                g_BounceFrame64 = g_UserThreads64[next].TrapFrame;
-                for (uint32_t bi = 0; bi < 512U; ++bi) g_BounceFx64[bi] = g_UserThreads64[next].FxSaveArea[bi];
-                if (new_cr3 != 0ULL && new_cr3 != old_cr3) {
-                    __asm__ __volatile__ ("movq %0, %%cr3" : : "r"(new_cr3) : "memory");
-                    g_CrossCr3Switches64++;
-                }
-                KiSetUserTebGs64(g_UserThreads64[next].TebVa);
-                /* Keep IF=0 while jumping into KiResumeUserTrapFrame64; iretq re-enables IF */
-                ls.SavedRflags &= ~0x200ULL;
-                Ke64ReleaseSpinLockIrqRestore(&g_SchedLock64, &ls);
-                KiResumeUserTrapFrame64(&g_BounceFrame64, g_BounceFx64);
-            }
-            g_PreemptMode64 = FALSE;
-            Ke64ReleaseSpinLockIrqRestore(&g_SchedLock64, &ls);
-            Ps64TerminateCurrentNative(STATUS_SUCCESS);
+            ps64_switch_or_idle_noreturn(&ls, cur, old_cr3, FALSE);
         }
 
         case SYSCALL64_CREATE_THREAD: {
@@ -2949,6 +3551,32 @@ NTSTATUS KiDispatchSyscall64(uint64_t ordinal, uint64_t a0, uint64_t a1, uint64_
             }
             uint32_t cur_pidx = ps64_current_proc_idx();
             KLOCK_STATE64 ls;
+            for (;;) {
+                uint64_t rb = 0ULL, rs = 0ULL, rt = 0ULL;
+                Ke64AcquireSpinLockIrqSave(&g_SchedLock64, DISPATCH_LEVEL, &ls);
+                for (uint32_t i = 1U; i < MAX_USER_THREADS64; ++i) {
+                    if (g_UserThreads64[i].Active && g_UserThreads64[i].Exited &&
+                        g_UserThreads64[i].ProcIdx == cur_pidx &&
+                        (g_UserProcs64[cur_pidx].WorkerThrHandleMask & (1U << i)) == 0U) {
+                        rb = g_UserThreads64[i].StackBase;
+                        rs = g_UserThreads64[i].StackSize;
+                        rt = g_UserThreads64[i].TebVa;
+                        g_UserThreads64[i].Active    = FALSE;
+                        g_UserThreads64[i].Exited    = FALSE;
+                        g_UserThreads64[i].ProcIdx   = 0U;
+                        g_UserThreads64[i].Cr3Phys   = 0ULL;
+                        g_UserThreads64[i].StackBase = 0ULL;
+                        g_UserThreads64[i].StackSize = 0ULL;
+                        g_UserThreads64[i].TebVa     = 0ULL;
+                        ps64_clear_thread_wait(&g_UserThreads64[i]);
+                        break;
+                    }
+                }
+                Ke64ReleaseSpinLockIrqRestore(&g_SchedLock64, &ls);
+                if (rb == 0ULL && rt == 0ULL) break;
+                if (rb != 0ULL && rs > 0ULL) Mm64FreeUserRegion(rb, rs);
+                if (rt != 0ULL) Mm64FreeUserRegion(rt, PAGE_SIZE);
+            }
             Ke64AcquireSpinLockIrqSave(&g_SchedLock64, DISPATCH_LEVEL, &ls);
             uint32_t slot = MAX_USER_THREADS64;
             for (uint32_t i = 1U; i < MAX_USER_THREADS64; ++i) {
@@ -3017,6 +3645,7 @@ NTSTATUS KiDispatchSyscall64(uint64_t ordinal, uint64_t a0, uint64_t a1, uint64_
                 g_UserThreads64[slot].TrapFrame.Ss     = 0x1BULL;
             }
             g_UserProcs64[cur_pidx].WorkerThrHandleMask |= (1U << slot);
+            ps64_clear_thread_wait(&g_UserThreads64[slot]);
             g_UserThreads64[slot].Exited = FALSE;
             g_PreemptMode64 = TRUE;
             Ke64ReleaseSpinLockIrqRestore(&g_SchedLock64, &ls);
@@ -3100,6 +3729,272 @@ NTSTATUS KiDispatchSyscall64(uint64_t ordinal, uint64_t a0, uint64_t a1, uint64_
             return cp_st;
         }
 
+        case SYSCALL64_SYNC_CREATE: {
+            uint32_t stype = (uint32_t)a0;
+            if (a3 == 0ULL || a3 >= MM_USER_PROBE_ADDRESS64) return STATUS_INVALID_PARAMETER;
+            if (stype != APEX64_SYNC_TYPE_EVENT &&
+                stype != APEX64_SYNC_TYPE_MUTEX &&
+                stype != APEX64_SYNC_TYPE_SEMAPHORE) {
+                return STATUS_INVALID_PARAMETER;
+            }
+            if (stype == APEX64_SYNC_TYPE_SEMAPHORE) {
+                int32_t init_c = (int32_t)(uint32_t)a1;
+                int32_t max_c  = (int32_t)(uint32_t)a2;
+                if (max_c <= 0 || init_c < 0 || init_c > max_c) {
+                    return STATUS_INVALID_PARAMETER;
+                }
+            }
+            uint32_t cur_pidx = ps64_current_proc_idx();
+            uint64_t cur_tid  = Ke64GetCurrentUserTid();
+            KLOCK_STATE64 ls;
+            Ke64AcquireSpinLockIrqSave(&g_SchedLock64, DISPATCH_LEVEL, &ls);
+            uint32_t si = APEX64_MAX_SYNC_OBJS;
+            for (uint32_t i = 0U; i < APEX64_MAX_SYNC_OBJS; ++i) {
+                if (!g_SyncObjs64[i].InUse) { si = i; break; }
+            }
+            if (si == APEX64_MAX_SYNC_OBJS) {
+                Ke64ReleaseSpinLockIrqRestore(&g_SchedLock64, &ls);
+                return STATUS_NO_MEMORY;
+            }
+            APEX64_SYNC_OBJ *so = &g_SyncObjs64[si];
+            so->InUse             = TRUE;
+            so->ManualReset       = FALSE;
+            so->Signaled          = FALSE;
+            so->Abandoned         = FALSE;
+            so->Type              = stype;
+            so->OwnerProcIdx      = cur_pidx;
+            so->MutexOwnerProcIdx = 0U;
+            so->Recursion         = 0U;
+            so->MutexOwnerTid     = 0ULL;
+            so->Count             = 0;
+            so->MaxCount          = 0;
+            if (stype == APEX64_SYNC_TYPE_EVENT) {
+                so->ManualReset = (a1 != 0ULL) ? TRUE : FALSE;
+                so->Signaled    = (a2 != 0ULL) ? TRUE : FALSE;
+            } else if (stype == APEX64_SYNC_TYPE_MUTEX) {
+                if (a1 != 0ULL) {
+                    so->MutexOwnerProcIdx = cur_pidx;
+                    so->MutexOwnerTid     = cur_tid;
+                    so->Recursion         = 1U;
+                }
+            } else {
+                so->Count    = (int32_t)(uint32_t)a1;
+                so->MaxCount = (int32_t)(uint32_t)a2;
+            }
+            g_UserProcs64[cur_pidx].SyncHandleMask |= (1U << si);
+            Ke64ReleaseSpinLockIrqRestore(&g_SchedLock64, &ls);
+
+            uint64_t out_h = APEX64_SYNC_HANDLE_BASE + (uint64_t)si;
+            volatile NTSTATUS cp_st = STATUS_SUCCESS;
+            APEX_TRY {
+                ProbeForWrite((void *)(uintptr_t)a3, sizeof(uint64_t), 8U);
+                *(uint64_t *)(uintptr_t)a3 = out_h;
+            } APEX_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
+                cp_st = ApexGetExceptionCode();
+            } APEX_END;
+            if (!NT_SUCCESS(cp_st)) {
+                Ke64AcquireSpinLockIrqSave(&g_SchedLock64, DISPATCH_LEVEL, &ls);
+                g_UserProcs64[cur_pidx].SyncHandleMask &= ~(1U << si);
+                g_SyncObjs64[si].InUse = FALSE;
+                Ke64ReleaseSpinLockIrqRestore(&g_SchedLock64, &ls);
+                return cp_st;
+            }
+            return STATUS_SUCCESS;
+        }
+
+        case SYSCALL64_SYNC_OP: {
+            if (a0 < APEX64_SYNC_HANDLE_BASE || a0 >= APEX64_SYNC_HANDLE_BASE + APEX64_MAX_SYNC_OBJS) {
+                return STATUS_INVALID_HANDLE;
+            }
+            uint32_t si       = (uint32_t)(a0 - APEX64_SYNC_HANDLE_BASE);
+            uint32_t op       = (uint32_t)a1;
+            uint32_t cur_pidx = ps64_current_proc_idx();
+            uint64_t cur_tid  = Ke64GetCurrentUserTid();
+            int32_t  prev_cnt = 0;
+            BOOLEAN  write_prev = FALSE;
+
+            if (op == APEX64_SYNC_OP_SEM_RELEASE && a3 != 0ULL) {
+                volatile NTSTATUS p_st = STATUS_SUCCESS;
+                APEX_TRY {
+                    ProbeForWrite((void *)(uintptr_t)a3, sizeof(int32_t), 4U);
+                } APEX_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
+                    p_st = ApexGetExceptionCode();
+                } APEX_END;
+                if (!NT_SUCCESS(p_st)) return p_st;
+                write_prev = TRUE;
+            }
+
+            KLOCK_STATE64 ls;
+            Ke64AcquireSpinLockIrqSave(&g_SchedLock64, DISPATCH_LEVEL, &ls);
+            if ((g_UserProcs64[cur_pidx].SyncHandleMask & (1U << si)) == 0U ||
+                !g_SyncObjs64[si].InUse || g_SyncObjs64[si].OwnerProcIdx != cur_pidx) {
+                Ke64ReleaseSpinLockIrqRestore(&g_SchedLock64, &ls);
+                return STATUS_INVALID_HANDLE;
+            }
+            APEX64_SYNC_OBJ *so = &g_SyncObjs64[si];
+            NTSTATUS op_st = STATUS_SUCCESS;
+            switch (op) {
+                case APEX64_SYNC_OP_EVENT_SET:
+                    if (so->Type != APEX64_SYNC_TYPE_EVENT) { op_st = STATUS_INVALID_HANDLE; break; }
+                    so->Signaled = TRUE;
+                    ps64_wake_sync_waiters_locked();
+                    break;
+                case APEX64_SYNC_OP_EVENT_RESET:
+                    if (so->Type != APEX64_SYNC_TYPE_EVENT) { op_st = STATUS_INVALID_HANDLE; break; }
+                    so->Signaled = FALSE;
+                    break;
+                case APEX64_SYNC_OP_MUTEX_RELEASE:
+                    if (so->Type != APEX64_SYNC_TYPE_MUTEX) { op_st = STATUS_INVALID_HANDLE; break; }
+                    if (so->Recursion == 0U || so->MutexOwnerProcIdx != cur_pidx || so->MutexOwnerTid != cur_tid) {
+                        op_st = STATUS_MUTANT_NOT_OWNED;
+                        break;
+                    }
+                    so->Recursion--;
+                    if (so->Recursion == 0U) {
+                        so->MutexOwnerTid     = 0ULL;
+                        so->MutexOwnerProcIdx = 0U;
+                        ps64_wake_sync_waiters_locked();
+                    }
+                    break;
+                case APEX64_SYNC_OP_SEM_RELEASE: {
+                    if (so->Type != APEX64_SYNC_TYPE_SEMAPHORE) { op_st = STATUS_INVALID_HANDLE; break; }
+                    int32_t rel = (int32_t)(uint32_t)a2;
+                    if (rel <= 0) { op_st = STATUS_INVALID_PARAMETER; break; }
+                    int64_t next_c = (int64_t)so->Count + (int64_t)rel;
+                    if (next_c > (int64_t)so->MaxCount) {
+                        op_st = STATUS_SEMAPHORE_LIMIT_EXCEEDED;
+                        break;
+                    }
+                    prev_cnt  = so->Count;
+                    so->Count = (int32_t)next_c;
+                    ps64_wake_sync_waiters_locked();
+                    break;
+                }
+                default:
+                    op_st = STATUS_INVALID_PARAMETER;
+                    break;
+            }
+            Ke64ReleaseSpinLockIrqRestore(&g_SchedLock64, &ls);
+
+            if (NT_SUCCESS(op_st) && write_prev) {
+                APEX_TRY {
+                    *(int32_t *)(uintptr_t)a3 = prev_cnt;
+                } APEX_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
+                    op_st = ApexGetExceptionCode();
+                } APEX_END;
+            }
+            return (int64_t)op_st;
+        }
+
+        case SYSCALL64_WAIT_OBJECTS: {
+            uint32_t count = (uint32_t)a1;
+            BOOLEAN wait_all = (a2 != 0ULL) ? TRUE : FALSE;
+            uint32_t timeout_ms = (uint32_t)a3;
+            if (a0 == 0ULL || a0 >= MM_USER_PROBE_ADDRESS64 ||
+                count == 0U || count > APEX64_MAX_WAIT_HANDLES) {
+                return STATUS_INVALID_PARAMETER;
+            }
+            uint64_t khandles[APEX64_MAX_WAIT_HANDLES];
+            volatile NTSTATUS cp_st = STATUS_SUCCESS;
+            APEX_TRY {
+                ProbeForRead((const void *)(uintptr_t)a0, (SIZE_T)count * sizeof(uint64_t), 8U);
+                const uint64_t *uh = (const uint64_t *)(uintptr_t)a0;
+                for (uint32_t i = 0U; i < count; ++i) khandles[i] = uh[i];
+            } APEX_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
+                cp_st = ApexGetExceptionCode();
+            } APEX_END;
+            if (!NT_SUCCESS(cp_st)) return cp_st;
+
+            if (wait_all) {
+                for (uint32_t i = 0U; i < count; ++i) {
+                    for (uint32_t j = i + 1U; j < count; ++j) {
+                        if (khandles[i] == khandles[j]) return STATUS_INVALID_PARAMETER;
+                    }
+                }
+            }
+
+            uint32_t cur = g_CurUserThreadIdx64;
+            uint32_t cur_pidx = ps64_current_proc_idx();
+            KLOCK_STATE64 ls;
+            Ke64AcquireSpinLockIrqSave(&g_SchedLock64, DISPATCH_LEVEL, &ls);
+            uint64_t cur_tid = (cur < MAX_USER_THREADS64 && g_UserThreads64[cur].Active)
+                             ? g_UserThreads64[cur].Tid : 1ULL;
+            NTSTATUS wst = STATUS_SUCCESS;
+            int rc = ps64_try_satisfy_wait_locked(cur_pidx, cur_tid, khandles, count, wait_all, &wst);
+            if (rc != 0) {
+                Ke64ReleaseSpinLockIrqRestore(&g_SchedLock64, &ls);
+                return (int64_t)wst;
+            }
+            if (timeout_ms == 0U) {
+                Ke64ReleaseSpinLockIrqRestore(&g_SchedLock64, &ls);
+                return (int64_t)STATUS_TIMEOUT;
+            }
+            if (!frame || !g_InUser64 || cur >= MAX_USER_THREADS64 || !g_UserThreads64[cur].Active) {
+                Ke64ReleaseSpinLockIrqRestore(&g_SchedLock64, &ls);
+                return (int64_t)STATUS_PENDING;
+            }
+            BOOLEAN has_to = (timeout_ms != 0xFFFFFFFFU) ? TRUE : FALSE;
+            if (!has_to && !ps64_has_other_live_progress_locked(cur)) {
+                Ke64ReleaseSpinLockIrqRestore(&g_SchedLock64, &ls);
+                return (int64_t)STATUS_POSSIBLE_DEADLOCK;
+            }
+            PS64_USER_THREAD *t = &g_UserThreads64[cur];
+            ps64_snapshot_frame_to_thread(t, frame);
+            ps64_clear_thread_wait(t);
+            t->State      = THR64_BLOCKED_SYNC;
+            t->WaitAll    = wait_all;
+            t->WaitCount  = (uint8_t)count;
+            t->HasTimeout = has_to;
+            t->WakeTick   = has_to ? (g_BspPcr64.TickCount + ps64_ms_to_ticks(timeout_ms)) : 0ULL;
+            t->WaitSeq    = g_NextWaitSeq64++;
+            for (uint32_t i = 0U; i < count; ++i) t->WaitHandles[i] = khandles[i];
+            uint64_t cur_cr3 = t->Cr3Phys;
+            ps64_switch_or_idle_noreturn(&ls, cur, cur_cr3, TRUE);
+        }
+
+        case SYSCALL64_SLEEP: {
+            uint32_t ms = (uint32_t)a0;
+            uint32_t cur = g_CurUserThreadIdx64;
+            if (!frame || !g_InUser64 || cur >= MAX_USER_THREADS64 || !g_UserThreads64[cur].Active) {
+                return STATUS_SUCCESS;
+            }
+            KLOCK_STATE64 ls;
+            Ke64AcquireSpinLockIrqSave(&g_SchedLock64, DISPATCH_LEVEL, &ls);
+            if (ms == 0U) {
+                BOOLEAN other_ready = FALSE;
+                for (uint32_t i = 0U; i < MAX_USER_THREADS64; ++i) {
+                    if (i != cur && g_UserThreads64[i].Active && !g_UserThreads64[i].Exited &&
+                        g_UserThreads64[i].State == THR64_READY) {
+                        other_ready = TRUE;
+                        break;
+                    }
+                }
+                if (!other_ready) {
+                    Ke64ReleaseSpinLockIrqRestore(&g_SchedLock64, &ls);
+                    return STATUS_SUCCESS;
+                }
+                PS64_USER_THREAD *t = &g_UserThreads64[cur];
+                ps64_snapshot_frame_to_thread(t, frame);
+                t->TrapFrame.Rax = (uint64_t)(int64_t)STATUS_SUCCESS;
+                ps64_clear_thread_wait(t);
+                uint64_t cur_cr3 = t->Cr3Phys;
+                ps64_switch_or_idle_noreturn(&ls, cur, cur_cr3, TRUE);
+            }
+            if (ms == 0xFFFFFFFFU && !ps64_has_other_live_progress_locked(cur)) {
+                Ke64ReleaseSpinLockIrqRestore(&g_SchedLock64, &ls);
+                return (int64_t)STATUS_POSSIBLE_DEADLOCK;
+            }
+            PS64_USER_THREAD *t = &g_UserThreads64[cur];
+            ps64_snapshot_frame_to_thread(t, frame);
+            ps64_clear_thread_wait(t);
+            t->State      = THR64_BLOCKED_SLEEP;
+            t->HasTimeout = (ms != 0xFFFFFFFFU) ? TRUE : FALSE;
+            t->WakeTick   = t->HasTimeout ? (g_BspPcr64.TickCount + ps64_ms_to_ticks(ms)) : 0ULL;
+            t->WaitSeq    = g_NextWaitSeq64++;
+            uint64_t cur_cr3 = t->Cr3Phys;
+            ps64_switch_or_idle_noreturn(&ls, cur, cur_cr3, TRUE);
+        }
+
         default:
             return STATUS_INVALID_SYSTEM_SERVICE;
     }
@@ -3116,8 +4011,9 @@ NTSTATUS Ps64RunNativePeImageEx(const uint8_t *raw_pe, SIZE_T raw_size, PCSTR na
     if (proc_cr3 == 0) return STATUS_NO_MEMORY;
     __asm__ __volatile__ ("movq %0, %%cr3" : : "r"(proc_cr3) : "memory");
 
-    /* Fresh per-process tables & anonymous pipes for isolated address space */
+    /* Fresh per-process tables, anonymous pipes & sync objects for isolated address space */
     ps64_reset_all_pipes();
+    ps64_reset_all_sync_objs();
     for (uint32_t pi = 0; pi < MAX_USER_PROCS64; ++pi) {
         ps64_init_proc_slot(pi);
     }
@@ -3173,6 +4069,7 @@ NTSTATUS Ps64RunNativePeImageEx(const uint8_t *raw_pe, SIZE_T raw_size, PCSTR na
         g_UserThreads64[i].TebVa     = 0ULL;
         g_UserThreads64[i].StackBase = 0ULL;
         g_UserThreads64[i].StackSize = 0ULL;
+        ps64_clear_thread_wait(&g_UserThreads64[i]);
     }
     g_UserThreads64[0].Active  = TRUE;
     g_UserThreads64[0].Exited  = FALSE;
@@ -3211,6 +4108,7 @@ cleanup:
         g_UserThreads64[i].Exited  = FALSE;
         g_UserThreads64[i].ProcIdx = 0U;
         g_UserThreads64[i].Cr3Phys = 0ULL;
+        ps64_clear_thread_wait(&g_UserThreads64[i]);
     }
     if (g_LdrOwnerProcIdx64 != 0U) {
         LdrRestoreModuleTable(g_UserProcs64[0].LdrModules);
@@ -3231,6 +4129,7 @@ cleanup:
     g_UserProcs64[0].InUse   = FALSE;
     g_UserProcs64[0].Cr3Phys = 0ULL;
     ps64_reset_all_pipes();
+    ps64_reset_all_sync_objs();
     Mm64DestroyAddressSpace(proc_cr3);
     if (NT_SUCCESS(st) && out_exit) *out_exit = exit_st;
     return st;
@@ -3252,49 +4151,30 @@ void __attribute__((noreturn)) Ps64TerminateCurrentNative(NTSTATUS exit_status) 
                 LdrRestoreModuleTable(g_UserProcs64[0].LdrModules);
                 g_LdrOwnerProcIdx64 = 0U;
             }
+            uint64_t child_old_cr3 = g_UserProcs64[cur_p].Cr3Phys;
             for (uint32_t i = 0U; i < MAX_USER_THREADS64; ++i) {
                 if (g_UserThreads64[i].Active && g_UserThreads64[i].ProcIdx == cur_p) {
+                    ps64_abandon_thread_mutexes_locked(cur_p, g_UserThreads64[i].Tid);
                     g_UserThreads64[i].Active  = FALSE;
                     g_UserThreads64[i].Exited  = FALSE;
                     g_UserThreads64[i].ProcIdx = 0U;
                     g_UserThreads64[i].Cr3Phys = 0ULL;
+                    ps64_clear_thread_wait(&g_UserThreads64[i]);
                 }
             }
             g_UserProcs64[cur_p].Exited     = TRUE;
             g_UserProcs64[cur_p].ExitStatus = exit_status;
+            ps64_wake_sync_waiters_locked();
             uint64_t cr3_to_free = 0ULL;
             ps64_try_reap_child_locked(cur_p, &cr3_to_free);
-
-            uint32_t next = MAX_USER_THREADS64;
-            for (uint32_t i = 0U; i < MAX_USER_THREADS64; ++i) {
-                if (g_UserThreads64[i].Active && !g_UserThreads64[i].Exited) {
-                    next = i;
-                    break;
-                }
-            }
-            if (next < MAX_USER_THREADS64) {
-                BOOLEAN any_extra = FALSE;
-                for (uint32_t i = 1U; i < MAX_USER_THREADS64; ++i) {
-                    if (g_UserThreads64[i].Active) { any_extra = TRUE; break; }
-                }
-                if (!any_extra) g_PreemptMode64 = FALSE;
-                uint64_t next_cr3 = g_UserThreads64[next].Cr3Phys;
-                g_CurUserThreadIdx64 = next;
-                g_BounceFrame64 = g_UserThreads64[next].TrapFrame;
-                for (uint32_t bi = 0; bi < 512U; ++bi) g_BounceFx64[bi] = g_UserThreads64[next].FxSaveArea[bi];
-                if (next_cr3 != 0ULL) {
-                    __asm__ __volatile__ ("movq %0, %%cr3" : : "r"(next_cr3) : "memory");
-                    g_CrossCr3Switches64++;
-                }
-                KiSetUserTebGs64(g_UserThreads64[next].TebVa);
+            if (cr3_to_free != 0ULL && g_UserProcs64[0].Cr3Phys != 0ULL && cr3_to_free != g_UserProcs64[0].Cr3Phys) {
+                __asm__ __volatile__ ("movq %0, %%cr3" : : "r"(g_UserProcs64[0].Cr3Phys) : "memory");
                 ls.SavedRflags &= ~0x200ULL;
                 Ke64ReleaseSpinLockIrqRestore(&g_SchedLock64, &ls);
-                if (cr3_to_free != 0ULL && cr3_to_free != next_cr3) {
-                    Mm64DestroyAddressSpace(cr3_to_free);
-                }
-                KiResumeUserTrapFrame64(&g_BounceFrame64, g_BounceFx64);
+                Mm64DestroyAddressSpace(cr3_to_free);
+                Ke64AcquireSpinLockIrqSave(&g_SchedLock64, DISPATCH_LEVEL, &ls);
             }
-            Ke64ReleaseSpinLockIrqRestore(&g_SchedLock64, &ls);
+            ps64_switch_or_idle_noreturn(&ls, cur_t, child_old_cr3, FALSE);
         }
     }
     g_PreemptMode64 = FALSE;
@@ -3385,11 +4265,13 @@ BOOLEAN Ps64RunPreemptiveTest64(const uint8_t *code_bin, SIZE_T code_size) {
     g_UserProcs64[0].PrimaryTid = 1ULL;
     g_UserProcs64[0].Cr3Phys    = proc_cr3;
 
+    ps64_reset_all_sync_objs();
     for (uint32_t i = 0; i < MAX_USER_THREADS64; ++i) {
         g_UserThreads64[i].Active  = FALSE;
         g_UserThreads64[i].Exited  = FALSE;
         g_UserThreads64[i].ProcIdx = 0U;
         g_UserThreads64[i].Cr3Phys = 0ULL;
+        ps64_clear_thread_wait(&g_UserThreads64[i]);
     }
 
     /* Thread 0 (A) */

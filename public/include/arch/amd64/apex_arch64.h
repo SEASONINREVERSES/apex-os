@@ -26,6 +26,10 @@ typedef struct __attribute__((packed)) _KTRAP_FRAME64 {
     uint64_t Rip, Cs, Rflags, Rsp, Ss;
 } KTRAP_FRAME64, *PKTRAP_FRAME64;
 
+_Static_assert(sizeof(KTRAP_FRAME64) == 176, "KTRAP_FRAME64 must be 176 bytes (22 qwords)");
+_Static_assert(offsetof(KTRAP_FRAME64, Rax) == 112, "KTRAP_FRAME64.Rax offset must match arch64_asm.S");
+_Static_assert(offsetof(KTRAP_FRAME64, Rip) == 136, "KTRAP_FRAME64.Rip offset must match arch64_asm.S");
+
 /* 64-bit KPCR anchored at IA32_KERNEL_GS_BASE (Ring 0 GS:[0x00]) */
 typedef struct _KPCR64 {
     uint64_t ExceptionList;       /* 0x00 */
@@ -227,6 +231,10 @@ uint64_t Ke64GetCurrentUserTid(void);
 #define SYSCALL64_WAIT_PROCESS       0x001CU
 #define SYSCALL64_QUERY_PROC_INFO    0x001DU
 #define SYSCALL64_SET_HANDLE_INFO    0x001EU
+#define SYSCALL64_SYNC_CREATE        0x001FU
+#define SYSCALL64_SYNC_OP            0x0020U
+#define SYSCALL64_WAIT_OBJECTS       0x0021U
+#define SYSCALL64_SLEEP              0x0022U
 
 /* Milestone 19: Dual-CR3 Child Processes & Anonymous Pipes */
 #define APEX64_PIPE_BUF_SIZE         2048U
@@ -244,6 +252,33 @@ uint64_t Ke64GetCurrentUserTid(void);
 #define APEX64_PROC_INFO_OPEN_FILES   6ULL
 #define APEX64_PROC_INFO_ACTIVE_PIPES 7ULL
 #define APEX64_PROC_INFO_ACTIVE_PROCS 8ULL
+#define APEX64_PROC_INFO_ACTIVE_SYNC  9ULL
+#define APEX64_PROC_INFO_BLOCK_SWITCH 10ULL
+#define APEX64_PROC_INFO_IDLE_HLT     11ULL
+#define APEX64_PROC_INFO_STD_FLAGS    12ULL
+
+/* Milestone 24: Bounded Blocking Synchronization Primitives */
+#define APEX64_MAX_SYNC_OBJS          32U
+#define APEX64_SYNC_HANDLE_BASE       0x7000ULL
+#define APEX64_MAX_WAIT_HANDLES       8U
+#define APEX64_MAX_MUTEX_RECURSION    0x7FFFFFFFU
+#define APEX64_SYNC_TYPE_EVENT        1U
+#define APEX64_SYNC_TYPE_MUTEX        2U
+#define APEX64_SYNC_TYPE_SEMAPHORE    3U
+#define APEX64_SYNC_OP_EVENT_SET      1U
+#define APEX64_SYNC_OP_EVENT_RESET    2U
+#define APEX64_SYNC_OP_MUTEX_RELEASE  3U
+#define APEX64_SYNC_OP_SEM_RELEASE    4U
+#define APEX64_STD_FLAG_STDIN_PIPE    0x1ULL
+#define APEX64_STD_FLAG_STDOUT_PIPE   0x2ULL
+#define APEX64_STD_FLAG_STDERR_PIPE   0x4ULL
+#define STATUS_ABANDONED_WAIT_0       ((NTSTATUS)0x00000080L)
+#define STATUS_TIMEOUT                ((NTSTATUS)0x00000102L)
+#define STATUS_END_OF_FILE            ((NTSTATUS)0xC0000011L)
+#define STATUS_MUTANT_NOT_OWNED       ((NTSTATUS)0xC0000046L)
+#define STATUS_SEMAPHORE_LIMIT_EXCEEDED ((NTSTATUS)0xC0000047L)
+#define STATUS_MUTANT_LIMIT_EXCEEDED  ((NTSTATUS)0xC0000191L)
+#define STATUS_POSSIBLE_DEADLOCK      ((NTSTATUS)0xC0000194L)
 
 typedef struct _APEX64_CREATE_PROC_REQ {
     uint64_t AppNamePtr;
@@ -326,6 +361,7 @@ typedef struct _APEX64_GUI_STATS {
 void Win32k64QueryLastProcessLeaks(uint32_t *out_wins, uint32_t *out_brushes, uint32_t *out_dcs);
 void Win32k64ResetAllState(void);
 void Ps64QueryResourceCounts(uint32_t *out_files, uint32_t *out_pipes, uint32_t *out_procs);
+uint32_t Ps64QueryActiveSyncCount(void);
 
 BOOLEAN  Ps64RunPreemptiveTest64(const uint8_t *code_bin, SIZE_T code_size);
 

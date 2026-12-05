@@ -5,7 +5,7 @@
 .code64
 
 .extern KiTrapHandler64
-.extern KiDispatchSyscall64
+.extern KiDispatchSyscall64Ex
 
 .global KiFlushGdt64
 .type KiFlushGdt64, @function
@@ -107,35 +107,68 @@ KiSystemCall64Entry:
     movq %rsp, %gs:0x28
     movq %gs:0x20, %rsp
 
-    pushq %rcx
-    pushq %r11
-    pushq %rdi
-    pushq %rsi
-    pushq %rdx
-    pushq %r8
-    pushq %r9
-    pushq %r10
-    pushq %gs:0x28
+    /* Push full 176-byte KTRAP_FRAME64 matching isr64_common for kernel blocking/restart */
+    pushq $0x1B             /* Ss */
+    pushq %gs:0x28          /* Rsp (user RSP) */
+    pushq %r11              /* Rflags (user RFLAGS saved by SYSCALL) */
+    pushq $0x23             /* Cs */
+    pushq %rcx              /* Rip (user next RIP saved by SYSCALL) */
+    pushq $0                /* ErrCode */
+    pushq $0x80             /* Vector (synthetic syscall marker) */
+    pushq %rax              /* Rax (original syscall ordinal) */
+    pushq %rcx              /* Rcx */
+    pushq %rdx              /* Rdx (a1) */
+    pushq %rbx              /* Rbx */
+    pushq %rbp              /* Rbp */
+    pushq %rsi              /* Rsi */
+    pushq %rdi              /* Rdi */
+    pushq %r8               /* R8  (a2) */
+    pushq %r9               /* R9  (a3) */
+    pushq %r10              /* R10 (a0) */
+    pushq %r11              /* R11 */
+    pushq %r12              /* R12 */
+    pushq %r13              /* R13 */
+    pushq %r14              /* R14 */
+    pushq %r15              /* R15 */
+
+    movq %rsp, %rbx         /* Callee-saved pointer to KTRAP_FRAME64 */
+    andq $-16, %rsp         /* Enforce SysV ABI 16-byte stack alignment */
 
     sti
 
-    movq %rax, %rdi
-    movq %r10, %rsi
-    movq %r8,  %rcx
-    movq %r9,  %r8
-    call KiDispatchSyscall64
+    movq %rax, %rdi         /* arg1: ordinal */
+    movq %r10, %rsi         /* arg2: a0 */
+    /* %rdx already holds arg3: a1 */
+    movq %r8,  %rcx         /* arg4: a2 */
+    movq %r9,  %r8          /* arg5: a3 */
+    movq %rbx, %r9          /* arg6: PKTRAP_FRAME64 frame */
+    call KiDispatchSyscall64Ex
 
     cli
 
-    popq %gs:0x28
+    movq %rbx, %rsp
+    movq %rax, 112(%rsp)    /* frame->Rax = return value (offsetof == 112) */
+
+    popq %r15
+    popq %r14
+    popq %r13
+    popq %r12
+    popq %r11
     popq %r10
     popq %r9
     popq %r8
-    popq %rdx
-    popq %rsi
     popq %rdi
-    popq %r11
+    popq %rsi
+    popq %rbp
+    popq %rbx
+    popq %rdx
     popq %rcx
+    popq %rax
+    addq $16, %rsp          /* Vector, ErrCode */
+    popq %rcx               /* Rip for sysretq */
+    addq $8, %rsp           /* Cs */
+    popq %r11               /* Rflags for sysretq */
+    popq %gs:0x28           /* user Rsp */
     movq %gs:0x28, %rsp
     swapgs
     sysretq

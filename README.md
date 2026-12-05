@@ -6,8 +6,8 @@ Clean-room, MIT-licensed NT-inspired operating system written in freestanding C 
 
 ## Current Status & Versioning
 
-- **Working tree version:** `v0.3.0-m23` — **Milestone 23** (interactive external GUI input and window routing, plus full rename back to **Apex OS** and documentation reconciliation). Pending live M23 CI run until pushed.
-- **Latest verified CI baseline:** **`v0.2.39-m22`** (commit `f1b8414`, [CI Run #70](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47535333407) — public CI result and artifact listings confirmed successful; sign-in-protected logs not directly inspected) following the fully inspected `v0.2.38c` baseline (commit `42b154e`, [CI Run #69](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47526285424/job/145693444952), `17/17` steps in `2m 57s`).
+- **Working tree version:** `v0.3.1-m24` — **Milestone 24** (kernel-level blocking synchronization primitives, `sti; hlt; cli` idle halt, deadlock detection, and full `stdin`/`stdout`/`stderr` console pipe redirection). Pending live M24 CI run until pushed.
+- **Latest verified CI baseline:** **`v0.3.0-m23`** (commit `f64f32d`, [CI Run #71](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47539760515/job/145735136798) — `19` passed, `1` skipped optional manual-dispatch freeze-tag check, `0` failed; workflow `3m 13s`, job `3m 9s`, full step list & M23 log inspected), following **`v0.2.39-m22`** (commit `f1b8414`, [CI Run #70](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47535333407)) and **`v0.2.38c`** (commit `42b154e`, [CI Run #69](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47526285424/job/145693444952), `17/17` steps in `2m 57s`).
 - **Frozen i386 reference:** Annotated tag **`i386-freeze-v0.2.38c`** (branch `i386-frozen`, commit `42b154e`).
 
 ## Architecture & Support Policy
@@ -19,11 +19,11 @@ Clean-room, MIT-licensed NT-inspired operating system written in freestanding C 
 
 ## Capabilities
 
-- **AMD64 Long Mode kernel (`4` ASM + `44` C = `48` sources):** 4-level PML4 paging, strict W^X, `EFER.NXE` enforcement, atomic `Mm64ProtectUserRegion`, rollback/page-table reclamation, `200 Hz` PIT Ring 3 preemption (`FXSAVE`/`FXRSTOR`, per-thread `TEB64` `IA32_GS_BASE`), IRQL spinlocks, isolated dual-CR3 child processes, `2,048 B` kernel anonymous pipes, bounded writable FAT32 (`\APEX\<8.3>`), and PS/2 keyboard (`IRQ1`) + mouse (`IRQ12`) ring-buffered input routing.
-- **PE32+ compatibility DLLs (`267` unique exports in `v0.3.0-m23`):** `KERNEL32.DLL` (`86`), `MSVCRT.DLL` (`138`), `USER32.DLL` (`31`, pure Ring 3 message pump, zero `KeUserModeCallback`), `GDI32.DLL` (`12`).
-- **External MinGW-w64 PE32+ executables:** `EXTHELLO.EXE`, `EXTM12.EXE`, `EXTCKSUM.EXE`, unmodified third-party `XXD.EXE` (`vim/src/xxd/xxd.c` `v9.1.1616`, exact byte-for-byte oracle), `EXTM17.EXE`, `EXTM18.EXE`, `EXTM19.EXE` + `EXTM19C.EXE`, `EXTM20.EXE` (single-window GUI), `EXTM21.EXE` (integrated `XXD.EXE` + pipe + writable FAT32 + concurrent thread + injected faults + Ring 3 GUI + fresh-boot persistence), and `EXTM23.EXE` *(M23: two overlapping interactive windows, PS/2 mouse hit-testing/click routing, focus/z-order, occlusion clipping, close-button focus transfer, stale-HWND rejection)*.
+- **AMD64 Long Mode kernel (`4` ASM + `44` C = `48` sources):** 4-level PML4 paging, strict W^X, `EFER.NXE` enforcement, atomic `Mm64ProtectUserRegion`, rollback/page-table reclamation, preemptive & blocking Ring 3 scheduler (`FXSAVE`/`FXRSTOR`, per-thread `TEB64` `IA32_GS_BASE`, `sti; hlt; cli` idle halt, FIFO wakeups, `Rip -= 2` pipe syscall restart, deadlock detection), bounded sync objects (`32` Event/Mutex/Semaphore slots, atomic `bWaitAll`, abandoned mutex tracking), IRQL spinlocks, isolated dual-CR3 child processes, `2,048 B` kernel anonymous `stdin`/`stdout`/`stderr` pipes, bounded writable FAT32 (`\APEX\<8.3>`), and PS/2 keyboard (`IRQ1`) + mouse (`IRQ12`) ring-buffered input routing.
+- **PE32+ compatibility DLLs (`275` unique exports in `v0.3.1-m24`):** `KERNEL32.DLL` (`94`, `+8` in M24), `MSVCRT.DLL` (`138`, split `stderr` + buffered `stdin` pipe reading in M24), `USER32.DLL` (`31`, pure Ring 3 message pump, zero `KeUserModeCallback`), `GDI32.DLL` (`12`).
+- **External MinGW-w64 PE32+ executables:** `EXTHELLO.EXE`, `EXTM12.EXE`, `EXTCKSUM.EXE`, unmodified third-party `XXD.EXE` (`vim/src/xxd/xxd.c` `v9.1.1616`, exact byte-for-byte file & `stdin`-pipe oracle), `EXTM17.EXE`, `EXTM18.EXE`, `EXTM19.EXE` + `EXTM19C.EXE`, `EXTM20.EXE` (single-window GUI), `EXTM21.EXE` (integrated `XXD.EXE` + pipe + writable FAT32 + concurrent thread + injected faults + Ring 3 GUI + fresh-boot persistence), `EXTM23.EXE` (two overlapping interactive windows, PS/2 hit-testing/click routing, focus/z-order, occlusion clipping, close-button focus transfer, stale-HWND rejection), and `EXTM24.EXE` + `EXTM24C.EXE` *(M24: blocking sync primitives, atomic `WaitForMultipleObjects`, idle-halt verification, deadlock rejection, `6,144 B` simultaneous `stdin`/`stdout`/`stderr` streaming, broken-pipe/early-exit cases, unmodified `XXD.EXE` fed via `stdin` pipe)*.
 - **Shared executive & kernel subsystems (`39` C sources):** FAT32, TJF journaled FS (`USA` fixup, torn-write detection, ARIES WAL), Security Reference Monitor (DACL/SACL), registry hive (`SYSTEM.HIV`), LPC/OB/IO, BGA `800x600x32` linear framebuffer + `win32k` compositor, `13` built-in kernel-linked app entrypoints.
-- **Automated CI verification:** Native host tests (64-bit ASan+UBSan + `-m32` `lib/apex_ldr/ldr.c` `20,000`-op fuzzer), `isa-debug-exit` QEMU boots, rootless `fsck.fat`/`mcopy` SHA-256 disk checks, serial-synced headless QMP `screendump` PPM P6 pixel verification (`frame0` bit-exact teardown), and `69/69` negative log/PPM mutation self-tests (`54/54` prior + `15` M23).
+- **Automated CI verification:** Native host tests (64-bit ASan+UBSan + `-m32` `lib/apex_ldr/ldr.c` `20,000`-op fuzzer), `isa-debug-exit` QEMU boots, rootless `fsck.fat`/`mcopy` SHA-256 disk checks, serial-synced headless QMP `screendump` PPM P6 pixel verification (`frame0` bit-exact teardown), and `77/77` negative log/PPM mutation self-tests (`69/69` prior + `8` M24).
 
 ## Roadmap (`v0.3.0` – `v0.4.0` Targets)
 
@@ -31,8 +31,8 @@ Versions below are acceptance targets, not claims of implementation (`docs/ROADM
 
 | Milestone | Target | Main Outcome |
 | :--- | :--- | :--- |
-| **M23** | `v0.3.0` | Interactive external GUI input and window routing *(in progress)* |
-| **M24** | `v0.3.1` | Blocking synchronization and complete console redirection |
+| **M23** | `v0.3.0` | Interactive external GUI input and window routing *(verified, Run #71)* |
+| **M24** | `v0.3.1` | Blocking synchronization and complete console redirection *(implemented, pending CI)* |
 | **M25** | `v0.3.2` | Practical filesystem namespace and file operations (8.3, ATA PIO) |
 | **M26** | `v0.3.3` | Bitmap-backed GUI rendering and reusable controls |
 | **M27** | `v0.3.4` | Broader, independently verified third-party utility compatibility |
@@ -68,7 +68,8 @@ Reproduce the frozen i386 baseline from a clean detached git worktree:
 ## Key Documentation
 
 - `docs/STATUS.md` — Component maturity matrix, CI evidence, and export/test counts
-- `docs/ROADMAP.md` — Reconciled M1–M22 history and `v0.3.0`–`v0.4.0` interactive platform roadmap
+- `docs/ROADMAP.md` — Reconciled M1–M23 history and `v0.3.0`–`v0.4.0` interactive platform roadmap
+- `docs/SYNC_AND_CONSOLE_REDIR_POLICY.md` — Milestone 24 blocking scheduler, sync object bounds, locking order, and `stdin`/`stdout`/`stderr` redirection policy
 - `docs/GUI_INPUT_ROUTING_POLICY.md` — Milestone 23 PS/2 mouse/keyboard routing, z-order, occlusion, and failure semantics
 - `docs/I386_FREEZE_BASELINE.md` — Frozen i386 baseline record (`i386-freeze-v0.2.38c`, `42b154e`, Run #69)
 - `docs/CI_POLICY.md` — Required vs. temporary CI checks, negative self-test inventory, and retirement triggers
