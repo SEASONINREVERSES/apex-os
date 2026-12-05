@@ -439,6 +439,19 @@ def run_live_gui(args: argparse.Namespace) -> int:
                 print("  " + line)
             if needle in line:
                 return line
+            if "FAIL" not in needle and "STOP:" not in needle:
+                if any(f in line for f in ("[EXTM21] FAIL", "[EXTM21_64] FAIL", "*** STOP:", "DOUBLE KERNEL EXCEPTION")):
+                    drain_end = time.monotonic() + 0.5
+                    while time.monotonic() < drain_end:
+                        try:
+                            extra = line_q.get(timeout=0.1)
+                        except queue.Empty:
+                            break
+                        if extra is None:
+                            break
+                        if any(k in extra for k in ("[M21_", "[EXTM21", "[CI64]", "STOP:")):
+                            print("  " + extra)
+                    raise RuntimeError(f"Guest failure before {needle!r}: {line}")
 
     qmp: QmpClient | None = None
     try:
@@ -555,6 +568,19 @@ def run_verify_persist(args: argparse.Namespace) -> int:
                 print("  " + line)
             if needle in line:
                 return line
+            if "FAIL" not in needle and "STOP:" not in needle:
+                if any(f in line for f in ("[EXTM21] FAIL", "[EXTM21_64] FAIL", "*** STOP:", "DOUBLE KERNEL EXCEPTION")):
+                    drain_end = time.monotonic() + 0.5
+                    while time.monotonic() < drain_end:
+                        try:
+                            extra = line_q.get(timeout=0.1)
+                        except queue.Empty:
+                            break
+                        if extra is None:
+                            break
+                        if any(k in extra for k in ("[EXTM21", "[CI64]", "STOP:")):
+                            print("  " + extra)
+                    raise RuntimeError(f"Guest Boot 2 failure before {needle!r}: {line}")
 
     try:
         wait_for("[PHASE 8 AMD64 GRAPHICAL SERVER READY]")

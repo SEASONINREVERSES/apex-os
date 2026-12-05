@@ -71,6 +71,7 @@ typedef struct _PS64_USER_PROCESS {
     uint32_t         PipeWrMask;
     uint32_t         NonInheritRdMask;
     uint32_t         NonInheritWrMask;
+    uint32_t         WorkerThrHandleMask;
     char             CmdLine[256];
     APEX64_FILE_SLOT FileHandles[APEX64_MAX_FILE_HANDLES];
     APEX_LDR_MODULE  LdrModules[APEX_LDR_MAX_MODULES];
@@ -476,8 +477,9 @@ static void ps64_release_proc_handles(uint32_t pidx) {
             g_Pipes64[pi].Count = 0U;
         }
     }
-    pr->NonInheritRdMask = 0U;
-    pr->NonInheritWrMask = 0U;
+    pr->NonInheritRdMask    = 0U;
+    pr->NonInheritWrMask    = 0U;
+    pr->WorkerThrHandleMask = 0U;
     pr->StdOutPipe       = -1;
     pr->StdErrPipe       = -1;
     Ke64ReleaseSpinLockIrqRestore(&g_PipeLock64, &pls);
@@ -498,9 +500,10 @@ static void ps64_init_proc_slot(uint32_t pidx) {
     pr->StdErrPipe       = -1;
     pr->PipeRdMask       = 0U;
     pr->PipeWrMask       = 0U;
-    pr->NonInheritRdMask = 0U;
-    pr->NonInheritWrMask = 0U;
-    pr->CmdLine[0]       = '\0';
+    pr->NonInheritRdMask    = 0U;
+    pr->NonInheritWrMask    = 0U;
+    pr->WorkerThrHandleMask = 0U;
+    pr->CmdLine[0]          = '\0';
     for (ULONG i = 0; i < APEX64_MAX_FILE_HANDLES; ++i) {
         pr->FileHandles[i].InUse       = FALSE;
         pr->FileHandles[i].Writable    = FALSE;
@@ -2009,6 +2012,19 @@ NTSTATUS KiDispatchSyscall64(uint64_t ordinal, uint64_t a0, uint64_t a1, uint64_
                 if (cr3_to_free != 0ULL) Mm64DestroyAddressSpace(cr3_to_free);
                 return STATUS_SUCCESS;
             }
+            if (a0 >= 0x2001ULL && a0 < (0x2000ULL + MAX_USER_THREADS64)) {
+                uint32_t slot = (uint32_t)(a0 - 0x2000ULL);
+                uint32_t bit  = (1U << slot);
+                KLOCK_STATE64 ls;
+                Ke64AcquireSpinLockIrqSave(&g_SchedLock64, DISPATCH_LEVEL, &ls);
+                if ((cur_pr->WorkerThrHandleMask & bit) == 0U) {
+                    Ke64ReleaseSpinLockIrqRestore(&g_SchedLock64, &ls);
+                    return STATUS_INVALID_HANDLE;
+                }
+                cur_pr->WorkerThrHandleMask &= ~bit;
+                Ke64ReleaseSpinLockIrqRestore(&g_SchedLock64, &ls);
+                return STATUS_SUCCESS;
+            }
             if (a0 < APEX64_FILE_HANDLE_BASE || a0 >= APEX64_FILE_HANDLE_BASE + APEX64_MAX_FILE_HANDLES) {
                 return STATUS_INVALID_HANDLE;
             }
@@ -2742,6 +2758,7 @@ NTSTATUS KiDispatchSyscall64(uint64_t ordinal, uint64_t a0, uint64_t a1, uint64_
                 g_UserThreads64[slot].TrapFrame.Rsp    = w_stack_top - 40ULL;
                 g_UserThreads64[slot].TrapFrame.Ss     = 0x1BULL;
             }
+            g_UserProcs64[cur_pidx].WorkerThrHandleMask |= (1U << slot);
             g_UserThreads64[slot].Exited = FALSE;
             g_PreemptMode64 = TRUE;
             Ke64ReleaseSpinLockIrqRestore(&g_SchedLock64, &ls);

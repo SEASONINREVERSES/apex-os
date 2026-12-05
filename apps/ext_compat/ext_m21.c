@@ -181,7 +181,9 @@ typedef struct _APEX64_GUI_STATS {
     uint32_t ActiveWindows;
     uint32_t ActiveBrushes;
     uint32_t ActiveDcs;
-    uint32_t QueuedMsgs;
+    uint32_t ScreenWidth;
+    uint32_t ScreenHeight;
+    uint32_t Reserved;
 } APEX64_GUI_STATS;
 
 _Static_assert(sizeof(POINT64) == 8, "POINT64 size");
@@ -192,6 +194,7 @@ _Static_assert(sizeof(PAINTSTRUCT64) == 72, "PAINTSTRUCT64 size");
 _Static_assert(sizeof(SEC_ATTR64) == 24, "SEC_ATTR64 size");
 _Static_assert(sizeof(SI64A) == 104, "SI64A size");
 _Static_assert(sizeof(PI64) == 24, "PI64 size");
+_Static_assert(sizeof(APEX64_GUI_STATS) == 24, "APEX64_GUI_STATS size");
 
 /* KERNEL32.DLL imports */
 __declspec(dllimport) void *   __attribute__((ms_abi)) GetStdHandle(uint32_t nStdHandle);
@@ -290,8 +293,8 @@ static inline int64_t raw_syscall3(uint64_t num, uint64_t a0, uint64_t a1, uint6
     register uint64_t r9  __asm__("r9")  = 0ULL;
     __asm__ __volatile__ (
         "syscall"
-        : "=a"(ret)
-        : "a"(num), "r"(r10), "r"(rdx), "r"(r8), "r"(r9)
+        : "=a"(ret), "+r"(r10), "+r"(rdx), "+r"(r8), "+r"(r9)
+        : "a"(num)
         : "rcx", "r11", "memory"
     );
     return ret;
@@ -341,12 +344,13 @@ static void write_u64(uint64_t v) {
 }
 
 static void fail_exit(const char *msg, uint32_t code) {
+    uint32_t saved_err = GetLastError();
     write_str("[EXTM21] FAIL: ");
     write_str(msg);
     write_str(" (code=");
     write_u64(code);
     write_str(", err=");
-    write_u64(GetLastError());
+    write_u64(saved_err);
     write_str(")\n");
     ExitProcess(code);
 }
@@ -777,9 +781,14 @@ void __attribute__((ms_abi)) WinMainCRTStartup(void) {
         fail_exit("concurrent XXD.EXE M16FIX run failed", 7U);
     }
 
-    (void)WaitForSingleObject(hWork, INFINITE);
+    if (WaitForSingleObject(hWork, INFINITE) != 0U) {
+        fail_exit("WaitForSingleObject worker failed", 8U);
+    }
     if (!CloseHandle(hWork)) {
         fail_exit("CloseHandle worker failed", 8U);
+    }
+    if (CloseHandle(hWork) != 0) {
+        fail_exit("double CloseHandle worker succeeded", 8U);
     }
     DeleteCriticalSection(&g_WorkCs);
     if (!g_WorkDone || g_WorkFail != 0U || g_WorkSum == 0U) {
@@ -880,7 +889,7 @@ void __attribute__((ms_abi)) WinMainCRTStartup(void) {
     }
     {
         void *hInj = CreateFileA("\\APEX\\M21INJ.TXT", GENERIC_WRITE, 0U, NULL_PTR,
-                                 CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL_PTR);
+                                 OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL_PTR);
         if (hInj == INVALID_HANDLE_VALUE) {
             fail_exit("reopen M21INJ.TXT failed", 64U);
         }
