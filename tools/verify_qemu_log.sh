@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+EXPECTED_M16="apps/ext_compat/m16_expected.txt"
+
 verify_log() {
     local log="$1"
     if [ ! -f "${log}" ]; then
@@ -23,6 +25,12 @@ verify_log() {
         '[DEPS64] Loader dependency edge cases PASS (zero-RVA, self-import, 2-DLL cycle, chain, refcount/page unwind, post-fail WIN32HEL OK)'
         '[ADV64] Adversarial sweep PASS'
         '[PREEMPT64] Timer-driven Ring 3 preemption PASS'
+        '[EXTM16_64] END_OUTPUT'
+        '[EXTM16_64] Unmodified third-party XXD.EXE PASS (0 leaked pages)'
+        '[EXTM17] Preemptive heap & coordinated DLL concurrency PASS (heap=OK, same_dll=OK, fail_interleave=OK, unload_vs_lookup=OK)'
+        '[EXTM17_64] Preemptive heap & loader concurrency PASS (0 leaked pages, 0 stale modules)'
+        '[EXTM18] Writable FAT32 PASS (multi_cluster=10000B, overwrite=128B, zero=0B, errors=OK, inject_fail=OK)'
+        '[EXTM18_64] Writable FAT32 application file tests PASS (0 leaked pages)'
         '[CI64] Guest completion signal: PASS (isa-debug-exit=33)'
         '[PS64] User-mode exception caught'
         '[SEC64] Security & W^X/NX tests PASS'
@@ -43,6 +51,39 @@ verify_log() {
             return 1
         fi
     done
+
+    # Strict byte-for-byte Milestone 16 output oracle (exact lines, order, and no extra output)
+    if [ ! -f "${EXPECTED_M16}" ]; then
+        echo "[VERIFY_QEMU] Missing expected fixture: ${EXPECTED_M16}" >&2
+        return 1
+    fi
+    local start_cnt end_cnt start_ln end_ln
+    start_cnt="$(grep -Fc "[PS64] Launching Ring 3 PE32+ 'XXD.EXE'" "${log}" || true)"
+    end_cnt="$(grep -Fc '[EXTM16_64] END_OUTPUT' "${log}" || true)"
+    if [ "${start_cnt}" -ne 1 ] || [ "${end_cnt}" -ne 1 ]; then
+        echo "[VERIFY_QEMU] Milestone 16 delimiter count invalid (start=${start_cnt}, end=${end_cnt}, expected 1 each)" >&2
+        return 1
+    fi
+    start_ln="$(grep -Fn "[PS64] Launching Ring 3 PE32+ 'XXD.EXE'" "${log}" | head -n 1 | cut -d: -f1)"
+    end_ln="$(grep -Fn '[EXTM16_64] END_OUTPUT' "${log}" | head -n 1 | cut -d: -f1)"
+    if [ -z "${start_ln}" ] || [ -z "${end_ln}" ] || [ "${start_ln}" -ge "${end_ln}" ]; then
+        echo "[VERIFY_QEMU] Milestone 16 delimiters out of order (start_line=${start_ln}, end_line=${end_ln})" >&2
+        return 1
+    fi
+    local m16_tmp
+    m16_tmp="$(mktemp)"
+    awk '
+        /\[PS64\] Launching Ring 3 PE32\+ '\''XXD\.EXE'\''/ { cap=1; next }
+        /\[EXTM16_64\] END_OUTPUT/ { cap=0; exit }
+        cap { sub(/\r$/, ""); print }
+    ' "${log}" > "${m16_tmp}"
+    if ! cmp -s "${EXPECTED_M16}" "${m16_tmp}"; then
+        echo "[VERIFY_QEMU] Milestone 16 XXD.EXE output mismatch against ${EXPECTED_M16}:" >&2
+        diff -u "${EXPECTED_M16}" "${m16_tmp}" >&2 || true
+        rm -f "${m16_tmp}"
+        return 1
+    fi
+    rm -f "${m16_tmp}"
 
     local w32_cnt
     w32_cnt="$(grep -Fc '[WIN32HELLO] Dynamic IAT -> KERNEL32.DLL!WriteConsoleA OK (TEB LastError=0x1337 PASS)' "${log}" || true)"
@@ -79,68 +120,135 @@ run_self_test() {
     tmpdir="$(mktemp -d)"
     trap 'rm -rf "${tmpdir}"' RETURN
 
-    # 1. Skipped [SEC64] suite
+    # 1. Missing [SEC64] PASS marker
     grep -Fv '[SEC64] Security & W^X/NX tests PASS' "${good_log}" > "${tmpdir}/m1.log" || true
     if verify_log "${tmpdir}/m1.log" 2>/dev/null; then
-        echo "[HARNESS_SELF_TEST] FAIL: missing [SEC64] was not rejected" >&2
-        return 1
+        echo "[HARNESS_SELF_TEST] FAIL: missing [SEC64] was not rejected" >&2; return 1
     fi
 
-    # 2. Skipped [WXTRANS64] suite
-    grep -Fv '[WXTRANS64]' "${good_log}" > "${tmpdir}/m2.log" || true
+    # 2. Missing [EXIT64] PASS marker
+    grep -Fv '[EXIT64]' "${good_log}" > "${tmpdir}/m2.log" || true
     if verify_log "${tmpdir}/m2.log" 2>/dev/null; then
-        echo "[HARNESS_SELF_TEST] FAIL: missing [WXTRANS64] was not rejected" >&2
-        return 1
+        echo "[HARNESS_SELF_TEST] FAIL: missing [EXIT64] was not rejected" >&2; return 1
     fi
 
-    # 3. Missing >4 GiB actual address proof
+    # 3. Missing >4 GiB VA marker
     grep -Fv 'actual=0x0000000200000000' "${good_log}" > "${tmpdir}/m3.log" || true
     if verify_log "${tmpdir}/m3.log" 2>/dev/null; then
-        echo "[HARNESS_SELF_TEST] FAIL: missing >4 GiB actual VA was not rejected" >&2
-        return 1
+        echo "[HARNESS_SELF_TEST] FAIL: missing >4 GiB VA marker was not rejected" >&2; return 1
     fi
 
-    # 4. Injected explicit FAIL line
+    # 4. Injected FAIL marker
     cp "${good_log}" "${tmpdir}/m4.log"
     echo "[SYNTH] Deliberate FAIL marker" >> "${tmpdir}/m4.log"
     if verify_log "${tmpdir}/m4.log" 2>/dev/null; then
-        echo "[HARNESS_SELF_TEST] FAIL: injected FAIL marker was not rejected" >&2
-        return 1
+        echo "[HARNESS_SELF_TEST] FAIL: injected FAIL marker was not rejected" >&2; return 1
     fi
 
-    # 5. Injected unexpected kernel STOP exception
+    # 5. Injected STOP exception
     cp "${good_log}" "${tmpdir}/m5.log"
-    echo "*** STOP: AMD64 KERNEL EXCEPTION (Code=0x7E) ***" >> "${tmpdir}/m5.log"
+    echo "*** STOP: AMD64 KERNEL EXCEPTION ***" >> "${tmpdir}/m5.log"
     if verify_log "${tmpdir}/m5.log" 2>/dev/null; then
-        echo "[HARNESS_SELF_TEST] FAIL: injected STOP exception was not rejected" >&2
-        return 1
+        echo "[HARNESS_SELF_TEST] FAIL: injected STOP exception was not rejected" >&2; return 1
     fi
 
-    # 6. Simulated hang / timeout before kernel prompt
-    grep -Fv 'apex64-krnl>' "${good_log}" > "${tmpdir}/m6.log" || true
+    # 6. Only 1 WIN32HELLO PASS instead of >=2
+    awk '
+        /\[WIN32HELLO\] Dynamic IAT -> KERNEL32\.DLL!WriteConsoleA OK \(TEB LastError=0x1337 PASS\)/ {
+            c++; if (c > 1) next;
+        }
+        { print }
+    ' "${good_log}" > "${tmpdir}/m6.log"
     if verify_log "${tmpdir}/m6.log" 2>/dev/null; then
-        echo "[HARNESS_SELF_TEST] FAIL: missing prompt (timeout) was not rejected" >&2
-        return 1
+        echo "[HARNESS_SELF_TEST] FAIL: single WIN32HELLO PASS was not rejected" >&2; return 1
     fi
 
-    # 7. Skipped [ADV64] adversarial sweep
-    grep -Fv '[ADV64]' "${good_log}" > "${tmpdir}/m7.log" || true
+    # 7. Missing [DEPS64] PASS marker
+    grep -Fv '[DEPS64]' "${good_log}" > "${tmpdir}/m7.log" || true
     if verify_log "${tmpdir}/m7.log" 2>/dev/null; then
-        echo "[HARNESS_SELF_TEST] FAIL: missing [ADV64] was not rejected" >&2
-        return 1
+        echo "[HARNESS_SELF_TEST] FAIL: missing [DEPS64] was not rejected" >&2; return 1
     fi
 
     # 8. Missing [CI64] guest completion signal
     grep -Fv '[CI64] Guest completion signal: PASS' "${good_log}" > "${tmpdir}/m8.log" || true
     if verify_log "${tmpdir}/m8.log" 2>/dev/null; then
-        echo "[HARNESS_SELF_TEST] FAIL: missing [CI64] completion signal was not rejected" >&2
-        return 1
+        echo "[HARNESS_SELF_TEST] FAIL: missing [CI64] completion signal was not rejected" >&2; return 1
     fi
 
-    echo "[HARNESS_SELF_TEST] PASS (8/8 negative log mutations rejected)"
+    # 9. Extra output line injected inside XXD.EXE output block
+    awk '
+        /\[EXTM16_64\] END_OUTPUT/ { print "00000030: 0000 0000  EXTRA"; }
+        { print }
+    ' "${good_log}" > "${tmpdir}/m9.log"
+    if verify_log "${tmpdir}/m9.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST] FAIL: extra XXD.EXE output line was not rejected" >&2; return 1
+    fi
+
+    # 10. Reordered lines inside XXD.EXE output block
+    awk '
+        /^00000000: / { saved=$0; next }
+        /^00000010: / { print; if (saved != "") { print saved; saved=""; } next }
+        { print }
+    ' "${good_log}" > "${tmpdir}/m10.log"
+    if verify_log "${tmpdir}/m10.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST] FAIL: reordered XXD.EXE output lines were not rejected" >&2; return 1
+    fi
+
+    # 11. Missing [PREEMPT64] PASS marker
+    grep -Fv '[PREEMPT64]' "${good_log}" > "${tmpdir}/m11.log" || true
+    if verify_log "${tmpdir}/m11.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST] FAIL: missing [PREEMPT64] was not rejected" >&2; return 1
+    fi
+
+    # 12. Missing [EXTM16_64] PASS marker
+    grep -Fv '[EXTM16_64] Unmodified third-party XXD.EXE PASS' "${good_log}" > "${tmpdir}/m12.log" || true
+    if verify_log "${tmpdir}/m12.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST] FAIL: missing [EXTM16_64] PASS was not rejected" >&2; return 1
+    fi
+
+    # 13. Duplicate XXD.EXE start delimiter
+    awk '
+        /\[PS64\] Launching Ring 3 PE32\+ '\''XXD\.EXE'\''/ { print; }
+        { print }
+    ' "${good_log}" > "${tmpdir}/m13.log"
+    if verify_log "${tmpdir}/m13.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST] FAIL: duplicate XXD.EXE start delimiter was not rejected" >&2; return 1
+    fi
+
+    # 14. Duplicate [EXTM16_64] END_OUTPUT delimiter
+    awk '
+        /\[EXTM16_64\] END_OUTPUT/ { print; }
+        { print }
+    ' "${good_log}" > "${tmpdir}/m14.log"
+    if verify_log "${tmpdir}/m14.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST] FAIL: duplicate END_OUTPUT delimiter was not rejected" >&2; return 1
+    fi
+
+    # 15. Out-of-order XXD.EXE delimiters (END_OUTPUT before start)
+    awk '
+        /\[PS64\] Launching Ring 3 PE32\+ '\''XXD\.EXE'\''/ { print "[EXTM16_64] END_OUTPUT"; print; next }
+        /\[EXTM16_64\] END_OUTPUT/ { next }
+        { print }
+    ' "${good_log}" > "${tmpdir}/m15.log"
+    if verify_log "${tmpdir}/m15.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST] FAIL: out-of-order XXD.EXE delimiters were not rejected" >&2; return 1
+    fi
+
+    # 16. Missing [EXTM17_64] concurrency PASS marker
+    grep -Fv '[EXTM17_64]' "${good_log}" > "${tmpdir}/m16.log" || true
+    if verify_log "${tmpdir}/m16.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST] FAIL: missing [EXTM17_64] was not rejected" >&2; return 1
+    fi
+
+    # 17. Missing [EXTM18_64] PASS marker
+    grep -Fv '[EXTM18_64] Writable FAT32 application file tests PASS (0 leaked pages)' "${good_log}" > "${tmpdir}/m17.log" || true
+    if verify_log "${tmpdir}/m17.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST] FAIL: missing [EXTM18_64] was not rejected" >&2; return 1
+    fi
+
+    echo "[HARNESS_SELF_TEST] PASS (17/17 negative log mutations rejected)"
     return 0
 }
-
 
 verify_i386_log() {
     local log="$1"
@@ -190,6 +298,44 @@ verify_i386_log() {
     return 0
 }
 
+verify_i386_pae_no_nx_log() {
+    local log="$1"
+    if [ ! -f "${log}" ]; then
+        echo "[VERIFY_QEMU_I386_PAE_NO_NX] Missing log file: ${log}" >&2
+        return 1
+    fi
+    if ! grep -Fq '[MM32] i386 PAE active without hardware NX (CPU lacks CPUID.80000001h:EDX[20]); RO/RWX/overlap enforced, NX skipped' "${log}"; then
+        echo "[VERIFY_QEMU_I386_PAE_NO_NX] Missing PAE-without-NX fallback marker" >&2
+        return 1
+    fi
+    if ! grep -Fq '[CI32] Guest completion signal: PASS (isa-debug-exit=33)' "${log}"; then
+        echo "[VERIFY_QEMU_I386_PAE_NO_NX] Missing [CI32] completion signal" >&2
+        return 1
+    fi
+    if grep -Fq 'FAIL' "${log}" || grep -Fq '*** STOP:' "${log}"; then
+        echo "[VERIFY_QEMU_I386_PAE_NO_NX] Forbidden error pattern found" >&2
+        return 1
+    fi
+    return 0
+}
+
+verify_i386_no_pae_log() {
+    local log="$1"
+    if [ ! -f "${log}" ]; then
+        echo "[VERIFY_QEMU_I386_NO_PAE] Missing log file: ${log}" >&2
+        return 1
+    fi
+    if ! grep -Fq '[BOOT32] FATAL: CPU lacks PAE (CPUID.01h:EDX[6]=0); halting.' "${log}"; then
+        echo "[VERIFY_QEMU_I386_NO_PAE] Missing no-PAE halt diagnostic" >&2
+        return 1
+    fi
+    if grep -Fq '[CPU32]' "${log}"; then
+        echo "[VERIFY_QEMU_I386_NO_PAE] Kernel unexpectedly booted past PAE gate" >&2
+        return 1
+    fi
+    return 0
+}
+
 run_i386_self_test() {
     local good_log="$1"
     if ! verify_i386_log "${good_log}"; then
@@ -201,51 +347,105 @@ run_i386_self_test() {
     tmpdir="$(mktemp -d)"
     trap 'rm -rf "${tmpdir}"' RETURN
 
-    # 1. Missing [MM32] policy marker
     grep -Fv '[MM32]' "${good_log}" > "${tmpdir}/i1.log" || true
     if verify_i386_log "${tmpdir}/i1.log" 2>/dev/null; then
-        echo "[HARNESS_SELF_TEST_I386] FAIL: missing [MM32] was not rejected" >&2
-        return 1
+        echo "[HARNESS_SELF_TEST_I386] FAIL: missing [MM32] was not rejected" >&2; return 1
     fi
 
-    # 2. Missing [CI32] guest completion signal
     grep -Fv '[CI32] Guest completion signal: PASS' "${good_log}" > "${tmpdir}/i2.log" || true
     if verify_i386_log "${tmpdir}/i2.log" 2>/dev/null; then
-        echo "[HARNESS_SELF_TEST_I386] FAIL: missing [CI32] was not rejected" >&2
-        return 1
+        echo "[HARNESS_SELF_TEST_I386] FAIL: missing [CI32] was not rejected" >&2; return 1
     fi
 
-    # 3. Injected FAIL marker
     cp "${good_log}" "${tmpdir}/i3.log"
     echo "[SYNTH] Deliberate FAIL marker" >> "${tmpdir}/i3.log"
     if verify_i386_log "${tmpdir}/i3.log" 2>/dev/null; then
-        echo "[HARNESS_SELF_TEST_I386] FAIL: injected FAIL marker was not rejected" >&2
-        return 1
+        echo "[HARNESS_SELF_TEST_I386] FAIL: injected FAIL marker was not rejected" >&2; return 1
     fi
 
-    # 4. Injected STOP exception
     cp "${good_log}" "${tmpdir}/i4.log"
     echo "*** STOP: I386 KERNEL EXCEPTION ***" >> "${tmpdir}/i4.log"
     if verify_i386_log "${tmpdir}/i4.log" 2>/dev/null; then
-        echo "[HARNESS_SELF_TEST_I386] FAIL: injected STOP exception was not rejected" >&2
-        return 1
+        echo "[HARNESS_SELF_TEST_I386] FAIL: injected STOP exception was not rejected" >&2; return 1
     fi
 
     echo "[HARNESS_SELF_TEST_I386] PASS (4/4 negative i386 log mutations rejected)"
     return 0
 }
 
-if [ "$#" -eq 2 ] && [ "$1" = "--self-test" ]; then
-    run_self_test "$2"
-elif [ "$#" -eq 2 ] && [ "$1" = "--i386" ]; then
-    verify_i386_log "$2"
-    echo "[VERIFY_QEMU_I386] PASS: all required i386 runtime & policy markers verified"
-elif [ "$#" -eq 2 ] && [ "$1" = "--i386-self-test" ]; then
-    run_i386_self_test "$2"
-elif [ "$#" -eq 1 ]; then
-    verify_log "$1"
-    echo "[VERIFY_QEMU] PASS: all required runtime & security markers verified"
-else
-    echo "Usage: $0 [--self-test|--i386|--i386-self-test] <qemu_serial.log>" >&2
-    exit 2
-fi
+run_i386_fallbacks_self_test() {
+    local pae_log="$1"
+    local nopae_log="$2"
+    if ! verify_i386_pae_no_nx_log "${pae_log}"; then
+        echo "[HARNESS_SELF_TEST_I386_FALLBACKS] FAIL: baseline pae-no-nx log did not pass" >&2; return 1
+    fi
+    if ! verify_i386_no_pae_log "${nopae_log}"; then
+        echo "[HARNESS_SELF_TEST_I386_FALLBACKS] FAIL: baseline no-pae log did not pass" >&2; return 1
+    fi
+    local tmpdir
+    tmpdir="$(mktemp -d)"
+    trap 'rm -rf "${tmpdir}"' RETURN
+
+    # 1. Missing PAE-no-NX marker
+    grep -Fv 'PAE active without hardware NX' "${pae_log}" > "${tmpdir}/f1.log" || true
+    if verify_i386_pae_no_nx_log "${tmpdir}/f1.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_I386_FALLBACKS] FAIL: missing PAE-no-NX marker not rejected" >&2; return 1
+    fi
+    # 2. Missing [CI32] completion signal in PAE-no-NX log
+    grep -Fv '[CI32] Guest completion signal: PASS' "${pae_log}" > "${tmpdir}/f2.log" || true
+    if verify_i386_pae_no_nx_log "${tmpdir}/f2.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_I386_FALLBACKS] FAIL: missing [CI32] in PAE-no-NX not rejected" >&2; return 1
+    fi
+    # 3. Injected FAIL in PAE-no-NX log
+    cp "${pae_log}" "${tmpdir}/f3.log"
+    echo "[SYNTH] FAIL" >> "${tmpdir}/f3.log"
+    if verify_i386_pae_no_nx_log "${tmpdir}/f3.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_I386_FALLBACKS] FAIL: FAIL in PAE-no-NX not rejected" >&2; return 1
+    fi
+    # 4. Missing no-PAE halt diagnostic
+    grep -Fv 'FATAL: CPU lacks PAE' "${nopae_log}" > "${tmpdir}/f4.log" || true
+    if verify_i386_no_pae_log "${tmpdir}/f4.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_I386_FALLBACKS] FAIL: missing no-PAE diagnostic not rejected" >&2; return 1
+    fi
+    # 5. Kernel unexpectedly booted past PAE gate
+    cp "${nopae_log}" "${tmpdir}/f5.log"
+    echo "[CPU32] Ring 3 SSE/SSE2 enabled" >> "${tmpdir}/f5.log"
+    if verify_i386_no_pae_log "${tmpdir}/f5.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_I386_FALLBACKS] FAIL: [CPU32] after no-PAE not rejected" >&2; return 1
+    fi
+
+    echo "[HARNESS_SELF_TEST_I386_FALLBACKS] PASS (5/5 negative fallback log mutations rejected)"
+    return 0
+}
+
+case "${1:-}" in
+    --self-test)
+        run_self_test "${2:-}"
+        ;;
+    --i386)
+        verify_i386_log "${2:-}"
+        echo "[VERIFY_QEMU_I386] PASS: all required i386 runtime & policy markers verified"
+        ;;
+    --i386-self-test)
+        run_i386_self_test "${2:-}"
+        ;;
+    --i386-pae-no-nx)
+        verify_i386_pae_no_nx_log "${2:-}"
+        echo "[VERIFY_QEMU_I386_PAE_NO_NX] PASS: i386 PAE-without-NX fallback verified"
+        ;;
+    --i386-no-pae)
+        verify_i386_no_pae_log "${2:-}"
+        echo "[VERIFY_QEMU_I386_NO_PAE] PASS: i386 no-PAE clean halt verified"
+        ;;
+    --i386-fallbacks-self-test)
+        run_i386_fallbacks_self_test "${2:-}" "${3:-}"
+        ;;
+    "")
+        echo "Usage: $0 [--self-test|--i386|--i386-self-test|--i386-pae-no-nx|--i386-no-pae] <qemu_serial.log>" >&2
+        exit 2
+        ;;
+    *)
+        verify_log "$1"
+        echo "[VERIFY_QEMU] PASS: all required runtime & security markers verified"
+        ;;
+esac
