@@ -1,6 +1,6 @@
-# Auberon-OS Component Maturity Matrix (v0.2.35)
+# Auberon-OS Component Maturity Matrix (v0.2.36)
 
-This document summarizes the verified build, host-test, and QEMU guest-runtime status of **Auberon-OS** (formerly Project Monolith: Apex) across `amd64` and `i386` as of **v0.2.35** (Milestones 1–18 complete and verified).
+This document summarizes the verified build, host-test, and QEMU guest-runtime status of **Auberon-OS** (formerly Project Monolith: Apex) across `amd64` and `i386` as of **v0.2.36** (Milestones 1–18 verified green in CI at `v0.2.35h` Run #64; Milestone 19 implemented for CI verification).
 
 ## 1. Architecture & Build Coverage
 
@@ -23,7 +23,7 @@ This document summarizes the verified build, host-test, and QEMU guest-runtime s
 | Mid-process failure rollback & PT reclamation | Verified (`[ROLLBACK64]`, `[ADV64]`) | Partial (VAD/frame free) | `amd64` sweeps alloc (`0..15`), map (`0..5`), and protect (`0..2`) across 2 MiB PD boundary with 0 leaked frames |
 | Ring 3 `RW+NX -> RX` transition & fault verification | Verified (`[WXTRANS64]`) | Verified (`[MM32]`) | Both architectures prove live Ring 3 RX execution, NX execution `#PF`, and RO write `#PF` |
 
-## 3. PE Loader, CRT, Preemption & External Compatibility
+## 3. PE Loader, CRT, Preemption, Storage & External Compatibility
 
 | Capability | amd64 | i386 | Notes |
 | :--- | :--- | :--- | :--- |
@@ -32,11 +32,12 @@ This document summarizes the verified build, host-test, and QEMU guest-runtime s
 | Timer-driven preemption & IRQL locking | Verified (`[PREEMPT64]`, uniprocessor) | Cooperative | PIT IRQ0 (`200 Hz`) Ring 3 preemption preserving GPRs, 512-byte `FXSAVE`/`FXRSTOR` SSE2/x87, and per-thread `TEB64` `IA32_GS_BASE`; IRQL interrupt-save spinlocks (`docs/PREEMPTION_AND_SYNCHRONIZATION_POLICY.md`) |
 | Read-only FAT32 File Input & CRT-linked target (`EXTCKSUM.EXE`) | Verified (`[EXTM13_64]`) | Not yet implemented | `CreateFileA`/`ReadFile`/`WriteFile`/`CloseHandle`/`GetCommandLineA`; verifies `\APEX\M13FIX.TXT` (`64B`, `CRC32=0x6F794936`, short-read, EOF, missing-file `ERROR_FILE_NOT_FOUND=2`) |
 | Unmodified third-party console utility (`XXD.EXE`) | Verified (`[EXTM16_64]`) | Not yet implemented | Unmodified pinned `vim/src/xxd/xxd.c` (`v9.1.1616`, SHA-256 verified) compiled with `x86_64-w64-mingw32-gcc -O2 -DWIN32`, byte-for-byte output matched against `apps/ext_compat/m16_expected.txt` (`docs/THIRD_PARTY_UTILITY_COMPAT.md`) |
-| Writable FAT32 application files (`EXTM18.EXE`) | Verified (`[EXTM18_64]`, `fsck.fat`, `mcopy`, reboot persist) | Read-only | Bounded `\APEX\<8.3>` create/multi-cluster write/overwrite/0B/error/injected-fail + rootless host `fsck.fat`/`mcopy` + fresh-boot persistence (`docs/WRITABLE_FAT32_POLICY.md`) |
 | Preemptive heap & dynamic-loader concurrency (`EXTM17.EXE`) | Verified (`[EXTM17_64]`, uniprocessor) | Not yet implemented | Thread-safe `CRITICAL_SECTION` + Process Heap locks, `LOADING`/`UNLOADING` loader lifetime rules, per-transaction `DllMain` rollback, coordinated 2-thread Ring 3 rendezvous tests (`docs/CONCURRENCY_AND_LOADER_LIFETIME_POLICY.md`) |
+| Writable FAT32 application files (`EXTM18.EXE`) | Verified (CI Run #64, `v0.2.35h`: `[EXTM18_64]`, `fsck.fat`, `mcopy`, Boot 2 persist) | Read-only | Bounded `\APEX\<8.3>` create/multi-cluster write/overwrite/0B/error/injected-fail + rootless host `fsck.fat`/`mcopy` + fresh-boot persistence (`docs/WRITABLE_FAT32_POLICY.md`) |
+| Dual-CR3 child processes & redirected stdout (`EXTM19.EXE` + `EXTM19C.EXE`) | Implemented (`v0.2.36`, pending CI guest run) | Not yet implemented | Isolated 4-level PML4 `CR3` per process, `2,048 B` kernel anonymous pipes with preemptive blocking write/read + `ERROR_BROKEN_PIPE` EOF, `CreatePipe`/`SetHandleInformation`/`CreateProcessA`/`GetExitCodeProcess`, `0` leaked PFN frames (`docs/PROCESS_AND_PIPE_POLICY.md`) |
 
 ## 4. CI Verification & Explicit Scope Boundaries
 
-- **Deterministic Guest Completion & Strict Output Oracle:** Both `qemu-system-x86_64` (`[CI64]`) and `qemu-system-i386` (`[CI32]`) signal completion via `isa-debug-exit` (`33` pass / `35` fail), verified by `tools/verify_qemu_log.sh` including byte-for-byte `XXD.EXE` output comparison and 16/16 amd64 + 4/4 i386 + 5/5 i386-fallback negative log-mutation self-tests (extra, reordered, and missing output/markers).
-- **Tested Compatibility Surface vs. Full Windows:** `KERNEL32.DLL` (78 exports) and `MSVCRT.DLL` (138 exports, 48-byte `_iobuf` + buffered `FILE *` stdio) cover the verified MinGW-w64 external targets (`EXTHELLO.EXE`, `EXTM12.EXE`, `EXTCKSUM.EXE`, and unmodified `XXD.EXE`), not arbitrary Win32/CRT applications.
-- **Current Limitations:** Uniprocessor only (no SMP/APIC/TLB shootdown); Ring 0 interrupts defer rescheduling until user-mode return; FAT32 is read-only (no `fopen("wb")` output file creation); no `CreateProcessA` child spawning or shell I/O redirection; `i386` dynamic-linking/CRT parity is tracked separately.
+- **Deterministic Guest Completion & Strict Output Oracle:** Both `qemu-system-x86_64` (`[CI64]`) and `qemu-system-i386` (`[CI32]`) signal completion via `isa-debug-exit` (`33` pass / `35` fail), verified by `tools/verify_qemu_log.sh` including byte-for-byte `XXD.EXE` output comparison and `18/18` amd64 + `4/4` i386 + `5/5` i386-fallback negative log-mutation self-tests (extra, reordered, and missing output/markers).
+- **Tested Compatibility Surface vs. Full Windows:** `KERNEL32.DLL` (86 exports) and `MSVCRT.DLL` (138 exports, 48-byte `_iobuf` + buffered `FILE *` stdio with redirected-stdout `STATUS_PENDING` backoff) cover the verified MinGW-w64 external targets (`EXTHELLO.EXE`, `EXTM12.EXE`, `EXTCKSUM.EXE`, unmodified `XXD.EXE`, `EXTM17.EXE`, `EXTM18.EXE`, `EXTM19.EXE`, and `EXTM19C.EXE`), not arbitrary Win32/CRT applications.
+- **Current Limitations:** Uniprocessor only (no SMP/APIC/TLB shootdown); Ring 0 interrupts defer rescheduling until user-mode return; FAT32 writes are bounded to `\APEX\<8.3>` without LFN/rename/delete/journaling; anonymous pipes are fixed at `2,048 B` without named pipes, overlapped I/O, or stdin redirection; Ring 3 external GUI (`M20`) and integrated `XXD.EXE` workflow (`M21`) remain next on `docs/ROADMAP_M18_M21.md`; `i386` dynamic-linking/CRT parity is tracked separately.

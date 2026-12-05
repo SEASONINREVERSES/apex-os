@@ -31,6 +31,8 @@ verify_log() {
         '[EXTM17_64] Preemptive heap & loader concurrency PASS (0 leaked pages, 0 stale modules)'
         '[EXTM18] Writable FAT32 PASS (multi_cluster=10000B, overwrite=128B, zero=0B, errors=OK, inject_fail=OK)'
         '[EXTM18_64] Writable FAT32 application file tests PASS (0 leaked pages)'
+        '[EXTM19] Child processes & redirected stdout PASS (iso=dual_cr3, echo=OK, stream=12288B>2048B, exit=42, repeat=3x, missing=ERR2, leaked_pfn=0)'
+        '[EXTM19_64] Child processes & dual-CR3 isolation PASS (0 leaked pages)'
         '[CI64] Guest completion signal: PASS (isa-debug-exit=33)'
         '[PS64] User-mode exception caught'
         '[SEC64] Security & W^X/NX tests PASS'
@@ -246,7 +248,13 @@ run_self_test() {
         echo "[HARNESS_SELF_TEST] FAIL: missing [EXTM18_64] was not rejected" >&2; return 1
     fi
 
-    echo "[HARNESS_SELF_TEST] PASS (17/17 negative log mutations rejected)"
+    # 18. Missing [EXTM19_64] PASS marker
+    grep -Fv '[EXTM19_64] Child processes & dual-CR3 isolation PASS (0 leaked pages)' "${good_log}" > "${tmpdir}/m18.log" || true
+    if verify_log "${tmpdir}/m18.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST] FAIL: missing [EXTM19_64] was not rejected" >&2; return 1
+    fi
+
+    echo "[HARNESS_SELF_TEST] PASS (18/18 negative log mutations rejected)"
     return 0
 }
 

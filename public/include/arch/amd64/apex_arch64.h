@@ -222,6 +222,42 @@ uint64_t Ke64GetCurrentUserTid(void);
 #define SYSCALL64_WAIT_THREAD        0x0017U
 #define SYSCALL64_WRITE_FILE         0x0018U
 #define SYSCALL64_FS_INJECT_FAIL     0x0019U
+#define SYSCALL64_CREATE_PIPE        0x001AU
+#define SYSCALL64_CREATE_PROCESS     0x001BU
+#define SYSCALL64_WAIT_PROCESS       0x001CU
+#define SYSCALL64_QUERY_PROC_INFO    0x001DU
+#define SYSCALL64_SET_HANDLE_INFO    0x001EU
+
+/* Milestone 19: Dual-CR3 Child Processes & Anonymous Pipes */
+#define APEX64_PIPE_BUF_SIZE         2048U
+#define APEX64_MAX_PIPES             8U
+#define APEX64_PIPE_RD_BASE          0x400ULL
+#define APEX64_PIPE_WR_BASE          0x500ULL
+#define APEX64_CHILD_THREAD_BASE     0x2800ULL
+#define APEX64_CHILD_PROC_BASE       0x3000ULL
+#define APEX64_PROC_INFO_ACTIVE_PFN  0ULL
+#define APEX64_PROC_INFO_CR3         1ULL
+#define APEX64_PROC_INFO_XCR3_SWITCH 2ULL
+#define APEX64_PROC_INFO_PIPE_BLK_WR 3ULL
+#define APEX64_PROC_INFO_PIPE_BLK_RD 4ULL
+#define APEX64_PROC_INFO_PIPE_BUFSZ  5ULL
+
+typedef struct _APEX64_CREATE_PROC_REQ {
+    uint64_t AppNamePtr;
+    uint64_t CmdLinePtr;
+    uint32_t InheritHandles;
+    uint32_t StartupFlags;
+    uint64_t StdInputHandle;
+    uint64_t StdOutputHandle;
+    uint64_t StdErrorHandle;
+} APEX64_CREATE_PROC_REQ;
+
+typedef struct _APEX64_CREATE_PROC_OUT {
+    uint64_t ProcessHandle;
+    uint64_t ThreadHandle;
+    uint32_t ProcessId;
+    uint32_t ThreadId;
+} APEX64_CREATE_PROC_OUT;
 
 BOOLEAN  Ps64RunPreemptiveTest64(const uint8_t *code_bin, SIZE_T code_size);
 

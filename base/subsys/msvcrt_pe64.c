@@ -102,8 +102,20 @@ static void crt_write_stdout(const char *s, size_t len) {
     while (off < len) {
         size_t chunk = len - off;
         if (chunk > 4096U) chunk = 4096U;
-        crt_syscall4(SYSCALL64_WRITE_CONSOLE, (uint64_t)(uintptr_t)(s + off), (uint64_t)chunk, 0, 0);
-        off += chunk;
+        uint32_t got_w = 0U;
+        int32_t st = (int32_t)crt_syscall4(SYSCALL64_WRITE_CONSOLE,
+                                           (uint64_t)(uintptr_t)(s + off),
+                                           (uint64_t)chunk,
+                                           (uint64_t)(uintptr_t)&got_w,
+                                           0ULL);
+        if (st == (int32_t)0x00000103L) {
+            for (volatile uint32_t w = 0; w < 8192U; ++w) {
+                __asm__ __volatile__ ("pause" ::: "memory");
+            }
+            continue;
+        }
+        if (st < 0) break;
+        off += (got_w > 0U) ? (size_t)got_w : chunk;
     }
 }
 

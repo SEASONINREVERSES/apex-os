@@ -179,6 +179,20 @@ void LdrInitialize(void) {
     }
 }
 
+void LdrSaveModuleTable(APEX_LDR_MODULE out_tbl[APEX_LDR_MAX_MODULES]) {
+    if (!out_tbl) return;
+    for (ULONG i = 0; i < APEX_LDR_MAX_MODULES; ++i) {
+        out_tbl[i] = g_LdrModules[i];
+    }
+}
+
+void LdrRestoreModuleTable(const APEX_LDR_MODULE in_tbl[APEX_LDR_MAX_MODULES]) {
+    if (!in_tbl) return;
+    for (ULONG i = 0; i < APEX_LDR_MAX_MODULES; ++i) {
+        g_LdrModules[i] = in_tbl[i];
+    }
+}
+
 PAPEX_LDR_MODULE LdrFindModuleByName(PCSTR name) {
     if (!name) return NULL;
     PCSTR resolved = LdrResolveApiSet(name);

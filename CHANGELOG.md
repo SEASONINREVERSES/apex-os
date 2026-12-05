@@ -12,6 +12,15 @@
 - Hardened same-thread recursion during `UNLOADING` in `vmm64.c`/`ldr.c` (`OwnerTid` check returns `STATUS_DLL_INIT_FAILED` immediately instead of spinning on `STATUS_PENDING`).
 - Reconciled `VERSION`, `docs/STATUS.md`, `README.md`, and `CHANGELOG.md`, and published `docs/ROADMAP_M18_M21.md` incorporating rootless `dosfstools`/`mtools` FAT32 CI inspection, dual-CR3/PFN-baseline M19 criteria, serial-synced QMP `screendump`/`send-key` Ring 3 `DispatchMessageW` M20 architecture, and unmodified `XXD.EXE` integration in M21.
 
+## [0.2.36-m19] - 2026-12-05
+- Milestone 19 (amd64): dual-CR3 Ring 3 child process isolation (`PS64_USER_PROCESS[4]`, `MAX_USER_THREADS64=8`, deferred safe `Mm64DestroyAddressSpace` and PFN frame reclamation with 0 leaked pages).
+- Kernel anonymous pipes (`APEX64_PIPE[8]`, 2,048-byte ring buffer guarded by `g_PipeLock64`, blocking read/write via `STATUS_PENDING` backoff under IRQ0 preemption, and `STATUS_PIPE_BROKEN` EOF on writer close).
+- Added syscalls `0x001A`..`0x001E` (`CREATE_PIPE`, `CREATE_PROCESS`, `WAIT_PROCESS`, `QUERY_PROC_INFO`, `SET_HANDLE_INFO`) and `KERNEL32.DLL` exports `CreatePipe`, `SetHandleInformation`, `CreateProcessA`, `GetExitCodeProcess` (86 KERNEL32 / 138 MSVCRT exports).
+- Updated `MSVCRT.DLL` `crt_write_stdout` to pass `&written` and retry on `STATUS_PENDING`.
+- Added external PE32+ verification binaries `EXTM19.EXE` and `EXTM19C.EXE` (dual-CR3 isolation, echo, 12,288 B > 2,048 B streaming pipe preemption, exit code 42, 3x repeat leak check, missing executable `ERROR_FILE_NOT_FOUND`).
+- Extended `tools/verify_qemu_log.sh` to 18/18 amd64 negative log mutations (preserving 4/4 i386 and 5/5 fallback mutations).
+- Added `docs/PROCESS_AND_PIPE_POLICY.md` and reconciled Milestone 18 CI closure (`v0.2.35h`, Run #64) in `docs/STATUS.md`.
+
 ## [v0.2.33] - Milestone 17: Concurrency Correctness & CI Evidence
 - Implemented real recursive CRITICAL_SECTION, serialized GetProcessHeap/VirtualAlloc/HeapAlloc/HeapReAlloc/HeapFree/HeapDestroy in KERNEL32.DLL, and exposed CreateThread/WaitForSingleObject/ExitThread/GetCurrentThreadId.
 - Hardened dynamic loader state machine (FREE -> LOADING -> LOADED -> UNLOADING -> FREE) with cross-thread STATUS_PENDING wait, per-transaction DllMain failure rollback, and UNLOADING lookup/double-free rejection.

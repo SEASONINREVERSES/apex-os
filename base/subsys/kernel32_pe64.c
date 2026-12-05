@@ -32,7 +32,17 @@
 #define SYSCALL64_WAIT_THREAD        0x0017ULL
 #define SYSCALL64_WRITE_FILE         0x0018ULL
 #define SYSCALL64_FS_INJECT_FAIL     0x0019ULL
+#define SYSCALL64_CREATE_PIPE        0x001AULL
+#define SYSCALL64_CREATE_PROCESS     0x001BULL
+#define SYSCALL64_WAIT_PROCESS       0x001CULL
+#define SYSCALL64_QUERY_PROC_INFO    0x001DULL
+#define SYSCALL64_SET_HANDLE_INFO    0x001EULL
 #define STATUS_PENDING               ((int32_t)0x00000103L)
+#define STATUS_PIPE_BROKEN           ((int32_t)0xC000014BL)
+#define ERROR_BROKEN_PIPE            109U
+#define WAIT_OBJECT_0                0U
+#define WAIT_TIMEOUT                 0x00000102U
+#define WAIT_FAILED                  0xFFFFFFFFU
 #define ERROR_FILE_NOT_FOUND         2U
 #define ERROR_ACCESS_DENIED          5U
 #define STATUS_ACCESS_DENIED         ((int32_t)0xC0000022L)
@@ -228,6 +238,7 @@ static uint32_t ntstatus_to_win32_err(int32_t st) {
         case STATUS_DATA_ERROR:            return ERROR_WRITE_FAULT;
         case STATUS_DISK_FULL:             return ERROR_DISK_FULL;
         case STATUS_NOT_SUPPORTED:         return ERROR_NOT_SUPPORTED;
+        case STATUS_PIPE_BROKEN:           return ERROR_BROKEN_PIPE;
         default:                           return ERROR_NOACCESS;
     }
 }
@@ -266,27 +277,41 @@ uint64_t GetStdHandle(uint32_t std_handle) {
     return 0xFFFFFFFFFFFFFFFFULL;
 }
 
+static inline void k32_pending_backoff(void) {
+    for (volatile uint32_t w = 0; w < 8192U; ++w) {
+        __asm__ __volatile__ ("pause" ::: "memory");
+    }
+}
+
 __attribute__((ms_abi))
 int32_t WriteConsoleA(uint64_t handle, const char *buf, uint32_t len, uint32_t *written, void *reserved) {
-    (void)handle; (void)reserved;
+    (void)reserved;
     if (!buf && len > 0U) {
         if (written) *written = 0U;
         k32_set_err(ERROR_INVALID_PARAMETER);
         return 0;
     }
+    uint64_t is_stderr = (handle == 0xFFFFFFF4ULL || handle == 2ULL) ? 1ULL : 0ULL;
     uint32_t total = 0U;
     while (total < len) {
         uint32_t chunk = len - total;
         if (chunk > 4096U) chunk = 4096U;
+        uint32_t got_w = 0U;
         int32_t st = (int32_t)apex_syscall4(SYSCALL64_WRITE_CONSOLE,
                                    (uint64_t)(uintptr_t)(buf + total),
-                                   (uint64_t)chunk, 0, 0);
+                                   (uint64_t)chunk,
+                                   (uint64_t)(uintptr_t)&got_w,
+                                   is_stderr);
+        if (st == STATUS_PENDING) {
+            k32_pending_backoff();
+            continue;
+        }
         if (st < 0) {
             if (written) *written = total;
-            k32_set_err(ERROR_NOACCESS);
+            k32_set_err(ntstatus_to_win32_err(st));
             return 0;
         }
-        total += chunk;
+        total += (got_w > 0U) ? got_w : chunk;
     }
     if (written) *written = total;
     k32_set_err(ERROR_SUCCESS);
@@ -779,20 +804,26 @@ int32_t ReadFile(void *hFile, void *lpBuffer, uint32_t nNumberOfBytesToRead,
         k32_set_err(ERROR_INVALID_PARAMETER);
         return 0;
     }
-    uint32_t got = 0U;
-    int32_t st = (int32_t)apex_syscall4(SYSCALL64_READ_FILE,
-                                        (uint64_t)(uintptr_t)hFile,
-                                        (uint64_t)(uintptr_t)lpBuffer,
-                                        (uint64_t)nNumberOfBytesToRead,
-                                        (uint64_t)(uintptr_t)&got);
-    if (st < 0) {
-        *lpNumberOfBytesRead = 0U;
-        k32_set_err(ntstatus_to_win32_err(st));
-        return 0;
+    for (;;) {
+        uint32_t got = 0U;
+        int32_t st = (int32_t)apex_syscall4(SYSCALL64_READ_FILE,
+                                            (uint64_t)(uintptr_t)hFile,
+                                            (uint64_t)(uintptr_t)lpBuffer,
+                                            (uint64_t)nNumberOfBytesToRead,
+                                            (uint64_t)(uintptr_t)&got);
+        if (st == STATUS_PENDING) {
+            k32_pending_backoff();
+            continue;
+        }
+        if (st < 0) {
+            *lpNumberOfBytesRead = 0U;
+            k32_set_err(ntstatus_to_win32_err(st));
+            return 0;
+        }
+        *lpNumberOfBytesRead = got;
+        k32_set_err(ERROR_SUCCESS);
+        return 1;
     }
-    *lpNumberOfBytesRead = got;
-    k32_set_err(ERROR_SUCCESS);
-    return 1;
 }
 
 __attribute__((ms_abi))
@@ -807,6 +838,32 @@ int32_t WriteFile(void *hFile, const void *lpBuffer, uint32_t nNumberOfBytesToWr
         if (lpNumberOfBytesWritten) *lpNumberOfBytesWritten = 0U;
         k32_set_err(ERROR_INVALID_PARAMETER);
         return 0;
+    }
+    if (h >= 0x500ULL && h < 0x508ULL) {
+        uint32_t total = 0U;
+        const uint8_t *bp = (const uint8_t *)lpBuffer;
+        do {
+            uint32_t rem = nNumberOfBytesToWrite - total;
+            uint32_t got_w = 0U;
+            int32_t st = (int32_t)apex_syscall4(SYSCALL64_WRITE_FILE,
+                                                h,
+                                                (uint64_t)(uintptr_t)(bp + total),
+                                                (uint64_t)rem,
+                                                (uint64_t)(uintptr_t)&got_w);
+            if (st == STATUS_PENDING) {
+                k32_pending_backoff();
+                continue;
+            }
+            if (st < 0) {
+                if (lpNumberOfBytesWritten) *lpNumberOfBytesWritten = total;
+                k32_set_err(ntstatus_to_win32_err(st));
+                return 0;
+            }
+            total += got_w;
+        } while (total < nNumberOfBytesToWrite);
+        if (lpNumberOfBytesWritten) *lpNumberOfBytesWritten = total;
+        k32_set_err(ERROR_SUCCESS);
+        return 1;
     }
     uint32_t written = 0U;
     int32_t st = (int32_t)apex_syscall4(SYSCALL64_WRITE_FILE,
@@ -841,6 +898,7 @@ uint32_t GetFileType(void *hFile) {
     uint64_t h = (uint64_t)(uintptr_t)hFile;
     if (h == 0xFFFFFFF6ULL || h == 0xFFFFFFF5ULL || h == 0xFFFFFFF4ULL) return 2U; /* FILE_TYPE_CHAR */
     if (h >= 0x100ULL && h < 0x110ULL) return 1U; /* FILE_TYPE_DISK */
+    if ((h >= 0x400ULL && h < 0x408ULL) || (h >= 0x500ULL && h < 0x508ULL)) return 3U; /* FILE_TYPE_PIPE */
     return 0U;
 }
 
@@ -910,7 +968,11 @@ __attribute__((ms_abi))
 void *GetCurrentProcess(void) { return (void *)(uintptr_t)0xFFFFFFFFFFFFFFFFULL; }
 
 __attribute__((ms_abi))
-uint32_t GetCurrentProcessId(void) { return 1U; }
+uint32_t GetCurrentProcessId(void) {
+    uint64_t pid = 0ULL;
+    __asm__ __volatile__ ("movq %%gs:0x40, %0" : "=r"(pid));
+    return (pid != 0ULL) ? (uint32_t)pid : 1U;
+}
 
 __attribute__((ms_abi))
 uint32_t GetCurrentThreadId(void) { return k32_current_tid(); }
@@ -965,26 +1027,31 @@ void *CreateThread(void *lpThreadAttributes, size_t dwStackSize,
 
 __attribute__((ms_abi))
 uint32_t WaitForSingleObject(void *hHandle, uint32_t dwMilliseconds) {
-    (void)dwMilliseconds;
     uint64_t h = (uint64_t)(uintptr_t)hHandle;
-    if (h < 0x2001ULL || h >= 0x2010ULL) {
+    int is_child = ((h >= 0x3001ULL && h < 0x3004ULL) || (h >= 0x2801ULL && h < 0x2804ULL));
+    int is_thr   = (h >= 0x2001ULL && h < 0x2010ULL);
+    if (!is_child && !is_thr) {
         k32_set_err(ERROR_INVALID_HANDLE);
-        return 0xFFFFFFFFU; /* WAIT_FAILED */
+        return WAIT_FAILED;
     }
     uint32_t exit_code = 0U;
     for (;;) {
-        int32_t st = (int32_t)apex_syscall4(SYSCALL64_WAIT_THREAD, h, (uint64_t)(uintptr_t)&exit_code, 0, 0);
+        int32_t st = is_child
+            ? (int32_t)apex_syscall4(SYSCALL64_WAIT_PROCESS, h, (uint64_t)(uintptr_t)&exit_code, 0ULL, 0ULL)
+            : (int32_t)apex_syscall4(SYSCALL64_WAIT_THREAD,  h, (uint64_t)(uintptr_t)&exit_code, 0ULL, 0ULL);
         if (st == 0) {
             k32_set_err(ERROR_SUCCESS);
-            return 0U; /* WAIT_OBJECT_0 */
+            return WAIT_OBJECT_0;
         }
         if (st != STATUS_PENDING) {
             k32_set_err(ntstatus_to_win32_err(st));
-            return 0xFFFFFFFFU;
+            return WAIT_FAILED;
         }
-        for (volatile uint32_t w = 0; w < 8192U; ++w) {
-            __asm__ __volatile__ ("pause" ::: "memory");
+        if (dwMilliseconds == 0U) {
+            k32_set_err(ERROR_SUCCESS);
+            return WAIT_TIMEOUT;
         }
+        k32_pending_backoff();
     }
 }
 
@@ -1336,4 +1403,185 @@ int32_t SetConsoleMode(void *hConsoleHandle, uint32_t dwMode) {
 __attribute__((ms_abi))
 uint32_t GetConsoleOutputCP(void) {
     return 65001U;
+}
+
+/* =========================================================================
+ * Milestone 19: Anonymous Pipes & Dual-CR3 Child Processes (Zero static globals)
+ * ========================================================================= */
+typedef struct _K32_SECURITY_ATTRIBUTES {
+    uint32_t nLength;
+    uint32_t Pad0;
+    void    *lpSecurityDescriptor;
+    int32_t  bInheritHandle;
+    uint32_t Pad1;
+} K32_SECURITY_ATTRIBUTES;
+
+typedef struct _K32_STARTUPINFOA {
+    uint32_t cb;
+    uint32_t Pad0;
+    char    *lpReserved;
+    char    *lpDesktop;
+    char    *lpTitle;
+    uint32_t dwX;
+    uint32_t dwY;
+    uint32_t dwXSize;
+    uint32_t dwYSize;
+    uint32_t dwXCountChars;
+    uint32_t dwYCountChars;
+    uint32_t dwFillAttribute;
+    uint32_t dwFlags;
+    uint16_t wShowWindow;
+    uint16_t cbReserved2;
+    uint32_t Pad1;
+    uint8_t *lpReserved2;
+    void    *hStdInput;
+    void    *hStdOutput;
+    void    *hStdError;
+} K32_STARTUPINFOA;
+
+typedef struct _K32_PROCESS_INFORMATION {
+    void    *hProcess;
+    void    *hThread;
+    uint32_t dwProcessId;
+    uint32_t dwThreadId;
+} K32_PROCESS_INFORMATION;
+
+typedef struct _K32_CREATE_PROC_REQ {
+    uint64_t AppNamePtr;
+    uint64_t CmdLinePtr;
+    uint32_t InheritHandles;
+    uint32_t StartupFlags;
+    uint64_t StdInputHandle;
+    uint64_t StdOutputHandle;
+    uint64_t StdErrorHandle;
+} K32_CREATE_PROC_REQ;
+
+typedef struct _K32_CREATE_PROC_OUT {
+    uint64_t ProcessHandle;
+    uint64_t ThreadHandle;
+    uint32_t ProcessId;
+    uint32_t ThreadId;
+} K32_CREATE_PROC_OUT;
+
+_Static_assert(sizeof(K32_SECURITY_ATTRIBUTES) == 24, "Win64 SECURITY_ATTRIBUTES must be 24 bytes");
+_Static_assert(offsetof(K32_SECURITY_ATTRIBUTES, bInheritHandle) == 0x10, "bInheritHandle offset mismatch");
+_Static_assert(sizeof(K32_STARTUPINFOA) == 104, "Win64 STARTUPINFOA must be 104 bytes");
+_Static_assert(offsetof(K32_STARTUPINFOA, dwFlags) == 0x3C, "STARTUPINFOA.dwFlags offset mismatch");
+_Static_assert(offsetof(K32_STARTUPINFOA, hStdInput) == 0x50, "STARTUPINFOA.hStdInput offset mismatch");
+_Static_assert(offsetof(K32_STARTUPINFOA, hStdOutput) == 0x58, "STARTUPINFOA.hStdOutput offset mismatch");
+_Static_assert(offsetof(K32_STARTUPINFOA, hStdError) == 0x60, "STARTUPINFOA.hStdError offset mismatch");
+_Static_assert(sizeof(K32_PROCESS_INFORMATION) == 24, "Win64 PROCESS_INFORMATION must be 24 bytes");
+_Static_assert(offsetof(K32_PROCESS_INFORMATION, hProcess) == 0x00, "PROCESS_INFORMATION.hProcess offset mismatch");
+_Static_assert(offsetof(K32_PROCESS_INFORMATION, hThread) == 0x08, "PROCESS_INFORMATION.hThread offset mismatch");
+_Static_assert(offsetof(K32_PROCESS_INFORMATION, dwProcessId) == 0x10, "PROCESS_INFORMATION.dwProcessId offset mismatch");
+_Static_assert(offsetof(K32_PROCESS_INFORMATION, dwThreadId) == 0x14, "PROCESS_INFORMATION.dwThreadId offset mismatch");
+
+__attribute__((ms_abi))
+int32_t CreatePipe(void **hReadPipe, void **hWritePipe,
+                   K32_SECURITY_ATTRIBUTES *lpPipeAttributes, uint32_t nSize) {
+    if (!hReadPipe || !hWritePipe) {
+        k32_set_err(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    uint64_t inherit = (lpPipeAttributes && lpPipeAttributes->bInheritHandle != 0) ? 1ULL : 0ULL;
+    uint64_t rd_h = 0ULL;
+    uint64_t wr_h = 0ULL;
+    int32_t st = (int32_t)apex_syscall4(SYSCALL64_CREATE_PIPE,
+                                        (uint64_t)(uintptr_t)&rd_h,
+                                        (uint64_t)(uintptr_t)&wr_h,
+                                        inherit,
+                                        (uint64_t)nSize);
+    if (st < 0) {
+        *hReadPipe  = NULL;
+        *hWritePipe = NULL;
+        k32_set_err(ntstatus_to_win32_err(st));
+        return 0;
+    }
+    *hReadPipe  = (void *)(uintptr_t)rd_h;
+    *hWritePipe = (void *)(uintptr_t)wr_h;
+    k32_set_err(ERROR_SUCCESS);
+    return 1;
+}
+
+__attribute__((ms_abi))
+int32_t SetHandleInformation(void *hObject, uint32_t dwMask, uint32_t dwFlags) {
+    int32_t st = (int32_t)apex_syscall4(SYSCALL64_SET_HANDLE_INFO,
+                                        (uint64_t)(uintptr_t)hObject,
+                                        (uint64_t)dwMask,
+                                        (uint64_t)dwFlags,
+                                        0ULL);
+    if (st < 0) {
+        k32_set_err(ntstatus_to_win32_err(st));
+        return 0;
+    }
+    k32_set_err(ERROR_SUCCESS);
+    return 1;
+}
+
+__attribute__((ms_abi))
+int32_t CreateProcessA(const char *lpApplicationName, char *lpCommandLine,
+                       void *lpProcessAttributes, void *lpThreadAttributes,
+                       int32_t bInheritHandles, uint32_t dwCreationFlags,
+                       void *lpEnvironment, const char *lpCurrentDirectory,
+                       K32_STARTUPINFOA *lpStartupInfo,
+                       K32_PROCESS_INFORMATION *lpProcessInformation) {
+    (void)lpProcessAttributes; (void)lpThreadAttributes;
+    (void)dwCreationFlags; (void)lpEnvironment; (void)lpCurrentDirectory;
+    if (!lpStartupInfo || !lpProcessInformation || (!lpApplicationName && !lpCommandLine)) {
+        k32_set_err(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    K32_CREATE_PROC_REQ req;
+    req.AppNamePtr      = (uint64_t)(uintptr_t)lpApplicationName;
+    req.CmdLinePtr      = (uint64_t)(uintptr_t)lpCommandLine;
+    req.InheritHandles  = (bInheritHandles != 0) ? 1U : 0U;
+    req.StartupFlags    = lpStartupInfo->dwFlags;
+    req.StdInputHandle  = (uint64_t)(uintptr_t)lpStartupInfo->hStdInput;
+    req.StdOutputHandle = (uint64_t)(uintptr_t)lpStartupInfo->hStdOutput;
+    req.StdErrorHandle  = (uint64_t)(uintptr_t)lpStartupInfo->hStdError;
+
+    K32_CREATE_PROC_OUT out;
+    out.ProcessHandle = 0ULL;
+    out.ThreadHandle  = 0ULL;
+    out.ProcessId     = 0U;
+    out.ThreadId      = 0U;
+
+    int32_t st = (int32_t)apex_syscall4(SYSCALL64_CREATE_PROCESS,
+                                        (uint64_t)(uintptr_t)&req,
+                                        (uint64_t)(uintptr_t)&out,
+                                        0ULL, 0ULL);
+    if (st < 0) {
+        lpProcessInformation->hProcess    = NULL;
+        lpProcessInformation->hThread     = NULL;
+        lpProcessInformation->dwProcessId = 0U;
+        lpProcessInformation->dwThreadId  = 0U;
+        k32_set_err(ntstatus_to_win32_err(st));
+        return 0;
+    }
+    lpProcessInformation->hProcess    = (void *)(uintptr_t)out.ProcessHandle;
+    lpProcessInformation->hThread     = (void *)(uintptr_t)out.ThreadHandle;
+    lpProcessInformation->dwProcessId = out.ProcessId;
+    lpProcessInformation->dwThreadId  = out.ThreadId;
+    k32_set_err(ERROR_SUCCESS);
+    return 1;
+}
+
+__attribute__((ms_abi))
+int32_t GetExitCodeProcess(void *hProcess, uint32_t *lpExitCode) {
+    if (!lpExitCode) {
+        k32_set_err(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    uint32_t code = 0U;
+    int32_t st = (int32_t)apex_syscall4(SYSCALL64_WAIT_PROCESS,
+                                        (uint64_t)(uintptr_t)hProcess,
+                                        (uint64_t)(uintptr_t)&code,
+                                        1ULL, 0ULL);
+    if (st < 0) {
+        k32_set_err(ntstatus_to_win32_err(st));
+        return 0;
+    }
+    *lpExitCode = code;
+    k32_set_err(ERROR_SUCCESS);
+    return 1;
 }

@@ -96,6 +96,8 @@ PAPEX_LDR_MODULE LdrFindUnloadingModuleByBase(uintptr_t image_base);
 NTSTATUS         LdrBeginModuleUnload(PAPEX_LDR_MODULE mod);
 NTSTATUS         LdrFinalizeModuleUnload(PAPEX_LDR_MODULE mod, APEX_LDR_EVICT_CB on_evict);
 void             LdrRollbackTransaction(uint32_t tx_id, APEX_LDR_EVICT_CB on_evict);
+void             LdrSaveModuleTable(APEX_LDR_MODULE out_tbl[APEX_LDR_MAX_MODULES]);
+void             LdrRestoreModuleTable(const APEX_LDR_MODULE in_tbl[APEX_LDR_MAX_MODULES]);
 
 /* Phase 15C DLL Provenance & Selective Wine LGPL-2.1 Load Policy */
 typedef enum _APEX_DLL_POLICY {

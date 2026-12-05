@@ -1049,6 +1049,25 @@ static void mount_hive_and_exec_disk64(void) {
                 r2 = STATUS_UNSUCCESSFUL;
             }
         }
+        uint8_t *m19_raw = NULL;
+        SIZE_T m19_sz = 0;
+        if (NT_SUCCESS(Fat32ReadWholeFile("\\APEX\\EXTM19.EXE", &m19_raw, &m19_sz))) {
+            ExFreePoolWithTag(m19_raw, FAT_POOL_TAG);
+            uint64_t m19_pages_before = Mm64GetActivePages();
+            NTSTATUS m19_ex = STATUS_UNSUCCESSFUL;
+            NTSTATUS m19_r  = launch_disk_pe64_ex("\\APEX\\EXTM19.EXE", &m19_ex);
+            uint64_t m19_pages_after = Mm64GetActivePages();
+            if (NT_SUCCESS(m19_r) && m19_ex == STATUS_SUCCESS && m19_pages_before == m19_pages_after) {
+                Hal64Puts("[EXTM19_64] Child processes & dual-CR3 isolation PASS (0 leaked pages)\n");
+            } else {
+                Hal64Puts("[EXTM19_64] Child processes & dual-CR3 isolation FAIL (pages ");
+                Hal64PrintDec(m19_pages_before);
+                Hal64Puts("->");
+                Hal64PrintDec(m19_pages_after);
+                Hal64Puts(")\n");
+                r2 = STATUS_UNSUCCESSFUL;
+            }
+        }
     }
     uint64_t pages_after = Mm64GetActivePages();
 
