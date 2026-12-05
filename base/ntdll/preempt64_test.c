@@ -24,6 +24,8 @@ typedef struct _M14_SHARED_STATE {
     volatile uint64_t b_teb_ok;
     volatile uint64_t a_done;
     volatile uint64_t b_done;
+    volatile uint64_t last_tid;
+    volatile uint64_t alternations;
 } M14_SHARED_STATE;
 
 static inline int32_t do_syscall4(uint64_t num, uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3) {
@@ -85,7 +87,11 @@ void Preempt64TestEntry(void) {
      * Under a cooperative scheduler this loop would spin forever; only hardware
      * PIT IRQ0 timer preemption allows both threads to reach `target`.
      */
-    while (shm->a_iters < target || shm->b_iters < target) {
+    while (shm->a_iters < target || shm->b_iters < target || shm->alternations < 8ULL) {
+        if (shm->last_tid != tid) {
+            shm->last_tid = tid;
+            shm->alternations++;
+        }
         /* Pure Ring 3 compute burst so IRQ0 preempts inside user code */
         volatile uint64_t spin = 0;
         for (uint64_t k = 0; k < 100000ULL; ++k) {
