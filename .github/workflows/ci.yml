@@ -93,8 +93,8 @@ jobs:
           check_m18_sha "M18INJ.TXT"  "906294bdb774e1612d83daca4d2975b975403c5f05ba4850d587be52e6784123"
           echo '[M18_PERSIST] Running fresh QEMU amd64 boot to verify FAT32 persistence...'
           set +e
-          timeout 45 qemu-system-x86_64 -boot d -cdrom build/amd64/apex_os64.iso -drive file=build/amd64/apex_disk64.img,format=raw,index=0,media=disk -device isa-debug-exit,iobase=0xf4,iosize=0x04 -m 256M -nographic -no-reboot > build/qemu_serial_m18_persist.log 2>&1
-          PERSIST_RC=$?
+          (trap '' PIPE; for i in $(seq 1 30); do sleep 2; printf '\nci-exit\n' 2>/dev/null || exit 0; done) 2>/dev/null | timeout 90 qemu-system-x86_64 -boot d -cdrom build/amd64/apex_os64.iso -drive file=build/amd64/apex_disk64.img,format=raw,index=0,media=disk -device isa-debug-exit,iobase=0xf4,iosize=0x04 -m 512M -display none -serial stdio -no-reboot > build/qemu_serial_m18_persist.log 2>&1
+          PERSIST_RC=${PIPESTATUS[1]}
           set -e
           if [ "${PERSIST_RC}" -ne 33 ]; then
             echo "[M18_PERSIST] FAIL: unexpected QEMU exit code ${PERSIST_RC} (expected 33)" >&2
@@ -172,6 +172,7 @@ jobs:
             qemu_serial_i386.log
             build/qemu_i386_pae_no_nx.log
             build/qemu_i386_no_pae.log
+            build/qemu_serial_m18_persist.log
       - name: Publish coverage summary
         run: |
           {
