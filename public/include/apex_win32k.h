@@ -66,6 +66,8 @@ void         Ps2InitializeInput(ULONG screen_w, ULONG screen_h);
 void         Ps2HandleKeyboardIrq(void);
 void         Ps2HandleMouseIrq(void);
 PINPUT_STATE Ps2GetInputState(void);
+BOOLEAN      Ps2PopKeyEvent(ULONG *out_vk, ULONG *out_scancode, char *out_ascii);
+void         Ps2FlushKeyQueue(void);
 
 /* Kernel Graphics Engine & Interactive Window Manager (Phase 9) */
 #define HIT_NONE        0
@@ -86,6 +88,9 @@ void     Win32kPostMessage(HWND hwnd, ULONG msg, ULONG wparam, ULONG lparam);
 BOOLEAN  Win32kPeekMessage(PMSG out_msg);
 void     Win32kCompositeDesktop(void);
 void     Win32kDumpState(void);
+ULONG    Win32kGetActiveWindowCount(void);
+BOOLEAN  Win32kGetWindowClientRect(HWND hwnd, LONG *out_x, LONG *out_y, LONG *out_w, LONG *out_h);
+void     Win32kResetMessageQueue(void);
 
 /* Eng* 2D Software Rasterizer */
 void     EngFillRect(LONG x, LONG y, LONG w, LONG h, uint32_t argb);

@@ -259,6 +259,65 @@ typedef struct _APEX64_CREATE_PROC_OUT {
     uint32_t ThreadId;
 } APEX64_CREATE_PROC_OUT;
 
+
+/* Milestone 20: Shadow SSDT64 Ring 3 GUI & Tracked GDI Objects (No KeUserModeCallback) */
+#define SYSCALL64_USER_CREATE_WND_EX     0x1006U
+#define SYSCALL64_USER_DESTROY_WND       0x1007U
+#define SYSCALL64_USER_GET_CLIENT_RECT   0x1008U
+#define SYSCALL64_USER_POST_MSG          0x1009U
+#define SYSCALL64_USER_PEEK_MSG          0x100AU
+#define SYSCALL64_USER_INVALIDATE_RECT   0x100BU
+#define SYSCALL64_USER_SHOW_WND          0x100CU
+#define SYSCALL64_USER_BEGIN_PAINT       0x100DU
+#define SYSCALL64_USER_END_PAINT         0x100EU
+#define SYSCALL64_GDI_CREATE_SOLID_BRUSH 0x100FU
+#define SYSCALL64_GDI_DELETE_OBJECT      0x1010U
+#define SYSCALL64_GDI_FILL_RECT          0x1011U
+#define SYSCALL64_GDI_TEXT_OUT           0x1012U
+#define SYSCALL64_GDI_SET_DC_STATE       0x1013U
+#define SYSCALL64_USER_WAIT_EVENT        0x1014U
+#define SYSCALL64_GDI_QUERY_STATS        0x1015U
+
+#define APEX64_GDI_BRUSH_BASE            0x6000ULL
+#define APEX64_GDI_DC_BASE               0x6100ULL
+#define APEX64_GDI_STOCK_BASE            0x6F00ULL
+#define APEX64_GDI_PROP_TEXT_COLOR       0ULL
+#define APEX64_GDI_PROP_BK_COLOR         1ULL
+#define APEX64_GDI_PROP_BK_MODE          2ULL
+#define APEX64_GDI_PROP_SELECT_BRUSH     3ULL
+
+typedef struct _APEX64_CREATE_WND_REQ {
+    uint64_t TitleAsciiPtr;
+    int32_t  X;
+    int32_t  Y;
+    int32_t  W;
+    int32_t  H;
+    uint32_t Style;
+    uint32_t ExStyle;
+} APEX64_CREATE_WND_REQ;
+
+typedef struct _APEX64_WIN_MSG {
+    uint64_t Hwnd;
+    uint32_t Message;
+    uint32_t Time;
+    uint64_t WParam;
+    uint64_t LParam;
+    int32_t  PtX;
+    int32_t  PtY;
+} APEX64_WIN_MSG;
+
+typedef struct _APEX64_GUI_STATS {
+    uint32_t ActiveWindows;
+    uint32_t ActiveBrushes;
+    uint32_t ActiveDcs;
+    uint32_t ScreenWidth;
+    uint32_t ScreenHeight;
+    uint32_t Reserved;
+} APEX64_GUI_STATS;
+
+void Win32k64QueryLastProcessLeaks(uint32_t *out_wins, uint32_t *out_brushes, uint32_t *out_dcs);
+void Win32k64ResetAllState(void);
+
 BOOLEAN  Ps64RunPreemptiveTest64(const uint8_t *code_bin, SIZE_T code_size);
 
 #endif /* APEX_ARCH64_H */

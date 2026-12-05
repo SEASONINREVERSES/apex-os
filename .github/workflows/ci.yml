@@ -161,6 +161,47 @@ jobs:
           cat build/qemu_i386_no_pae.log || true
           bash tools/verify_qemu_log.sh --i386-no-pae build/qemu_i386_no_pae.log
           bash tools/verify_qemu_log.sh --i386-fallbacks-self-test build/qemu_i386_pae_no_nx.log build/qemu_i386_no_pae.log
+      - name: Run Milestone 20 headless QMP GUI verification
+        run: |
+          set -euo pipefail
+          M20_ISO=""
+          for cand in build/amd64/*.iso build/*amd64*.iso; do
+            if [ -f "$cand" ]; then
+              M20_ISO="$cand"
+              break
+            fi
+          done
+          if [ -z "$M20_ISO" ]; then
+            M20_ISO="$(find build -maxdepth 3 -type f -name '*amd64*.iso' 2>/dev/null | head -n 1 || true)"
+          fi
+          if [ -z "$M20_ISO" ]; then
+            test -f build/amd64/apex_krnl64.elf
+            mkdir -p build/amd64/m20_isodir/boot/grub
+            cp build/amd64/apex_krnl64.elf build/amd64/m20_isodir/boot/apex_krnl64.elf
+            printf 'set timeout=0\nset default=0\nmenuentry "Auberon-OS M20" {\n    multiboot /boot/apex_krnl64.elf\n    boot\n}\n' > build/amd64/m20_isodir/boot/grub/grub.cfg
+            M20_ISO="build/amd64/apex_m20_amd64.iso"
+            grub-mkrescue -o "$M20_ISO" build/amd64/m20_isodir >/dev/null 2>&1
+          fi
+          test -f build/amd64/apex_disk64.img
+          cp build/amd64/apex_disk64.img build/amd64/apex_disk64_m20.img
+          echo "[M20_CI] Using ISO: $M20_ISO"
+          python3 tools/run_m20_qmp.py --self-test
+          python3 tools/run_m20_qmp.py --iso "$M20_ISO" --disk build/amd64/apex_disk64_m20.img --log build/amd64/qemu_m20_serial.log --out-dir build/amd64
+          bash tools/verify_qemu_log.sh --m20 build/amd64/qemu_m20_serial.log
+          bash tools/verify_qemu_log.sh --m20-self-test build/amd64/qemu_m20_serial.log
+
+      - name: Upload Milestone 20 GUI logs and screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: m20-gui-artifacts
+          if-no-files-found: warn
+          path: |
+            build/amd64/qemu_m20_serial.log
+            build/amd64/m20_frame1.ppm
+            build/amd64/m20_frame2.ppm
+            build/amd64/m20_frame3_closed.ppm
+
       - name: Upload QEMU serial boot log
         if: always()
         uses: actions/upload-artifact@v4

@@ -1147,6 +1147,38 @@ static void run_prompt64(void) {
             launch_disk_pe64("\\APEX\\CMD.EXE");
         } else if (str_eq(line, "guiapp")) {
             launch_disk_pe64("\\APEX\\GUIAPP.EXE");
+        } else if (str_eq(line, "extm20")) {
+            if (!VideoGetModeInfo()->HardwareBacked) {
+                Hal64Puts("[EXTM20_64] FAIL: BGA hardware framebuffer not active (launch with -vga std)\n");
+                g_BootAllTestsPass64 = FALSE;
+            } else {
+                uint64_t pg_before = Mm64GetActivePages();
+                ULONG    wn_before = Win32kGetActiveWindowCount();
+                NTSTATUS m20_ex = STATUS_UNSUCCESSFUL;
+                NTSTATUS m20_r  = launch_disk_pe64_ex("\\APEX\\EXTM20.EXE", &m20_ex);
+                uint32_t lk_w = 0, lk_b = 0, lk_d = 0;
+                Win32k64QueryLastProcessLeaks(&lk_w, &lk_b, &lk_d);
+                uint64_t pg_after = Mm64GetActivePages();
+                ULONG    wn_after = Win32kGetActiveWindowCount();
+                if (NT_SUCCESS(m20_r) && m20_ex == STATUS_SUCCESS &&
+                    lk_w == 0U && lk_b == 0U && lk_d == 0U &&
+                    wn_after == wn_before && pg_after == pg_before) {
+                    Hal64Puts("[EXTM20_64] External Ring 3 GUI PASS (0 leaked windows, 0 leaked gdi, 0 leaked pages)\n");
+                } else {
+                    Hal64Puts("[EXTM20_64] FAIL (st=");
+                    Hal64PrintHex((uint64_t)(uint32_t)m20_r);
+                    Hal64Puts(" ex="); Hal64PrintHex((uint64_t)(uint32_t)m20_ex);
+                    Hal64Puts(" win="); Hal64PrintDec(lk_w);
+                    Hal64Puts(" brush="); Hal64PrintDec(lk_b);
+                    Hal64Puts(" dc="); Hal64PrintDec(lk_d);
+                    Hal64Puts(" wnd_cnt="); Hal64PrintDec(wn_before);
+                    Hal64Puts("->"); Hal64PrintDec(wn_after);
+                    Hal64Puts(" pg="); Hal64PrintDec(pg_before);
+                    Hal64Puts("->"); Hal64PrintDec(pg_after);
+                    Hal64Puts(")\n");
+                    g_BootAllTestsPass64 = FALSE;
+                }
+            }
         } else if (str_eq(line, "win32hello")) {
             launch_disk_pe64("\\APEX\\WIN32HEL.EXE");
         } else if (str_eq(line, "gui")) {

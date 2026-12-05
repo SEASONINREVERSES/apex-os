@@ -12,6 +12,13 @@
 - Hardened same-thread recursion during `UNLOADING` in `vmm64.c`/`ldr.c` (`OwnerTid` check returns `STATUS_DLL_INIT_FAILED` immediately instead of spinning on `STATUS_PENDING`).
 - Reconciled `VERSION`, `docs/STATUS.md`, `README.md`, and `CHANGELOG.md`, and published `docs/ROADMAP_M18_M21.md` incorporating rootless `dosfstools`/`mtools` FAT32 CI inspection, dual-CR3/PFN-baseline M19 criteria, serial-synced QMP `screendump`/`send-key` Ring 3 `DispatchMessageW` M20 architecture, and unmodified `XXD.EXE` integration in M21.
 
+## [0.2.37-m20] - 2026-12-05
+- Milestone 20: First external Ring 3 GUI application (amd64).
+- Hardened i8042 PS/2 keyboard IRQ1 FIFO (32-entry queue with aux port separation) and added Win32k client rect, active window count, and queue reset helpers.
+- Implemented Shadow SSDT syscalls 0x1006..0x1015 with ProbeForRead/ProbeForWrite under kernel SEH, bounded window/GDI brush/DC tables, client-rect clipping, low-priority WM_PAINT synthesis, atomic cli/sti;hlt wait, and per-process leak snapshotting & teardown.
+- Added real PE32+ Ring 3 USER32.DLL (0x188000000, 27 exports, pure Ring 3 message pump with zero KeUserModeCallback) and GDI32.DLL (0x18A000000, 12 exports, COLORREF/XRGB8888).
+- Added separately compiled MinGW-w64 GUI app apps/ext_compat/ext_m20.c (EXTM20.EXE, -Wl,--subsystem,windows), extm20 kernel shell command with 0-leak assertions, pure-Python serial-synced QMP harness tools/run_m20_qmp.py (PPM P6 exact RGB & delta checks, 6/6 negative self-test), verify_qemu_log.sh --m20/--m20-self-test (5/5 mutations), docs/GUI_AND_QMP_POLICY.md, and reconciled Milestone 19 Run #65 closure in docs/STATUS.md.
+
 ## [0.2.36-m19] - 2026-12-05
 - Milestone 19 (amd64): dual-CR3 Ring 3 child process isolation (`PS64_USER_PROCESS[4]`, `MAX_USER_THREADS64=8`, deferred safe `Mm64DestroyAddressSpace` and PFN frame reclamation with 0 leaked pages).
 - Kernel anonymous pipes (`APEX64_PIPE[8]`, 2,048-byte ring buffer guarded by `g_PipeLock64`, blocking read/write via `STATUS_PENDING` backoff under IRQ0 preemption, and `STATUS_PIPE_BROKEN` EOF on writer close).

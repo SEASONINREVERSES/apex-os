@@ -811,6 +811,250 @@ void KiTrapHandler64(PKTRAP_FRAME64 frame) {
     for (;;) __asm__ __volatile__ ("hlt");
 }
 
+
+/* =========================================================================
+ * Milestone 20: Bounded Ring 3 Win32k/GDI64 Subsystem (No KeUserModeCallback)
+ * ========================================================================= */
+#define APEX64_MAX_GUI_WNDS     16U
+#define APEX64_MAX_GUI_BRUSHES  32U
+#define APEX64_MAX_GUI_DCS      16U
+#define APEX64_GUI_MSG_CAP      32U
+
+typedef struct _GUI64_WND {
+    BOOLEAN  InUse;
+    BOOLEAN  Visible;
+    BOOLEAN  NeedsPaint;
+    BOOLEAN  EraseBg;
+    uint32_t OwnerProcIdx;
+    HWND     Handle;
+    uint32_t Style;
+    uint32_t ExStyle;
+} GUI64_WND;
+
+typedef struct _GUI64_BRUSH {
+    BOOLEAN  InUse;
+    uint32_t OwnerProcIdx;
+    uint32_t Argb;
+} GUI64_BRUSH;
+
+typedef struct _GUI64_DC {
+    BOOLEAN  InUse;
+    BOOLEAN  IsPaintDc;
+    uint32_t OwnerProcIdx;
+    HWND     Hwnd;
+    uint32_t TextColorArgb;
+    uint32_t BkColorArgb;
+    uint32_t BkMode; /* 1=TRANSPARENT, 2=OPAQUE */
+    uint64_t SelectedBrush;
+} GUI64_DC;
+
+typedef struct _GUI64_MSG_QUEUE {
+    APEX64_WIN_MSG Items[APEX64_GUI_MSG_CAP];
+    uint32_t Head;
+    uint32_t Tail;
+    uint32_t Count;
+} GUI64_MSG_QUEUE;
+
+static GUI64_WND       g_GuiWnds64[APEX64_MAX_GUI_WNDS];
+static GUI64_BRUSH     g_GuiBrushes64[APEX64_MAX_GUI_BRUSHES];
+static GUI64_DC        g_GuiDcs64[APEX64_MAX_GUI_DCS];
+static GUI64_MSG_QUEUE g_GuiMsgQ64[MAX_USER_PROCS64];
+static HWND            g_GuiFocusHwnd64[MAX_USER_PROCS64];
+static uint32_t        g_LastGuiLeakWins64    = 0U;
+static uint32_t        g_LastGuiLeakBrushes64 = 0U;
+static uint32_t        g_LastGuiLeakDcs64     = 0U;
+
+static uint32_t gui64_cur_proc_idx(void) {
+    uint32_t t = g_CurUserThreadIdx64;
+    if (g_InUser64 && t < MAX_USER_THREADS64 && g_UserThreads64[t].Active) {
+        uint32_t pi = g_UserThreads64[t].ProcIdx;
+        if (pi < MAX_USER_PROCS64) return pi;
+    }
+    return 0U;
+}
+
+static BOOLEAN gui64_copy_from_user(uint64_t user_ptr, void *kdst, SIZE_T len) {
+    if (!kdst || len == 0 || user_ptr == 0 || user_ptr >= MM_USER_PROBE_ADDRESS64) return FALSE;
+    if (len > MM_USER_PROBE_ADDRESS64 - user_ptr) return FALSE;
+    volatile BOOLEAN ok = TRUE;
+    APEX_TRY {
+        ProbeForRead((const void *)(uintptr_t)user_ptr, len, 1U);
+        const uint8_t *s = (const uint8_t *)(uintptr_t)user_ptr;
+        uint8_t *d = (uint8_t *)kdst;
+        for (SIZE_T i = 0; i < len; ++i) d[i] = s[i];
+    } APEX_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
+        ok = FALSE;
+    } APEX_END;
+    return ok;
+}
+
+static BOOLEAN gui64_copy_to_user(uint64_t user_ptr, const void *ksrc, SIZE_T len) {
+    if (!ksrc || len == 0 || user_ptr == 0 || user_ptr >= MM_USER_PROBE_ADDRESS64) return FALSE;
+    if (len > MM_USER_PROBE_ADDRESS64 - user_ptr) return FALSE;
+    volatile BOOLEAN ok = TRUE;
+    APEX_TRY {
+        ProbeForWrite((void *)(uintptr_t)user_ptr, len, 1U);
+        const uint8_t *s = (const uint8_t *)ksrc;
+        uint8_t *d = (uint8_t *)(uintptr_t)user_ptr;
+        for (SIZE_T i = 0; i < len; ++i) d[i] = s[i];
+    } APEX_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
+        ok = FALSE;
+    } APEX_END;
+    return ok;
+}
+
+static GUI64_WND *gui64_find_wnd(uint32_t pidx, HWND hwnd) {
+    if (hwnd == 0) return NULL;
+    for (uint32_t i = 0; i < APEX64_MAX_GUI_WNDS; ++i) {
+        if (g_GuiWnds64[i].InUse && g_GuiWnds64[i].OwnerProcIdx == pidx && g_GuiWnds64[i].Handle == hwnd) {
+            return &g_GuiWnds64[i];
+        }
+    }
+    return NULL;
+}
+
+static GUI64_DC *gui64_find_dc(uint32_t pidx, uint64_t hdc) {
+    if (hdc < APEX64_GDI_DC_BASE || hdc >= APEX64_GDI_DC_BASE + APEX64_MAX_GUI_DCS) return NULL;
+    GUI64_DC *dc = &g_GuiDcs64[hdc - APEX64_GDI_DC_BASE];
+    if (!dc->InUse || dc->OwnerProcIdx != pidx) return NULL;
+    return dc;
+}
+
+static BOOLEAN gui64_resolve_brush(uint32_t pidx, uint64_t hbrush, uint32_t *out_argb, BOOLEAN *out_is_null) {
+    if (out_is_null) *out_is_null = FALSE;
+    if (hbrush >= APEX64_GDI_STOCK_BASE && hbrush <= APEX64_GDI_STOCK_BASE + 5ULL) {
+        switch (hbrush - APEX64_GDI_STOCK_BASE) {
+            case 0ULL: *out_argb = 0xFFFFFFFFU; return TRUE; /* WHITE_BRUSH */
+            case 1ULL: *out_argb = 0xFFC0C0C0U; return TRUE; /* LTGRAY_BRUSH */
+            case 2ULL: *out_argb = 0xFF808080U; return TRUE; /* GRAY_BRUSH */
+            case 3ULL: *out_argb = 0xFF404040U; return TRUE; /* DKGRAY_BRUSH */
+            case 4ULL: *out_argb = 0xFF000000U; return TRUE; /* BLACK_BRUSH */
+            case 5ULL: *out_argb = 0x00000000U; if (out_is_null) *out_is_null = TRUE; return TRUE; /* NULL_BRUSH */
+            default: return FALSE;
+        }
+    }
+    if (hbrush >= APEX64_GDI_BRUSH_BASE && hbrush < APEX64_GDI_BRUSH_BASE + APEX64_MAX_GUI_BRUSHES) {
+        GUI64_BRUSH *b = &g_GuiBrushes64[hbrush - APEX64_GDI_BRUSH_BASE];
+        if (!b->InUse || b->OwnerProcIdx != pidx) return FALSE;
+        *out_argb = b->Argb;
+        return TRUE;
+    }
+    return FALSE;
+}
+
+static void gui64_push_msg(uint32_t pidx, HWND hwnd, uint32_t msg, uint64_t wp, uint64_t lp) {
+    if (pidx >= MAX_USER_PROCS64) return;
+    GUI64_MSG_QUEUE *q = &g_GuiMsgQ64[pidx];
+    if (q->Count >= APEX64_GUI_MSG_CAP) return;
+    APEX64_WIN_MSG *m = &q->Items[q->Tail];
+    PINPUT_STATE in = Ps2GetInputState();
+    m->Hwnd    = (uint64_t)hwnd;
+    m->Message = msg;
+    m->Time    = (uint32_t)g_BspPcr64.TickCount;
+    m->WParam  = wp;
+    m->LParam  = lp;
+    m->PtX     = in ? (int32_t)in->MouseX : 0;
+    m->PtY     = in ? (int32_t)in->MouseY : 0;
+    q->Tail = (q->Tail + 1U) % APEX64_GUI_MSG_CAP;
+    q->Count++;
+}
+
+static void gui64_drain_ps2_keys(uint32_t pidx) {
+    if (pidx >= MAX_USER_PROCS64) return;
+    HWND target = g_GuiFocusHwnd64[pidx];
+    if (target == 0 || !gui64_find_wnd(pidx, target)) {
+        target = 0;
+        for (uint32_t i = 0; i < APEX64_MAX_GUI_WNDS; ++i) {
+            if (g_GuiWnds64[i].InUse && g_GuiWnds64[i].OwnerProcIdx == pidx) {
+                target = g_GuiWnds64[i].Handle;
+                break;
+            }
+        }
+        g_GuiFocusHwnd64[pidx] = target;
+    }
+    if (target == 0) return;
+
+    uint64_t saved_flags = 0;
+    __asm__ __volatile__ ("pushfq; popq %0; cli" : "=r"(saved_flags) :: "memory");
+    ULONG vk = 0, sc = 0;
+    char ch = 0;
+    while (g_GuiMsgQ64[pidx].Count < APEX64_GUI_MSG_CAP && Ps2PopKeyEvent(&vk, &sc, &ch)) {
+        (void)ch;
+        uint64_t lp = ((uint64_t)(sc & 0xFFU) << 16) | 1ULL;
+        gui64_push_msg(pidx, target, WM_KEYDOWN, (uint64_t)vk, lp);
+    }
+    if (saved_flags & 0x200ULL) {
+        __asm__ __volatile__ ("sti" ::: "memory");
+    }
+}
+
+static void gui64_count_active(uint32_t *out_w, uint32_t *out_b, uint32_t *out_d) {
+    uint32_t w = 0, b = 0, d = 0;
+    for (uint32_t i = 0; i < APEX64_MAX_GUI_WNDS; ++i) {
+        if (g_GuiWnds64[i].InUse) w++;
+    }
+    for (uint32_t i = 0; i < APEX64_MAX_GUI_BRUSHES; ++i) {
+        if (g_GuiBrushes64[i].InUse) b++;
+    }
+    for (uint32_t i = 0; i < APEX64_MAX_GUI_DCS; ++i) {
+        if (g_GuiDcs64[i].InUse) d++;
+    }
+    if (out_w) *out_w = w;
+    if (out_b) *out_b = b;
+    if (out_d) *out_d = d;
+}
+
+static void gui64_cleanup_proc(uint32_t pidx) {
+    if (pidx >= MAX_USER_PROCS64) return;
+    BOOLEAN destroyed_any = FALSE;
+    for (uint32_t i = 0; i < APEX64_MAX_GUI_DCS; ++i) {
+        if (g_GuiDcs64[i].InUse && g_GuiDcs64[i].OwnerProcIdx == pidx) {
+            g_GuiDcs64[i].InUse = FALSE;
+        }
+    }
+    for (uint32_t i = 0; i < APEX64_MAX_GUI_BRUSHES; ++i) {
+        if (g_GuiBrushes64[i].InUse && g_GuiBrushes64[i].OwnerProcIdx == pidx) {
+            g_GuiBrushes64[i].InUse = FALSE;
+        }
+    }
+    for (uint32_t i = 0; i < APEX64_MAX_GUI_WNDS; ++i) {
+        if (g_GuiWnds64[i].InUse && g_GuiWnds64[i].OwnerProcIdx == pidx) {
+            Win32kDestroyWindow(g_GuiWnds64[i].Handle);
+            g_GuiWnds64[i].InUse = FALSE;
+            destroyed_any = TRUE;
+        }
+    }
+    g_GuiMsgQ64[pidx].Head  = 0U;
+    g_GuiMsgQ64[pidx].Tail  = 0U;
+    g_GuiMsgQ64[pidx].Count = 0U;
+    g_GuiFocusHwnd64[pidx]  = 0;
+    if (destroyed_any && VideoGetModeInfo()->HardwareBacked) {
+        Win32kCompositeDesktop();
+    }
+}
+
+void Win32k64ResetAllState(void) {
+    for (uint32_t p = 0; p < MAX_USER_PROCS64; ++p) {
+        gui64_cleanup_proc(p);
+    }
+    g_LastGuiLeakWins64    = 0U;
+    g_LastGuiLeakBrushes64 = 0U;
+    g_LastGuiLeakDcs64     = 0U;
+}
+
+static void gui64_snapshot_and_cleanup_all(void) {
+    gui64_count_active(&g_LastGuiLeakWins64, &g_LastGuiLeakBrushes64, &g_LastGuiLeakDcs64);
+    for (uint32_t p = 0; p < MAX_USER_PROCS64; ++p) {
+        gui64_cleanup_proc(p);
+    }
+}
+
+void Win32k64QueryLastProcessLeaks(uint32_t *out_wins, uint32_t *out_brushes, uint32_t *out_dcs) {
+    if (out_wins)    *out_wins    = g_LastGuiLeakWins64;
+    if (out_brushes) *out_brushes = g_LastGuiLeakBrushes64;
+    if (out_dcs)     *out_dcs     = g_LastGuiLeakDcs64;
+}
+
 NTSTATUS KiDispatchSyscall64(uint64_t ordinal, uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3) {
     g_BspPcr64.SystemCalls++;
 
@@ -849,6 +1093,343 @@ NTSTATUS KiDispatchSyscall64(uint64_t ordinal, uint64_t a0, uint64_t a1, uint64_
                 if (!copy_user_cstr64(a1, text_k, sizeof(text_k))) return STATUS_ACCESS_VIOLATION;
                 EngDrawText((LONG)(a0 & 0xFFFFU), (LONG)(a0 >> 16),
                             text_k, (uint32_t)a2, (uint32_t)a3);
+                return STATUS_SUCCESS;
+            }
+            case SYSCALL64_USER_CREATE_WND_EX: {
+                uint32_t pidx = gui64_cur_proc_idx();
+                APEX64_CREATE_WND_REQ req;
+                req.TitleAsciiPtr = 0ULL;
+                req.X = 0; req.Y = 0; req.W = 0; req.H = 0;
+                req.Style = 0U; req.ExStyle = 0U;
+                if (!gui64_copy_from_user(a0, &req, sizeof(req))) return STATUS_ACCESS_VIOLATION;
+                if (req.W <= 0 || req.H <= 0 || req.W > 1600 || req.H > 1200) return STATUS_INVALID_PARAMETER;
+                char title_k[48];
+                title_k[0] = '\0';
+                if (req.TitleAsciiPtr != 0ULL) {
+                    if (!copy_user_cstr64(req.TitleAsciiPtr, title_k, sizeof(title_k))) {
+                        return STATUS_ACCESS_VIOLATION;
+                    }
+                }
+                uint32_t slot = APEX64_MAX_GUI_WNDS;
+                for (uint32_t i = 0; i < APEX64_MAX_GUI_WNDS; ++i) {
+                    if (!g_GuiWnds64[i].InUse) { slot = i; break; }
+                }
+                if (slot == APEX64_MAX_GUI_WNDS) return STATUS_NO_MEMORY;
+                HWND hw = Win32kCreateWindow(title_k, (LONG)req.X, (LONG)req.Y,
+                                             (LONG)req.W, (LONG)req.H, (ULONG)req.Style);
+                if (hw == 0) return STATUS_NO_MEMORY;
+                g_GuiWnds64[slot].InUse        = TRUE;
+                g_GuiWnds64[slot].Visible      = ((req.Style & WS_VISIBLE) != 0U) ? TRUE : FALSE;
+                g_GuiWnds64[slot].NeedsPaint   = TRUE;
+                g_GuiWnds64[slot].EraseBg      = TRUE;
+                g_GuiWnds64[slot].OwnerProcIdx = pidx;
+                g_GuiWnds64[slot].Handle       = hw;
+                g_GuiWnds64[slot].Style        = req.Style;
+                g_GuiWnds64[slot].ExStyle      = req.ExStyle;
+                g_GuiFocusHwnd64[pidx]         = hw;
+                uint64_t hw64 = (uint64_t)hw;
+                if (a1 != 0ULL && !gui64_copy_to_user(a1, &hw64, sizeof(hw64))) {
+                    Win32kDestroyWindow(hw);
+                    g_GuiWnds64[slot].InUse = FALSE;
+                    return STATUS_ACCESS_VIOLATION;
+                }
+                if (g_GuiWnds64[slot].Visible && VideoGetModeInfo()->HardwareBacked) {
+                    Win32kCompositeDesktop();
+                }
+                return STATUS_SUCCESS;
+            }
+            case SYSCALL64_USER_DESTROY_WND: {
+                uint32_t pidx = gui64_cur_proc_idx();
+                HWND hw = (HWND)a0;
+                GUI64_WND *gw = gui64_find_wnd(pidx, hw);
+                if (!gw) return STATUS_INVALID_HANDLE;
+                gw->InUse = FALSE;
+                if (g_GuiFocusHwnd64[pidx] == hw) g_GuiFocusHwnd64[pidx] = 0;
+                Win32kDestroyWindow(hw);
+                if (VideoGetModeInfo()->HardwareBacked) {
+                    Win32kCompositeDesktop();
+                }
+                return STATUS_SUCCESS;
+            }
+            case SYSCALL64_USER_GET_CLIENT_RECT: {
+                uint32_t pidx = gui64_cur_proc_idx();
+                HWND hw = (HWND)a0;
+                if (!gui64_find_wnd(pidx, hw)) return STATUS_INVALID_HANDLE;
+                LONG cx = 0, cy = 0, cw = 0, ch = 0;
+                if (!Win32kGetWindowClientRect(hw, &cx, &cy, &cw, &ch)) return STATUS_INVALID_HANDLE;
+                int32_t rc[4];
+                rc[0] = 0; rc[1] = 0; rc[2] = (int32_t)cw; rc[3] = (int32_t)ch;
+                if (!gui64_copy_to_user(a1, rc, sizeof(rc))) return STATUS_ACCESS_VIOLATION;
+                return STATUS_SUCCESS;
+            }
+            case SYSCALL64_USER_POST_MSG: {
+                uint32_t pidx = gui64_cur_proc_idx();
+                HWND hw = (HWND)a0;
+                if (hw != 0 && !gui64_find_wnd(pidx, hw)) return STATUS_INVALID_HANDLE;
+                gui64_push_msg(pidx, hw, (uint32_t)a1, a2, a3);
+                return STATUS_SUCCESS;
+            }
+            case SYSCALL64_USER_PEEK_MSG: {
+                uint32_t pidx = gui64_cur_proc_idx();
+                HWND filter = (HWND)a1;
+                BOOLEAN remove = ((a2 & 1ULL) != 0ULL) ? TRUE : FALSE;
+                gui64_drain_ps2_keys(pidx);
+                GUI64_MSG_QUEUE *q = &g_GuiMsgQ64[pidx];
+                for (uint32_t k = 0; k < q->Count; ++k) {
+                    uint32_t idx = (q->Head + k) % APEX64_GUI_MSG_CAP;
+                    if (filter == 0 || (HWND)q->Items[idx].Hwnd == filter) {
+                        APEX64_WIN_MSG out_m = q->Items[idx];
+                        if (!gui64_copy_to_user(a0, &out_m, sizeof(out_m))) return STATUS_ACCESS_VIOLATION;
+                        if (remove) {
+                            for (uint32_t s = k; s + 1U < q->Count; ++s) {
+                                uint32_t dst_i = (q->Head + s) % APEX64_GUI_MSG_CAP;
+                                uint32_t src_i = (q->Head + s + 1U) % APEX64_GUI_MSG_CAP;
+                                q->Items[dst_i] = q->Items[src_i];
+                            }
+                            q->Tail = (q->Tail + APEX64_GUI_MSG_CAP - 1U) % APEX64_GUI_MSG_CAP;
+                            q->Count--;
+                        }
+                        return STATUS_SUCCESS;
+                    }
+                }
+                /* Synthesize low-priority WM_PAINT when posted queue is empty */
+                for (uint32_t i = 0; i < APEX64_MAX_GUI_WNDS; ++i) {
+                    GUI64_WND *gw = &g_GuiWnds64[i];
+                    if (gw->InUse && gw->OwnerProcIdx == pidx && gw->Visible && gw->NeedsPaint) {
+                        if (filter != 0 && gw->Handle != filter) continue;
+                        APEX64_WIN_MSG pm;
+                        PINPUT_STATE in = Ps2GetInputState();
+                        pm.Hwnd    = (uint64_t)gw->Handle;
+                        pm.Message = WM_PAINT;
+                        pm.Time    = (uint32_t)g_BspPcr64.TickCount;
+                        pm.WParam  = 0ULL;
+                        pm.LParam  = 0ULL;
+                        pm.PtX     = in ? (int32_t)in->MouseX : 0;
+                        pm.PtY     = in ? (int32_t)in->MouseY : 0;
+                        if (!gui64_copy_to_user(a0, &pm, sizeof(pm))) return STATUS_ACCESS_VIOLATION;
+                        return STATUS_SUCCESS;
+                    }
+                }
+                return STATUS_PENDING;
+            }
+            case SYSCALL64_USER_INVALIDATE_RECT: {
+                uint32_t pidx = gui64_cur_proc_idx();
+                GUI64_WND *gw = gui64_find_wnd(pidx, (HWND)a0);
+                if (!gw) return STATUS_INVALID_HANDLE;
+                gw->NeedsPaint = TRUE;
+                if (a1 != 0ULL) gw->EraseBg = TRUE;
+                return STATUS_SUCCESS;
+            }
+            case SYSCALL64_USER_SHOW_WND: {
+                uint32_t pidx = gui64_cur_proc_idx();
+                GUI64_WND *gw = gui64_find_wnd(pidx, (HWND)a0);
+                if (!gw) return STATUS_INVALID_HANDLE;
+                BOOLEAN show = (a1 != 0ULL) ? TRUE : FALSE;
+                gw->Visible = show;
+                if (show) {
+                    gw->NeedsPaint = TRUE;
+                    g_GuiFocusHwnd64[pidx] = gw->Handle;
+                    if (VideoGetModeInfo()->HardwareBacked) {
+                        Win32kCompositeDesktop();
+                    }
+                }
+                return STATUS_SUCCESS;
+            }
+            case SYSCALL64_USER_BEGIN_PAINT: {
+                /* a0=hwnd, a1=flags (bit0=is_paint_dc, bit1=erase_with_brush), a2=hbrush, a3=out_buf(uint64 hdc + int32 rc[4]) */
+                uint32_t pidx = gui64_cur_proc_idx();
+                HWND hw = (HWND)a0;
+                GUI64_WND *gw = gui64_find_wnd(pidx, hw);
+                if (!gw) return STATUS_INVALID_HANDLE;
+                LONG cx = 0, cy = 0, cw = 0, ch = 0;
+                if (!Win32kGetWindowClientRect(hw, &cx, &cy, &cw, &ch)) return STATUS_INVALID_HANDLE;
+                uint32_t slot = APEX64_MAX_GUI_DCS;
+                for (uint32_t i = 0; i < APEX64_MAX_GUI_DCS; ++i) {
+                    if (!g_GuiDcs64[i].InUse) { slot = i; break; }
+                }
+                if (slot == APEX64_MAX_GUI_DCS) return STATUS_NO_MEMORY;
+                BOOLEAN is_paint = ((a1 & 1ULL) != 0ULL) ? TRUE : FALSE;
+                g_GuiDcs64[slot].InUse         = TRUE;
+                g_GuiDcs64[slot].IsPaintDc     = is_paint;
+                g_GuiDcs64[slot].OwnerProcIdx  = pidx;
+                g_GuiDcs64[slot].Hwnd          = hw;
+                g_GuiDcs64[slot].TextColorArgb = 0xFF000000U;
+                g_GuiDcs64[slot].BkColorArgb   = 0xFFFFFFFFU;
+                g_GuiDcs64[slot].BkMode        = 2U; /* OPAQUE */
+                g_GuiDcs64[slot].SelectedBrush = APEX64_GDI_STOCK_BASE; /* WHITE_BRUSH */
+
+                uint64_t out_pkg[3];
+                out_pkg[0] = APEX64_GDI_DC_BASE + (uint64_t)slot;
+                out_pkg[1] = 0ULL; /* left=0, top=0 */
+                out_pkg[2] = ((uint64_t)(uint32_t)ch << 32) | (uint64_t)(uint32_t)cw;
+                if (!gui64_copy_to_user(a3, out_pkg, sizeof(out_pkg))) {
+                    g_GuiDcs64[slot].InUse = FALSE;
+                    return STATUS_ACCESS_VIOLATION;
+                }
+                if (is_paint) {
+                    gw->NeedsPaint = FALSE;
+                    if (gw->EraseBg && (a1 & 2ULL) != 0ULL && a2 != 0ULL) {
+                        uint32_t bg_argb = 0U;
+                        BOOLEAN is_null = FALSE;
+                        if (gui64_resolve_brush(pidx, a2, &bg_argb, &is_null) && !is_null && cw > 0 && ch > 0) {
+                            EngFillRect(cx, cy, cw, ch, bg_argb);
+                        }
+                    }
+                    gw->EraseBg = FALSE;
+                }
+                return STATUS_SUCCESS;
+            }
+            case SYSCALL64_USER_END_PAINT: {
+                uint32_t pidx = gui64_cur_proc_idx();
+                GUI64_DC *dc = gui64_find_dc(pidx, a0);
+                if (!dc) return STATUS_INVALID_HANDLE;
+                dc->InUse = FALSE;
+                return STATUS_SUCCESS;
+            }
+            case SYSCALL64_GDI_CREATE_SOLID_BRUSH: {
+                uint32_t pidx = gui64_cur_proc_idx();
+                uint32_t slot = APEX64_MAX_GUI_BRUSHES;
+                for (uint32_t i = 0; i < APEX64_MAX_GUI_BRUSHES; ++i) {
+                    if (!g_GuiBrushes64[i].InUse) { slot = i; break; }
+                }
+                if (slot == APEX64_MAX_GUI_BRUSHES) return STATUS_NO_MEMORY;
+                uint64_t h = APEX64_GDI_BRUSH_BASE + (uint64_t)slot;
+                g_GuiBrushes64[slot].InUse        = TRUE;
+                g_GuiBrushes64[slot].OwnerProcIdx = pidx;
+                g_GuiBrushes64[slot].Argb         = (uint32_t)a0 | 0xFF000000U;
+                if (!gui64_copy_to_user(a1, &h, sizeof(h))) {
+                    g_GuiBrushes64[slot].InUse = FALSE;
+                    return STATUS_ACCESS_VIOLATION;
+                }
+                return STATUS_SUCCESS;
+            }
+            case SYSCALL64_GDI_DELETE_OBJECT: {
+                uint32_t pidx = gui64_cur_proc_idx();
+                if (a0 >= APEX64_GDI_STOCK_BASE && a0 <= APEX64_GDI_STOCK_BASE + 5ULL) {
+                    return STATUS_SUCCESS; /* Deleting stock object is a valid no-op in Win32 */
+                }
+                if (a0 < APEX64_GDI_BRUSH_BASE || a0 >= APEX64_GDI_BRUSH_BASE + APEX64_MAX_GUI_BRUSHES) {
+                    return STATUS_INVALID_HANDLE;
+                }
+                GUI64_BRUSH *b = &g_GuiBrushes64[a0 - APEX64_GDI_BRUSH_BASE];
+                if (!b->InUse || b->OwnerProcIdx != pidx) return STATUS_INVALID_HANDLE;
+                b->InUse = FALSE;
+                return STATUS_SUCCESS;
+            }
+            case SYSCALL64_GDI_FILL_RECT: {
+                uint32_t pidx = gui64_cur_proc_idx();
+                GUI64_DC *dc = gui64_find_dc(pidx, a0);
+                if (!dc) return STATUS_INVALID_HANDLE;
+                int32_t rc[4];
+                rc[0] = 0; rc[1] = 0; rc[2] = 0; rc[3] = 0;
+                if (!gui64_copy_from_user(a1, rc, sizeof(rc))) return STATUS_ACCESS_VIOLATION;
+                uint64_t hb = (a2 != 0ULL) ? a2 : dc->SelectedBrush;
+                uint32_t argb = 0U;
+                BOOLEAN is_null = FALSE;
+                if (!gui64_resolve_brush(pidx, hb, &argb, &is_null)) return STATUS_INVALID_HANDLE;
+                if (is_null) return STATUS_SUCCESS;
+                LONG cx = 0, cy = 0, cw = 0, ch = 0;
+                if (!Win32kGetWindowClientRect(dc->Hwnd, &cx, &cy, &cw, &ch)) return STATUS_INVALID_HANDLE;
+                LONG sx0 = cx + (LONG)rc[0];
+                LONG sy0 = cy + (LONG)rc[1];
+                LONG sx1 = cx + (LONG)rc[2];
+                LONG sy1 = cy + (LONG)rc[3];
+                if (sx0 < cx) sx0 = cx;
+                if (sy0 < cy) sy0 = cy;
+                if (sx1 > cx + cw) sx1 = cx + cw;
+                if (sy1 > cy + ch) sy1 = cy + ch;
+                if (sx1 > sx0 && sy1 > sy0) {
+                    EngFillRect(sx0, sy0, sx1 - sx0, sy1 - sy0, argb);
+                }
+                return STATUS_SUCCESS;
+            }
+            case SYSCALL64_GDI_TEXT_OUT: {
+                uint32_t pidx = gui64_cur_proc_idx();
+                GUI64_DC *dc = gui64_find_dc(pidx, a0);
+                if (!dc) return STATUS_INVALID_HANDLE;
+                int32_t lx = (int32_t)(uint32_t)(a1 & 0xFFFFFFFFULL);
+                int32_t ly = (int32_t)(uint32_t)((a1 >> 32) & 0xFFFFFFFFULL);
+                SIZE_T len = (SIZE_T)a3;
+                if (len == 0) return STATUS_SUCCESS;
+                if (len > 127U) len = 127U;
+                char ktext[128];
+                for (SIZE_T i = 0; i < sizeof(ktext); ++i) ktext[i] = '\0';
+                if (!gui64_copy_from_user(a2, ktext, len)) return STATUS_ACCESS_VIOLATION;
+                ktext[len] = '\0';
+                LONG cx = 0, cy = 0, cw = 0, ch = 0;
+                if (!Win32kGetWindowClientRect(dc->Hwnd, &cx, &cy, &cw, &ch)) return STATUS_INVALID_HANDLE;
+                if (lx >= 0 && ly >= 0 && lx < cw && ly < ch) {
+                    uint32_t bg = (dc->BkMode == 2U) ? dc->BkColorArgb : 0U;
+                    EngDrawText(cx + (LONG)lx, cy + (LONG)ly, ktext, dc->TextColorArgb, bg);
+                }
+                return STATUS_SUCCESS;
+            }
+            case SYSCALL64_GDI_SET_DC_STATE: {
+                uint32_t pidx = gui64_cur_proc_idx();
+                GUI64_DC *dc = gui64_find_dc(pidx, a0);
+                if (!dc) return STATUS_INVALID_HANDLE;
+                uint64_t prev = 0ULL;
+                switch (a1) {
+                    case APEX64_GDI_PROP_TEXT_COLOR:
+                        prev = (uint64_t)dc->TextColorArgb;
+                        dc->TextColorArgb = (uint32_t)a2 | 0xFF000000U;
+                        break;
+                    case APEX64_GDI_PROP_BK_COLOR:
+                        prev = (uint64_t)dc->BkColorArgb;
+                        dc->BkColorArgb = (uint32_t)a2 | 0xFF000000U;
+                        break;
+                    case APEX64_GDI_PROP_BK_MODE:
+                        if (a2 != 1ULL && a2 != 2ULL) return STATUS_INVALID_PARAMETER;
+                        prev = (uint64_t)dc->BkMode;
+                        dc->BkMode = (uint32_t)a2;
+                        break;
+                    case APEX64_GDI_PROP_SELECT_BRUSH: {
+                        uint32_t dummy = 0U;
+                        if (!gui64_resolve_brush(pidx, a2, &dummy, NULL)) return STATUS_INVALID_HANDLE;
+                        prev = dc->SelectedBrush;
+                        dc->SelectedBrush = a2;
+                        break;
+                    }
+                    default:
+                        return STATUS_INVALID_PARAMETER;
+                }
+                if (a3 != 0ULL && !gui64_copy_to_user(a3, &prev, sizeof(prev))) {
+                    return STATUS_ACCESS_VIOLATION;
+                }
+                return STATUS_SUCCESS;
+            }
+            case SYSCALL64_USER_WAIT_EVENT: {
+                uint32_t pidx = gui64_cur_proc_idx();
+                __asm__ __volatile__ ("cli" ::: "memory");
+                gui64_drain_ps2_keys(pidx);
+                BOOLEAN ready = (g_GuiMsgQ64[pidx].Count > 0U) ? TRUE : FALSE;
+                if (!ready) {
+                    for (uint32_t i = 0; i < APEX64_MAX_GUI_WNDS; ++i) {
+                        if (g_GuiWnds64[i].InUse && g_GuiWnds64[i].OwnerProcIdx == pidx &&
+                            g_GuiWnds64[i].Visible && g_GuiWnds64[i].NeedsPaint) {
+                            ready = TRUE;
+                            break;
+                        }
+                    }
+                }
+                if (!ready) {
+                    __asm__ __volatile__ ("sti; hlt" ::: "memory");
+                } else {
+                    __asm__ __volatile__ ("sti" ::: "memory");
+                }
+                return STATUS_SUCCESS;
+            }
+            case SYSCALL64_GDI_QUERY_STATS: {
+                APEX64_GUI_STATS st_out;
+                st_out.ActiveWindows = 0U;
+                st_out.ActiveBrushes = 0U;
+                st_out.ActiveDcs     = 0U;
+                gui64_count_active(&st_out.ActiveWindows, &st_out.ActiveBrushes, &st_out.ActiveDcs);
+                PVIDEO_MODE_INFO vm = VideoGetModeInfo();
+                st_out.ScreenWidth  = vm ? (uint32_t)vm->Width : 0U;
+                st_out.ScreenHeight = vm ? (uint32_t)vm->Height : 0U;
+                st_out.Reserved     = 0U;
+                if (!gui64_copy_to_user(a0, &st_out, sizeof(st_out))) return STATUS_ACCESS_VIOLATION;
                 return STATUS_SUCCESS;
             }
             default:
@@ -2291,6 +2872,8 @@ NTSTATUS Ps64RunNativePeImageEx(const uint8_t *raw_pe, SIZE_T raw_size, PCSTR na
     g_LastUserFault64.Rip     = 0;
     g_LastUserFault64.Cr2     = 0;
     g_LastUserExitStatus64    = STATUS_UNSUCCESSFUL;
+    Win32k64ResetAllState();
+    Ps2FlushKeyQueue();
     g_InUser64 = TRUE;
     exit_st = KiEnterUserMode64(pe.EntryPoint, user_stack_base - 40ULL, g_NativeReturnCtx64);
     g_InUser64 = FALSE;
@@ -2318,6 +2901,7 @@ cleanup:
         }
         g_UserProcs64[pi].InUse = FALSE;
     }
+    gui64_snapshot_and_cleanup_all();
     ps64_release_proc_handles(0U);
     g_UserProcs64[0].InUse   = FALSE;
     g_UserProcs64[0].Cr3Phys = 0ULL;
@@ -2335,6 +2919,7 @@ void __attribute__((noreturn)) Ps64TerminateCurrentNative(NTSTATUS exit_status) 
         if (cur_p > 0U && cur_p < MAX_USER_PROCS64 && g_UserProcs64[cur_p].InUse) {
             /* Release child files and pipe ends IMMEDIATELY so parent sees EOF */
             ps64_release_proc_handles(cur_p);
+            gui64_cleanup_proc(cur_p);
 
             KLOCK_STATE64 ls;
             Ke64AcquireSpinLockIrqSave(&g_SchedLock64, DISPATCH_LEVEL, &ls);

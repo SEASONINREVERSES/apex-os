@@ -426,6 +426,91 @@ run_i386_fallbacks_self_test() {
     return 0
 }
 
+
+verify_m20_log() {
+    local log="$1"
+    if [[ ! -f "${log}" ]]; then
+        echo "[VERIFY_QEMU_M20] FAIL: log file not found: ${log}" >&2
+        return 1
+    fi
+    local clean
+    clean="$(tr -d '\r' < "${log}")"
+
+    local req=(
+        '[VIDEO64] BGA 800x600x32 linear framebuffer mapped at 0xFFFF900000000000.'
+        '[LDR64] Dynamically loaded PE32+ DLL \APEX\USER32.DLL'
+        '[LDR64] Dynamically loaded PE32+ DLL \APEX\GDI32.DLL'
+        '[M20_PAINTED] frame=1 state=0 client=548x347'
+        '[M20_INPUT_ACK] frame=2 state=1 vk=0x0D'
+        '[EXTM20] External Ring 3 GUI lifecycle PASS (create=1, paint=2, vk_ret=1, wm_char=1, destroy=1, quit=0, win=0, gdi=0, dc=0)'
+        '[EXTM20_64] External Ring 3 GUI PASS (0 leaked windows, 0 leaked gdi, 0 leaked pages)'
+        '[CI64] Guest completion signal: PASS (isa-debug-exit=33)'
+    )
+    local m
+    for m in "${req[@]}"; do
+        if ! printf '%s\n' "${clean}" | grep -Fq "${m}"; then
+            echo "[VERIFY_QEMU_M20] FAIL: missing required marker: ${m}" >&2
+            return 1
+        fi
+    done
+
+    local bad=(
+        '*** STOP:'
+        'DOUBLE KERNEL EXCEPTION'
+        '[EXTM20] FAIL:'
+        '[EXTM20_64] FAIL'
+        '[CI64] Guest completion signal: FAIL'
+    )
+    for m in "${bad[@]}"; do
+        if printf '%s\n' "${clean}" | grep -Fq "${m}"; then
+            echo "[VERIFY_QEMU_M20] FAIL: forbidden error marker present: ${m}" >&2
+            return 1
+        fi
+    done
+    return 0
+}
+
+run_m20_self_test() {
+    local good_log="$1"
+    if ! verify_m20_log "${good_log}"; then
+        echo "[HARNESS_SELF_TEST_M20] FAIL: baseline M20 log did not pass" >&2
+        return 1
+    fi
+    local tmpdir
+    tmpdir="$(mktemp -d)"
+    trap 'rm -rf "${tmpdir}"' RETURN
+
+    # 1. Missing [M20_PAINTED]
+    grep -Fv '[M20_PAINTED]' "${good_log}" > "${tmpdir}/m1.log" || true
+    if verify_m20_log "${tmpdir}/m1.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M20] FAIL: missing [M20_PAINTED] not rejected" >&2; return 1
+    fi
+    # 2. Missing [M20_INPUT_ACK]
+    grep -Fv '[M20_INPUT_ACK]' "${good_log}" > "${tmpdir}/m2.log" || true
+    if verify_m20_log "${tmpdir}/m2.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M20] FAIL: missing [M20_INPUT_ACK] not rejected" >&2; return 1
+    fi
+    # 3. Missing [EXTM20_64] PASS marker
+    grep -Fv '[EXTM20_64] External Ring 3 GUI PASS' "${good_log}" > "${tmpdir}/m3.log" || true
+    if verify_m20_log "${tmpdir}/m3.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M20] FAIL: missing [EXTM20_64] PASS not rejected" >&2; return 1
+    fi
+    # 4. Missing USER32.DLL dynamic load marker
+    grep -Fv 'USER32.DLL' "${good_log}" > "${tmpdir}/m4.log" || true
+    if verify_m20_log "${tmpdir}/m4.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M20] FAIL: missing USER32.DLL load not rejected" >&2; return 1
+    fi
+    # 5. Injected [EXTM20_64] FAIL marker
+    cp "${good_log}" "${tmpdir}/m5.log"
+    echo "[EXTM20_64] FAIL (synthetic leak)" >> "${tmpdir}/m5.log"
+    if verify_m20_log "${tmpdir}/m5.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M20] FAIL: injected FAIL not rejected" >&2; return 1
+    fi
+
+    echo "[HARNESS_SELF_TEST_M20] PASS (5/5 negative M20 log mutations rejected)"
+    return 0
+}
+
 case "${1:-}" in
     --self-test)
         run_self_test "${2:-}"
@@ -448,8 +533,15 @@ case "${1:-}" in
     --i386-fallbacks-self-test)
         run_i386_fallbacks_self_test "${2:-}" "${3:-}"
         ;;
+    --m20)
+        verify_m20_log "${2:-}"
+        echo "[VERIFY_QEMU_M20] PASS: all required Milestone 20 GUI markers verified"
+        ;;
+    --m20-self-test)
+        run_m20_self_test "${2:-}"
+        ;;
     "")
-        echo "Usage: $0 [--self-test|--i386|--i386-self-test|--i386-pae-no-nx|--i386-no-pae] <qemu_serial.log>" >&2
+        echo "Usage: $0 [--self-test|--i386|--i386-self-test|--i386-pae-no-nx|--i386-no-pae|--m20|--m20-self-test] <qemu_serial.log>" >&2
         exit 2
         ;;
     *)

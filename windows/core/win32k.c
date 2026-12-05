@@ -470,6 +470,7 @@ void Win32kCompositeDesktop(void) {
 
     PINPUT_STATE in = Ps2GetInputState();
     draw_cursor(in->MouseX, in->MouseY, th->AccentColor);
+
     if (vm->Framebuffer == g_Backbuffer) {
         vm->Framebuffer = hw_fb;
         for (ULONG i = 0; i < 800U * 600U; ++i) {
@@ -487,4 +488,37 @@ void Win32kDumpState(void) {
     HalPrintDec(vm->Height); HalDisplayString("x"); HalPrintDec(vm->Bpp);
     HalDisplayString(vm->HardwareBacked ? " (BGA Linear FB)\n" : " (Headless)\n");
     HalDisplayString("  GDI Raster Ops        : "); HalPrintDec(g_GdiDrawOps); HalDisplayString("\n");
+}
+
+ULONG Win32kGetActiveWindowCount(void) {
+    ULONG n = 0;
+    for (ULONG i = 0; i < MAX_WINDOWS; ++i) {
+        if (g_Windows[i].InUse) n++;
+    }
+    return n;
+}
+
+BOOLEAN Win32kGetWindowClientRect(HWND hwnd, LONG *out_x, LONG *out_y, LONG *out_w, LONG *out_h) {
+    for (ULONG i = 0; i < MAX_WINDOWS; ++i) {
+        if (g_Windows[i].InUse && g_Windows[i].Handle == hwnd) {
+            LONG cx = g_Windows[i].X + 6;
+            LONG cy = g_Windows[i].Y + 27;
+            LONG cw = g_Windows[i].W - 12;
+            LONG ch = g_Windows[i].H - 33;
+            if (cw < 0) cw = 0;
+            if (ch < 0) ch = 0;
+            if (out_x) *out_x = cx;
+            if (out_y) *out_y = cy;
+            if (out_w) *out_w = cw;
+            if (out_h) *out_h = ch;
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+void Win32kResetMessageQueue(void) {
+    g_MsgHead = 0;
+    g_MsgTail = 0;
+    g_MsgCount = 0;
 }
