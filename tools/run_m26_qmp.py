@@ -442,29 +442,39 @@ def run_self_test() -> int:
     ])
     expect_fail(lambda: validate_occluded_frame(bad_occ), "overlay_occlusion_bleed")
 
+    # Verify QEMU command boots from optical ISO (-boot d) rather than raw FAT32 disk
+    sample_cmd = build_qemu_cmd("qemu-system-x86_64", "a.iso", "a.img", "/tmp/q.sock")
+    if "-boot" not in sample_cmd or sample_cmd[sample_cmd.index("-boot") + 1] != "d":
+        raise RuntimeError(f"M26 QEMU command missing '-boot d': {sample_cmd!r}")
+
     if rejected != 8:
         raise RuntimeError(f"Expected 8 rejected mutations, got {rejected}")
     print("[M26_QMP_SELF_TEST] PASS (8/8 negative PPM assertions rejected)")
     return 0
 
 
+def build_qemu_cmd(qemu: str, iso: str, disk: str, sock_path: str) -> list[str]:
+    return [
+        qemu,
+        "-cdrom", iso,
+        "-boot", "d",
+        "-drive", f"file={disk},format=raw,if=ide,index=0",
+        "-m", "256M",
+        "-display", "none",
+        "-vga", "std",
+        "-qmp", f"unix:{sock_path},server,nowait",
+        "-serial", "stdio",
+        "-device", "isa-debug-exit,iobase=0xf4,iosize=0x04",
+        "-no-reboot",
+    ]
+
+
 def run_live(args: argparse.Namespace) -> int:
     os.makedirs(args.out_dir, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="apex_m26_qmp_") as tmpd:
         sock_path = os.path.join(tmpd, "qmp.sock")
-        cmd = [
-            args.qemu,
-            "-m", "256M",
-            "-cdrom", args.iso,
-            "-drive", f"file={args.disk},format=raw,if=ide,index=0,media=disk",
-            "-display", "none",
-            "-vga", "std",
-            "-qmp", f"unix:{sock_path},server,nowait",
-            "-serial", "stdio",
-            "-monitor", "none",
-            "-device", "isa-debug-exit,iobase=0xf4,iosize=0x04",
-            "-no-reboot",
-        ]
+        cmd = build_qemu_cmd(args.qemu, args.iso, args.disk, sock_path)
+        print("[M26_QMP] Launching headless QEMU: " + " ".join(cmd), flush=True)
         proc = subprocess.Popen(
             cmd,
             stdin=subprocess.PIPE,
@@ -479,17 +489,17 @@ def run_live(args: argparse.Namespace) -> int:
             buf = b""
             assert proc.stdout is not None
             while True:
-                chunk = proc.stdout.read(4096)
+                chunk = proc.stdout.read(256)
                 if not chunk:
                     if buf:
-                        line_q.put(buf.decode("utf-8", errors="replace"))
+                        line_q.put(buf.decode("latin-1", errors="replace"))
                     line_q.put(None)
                     return
                 log_chunks.append(chunk)
                 buf += chunk
                 while b"\n" in buf:
                     ln, buf = buf.split(b"\n", 1)
-                    line_q.put(ln.decode("utf-8", errors="replace").rstrip("\r"))
+                    line_q.put(ln.decode("latin-1", errors="replace").rstrip("\r"))
 
         rt = threading.Thread(target=reader, daemon=True)
         rt.start()
@@ -517,6 +527,7 @@ def run_live(args: argparse.Namespace) -> int:
             proc.stdin.flush()
 
         qmp: QmpClient | None = None
+        failed = True
         try:
             deadline = time.monotonic() + 15.0
             while not os.path.exists(sock_path):
@@ -611,6 +622,7 @@ def run_live(args: argparse.Namespace) -> int:
             if rc != 33:
                 raise RuntimeError(f"Expected isa-debug-exit rc=33, got {rc}")
             print("[M26_QMP] PASS: all 7 screendumps, DIBs, clipping, self-blit, controls, occlusion, and exit=33 verified")
+            failed = False
             return 0
         finally:
             if qmp is not None:
@@ -622,10 +634,19 @@ def run_live(args: argparse.Namespace) -> int:
                 proc.kill()
                 proc.wait(timeout=5.0)
             rt.join(timeout=2.0)
+            raw_log = b"".join(log_chunks)
             if args.log:
                 os.makedirs(os.path.dirname(os.path.abspath(args.log)), exist_ok=True)
                 with open(args.log, "wb") as lfh:
-                    lfh.write(b"".join(log_chunks))
+                    lfh.write(raw_log)
+            if failed:
+                tail_lines = raw_log.decode("latin-1", errors="replace").replace("\r", "").splitlines()[-40:]
+                sys.stderr.write(
+                    f"[M26_QMP] Serial log tail ({len(raw_log)} bytes total, showing last {len(tail_lines)} lines):\n"
+                )
+                for tln in tail_lines:
+                    sys.stderr.write(f"  | {tln}\n")
+                sys.stderr.flush()
 
 
 def main() -> int:
