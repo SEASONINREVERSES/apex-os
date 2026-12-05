@@ -446,11 +446,24 @@ def run_self_test() -> int:
     sample_cmd = build_qemu_cmd("qemu-system-x86_64", "a.iso", "a.img", "/tmp/q.sock")
     if "-boot" not in sample_cmd or sample_cmd[sample_cmd.index("-boot") + 1] != "d":
         raise RuntimeError(f"M26 QEMU command missing '-boot d': {sample_cmd!r}")
+    sample_kev = build_key_event("end", True)
+    if sample_kev != {"type": "key", "data": {"down": True, "key": {"type": "qcode", "data": "end"}}}:
+        raise RuntimeError(f"Unexpected QMP key event schema: {sample_kev!r}")
 
     if rejected != 8:
         raise RuntimeError(f"Expected 8 rejected mutations, got {rejected}")
     print("[M26_QMP_SELF_TEST] PASS (8/8 negative PPM assertions rejected)")
     return 0
+
+
+def build_key_event(qcode: str, down: bool) -> dict:
+    return {
+        "type": "key",
+        "data": {
+            "down": down,
+            "key": {"type": "qcode", "data": qcode},
+        },
+    }
 
 
 def build_qemu_cmd(qemu: str, iso: str, disk: str, sock_path: str) -> list[str]:
@@ -545,12 +558,13 @@ def run_live(args: argparse.Namespace) -> int:
                 with open(out_p, "rb") as fh:
                     return fh.read()
 
-            def send_key(qcode: str, gap_s: float = 0.045) -> None:
+            def send_key(qcode: str, gap_s: float = 0.05) -> None:
                 assert qmp is not None
-                qmp.execute("send-key", {
-                    "keys": [{"type": "qcode", "data": qcode}],
-                    "hold-time": 35,
-                })
+                # Use synchronous input-send-event (matching MouseDriver) instead of send-key's
+                # async virtual-clock kbd_queue so mouse clicks never overtake queued keystrokes.
+                qmp.execute("input-send-event", {"events": [build_key_event(qcode, True)]})
+                time.sleep(0.025)
+                qmp.execute("input-send-event", {"events": [build_key_event(qcode, False)]})
                 time.sleep(gap_s)
 
             mouse = MouseDriver(qmp, ORIGIN_X, ORIGIN_Y)
@@ -577,6 +591,7 @@ def run_live(args: argparse.Namespace) -> int:
             mouse.click(*PT_EDIT, button="left")
             for k in ("a", "b", "c", "left", "backspace", "end", "z"):
                 send_key(k)
+            time.sleep(0.12)
             mouse.click(*PT_BTN_APPLY, button="left")
             wait_for("[M26_BTN_APPLY] clicks=1 locked=0 edit=hiacz en_chg=5", 20.0)
             f2_raw = screendump("m26_frame2_apply.ppm")
@@ -595,6 +610,7 @@ def run_live(args: argparse.Namespace) -> int:
             mouse.click(*PT_LB_ROW2, button="left")
             send_key("down", 0.06)
             send_key("pgdn", 0.06)
+            time.sleep(0.12)
             mouse.click(*PT_LB_SBDOWN, button="left")
             time.sleep(0.25)
             send_key("end", 0.06)

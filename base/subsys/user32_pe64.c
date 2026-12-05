@@ -342,6 +342,10 @@ static uint16_t       g_NextAtom;
 static uint64_t       g_NextChildHwnd;
 static uint64_t       g_CaptureHwnd;
 static uint8_t        g_BuiltinsReady;
+#define U32_CHAR_Q_CAP 8U
+static MSG64          g_CharQueue[U32_CHAR_Q_CAP];
+static uint32_t       g_CharHead;
+static uint32_t       g_CharCount;
 
 /* Forward declarations */
 __attribute__((ms_abi)) int64_t DefWindowProcW(void *hwnd, uint32_t msg, uint64_t wp, int64_t lp);
@@ -1252,6 +1256,8 @@ int32_t DllMain(void *hinst, uint32_t reason, void *reserved) {
         g_NextChildHwnd = U32_CHILD_HWND_BASE;
         g_CaptureHwnd   = 0ULL;
         g_BuiltinsReady = 0U;
+        g_CharHead      = 0U;
+        g_CharCount     = 0U;
         u32_ensure_init(hinst);
     }
     return 1;
@@ -1568,9 +1574,30 @@ int32_t UpdateWindow(void *hwnd) {
     return 1;
 }
 
+static void u32_copy_msg(MSG64 *dst, const MSG64 *src) {
+    dst->hwnd    = src->hwnd;
+    dst->message = src->message;
+    dst->_pad0   = 0U;
+    dst->wParam  = src->wParam;
+    dst->lParam  = src->lParam;
+    dst->time    = src->time;
+    dst->pt.x    = src->pt.x;
+    dst->pt.y    = src->pt.y;
+    dst->_pad1   = 0U;
+}
+
+static void u32_charq_remove_at(uint32_t k) {
+    for (uint32_t s = k; s + 1U < g_CharCount; ++s) {
+        uint32_t dst_i = (g_CharHead + s) % U32_CHAR_Q_CAP;
+        uint32_t src_i = (g_CharHead + s + 1U) % U32_CHAR_Q_CAP;
+        u32_copy_msg(&g_CharQueue[dst_i], &g_CharQueue[src_i]);
+    }
+    g_CharCount--;
+    if (g_CharCount == 0U) g_CharHead = 0U;
+}
+
 __attribute__((ms_abi))
 int32_t PeekMessageW(MSG64 *lpMsg, void *hWnd, uint32_t wMsgFilterMin, uint32_t wMsgFilterMax, uint32_t wRemoveMsg) {
-    (void)wMsgFilterMin; (void)wMsgFilterMax;
     if (!lpMsg) { u32_set_last_error(U32_ERR_INVALID_PARAMETER); return 0; }
     if (g_QuitPosted) {
         lpMsg->hwnd    = NULL;
@@ -1584,6 +1611,27 @@ int32_t PeekMessageW(MSG64 *lpMsg, void *hWnd, uint32_t wMsgFilterMin, uint32_t 
         lpMsg->_pad1   = 0U;
         if ((wRemoveMsg & U32_PM_REMOVE) != 0U) g_QuitPosted = 0;
         return 1;
+    }
+    /* Deliver TranslateMessage()-synthesized WM_CHAR immediately ahead of subsequent
+     * queued mouse/key messages (matches Win32 queue ordering). */
+    int char_in_range = ((wMsgFilterMin == 0U && wMsgFilterMax == 0U) ||
+                         (U32_WM_CHAR >= wMsgFilterMin && U32_WM_CHAR <= wMsgFilterMax)) ? 1 : 0;
+    uint32_t ck = 0U;
+    while (ck < g_CharCount) {
+        uint32_t idx = (g_CharHead + ck) % U32_CHAR_Q_CAP;
+        MSG64 *cm = &g_CharQueue[idx];
+        if (cm->hwnd != NULL && !u32_find_wnd(cm->hwnd)) {
+            u32_charq_remove_at(ck);
+            continue;
+        }
+        if (char_in_range && (hWnd == NULL || cm->hwnd == hWnd)) {
+            u32_copy_msg(lpMsg, cm);
+            if ((wRemoveMsg & U32_PM_REMOVE) != 0U) {
+                u32_charq_remove_at(ck);
+            }
+            return 1;
+        }
+        ck++;
     }
     U32_KERN_MSG km;
     int32_t st = u32_syscall4(U32_SYSCALL_PEEK_MSG, (uint64_t)(uintptr_t)&km,
@@ -1643,9 +1691,23 @@ int32_t TranslateMessage(const MSG64 *lpMsg) {
         ch = (uint64_t)'.';
     }
     if (ch != 0ULL) {
-        (void)u32_syscall4(U32_SYSCALL_POST_MSG,
-                           (uint64_t)(uintptr_t)lpMsg->hwnd,
-                           (uint64_t)U32_WM_CHAR, ch, (uint64_t)lpMsg->lParam);
+        if (g_CharCount < U32_CHAR_Q_CAP) {
+            uint32_t slot = (g_CharHead + g_CharCount) % U32_CHAR_Q_CAP;
+            g_CharQueue[slot].hwnd    = lpMsg->hwnd;
+            g_CharQueue[slot].message = U32_WM_CHAR;
+            g_CharQueue[slot]._pad0   = 0U;
+            g_CharQueue[slot].wParam  = ch;
+            g_CharQueue[slot].lParam  = lpMsg->lParam;
+            g_CharQueue[slot].time    = lpMsg->time;
+            g_CharQueue[slot].pt.x    = lpMsg->pt.x;
+            g_CharQueue[slot].pt.y    = lpMsg->pt.y;
+            g_CharQueue[slot]._pad1   = 0U;
+            g_CharCount++;
+        } else {
+            (void)u32_syscall4(U32_SYSCALL_POST_MSG,
+                               (uint64_t)(uintptr_t)lpMsg->hwnd,
+                               (uint64_t)U32_WM_CHAR, ch, (uint64_t)lpMsg->lParam);
+        }
         return 1;
     }
     return 0;

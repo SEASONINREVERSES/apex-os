@@ -1862,76 +1862,82 @@ static BOOLEAN gui64_drain_ps2_input_locked(uint32_t pidx) {
     BOOLEAN need_recomp = FALSE;
     if (pidx >= MAX_USER_PROCS64) return FALSE;
 
-    /* 1. Drain PS/2 mouse events FIRST so click-to-focus resolves before keys */
-    LONG  mx = 0, my = 0;
-    UCHAR buttons = 0, changed = 0;
-    while (g_GuiMsgQ64[pidx].Count + 4U < APEX64_GUI_MSG_CAP &&
-           Ps2PopMouseEvent(&mx, &my, &buttons, &changed)) {
-        int  region = HIT_NONE;
-        LONG rx = 0, ry = 0;
-        HWND hit_hw = Win32kHitTest(mx, my, &region, &rx, &ry);
-        (void)rx; (void)ry;
-        GUI64_WND *gw = (hit_hw != 0) ? gui64_find_wnd(pidx, hit_hw) : NULL;
-        if (!gw || !gw->Visible) {
-            continue; /* HIT_NONE or unowned/hidden window: do not misroute */
-        }
-
-        LONG cx0 = 0, cy0 = 0, cw = 0, ch = 0;
-        if (!Win32kGetWindowClientRect(hit_hw, &cx0, &cy0, &cw, &ch)) {
-            continue;
-        }
-        int16_t rel_x = (int16_t)(mx - cx0);
-        int16_t rel_y = (int16_t)(my - cy0);
-        uint64_t lp_xy = ((uint64_t)(uint16_t)rel_y << 16) | (uint64_t)(uint16_t)rel_x;
-        uint64_t wp_mk = gui64_pack_mk_flags(buttons);
-
-        BOOLEAN l_down = ((changed & 0x01U) != 0U) && ((buttons & 0x01U) != 0U);
-        BOOLEAN l_up   = ((changed & 0x01U) != 0U) && ((buttons & 0x01U) == 0U);
-        BOOLEAN r_down = ((changed & 0x02U) != 0U) && ((buttons & 0x02U) != 0U);
-        BOOLEAN r_up   = ((changed & 0x02U) != 0U) && ((buttons & 0x02U) == 0U);
-
-        if (l_down) {
-            if (gui64_apply_focus_change_locked(pidx, hit_hw, TRUE, (int32_t)mx, (int32_t)my)) {
-                need_recomp = TRUE;
+    /* Drain PS/2 mouse & keyboard events in strict IRQ sequence order so both
+     * click-then-type (focus change before key) and type-then-click stay ordered. */
+    for (;;) {
+        ULONG kind = Ps2PeekNextInputKind();
+        if (kind == 1U) {
+            if (g_GuiMsgQ64[pidx].Count + 4U >= APEX64_GUI_MSG_CAP) break;
+            LONG  mx = 0, my = 0;
+            UCHAR buttons = 0, changed = 0;
+            if (!Ps2PopMouseEvent(&mx, &my, &buttons, &changed)) break;
+            int  region = HIT_NONE;
+            LONG rx = 0, ry = 0;
+            HWND hit_hw = Win32kHitTest(mx, my, &region, &rx, &ry);
+            (void)rx; (void)ry;
+            GUI64_WND *gw = (hit_hw != 0) ? gui64_find_wnd(pidx, hit_hw) : NULL;
+            if (!gw || !gw->Visible) {
+                continue; /* HIT_NONE or unowned/hidden window: do not misroute */
             }
-            if (region == HIT_CLOSE_BTN) {
-                gui64_push_msg_pt(pidx, hit_hw, WM_CLOSE, 0ULL, 0ULL, (int32_t)mx, (int32_t)my);
-            } else if (region == HIT_CLIENT) {
-                gui64_push_msg_pt(pidx, hit_hw, WM_LBUTTONDOWN, wp_mk, lp_xy, (int32_t)mx, (int32_t)my);
-            }
-        }
-        if (l_up && region == HIT_CLIENT) {
-            gui64_push_msg_pt(pidx, hit_hw, WM_LBUTTONUP, wp_mk, lp_xy, (int32_t)mx, (int32_t)my);
-        }
-        if (r_down) {
-            if (gui64_apply_focus_change_locked(pidx, hit_hw, TRUE, (int32_t)mx, (int32_t)my)) {
-                need_recomp = TRUE;
-            }
-            if (region == HIT_CLIENT) {
-                gui64_push_msg_pt(pidx, hit_hw, WM_RBUTTONDOWN, wp_mk, lp_xy, (int32_t)mx, (int32_t)my);
-            }
-        }
-        if (r_up && region == HIT_CLIENT) {
-            gui64_push_msg_pt(pidx, hit_hw, WM_RBUTTONUP, wp_mk, lp_xy, (int32_t)mx, (int32_t)my);
-        }
-        if (changed == 0U && region == HIT_CLIENT) {
-            gui64_push_msg_pt(pidx, hit_hw, WM_MOUSEMOVE, wp_mk, lp_xy, (int32_t)mx, (int32_t)my);
-        }
-    }
 
-    /* 2. Drain PS/2 keyboard events strictly to the focused window */
-    HWND target = g_GuiFocusHwnd64[pidx];
-    if (target != 0 && !gui64_find_wnd(pidx, target)) {
-        target = 0;
-        g_GuiFocusHwnd64[pidx] = 0;
-    }
-    ULONG vk = 0, sc = 0;
-    char ch = 0;
-    while (g_GuiMsgQ64[pidx].Count < APEX64_GUI_MSG_CAP && Ps2PopKeyEvent(&vk, &sc, &ch)) {
-        (void)ch;
-        if (target != 0) {
-            uint64_t lp = ((uint64_t)(sc & 0xFFU) << 16) | 1ULL;
-            gui64_push_msg(pidx, target, WM_KEYDOWN, (uint64_t)vk, lp);
+            LONG cx0 = 0, cy0 = 0, cw = 0, ch = 0;
+            if (!Win32kGetWindowClientRect(hit_hw, &cx0, &cy0, &cw, &ch)) {
+                continue;
+            }
+            int16_t rel_x = (int16_t)(mx - cx0);
+            int16_t rel_y = (int16_t)(my - cy0);
+            uint64_t lp_xy = ((uint64_t)(uint16_t)rel_y << 16) | (uint64_t)(uint16_t)rel_x;
+            uint64_t wp_mk = gui64_pack_mk_flags(buttons);
+
+            BOOLEAN l_down = ((changed & 0x01U) != 0U) && ((buttons & 0x01U) != 0U);
+            BOOLEAN l_up   = ((changed & 0x01U) != 0U) && ((buttons & 0x01U) == 0U);
+            BOOLEAN r_down = ((changed & 0x02U) != 0U) && ((buttons & 0x02U) != 0U);
+            BOOLEAN r_up   = ((changed & 0x02U) != 0U) && ((buttons & 0x02U) == 0U);
+
+            if (l_down) {
+                if (gui64_apply_focus_change_locked(pidx, hit_hw, TRUE, (int32_t)mx, (int32_t)my)) {
+                    need_recomp = TRUE;
+                }
+                if (region == HIT_CLOSE_BTN) {
+                    gui64_push_msg_pt(pidx, hit_hw, WM_CLOSE, 0ULL, 0ULL, (int32_t)mx, (int32_t)my);
+                } else if (region == HIT_CLIENT) {
+                    gui64_push_msg_pt(pidx, hit_hw, WM_LBUTTONDOWN, wp_mk, lp_xy, (int32_t)mx, (int32_t)my);
+                }
+            }
+            if (l_up && region == HIT_CLIENT) {
+                gui64_push_msg_pt(pidx, hit_hw, WM_LBUTTONUP, wp_mk, lp_xy, (int32_t)mx, (int32_t)my);
+            }
+            if (r_down) {
+                if (gui64_apply_focus_change_locked(pidx, hit_hw, TRUE, (int32_t)mx, (int32_t)my)) {
+                    need_recomp = TRUE;
+                }
+                if (region == HIT_CLIENT) {
+                    gui64_push_msg_pt(pidx, hit_hw, WM_RBUTTONDOWN, wp_mk, lp_xy, (int32_t)mx, (int32_t)my);
+                }
+            }
+            if (r_up && region == HIT_CLIENT) {
+                gui64_push_msg_pt(pidx, hit_hw, WM_RBUTTONUP, wp_mk, lp_xy, (int32_t)mx, (int32_t)my);
+            }
+            if (changed == 0U && region == HIT_CLIENT) {
+                gui64_push_msg_pt(pidx, hit_hw, WM_MOUSEMOVE, wp_mk, lp_xy, (int32_t)mx, (int32_t)my);
+            }
+        } else if (kind == 2U) {
+            if (g_GuiMsgQ64[pidx].Count >= APEX64_GUI_MSG_CAP) break;
+            ULONG vk = 0, sc = 0;
+            char ch = 0;
+            if (!Ps2PopKeyEvent(&vk, &sc, &ch)) break;
+            (void)ch;
+            HWND target = g_GuiFocusHwnd64[pidx];
+            if (target != 0 && !gui64_find_wnd(pidx, target)) {
+                target = 0;
+                g_GuiFocusHwnd64[pidx] = 0;
+            }
+            if (target != 0) {
+                uint64_t lp = ((uint64_t)(sc & 0xFFU) << 16) | 1ULL;
+                gui64_push_msg(pidx, target, WM_KEYDOWN, (uint64_t)vk, lp);
+            }
+        } else {
+            break;
         }
     }
     return need_recomp;

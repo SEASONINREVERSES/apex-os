@@ -78,6 +78,7 @@ PINPUT_STATE Ps2GetInputState(void);
 BOOLEAN      Ps2PopKeyEvent(ULONG *out_vk, ULONG *out_scancode, char *out_ascii);
 void         Ps2FlushKeyQueue(void);
 BOOLEAN      Ps2PopMouseEvent(LONG *out_x, LONG *out_y, UCHAR *out_buttons, UCHAR *out_changed);
+ULONG        Ps2PeekNextInputKind(void);
 void         Ps2FlushMouseQueue(void);
 void         Ps2ResetMousePosition(LONG x, LONG y);
 

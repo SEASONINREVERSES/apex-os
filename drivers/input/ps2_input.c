@@ -12,6 +12,7 @@
 typedef struct _PS2_KEY_EVT {
     ULONG Vk;
     ULONG Scancode;
+    ULONG Seq;
     char  Ascii;
     char  Pad[3];
 } PS2_KEY_EVT;
@@ -19,6 +20,7 @@ typedef struct _PS2_KEY_EVT {
 typedef struct _PS2_MOUSE_EVT {
     LONG  X;
     LONG  Y;
+    ULONG Seq;
     UCHAR Buttons;
     UCHAR Changed;
     UCHAR Pad[2];
@@ -38,6 +40,7 @@ static volatile ULONG     g_MouseHead = 0;
 static volatile ULONG     g_MouseTail = 0;
 static volatile ULONG     g_MouseCount = 0;
 static PS2_MOUSE_EVT      g_MouseQueue[PS2_MOUSE_Q_CAP];
+static volatile ULONG     g_InputSeq = 0;
 
 static const char g_ScancodeTable[128] = {
     0,  27, '1','2','3','4','5','6','7','8','9','0','-','=', '\b',
@@ -112,6 +115,7 @@ void Ps2InitializeInput(ULONG screen_w, ULONG screen_h) {
     g_Input.LastKeyAscii = 0;
     g_Input.KeyPending   = FALSE;
     g_MouseCycle         = 0;
+    g_InputSeq           = 0;
     Ps2FlushKeyQueue();
     Ps2FlushMouseQueue();
 
@@ -153,58 +157,65 @@ void Ps2InitializeInput(ULONG screen_w, ULONG screen_h) {
 }
 
 void Ps2HandleKeyboardIrq(void) {
-    uint8_t st = HalInByte(PS2_STATUS_PORT);
-    if ((st & 0x01U) == 0) return;
-    if ((st & 0x20U) != 0) return; /* Auxiliary mouse byte */
-    uint8_t sc = HalInByte(PS2_DATA_PORT);
-    if (sc == 0xE0U) {
-        g_KeyExtPrefix = TRUE;
-        return;
-    }
-    BOOLEAN ext = g_KeyExtPrefix;
-    g_KeyExtPrefix = FALSE;
-    if ((sc & 0x80U) != 0U) {
-        return;
-    }
-    if (ext) {
-        ULONG vk = 0U;
-        switch (sc) {
-            case 0x48U: vk = 0x26U; break; /* VK_UP */
-            case 0x50U: vk = 0x28U; break; /* VK_DOWN */
-            case 0x4BU: vk = 0x25U; break; /* VK_LEFT */
-            case 0x4DU: vk = 0x27U; break; /* VK_RIGHT */
-            case 0x47U: vk = 0x24U; break; /* VK_HOME */
-            case 0x4FU: vk = 0x23U; break; /* VK_END */
-            case 0x49U: vk = 0x21U; break; /* VK_PRIOR (PageUp) */
-            case 0x51U: vk = 0x22U; break; /* VK_NEXT  (PageDown) */
-            case 0x53U: vk = 0x2EU; break; /* VK_DELETE */
-            case 0x1CU: vk = 0x0DU; break; /* Numpad Enter */
-            default:    vk = 0U;    break;
+    /* Drain queued keyboard bytes in one IRQ so 0xE0 + scancode pairs never drop an edge */
+    for (ULONG budget = 0; budget < 16U; ++budget) {
+        uint8_t st = HalInByte(PS2_STATUS_PORT);
+        if ((st & 0x01U) == 0U) break;
+        if ((st & 0x20U) != 0U) break; /* Auxiliary mouse byte */
+        uint8_t sc = HalInByte(PS2_DATA_PORT);
+        if (sc == 0xE0U) {
+            g_KeyExtPrefix = TRUE;
+            continue;
         }
-        if (vk != 0U && g_KeyCount < PS2_KEY_Q_CAP) {
-            ULONG t = g_KeyTail;
-            g_KeyQueue[t].Vk       = vk;
-            g_KeyQueue[t].Scancode = (ULONG)sc | 0x100U;
-            g_KeyQueue[t].Ascii    = (vk == 0x0DU) ? '\r' : 0;
-            g_KeyTail  = (t + 1U) % PS2_KEY_Q_CAP;
-            g_KeyCount = g_KeyCount + 1U;
+        BOOLEAN ext = g_KeyExtPrefix;
+        g_KeyExtPrefix = FALSE;
+        if ((sc & 0x80U) != 0U) {
+            continue;
         }
-        return;
-    }
-    if (sc < 128U) {
-        char ch = g_ScancodeTable[sc];
-        ULONG vk = scancode_to_vk(sc, ch);
-        if (ch != 0) {
-            g_Input.LastKeyAscii = ch;
-            g_Input.KeyPending   = TRUE;
+        if (ext) {
+            ULONG vk = 0U;
+            switch (sc) {
+                case 0x48U: vk = 0x26U; break; /* VK_UP */
+                case 0x50U: vk = 0x28U; break; /* VK_DOWN */
+                case 0x4BU: vk = 0x25U; break; /* VK_LEFT */
+                case 0x4DU: vk = 0x27U; break; /* VK_RIGHT */
+                case 0x47U: vk = 0x24U; break; /* VK_HOME */
+                case 0x4FU: vk = 0x23U; break; /* VK_END */
+                case 0x49U: vk = 0x21U; break; /* VK_PRIOR (PageUp) */
+                case 0x51U: vk = 0x22U; break; /* VK_NEXT  (PageDown) */
+                case 0x53U: vk = 0x2EU; break; /* VK_DELETE */
+                case 0x1CU: vk = 0x0DU; break; /* Numpad Enter */
+                default:    vk = 0U;    break;
+            }
+            if (vk != 0U && g_KeyCount < PS2_KEY_Q_CAP) {
+                ULONG t = g_KeyTail;
+                g_InputSeq = g_InputSeq + 1U;
+                g_KeyQueue[t].Vk       = vk;
+                g_KeyQueue[t].Scancode = (ULONG)sc | 0x100U;
+                g_KeyQueue[t].Seq      = g_InputSeq;
+                g_KeyQueue[t].Ascii    = (vk == 0x0DU) ? '\r' : 0;
+                g_KeyTail  = (t + 1U) % PS2_KEY_Q_CAP;
+                g_KeyCount = g_KeyCount + 1U;
+            }
+            continue;
         }
-        if (vk != 0 && g_KeyCount < PS2_KEY_Q_CAP) {
-            ULONG t = g_KeyTail;
-            g_KeyQueue[t].Vk       = vk;
-            g_KeyQueue[t].Scancode = (ULONG)sc;
-            g_KeyQueue[t].Ascii    = (sc == 0x1CU) ? '\r' : ch;
-            g_KeyTail  = (t + 1U) % PS2_KEY_Q_CAP;
-            g_KeyCount = g_KeyCount + 1U;
+        if (sc < 128U) {
+            char ch = g_ScancodeTable[sc];
+            ULONG vk = scancode_to_vk(sc, ch);
+            if (ch != 0) {
+                g_Input.LastKeyAscii = ch;
+                g_Input.KeyPending   = TRUE;
+            }
+            if (vk != 0 && g_KeyCount < PS2_KEY_Q_CAP) {
+                ULONG t = g_KeyTail;
+                g_InputSeq = g_InputSeq + 1U;
+                g_KeyQueue[t].Vk       = vk;
+                g_KeyQueue[t].Scancode = (ULONG)sc;
+                g_KeyQueue[t].Seq      = g_InputSeq;
+                g_KeyQueue[t].Ascii    = (sc == 0x1CU) ? '\r' : ch;
+                g_KeyTail  = (t + 1U) % PS2_KEY_Q_CAP;
+                g_KeyCount = g_KeyCount + 1U;
+            }
         }
     }
 }
@@ -221,10 +232,10 @@ BOOLEAN Ps2PopKeyEvent(ULONG *out_vk, ULONG *out_scancode, char *out_ascii) {
 }
 
 static void ps2_push_mouse_event(LONG x, LONG y, UCHAR buttons, UCHAR changed) {
-    /* Coalesce consecutive pure-move events so button edges are never dropped */
+    /* Coalesce consecutive pure-move events only when no key arrived in between */
     if (changed == 0U && g_MouseCount > 0U) {
         ULONG last = (g_MouseTail + PS2_MOUSE_Q_CAP - 1U) % PS2_MOUSE_Q_CAP;
-        if (g_MouseQueue[last].Changed == 0U) {
+        if (g_MouseQueue[last].Changed == 0U && g_MouseQueue[last].Seq == g_InputSeq) {
             g_MouseQueue[last].X       = x;
             g_MouseQueue[last].Y       = y;
             g_MouseQueue[last].Buttons = buttons;
@@ -232,12 +243,14 @@ static void ps2_push_mouse_event(LONG x, LONG y, UCHAR buttons, UCHAR changed) {
         }
     }
     if (g_MouseCount >= PS2_MOUSE_Q_CAP) {
-        /* If full and a button edge arrives, overwrite oldest pure-move tail if possible */
+        /* If full and a button edge arrives, overwrite latest pure-move tail if possible */
         if (changed != 0U) {
             ULONG last = (g_MouseTail + PS2_MOUSE_Q_CAP - 1U) % PS2_MOUSE_Q_CAP;
             if (g_MouseQueue[last].Changed == 0U) {
+                g_InputSeq = g_InputSeq + 1U;
                 g_MouseQueue[last].X       = x;
                 g_MouseQueue[last].Y       = y;
+                g_MouseQueue[last].Seq     = g_InputSeq;
                 g_MouseQueue[last].Buttons = buttons;
                 g_MouseQueue[last].Changed = changed;
             }
@@ -245,8 +258,10 @@ static void ps2_push_mouse_event(LONG x, LONG y, UCHAR buttons, UCHAR changed) {
         return;
     }
     ULONG t = g_MouseTail;
+    g_InputSeq = g_InputSeq + 1U;
     g_MouseQueue[t].X       = x;
     g_MouseQueue[t].Y       = y;
+    g_MouseQueue[t].Seq     = g_InputSeq;
     g_MouseQueue[t].Buttons = buttons;
     g_MouseQueue[t].Changed = changed;
     g_MouseQueue[t].Pad[0]  = 0U;
@@ -308,6 +323,17 @@ BOOLEAN Ps2PopMouseEvent(LONG *out_x, LONG *out_y, UCHAR *out_buttons, UCHAR *ou
     g_MouseHead  = (h + 1U) % PS2_MOUSE_Q_CAP;
     g_MouseCount = g_MouseCount - 1U;
     return TRUE;
+}
+
+ULONG Ps2PeekNextInputKind(void) {
+    ULONG mc = g_MouseCount;
+    ULONG kc = g_KeyCount;
+    if (mc == 0U && kc == 0U) return 0U;
+    if (mc != 0U && kc == 0U) return 1U;
+    if (mc == 0U && kc != 0U) return 2U;
+    ULONG mseq = g_MouseQueue[g_MouseHead].Seq;
+    ULONG kseq = g_KeyQueue[g_KeyHead].Seq;
+    return ((LONG)(mseq - kseq) <= 0) ? 1U : 2U;
 }
 
 PINPUT_STATE Ps2GetInputState(void) {
