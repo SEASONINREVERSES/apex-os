@@ -341,6 +341,7 @@ static int32_t        g_QuitCode;
 static uint16_t       g_NextAtom;
 static uint64_t       g_NextChildHwnd;
 static uint64_t       g_CaptureHwnd;
+static uint8_t        g_BuiltinsReady;
 
 /* Forward declarations */
 __attribute__((ms_abi)) int64_t DefWindowProcW(void *hwnd, uint32_t msg, uint64_t wp, int64_t lp);
@@ -1219,6 +1220,24 @@ static uint16_t u32_register_common(uint32_t style, WNDPROC64 wp, void *hinst, v
     return atom;
 }
 
+static void u32_ensure_init(void *hinst) {
+    if (g_BuiltinsReady) return;
+    g_BuiltinsReady = 1U;
+    if (g_NextAtom < 0xC001U) g_NextAtom = 0xC001U;
+    if (g_NextChildHwnd < U32_CHILD_HWND_BASE) g_NextChildHwnd = U32_CHILD_HWND_BASE;
+
+    /* Lazy-init built-in pure Ring 3 control classes (stack strings = zero PIE relocs;
+     * required because static IAT-loaded DLLs do not execute DllMain before exe entry). */
+    uint16_t n_btn[7] = { 'B','U','T','T','O','N', 0 };
+    uint16_t n_edt[5] = { 'E','D','I','T', 0 };
+    uint16_t n_lb[8]  = { 'L','I','S','T','B','O','X', 0 };
+    uint16_t n_st[7]  = { 'S','T','A','T','I','C', 0 };
+    if (!u32_find_class(n_btn)) (void)u32_register_common(0U, u32_btn_proc, hinst, NULL, n_btn, U32_CTRL_BUTTON);
+    if (!u32_find_class(n_edt)) (void)u32_register_common(0U, u32_edit_proc, hinst, NULL, n_edt, U32_CTRL_EDIT);
+    if (!u32_find_class(n_lb))  (void)u32_register_common(0U, u32_lb_proc, hinst, NULL, n_lb, U32_CTRL_LISTBOX);
+    if (!u32_find_class(n_st))  (void)u32_register_common(0U, u32_static_proc, hinst, NULL, n_st, U32_CTRL_STATIC);
+}
+
 __attribute__((section(".text.entry"), ms_abi))
 int32_t DllMain(void *hinst, uint32_t reason, void *reserved) {
     (void)reserved;
@@ -1232,16 +1251,8 @@ int32_t DllMain(void *hinst, uint32_t reason, void *reserved) {
         g_NextAtom      = 0xC001U;
         g_NextChildHwnd = U32_CHILD_HWND_BASE;
         g_CaptureHwnd   = 0ULL;
-
-        /* Pre-register built-in pure Ring 3 control classes (stack strings = zero PIE relocs) */
-        uint16_t n_btn[7] = { 'B','U','T','T','O','N', 0 };
-        uint16_t n_edt[5] = { 'E','D','I','T', 0 };
-        uint16_t n_lb[8]  = { 'L','I','S','T','B','O','X', 0 };
-        uint16_t n_st[7]  = { 'S','T','A','T','I','C', 0 };
-        (void)u32_register_common(0U, u32_btn_proc, hinst, NULL, n_btn, U32_CTRL_BUTTON);
-        (void)u32_register_common(0U, u32_edit_proc, hinst, NULL, n_edt, U32_CTRL_EDIT);
-        (void)u32_register_common(0U, u32_lb_proc, hinst, NULL, n_lb, U32_CTRL_LISTBOX);
-        (void)u32_register_common(0U, u32_static_proc, hinst, NULL, n_st, U32_CTRL_STATIC);
+        g_BuiltinsReady = 0U;
+        u32_ensure_init(hinst);
     }
     return 1;
 }
@@ -1252,6 +1263,7 @@ int32_t DllMain(void *hinst, uint32_t reason, void *reserved) {
 
 __attribute__((ms_abi))
 uint16_t RegisterClassW(const WNDCLASSW64 *wc) {
+    u32_ensure_init(NULL);
     if (!wc) { u32_set_last_error(U32_ERR_INVALID_PARAMETER); return 0U; }
     return u32_register_common(wc->style, wc->lpfnWndProc, wc->hInstance,
                                wc->hbrBackground, wc->lpszClassName, U32_CTRL_USER);
@@ -1259,6 +1271,7 @@ uint16_t RegisterClassW(const WNDCLASSW64 *wc) {
 
 __attribute__((ms_abi))
 uint16_t RegisterClassExW(const WNDCLASSEXW64 *wcx) {
+    u32_ensure_init(NULL);
     if (!wcx || wcx->cbSize != sizeof(WNDCLASSEXW64)) {
         u32_set_last_error(U32_ERR_INVALID_PARAMETER);
         return 0U;
@@ -1270,6 +1283,7 @@ uint16_t RegisterClassExW(const WNDCLASSEXW64 *wcx) {
 __attribute__((ms_abi))
 int32_t UnregisterClassW(const uint16_t *lpClassName, void *hInstance) {
     (void)hInstance;
+    u32_ensure_init(NULL);
     U32_CLASS_SLOT *cs = u32_find_class(lpClassName);
     if (!cs) {
         u32_set_last_error(U32_ERR_CLASS_DOES_NOT_EXIST);
@@ -1284,6 +1298,7 @@ __attribute__((ms_abi))
 void *CreateWindowExW(uint32_t dwExStyle, const uint16_t *lpClassName, const uint16_t *lpWindowName,
                       uint32_t dwStyle, int32_t x, int32_t y, int32_t nWidth, int32_t nHeight,
                       void *hWndParent, void *hMenu, void *hInstance, void *lpParam) {
+    u32_ensure_init(NULL);
     U32_CLASS_SLOT *cls = u32_find_class(lpClassName);
     if (!cls) {
         u32_set_last_error(U32_ERR_CANNOT_FIND_WND_CLASS);
@@ -1320,6 +1335,7 @@ void *CreateWindowExW(uint32_t dwExStyle, const uint16_t *lpClassName, const uin
             u32_set_last_error(U32_ERR_INVALID_PARAMETER);
             return NULL;
         }
+        if (g_NextChildHwnd < U32_CHILD_HWND_BASE) g_NextChildHwnd = U32_CHILD_HWND_BASE;
         uint64_t hw64 = g_NextChildHwnd++;
         U32_WND_SLOT *ws = &g_LocalWnds[wslot];
         ws->InUse        = 1;
