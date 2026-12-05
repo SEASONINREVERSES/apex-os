@@ -1330,12 +1330,15 @@ void rewind(void *stream) {
     }
 }
 
+static void crt_release_posix_fd_if_handle(int32_t fd, uint64_t handle);
+
 __attribute__((ms_abi))
 int32_t fclose(void *stream) {
     CRT_STREAM *s = crt_as_stream(stream);
     if (!s) return 0;
     int32_t frc = crt_flush_stream(s);
     crt_syscall4(SYSCALL64_CLOSE_HANDLE, s->Handle, 0, 0, 0);
+    crt_release_posix_fd_if_handle(s->File._file, s->Handle);
     for (uint32_t i = 0U; i < CRT_MAX_OPEN_STREAMS; ++i) {
         if (g_open_streams[i] == s) { g_open_streams[i] = NULL; break; }
     }
@@ -1673,13 +1676,78 @@ int32_t _lseek(int32_t fd, int32_t off, int32_t whence) {
 __attribute__((ms_abi))
 int32_t lseek(int32_t fd, int32_t off, int32_t whence) { return _lseek(fd, off, whence); }
 
+static void crt_release_posix_fd_if_handle(int32_t fd, uint64_t handle) {
+    CRT_FD_SLOT *sl = crt_get_fd_slot(fd);
+    if (sl && sl->Handle == handle) {
+        sl->InUse    = 0U;
+        sl->Readable = 0U;
+        sl->Writable = 0U;
+        sl->Append   = 0U;
+        sl->Handle   = 0ULL;
+    }
+}
+
 __attribute__((ms_abi))
 void *_fdopen(int32_t fd, const char *mode) {
-    (void)mode;
     if (fd == 0) return &_iob[0];
     if (fd == 1) return &_iob[1];
     if (fd == 2) return &_iob[2];
-    return NULL;
+    CRT_FD_SLOT *sl = crt_get_fd_slot(fd);
+    if (!sl) { g_errno_val = 9; /* EBADF */ return NULL; }
+    if (!mode || !mode[0]) { g_errno_val = 22; /* EINVAL */ return NULL; }
+    char base_m = mode[0];
+    int plus = 0;
+    for (size_t i = 1U; mode[i]; ++i) {
+        if (mode[i] == '+') plus = 1;
+        else if (mode[i] == 'b' || mode[i] == 't') {}
+        else { g_errno_val = 22; return NULL; }
+    }
+    uint32_t rd = 0U, wr = 0U, app = 0U;
+    if (base_m == 'r') {
+        rd = 1U; wr = plus ? 1U : 0U;
+    } else if (base_m == 'w') {
+        rd = plus ? 1U : 0U; wr = 1U;
+    } else if (base_m == 'a') {
+        rd = plus ? 1U : 0U; wr = 1U; app = 1U;
+    } else {
+        g_errno_val = 22;
+        return NULL;
+    }
+    if ((rd && !sl->Readable) || (wr && !sl->Writable)) {
+        g_errno_val = 22; /* EINVAL */
+        return NULL;
+    }
+    for (uint32_t i = 0U; i < CRT_MAX_OPEN_STREAMS; ++i) {
+        CRT_STREAM *ex = g_open_streams[i];
+        if (ex && ex->Magic == CRT_STREAM_MAGIC && ex->File._file == fd) {
+            g_errno_val = 22;
+            return NULL;
+        }
+    }
+    uint32_t sslot = CRT_MAX_OPEN_STREAMS;
+    for (uint32_t i = 0U; i < CRT_MAX_OPEN_STREAMS; ++i) {
+        if (!g_open_streams[i]) { sslot = i; break; }
+    }
+    if (sslot == CRT_MAX_OPEN_STREAMS) { g_errno_val = 24; /* EMFILE */ return NULL; }
+    CRT_STREAM *s = (CRT_STREAM *)malloc(sizeof(CRT_STREAM));
+    if (!s) { g_errno_val = 12; /* ENOMEM */ return NULL; }
+    memset(s, 0, sizeof(CRT_STREAM));
+    s->File._file = fd;
+    s->File._flag = (int32_t)((rd ? 1U : 0U) | (wr ? 2U : 0U));
+    s->Magic      = CRT_STREAM_MAGIC;
+    s->UngetCh    = -1;
+    s->Readable   = rd;
+    s->Writable   = wr;
+    s->Append     = (app || sl->Append) ? 1U : 0U;
+    s->Handle     = sl->Handle;
+    uint64_t pos = 0ULL;
+    uint64_t op = s->Append ? CRT_FILE_OP_GET_SIZE : 1ULL /* SEEK_CUR */;
+    if ((int32_t)crt_syscall4(SYSCALL64_SEEK_FILE, s->Handle, 0ULL, op,
+                              (uint64_t)(uintptr_t)&pos) >= 0) {
+        s->Pos = pos;
+    }
+    g_open_streams[sslot] = s;
+    return &s->File;
 }
 
 __attribute__((ms_abi))
@@ -1698,8 +1766,6 @@ int64_t _ftelli64(void *stream) {
 
 static uint64_t crt_resolve_fd_handle(int32_t fd, CRT_STREAM **out_stream) {
     if (out_stream) *out_stream = NULL;
-    CRT_FD_SLOT *sl = crt_get_fd_slot(fd);
-    if (sl) return sl->Handle;
     for (uint32_t i = 0U; i < CRT_MAX_OPEN_STREAMS; ++i) {
         CRT_STREAM *s = g_open_streams[i];
         if (s && s->Magic == CRT_STREAM_MAGIC && s->File._file == fd) {
@@ -1707,6 +1773,8 @@ static uint64_t crt_resolve_fd_handle(int32_t fd, CRT_STREAM **out_stream) {
             return s->Handle;
         }
     }
+    CRT_FD_SLOT *sl = crt_get_fd_slot(fd);
+    if (sl) return sl->Handle;
     return 0ULL;
 }
 
