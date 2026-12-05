@@ -511,6 +511,122 @@ run_m20_self_test() {
     return 0
 }
 
+verify_m21_log() {
+    local boot1="$1"
+    local boot2="${2:-}"
+    if [ ! -f "${boot1}" ]; then
+        echo "[VERIFY_QEMU_M21] Missing Boot 1 log file: ${boot1}" >&2
+        return 1
+    fi
+    local required_b1=(
+        'BGA 800x600x32 linear framebuffer mapped'
+        'Dynamically loaded PE32+ DLL \APEX\KERNEL32.DLL'
+        'Dynamically loaded PE32+ DLL \APEX\MSVCRT.DLL'
+        'Dynamically loaded PE32+ DLL \APEX\USER32.DLL'
+        'Dynamically loaded PE32+ DLL \APEX\GDI32.DLL'
+        '[M21_PAINTED] frame=1 state=0 out=204 big=4352 rep=3 client=588x387'
+        '[M21_INPUT_ACK] frame=2 state=1 vk=0x0D'
+        '[EXTM21] Telemetry: rep=3 '
+        '[EXTM21] Integrated workflow PASS (xxd=204B+4352B, fat32=OK, thread=OK, repeat=3x, inj_child=ERR2, inj_fs=ERR29, gui=OK, leaks=0)'
+        '[EXTM21_64] Integrated XXD+FAT32+GUI workflow PASS (0 leaked windows, 0 leaked gdi, 0 leaked handles, 0 leaked pages)'
+        '[CI64] Guest completion signal: PASS (isa-debug-exit=33)'
+    )
+    local m
+    for m in "${required_b1[@]}"; do
+        if ! grep -Fq "${m}" "${boot1}"; then
+            echo "[VERIFY_QEMU_M21] Missing required Boot 1 marker: ${m}" >&2
+            return 1
+        fi
+    done
+    local forbidden=(
+        '[EXTM21] FAIL'
+        '[EXTM21_64] FAIL'
+        '*** STOP:'
+        'DOUBLE KERNEL EXCEPTION'
+    )
+    for m in "${forbidden[@]}"; do
+        if grep -Fq "${m}" "${boot1}"; then
+            echo "[VERIFY_QEMU_M21] Forbidden failure marker in Boot 1: ${m}" >&2
+            return 1
+        fi
+    done
+    if [ -n "${boot2}" ]; then
+        if [ ! -f "${boot2}" ]; then
+            echo "[VERIFY_QEMU_M21] Missing Boot 2 log file: ${boot2}" >&2
+            return 1
+        fi
+        local required_b2=(
+            '[EXTM21_PERSIST] Fresh-boot XXD workflow persistence PASS (M21OUT=204B, M21BIG=4352B, M21IN=1024B, M21INJ=16B)'
+            '[EXTM21_64] Fresh-boot XXD workflow persistence PASS (0 leaked handles, 0 leaked pages)'
+            '[CI64] Guest completion signal: PASS (isa-debug-exit=33)'
+        )
+        for m in "${required_b2[@]}"; do
+            if ! grep -Fq "${m}" "${boot2}"; then
+                echo "[VERIFY_QEMU_M21] Missing required Boot 2 marker: ${m}" >&2
+                return 1
+            fi
+        done
+        for m in "${forbidden[@]}"; do
+            if grep -Fq "${m}" "${boot2}"; then
+                echo "[VERIFY_QEMU_M21] Forbidden failure marker in Boot 2: ${m}" >&2
+                return 1
+            fi
+        done
+    fi
+    return 0
+}
+
+run_m21_self_test() {
+    local good_b1="$1"
+    local good_b2="$2"
+    if [ ! -f "${good_b1}" ] || [ ! -f "${good_b2}" ]; then
+        echo "[HARNESS_SELF_TEST_M21] Missing input log(s): ${good_b1} ${good_b2}" >&2
+        return 1
+    fi
+    local tmpdir
+    tmpdir="$(mktemp -d "${TMPDIR:-/tmp}/apex_m21_st.XXXXXX")"
+    trap 'rm -rf "${tmpdir}"' RETURN
+
+    if ! verify_m21_log "${good_b1}" "${good_b2}" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M21] FAIL: baseline M21 logs did not pass" >&2; return 1
+    fi
+
+    # 1. Missing [M21_PAINTED]
+    grep -Fv '[M21_PAINTED]' "${good_b1}" > "${tmpdir}/b1_m1.log" || true
+    if verify_m21_log "${tmpdir}/b1_m1.log" "${good_b2}" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M21] FAIL: missing [M21_PAINTED] not rejected" >&2; return 1
+    fi
+    # 2. Missing [M21_INPUT_ACK]
+    grep -Fv '[M21_INPUT_ACK]' "${good_b1}" > "${tmpdir}/b1_m2.log" || true
+    if verify_m21_log "${tmpdir}/b1_m2.log" "${good_b2}" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M21] FAIL: missing [M21_INPUT_ACK] not rejected" >&2; return 1
+    fi
+    # 3. Missing [EXTM21_64] Integrated PASS
+    grep -Fv '[EXTM21_64] Integrated XXD+FAT32+GUI workflow PASS' "${good_b1}" > "${tmpdir}/b1_m3.log" || true
+    if verify_m21_log "${tmpdir}/b1_m3.log" "${good_b2}" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M21] FAIL: missing [EXTM21_64] PASS not rejected" >&2; return 1
+    fi
+    # 4. Missing USER32.DLL dynamic load marker
+    grep -Fv 'USER32.DLL' "${good_b1}" > "${tmpdir}/b1_m4.log" || true
+    if verify_m21_log "${tmpdir}/b1_m4.log" "${good_b2}" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M21] FAIL: missing USER32.DLL load not rejected" >&2; return 1
+    fi
+    # 5. Missing Boot 2 [EXTM21_PERSIST] PASS
+    grep -Fv '[EXTM21_PERSIST]' "${good_b2}" > "${tmpdir}/b2_m5.log" || true
+    if verify_m21_log "${good_b1}" "${tmpdir}/b2_m5.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M21] FAIL: missing Boot 2 [EXTM21_PERSIST] not rejected" >&2; return 1
+    fi
+    # 6. Injected [EXTM21_64] FAIL marker
+    cp "${good_b1}" "${tmpdir}/b1_m6.log"
+    echo "[EXTM21_64] FAIL (synthetic leak)" >> "${tmpdir}/b1_m6.log"
+    if verify_m21_log "${tmpdir}/b1_m6.log" "${good_b2}" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M21] FAIL: injected FAIL not rejected" >&2; return 1
+    fi
+
+    echo "[HARNESS_SELF_TEST_M21] PASS (6/6 negative M21 log mutations rejected)"
+    return 0
+}
+
 case "${1:-}" in
     --self-test)
         run_self_test "${2:-}"
@@ -540,8 +656,15 @@ case "${1:-}" in
     --m20-self-test)
         run_m20_self_test "${2:-}"
         ;;
+    --m21)
+        verify_m21_log "${2:-}" "${3:-}"
+        echo "[VERIFY_QEMU_M21] PASS: all required Milestone 21 integrated workflow markers verified"
+        ;;
+    --m21-self-test)
+        run_m21_self_test "${2:-}" "${3:-}"
+        ;;
     "")
-        echo "Usage: $0 [--self-test|--i386|--i386-self-test|--i386-pae-no-nx|--i386-no-pae|--m20|--m20-self-test] <qemu_serial.log>" >&2
+        echo "Usage: $0 [--self-test|--i386|--i386-self-test|--i386-pae-no-nx|--i386-no-pae|--m20|--m20-self-test|--m21|--m21-self-test] <qemu_serial.log>" >&2
         exit 2
         ;;
     *)

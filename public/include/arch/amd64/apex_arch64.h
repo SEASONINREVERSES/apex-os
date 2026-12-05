@@ -240,7 +240,10 @@ uint64_t Ke64GetCurrentUserTid(void);
 #define APEX64_PROC_INFO_XCR3_SWITCH 2ULL
 #define APEX64_PROC_INFO_PIPE_BLK_WR 3ULL
 #define APEX64_PROC_INFO_PIPE_BLK_RD 4ULL
-#define APEX64_PROC_INFO_PIPE_BUFSZ  5ULL
+#define APEX64_PROC_INFO_PIPE_BUFSZ   5ULL
+#define APEX64_PROC_INFO_OPEN_FILES   6ULL
+#define APEX64_PROC_INFO_ACTIVE_PIPES 7ULL
+#define APEX64_PROC_INFO_ACTIVE_PROCS 8ULL
 
 typedef struct _APEX64_CREATE_PROC_REQ {
     uint64_t AppNamePtr;
@@ -317,6 +320,7 @@ typedef struct _APEX64_GUI_STATS {
 
 void Win32k64QueryLastProcessLeaks(uint32_t *out_wins, uint32_t *out_brushes, uint32_t *out_dcs);
 void Win32k64ResetAllState(void);
+void Ps64QueryResourceCounts(uint32_t *out_files, uint32_t *out_pipes, uint32_t *out_procs);
 
 BOOLEAN  Ps64RunPreemptiveTest64(const uint8_t *code_bin, SIZE_T code_size);
 

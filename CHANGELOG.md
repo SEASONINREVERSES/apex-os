@@ -12,6 +12,12 @@
 - Hardened same-thread recursion during `UNLOADING` in `vmm64.c`/`ldr.c` (`OwnerTid` check returns `STATUS_DLL_INIT_FAILED` immediately instead of spinning on `STATUS_PENDING`).
 - Reconciled `VERSION`, `docs/STATUS.md`, `README.md`, and `CHANGELOG.md`, and published `docs/ROADMAP_M18_M21.md` incorporating rootless `dosfstools`/`mtools` FAT32 CI inspection, dual-CR3/PFN-baseline M19 criteria, serial-synced QMP `screendump`/`send-key` Ring 3 `DispatchMessageW` M20 architecture, and unmodified `XXD.EXE` integration in M21.
 
+## [0.2.38-m21] - 2026-12-05
+- Milestone 21: Integrated application workflow (completes M18-M21 roadmap).
+- Added read-only resource-count telemetry queries (APEX64_PROC_INFO_OPEN_FILES, APEX64_PROC_INFO_ACTIVE_PIPES, APEX64_PROC_INFO_ACTIVE_PROCS) and Ps64QueryResourceCounts() for exact 0-leak assertions across repeated workflow cycles.
+- Added external MinGW-w64 GUI orchestrator apps/ext_compat/ext_m21.c (EXTM21.EXE, -Wl,--subsystem,windows, 45 imports) spawning unmodified XXD.EXE in dual-CR3 child processes with redirected stdout (204 B M21OUT.TXT + 4,352 B M21BIG.TXT > 2,048 B pipe & > 4,096 B cluster), overlapping with a CRITICAL_SECTION/Process Heap worker thread, 3x repeat zero-leak verification, missing-child (ERR2) & injected FAT32 write-fault (ERR29) recovery checks, pure Ring 3 GUI summary displaying live captured XXD.EXE hex bytes, and --verify-persist mode.
+- Added extm21 and extm21-verify kernel shell commands, pure-Python QMP & persistence harness tools/run_m21_qmp.py (6/6 negative PPM self-test), verify_qemu_log.sh --m21/--m21-self-test (6/6), rootless CI fsck.fat/mcopy SHA-256 oracle, docs/INTEGRATED_WORKFLOW_POLICY.md, and reconciled Milestone 20 Run #66 closure in docs/STATUS.md.
+
 ## [0.2.37-m20] - 2026-12-05
 - Milestone 20: First external Ring 3 GUI application (amd64).
 - Hardened i8042 PS/2 keyboard IRQ1 FIFO (32-entry queue with aux port separation) and added Win32k client rect, active window count, and queue reset helpers.

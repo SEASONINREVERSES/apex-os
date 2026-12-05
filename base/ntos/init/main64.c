@@ -1179,6 +1179,73 @@ static void run_prompt64(void) {
                     g_BootAllTestsPass64 = FALSE;
                 }
             }
+        } else if (str_eq(line, "extm21")) {
+            if (!VideoGetModeInfo()->HardwareBacked) {
+                Hal64Puts("[EXTM21_64] FAIL: BGA hardware framebuffer not active (launch with -vga std)\n");
+                g_BootAllTestsPass64 = FALSE;
+            } else {
+                uint64_t pg_before = Mm64GetActivePages();
+                ULONG    wn_before = Win32kGetActiveWindowCount();
+                uint32_t f_before = 0, pi_before = 0, pr_before = 0;
+                Ps64QueryResourceCounts(&f_before, &pi_before, &pr_before);
+                NTSTATUS m21_ex = STATUS_UNSUCCESSFUL;
+                NTSTATUS m21_r  = launch_disk_pe64_ex("\\APEX\\EXTM21.EXE", &m21_ex);
+                uint32_t lk_w = 0, lk_b = 0, lk_d = 0;
+                Win32k64QueryLastProcessLeaks(&lk_w, &lk_b, &lk_d);
+                uint32_t f_after = 0, pi_after = 0, pr_after = 0;
+                Ps64QueryResourceCounts(&f_after, &pi_after, &pr_after);
+                uint64_t pg_after = Mm64GetActivePages();
+                ULONG    wn_after = Win32kGetActiveWindowCount();
+                if (NT_SUCCESS(m21_r) && m21_ex == STATUS_SUCCESS &&
+                    lk_w == 0U && lk_b == 0U && lk_d == 0U &&
+                    wn_after == wn_before &&
+                    f_after == f_before && pi_after == pi_before && pr_after == pr_before &&
+                    pg_after == pg_before) {
+                    Hal64Puts("[EXTM21_64] Integrated XXD+FAT32+GUI workflow PASS (0 leaked windows, 0 leaked gdi, 0 leaked handles, 0 leaked pages)\n");
+                } else {
+                    Hal64Puts("[EXTM21_64] FAIL (st=");
+                    Hal64PrintHex((uint64_t)(uint32_t)m21_r);
+                    Hal64Puts(" ex="); Hal64PrintHex((uint64_t)(uint32_t)m21_ex);
+                    Hal64Puts(" win="); Hal64PrintDec(lk_w);
+                    Hal64Puts(" brush="); Hal64PrintDec(lk_b);
+                    Hal64Puts(" dc="); Hal64PrintDec(lk_d);
+                    Hal64Puts(" f="); Hal64PrintDec(f_before); Hal64Puts("->"); Hal64PrintDec(f_after);
+                    Hal64Puts(" p="); Hal64PrintDec(pi_before); Hal64Puts("->"); Hal64PrintDec(pi_after);
+                    Hal64Puts(" pr="); Hal64PrintDec(pr_before); Hal64Puts("->"); Hal64PrintDec(pr_after);
+                    Hal64Puts(" pg="); Hal64PrintDec(pg_before); Hal64Puts("->"); Hal64PrintDec(pg_after);
+                    Hal64Puts(")\n");
+                    g_BootAllTestsPass64 = FALSE;
+                }
+            }
+        } else if (str_eq(line, "extm21-verify")) {
+            uint64_t pg_before = Mm64GetActivePages();
+            uint32_t f_before = 0, pi_before = 0, pr_before = 0;
+            Ps64QueryResourceCounts(&f_before, &pi_before, &pr_before);
+            uint8_t *pe_buf = NULL;
+            SIZE_T   pe_sz  = 0;
+            NTSTATUS m21_ex = STATUS_UNSUCCESSFUL;
+            NTSTATUS m21_r  = Fat32ReadWholeFile("\\APEX\\EXTM21.EXE", &pe_buf, &pe_sz);
+            if (NT_SUCCESS(m21_r)) {
+                m21_r = Ps64RunNativePeImageEx(pe_buf, pe_sz, "EXTM21.EXE",
+                                               "\\APEX\\EXTM21.EXE --verify-persist", &m21_ex);
+                ExFreePoolWithTag(pe_buf, FAT_POOL_TAG);
+            }
+            uint32_t f_after = 0, pi_after = 0, pr_after = 0;
+            Ps64QueryResourceCounts(&f_after, &pi_after, &pr_after);
+            uint64_t pg_after = Mm64GetActivePages();
+            if (NT_SUCCESS(m21_r) && m21_ex == STATUS_SUCCESS &&
+                f_after == f_before && pi_after == pi_before && pr_after == pr_before &&
+                pg_after == pg_before) {
+                Hal64Puts("[EXTM21_64] Fresh-boot XXD workflow persistence PASS (0 leaked handles, 0 leaked pages)\n");
+            } else {
+                Hal64Puts("[EXTM21_64] FAIL persist (st=");
+                Hal64PrintHex((uint64_t)(uint32_t)m21_r);
+                Hal64Puts(" ex="); Hal64PrintHex((uint64_t)(uint32_t)m21_ex);
+                Hal64Puts(" f="); Hal64PrintDec(f_before); Hal64Puts("->"); Hal64PrintDec(f_after);
+                Hal64Puts(" pg="); Hal64PrintDec(pg_before); Hal64Puts("->"); Hal64PrintDec(pg_after);
+                Hal64Puts(")\n");
+                g_BootAllTestsPass64 = FALSE;
+            }
         } else if (str_eq(line, "win32hello")) {
             launch_disk_pe64("\\APEX\\WIN32HEL.EXE");
         } else if (str_eq(line, "gui")) {

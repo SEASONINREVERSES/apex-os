@@ -1055,6 +1055,34 @@ void Win32k64QueryLastProcessLeaks(uint32_t *out_wins, uint32_t *out_brushes, ui
     if (out_dcs)     *out_dcs     = g_LastGuiLeakDcs64;
 }
 
+void Ps64QueryResourceCounts(uint32_t *out_files, uint32_t *out_pipes, uint32_t *out_procs) {
+    uint32_t files = 0U;
+    uint32_t pipes = 0U;
+    uint32_t procs = 0U;
+    KLOCK_STATE64 ls;
+    Ke64AcquireSpinLockIrqSave(&g_SchedLock64, DISPATCH_LEVEL, &ls);
+    for (uint32_t p = 0U; p < MAX_USER_PROCS64; ++p) {
+        if (g_UserProcs64[p].InUse) {
+            if (p > 0U) procs++;
+            for (ULONG f = 0U; f < APEX64_MAX_FILE_HANDLES; ++f) {
+                if (g_UserProcs64[p].FileHandles[f].InUse) files++;
+            }
+        }
+    }
+    Ke64ReleaseSpinLockIrqRestore(&g_SchedLock64, &ls);
+
+    KLOCK_STATE64 pls;
+    Ke64AcquireSpinLockIrqSave(&g_PipeLock64, DISPATCH_LEVEL, &pls);
+    for (uint32_t i = 0U; i < APEX64_MAX_PIPES; ++i) {
+        if (g_Pipes64[i].InUse) pipes++;
+    }
+    Ke64ReleaseSpinLockIrqRestore(&g_PipeLock64, &pls);
+
+    if (out_files) *out_files = files;
+    if (out_pipes) *out_pipes = pipes;
+    if (out_procs) *out_procs = procs;
+}
+
 NTSTATUS KiDispatchSyscall64(uint64_t ordinal, uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3) {
     g_BspPcr64.SystemCalls++;
 
@@ -2549,6 +2577,27 @@ NTSTATUS KiDispatchSyscall64(uint64_t ordinal, uint64_t a0, uint64_t a1, uint64_
                 case APEX64_PROC_INFO_PIPE_BUFSZ:
                     val = (uint64_t)APEX64_PIPE_BUF_SIZE;
                     break;
+                case APEX64_PROC_INFO_OPEN_FILES: {
+                    uint32_t cp = ps64_current_proc_idx();
+                    uint32_t cnt = 0U;
+                    for (ULONG f = 0U; f < APEX64_MAX_FILE_HANDLES; ++f) {
+                        if (g_UserProcs64[cp].FileHandles[f].InUse) cnt++;
+                    }
+                    val = (uint64_t)cnt;
+                    break;
+                }
+                case APEX64_PROC_INFO_ACTIVE_PIPES: {
+                    uint32_t pcnt = 0U;
+                    Ps64QueryResourceCounts(NULL, &pcnt, NULL);
+                    val = (uint64_t)pcnt;
+                    break;
+                }
+                case APEX64_PROC_INFO_ACTIVE_PROCS: {
+                    uint32_t prcnt = 0U;
+                    Ps64QueryResourceCounts(NULL, NULL, &prcnt);
+                    val = (uint64_t)prcnt;
+                    break;
+                }
                 default:
                     return STATUS_INVALID_PARAMETER;
             }

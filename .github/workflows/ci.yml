@@ -202,6 +202,64 @@ jobs:
             build/amd64/m20_frame2.ppm
             build/amd64/m20_frame3_closed.ppm
 
+      - name: Run Milestone 21 integrated XXD+FAT32+GUI workflow verification
+        run: |
+          set -euo pipefail
+          M21_ISO=""
+          for cand in build/amd64/apex_os64.iso build/amd64/*.iso build/*amd64*.iso; do
+            if [ -f "$cand" ]; then
+              M21_ISO="$cand"
+              break
+            fi
+          done
+          if [ -z "$M21_ISO" ]; then
+            M21_ISO="$(find build -maxdepth 3 -type f -name '*amd64*.iso' 2>/dev/null | head -n 1 || true)"
+          fi
+          if [ -z "$M21_ISO" ]; then
+            test -f build/amd64/apex_krnl64.elf
+            mkdir -p build/amd64/m21_isodir/boot/grub
+            cp build/amd64/apex_krnl64.elf build/amd64/m21_isodir/boot/apex_krnl64.elf
+            printf 'set timeout=0\nset default=0\nmenuentry "Auberon-OS M21" {\n    multiboot /boot/apex_krnl64.elf\n    boot\n}\n' > build/amd64/m21_isodir/boot/grub/grub.cfg
+            M21_ISO="build/amd64/apex_m21_amd64.iso"
+            grub-mkrescue -o "$M21_ISO" build/amd64/m21_isodir >/dev/null 2>&1
+          fi
+          test -f build/amd64/apex_disk64.img
+          cp build/amd64/apex_disk64.img build/amd64/apex_disk64_m21.img
+          echo "[M21_CI] Using ISO: $M21_ISO"
+          python3 -B tools/run_m21_qmp.py --self-test
+          python3 -B tools/run_m21_qmp.py --iso "$M21_ISO" --disk build/amd64/apex_disk64_m21.img --log build/amd64/qemu_m21_serial.log --out-dir build/amd64
+          dd if=build/amd64/apex_disk64_m21.img of=build/m21_part1.img bs=512 skip=2048 status=none
+          fsck.fat -n -v build/m21_part1.img
+          while read -r fname exp_sz exp_sha; do
+            tmpf="build/m21_check_${fname}"
+            mcopy -n -i build/m21_part1.img "::/APEX/${fname}" "$tmpf"
+            got_sz="$(wc -c < "$tmpf" | tr -d ' ')"
+            got_sha="$(sha256sum "$tmpf" | awk '{print $1}')"
+            if [ "$got_sz" != "$exp_sz" ] || [ "$got_sha" != "$exp_sha" ]; then
+              echo "[M21_HOST] FAIL: ::/APEX/${fname} size=${got_sz} (exp ${exp_sz}) sha=${got_sha} (exp ${exp_sha})" >&2
+              exit 1
+            fi
+            echo "[M21_HOST] PASS: ::/APEX/${fname} SIZE=${got_sz} SHA256=${got_sha}"
+          done < <(python3 -B tools/run_m21_qmp.py --print-hashes)
+          cmp -s build/m21_check_M21OUT.TXT apps/ext_compat/m16_expected.txt
+          echo "[M21_HOST] PASS: ::/APEX/M21OUT.TXT matches apps/ext_compat/m16_expected.txt byte-for-byte"
+          python3 -B tools/run_m21_qmp.py --verify-persist --iso "$M21_ISO" --disk build/amd64/apex_disk64_m21.img --log build/amd64/qemu_m21_persist.log
+          bash tools/verify_qemu_log.sh --m21 build/amd64/qemu_m21_serial.log build/amd64/qemu_m21_persist.log
+          bash tools/verify_qemu_log.sh --m21-self-test build/amd64/qemu_m21_serial.log build/amd64/qemu_m21_persist.log
+
+      - name: Upload Milestone 21 workflow logs and screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: m21-workflow-artifacts
+          if-no-files-found: warn
+          path: |
+            build/amd64/qemu_m21_serial.log
+            build/amd64/qemu_m21_persist.log
+            build/amd64/m21_frame1.ppm
+            build/amd64/m21_frame2.ppm
+            build/amd64/m21_frame3_closed.ppm
+
       - name: Upload QEMU serial boot log
         if: always()
         uses: actions/upload-artifact@v4
