@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """
 tools/run_m21_qmp.py — Serial-synced headless QEMU QMP & persistence harness
-for Auberon-OS Milestone 21 (Integrated Application Workflow: XXD.EXE ->
-redirected pipe -> writable FAT32 -> Ring 3 GUI summary -> fresh-boot verify).
+for Auberon-OS Milestone 21 (hardened in Milestone 22: Integrated Application
+Workflow: XXD.EXE -> redirected pipe -> writable FAT32 -> Ring 3 GUI summary ->
+full-frame desktop teardown restoration -> fresh-boot persistence verification).
 
 Pure Python 3 standard library only (zero PIL/ImageMagick/numpy dependencies).
 No sleep-based screenshot synchronization: every QMP command waits for an
@@ -25,8 +26,12 @@ import time
 
 SCREEN_W = 800
 SCREEN_H = 600
+SCREEN_PX = SCREEN_W * SCREEN_H
 
-# Window (100, 80, 600, 420) -> client origin (106, 107), size 588x387 (x=106..693, y=107..493)
+# Window (100, 80, 600, 420) with 5px drop shadow -> outer footprint (100..704, 80..504)
+BOX_WINDOW_OUTER   = (100, 80, 705, 505)   # 605 x 425 = 257,125 px (chrome + client + drop shadow)
+BOX_TASKBAR_TABS   = (88, 570, 640, 600)   # 552 x 30  = 16,560 px (taskbar window tab strip)
+# Client origin (106, 107), size 588x387 (x=106..693, y=107..493)
 BOX_CLIENT         = (106, 107, 694, 494)
 BOX_BANNER         = (150, 145, 650, 210)  # inside client (24..564, 24..116) = screen (130..670, 131..223)
 BOX_SWATCH_A       = (150, 260, 360, 325)  # inside client (24..276, 140..232) = screen (130..382, 247..339)
@@ -53,6 +58,9 @@ STATE1_COLORS = {
     "bg_br":    (0x14, 0x2E, 0x28),
 }
 
+ALL_WINDOW_COLORS = frozenset(STATE0_COLORS.values()) | frozenset(STATE1_COLORS.values())
+
+MIN_LAUNCH_DELTA = 200000
 MIN_CLIENT_DELTA = 180000
 MIN_TEXT_DELTA   = 1000
 
@@ -154,14 +162,41 @@ def count_bright_pixels(pixels: bytes, w: int, box: tuple[int, int, int, int], t
 
 def count_changed_pixels(p1: bytes, p2: bytes, w: int, box: tuple[int, int, int, int]) -> int:
     x0, y0, x1, y1 = box
+    row_bytes = (x1 - x0) * 3
     changed = 0
     for y in range(y0, y1):
         off = (y * w + x0) * 3
-        for _ in range(x1 - x0):
-            if p1[off] != p2[off] or p1[off + 1] != p2[off + 1] or p1[off + 2] != p2[off + 2]:
+        if p1[off:off + row_bytes] == p2[off:off + row_bytes]:
+            continue
+        for dx in range(x1 - x0):
+            po = off + dx * 3
+            if p1[po] != p2[po] or p1[po + 1] != p2[po + 1] or p1[po + 2] != p2[po + 2]:
                 changed += 1
-            off += 3
     return changed
+
+
+def first_diff_pixel(p1: bytes, p2: bytes, w: int,
+                     box: tuple[int, int, int, int]) -> tuple[int, int, tuple[int, int, int], tuple[int, int, int]] | None:
+    x0, y0, x1, y1 = box
+    row_bytes = (x1 - x0) * 3
+    for y in range(y0, y1):
+        off = (y * w + x0) * 3
+        if p1[off:off + row_bytes] == p2[off:off + row_bytes]:
+            continue
+        for dx in range(x1 - x0):
+            po = off + dx * 3
+            c1 = (p1[po], p1[po + 1], p1[po + 2])
+            c2 = (p2[po], p2[po + 1], p2[po + 2])
+            if c1 != c2:
+                return (x0 + dx, y, c1, c2)
+    return None
+
+
+def validate_desktop_baseline(raw: bytes, frame_name: str = "m21_frame0_desktop.ppm") -> tuple[int, int, bytes]:
+    w, h, px = parse_ppm_p6(raw)
+    if (w, h) != (SCREEN_W, SCREEN_H):
+        raise AssertionError(f"{frame_name}: expected {SCREEN_W}x{SCREEN_H}, got {w}x{h}")
+    return w, h, px
 
 
 def validate_frame_state(raw: bytes, colors: dict[str, tuple[int, int, int]],
@@ -184,6 +219,15 @@ def validate_frame_state(raw: bytes, colors: dict[str, tuple[int, int, int]],
     return w, h, px, bright_all, bright_hex
 
 
+def validate_launch_delta(px0: bytes, px1: bytes, w: int) -> int:
+    launch_delta = count_changed_pixels(px0, px1, w, BOX_WINDOW_OUTER)
+    if launch_delta < MIN_LAUNCH_DELTA:
+        raise AssertionError(
+            f"launch_delta {launch_delta} < required {MIN_LAUNCH_DELTA} inside BOX_WINDOW_OUTER"
+        )
+    return launch_delta
+
+
 def validate_pair_delta(px1: bytes, px2: bytes, w: int) -> tuple[int, int, int]:
     client_delta = count_changed_pixels(px1, px2, w, BOX_CLIENT)
     if client_delta < MIN_CLIENT_DELTA:
@@ -197,21 +241,71 @@ def validate_pair_delta(px1: bytes, px2: bytes, w: int) -> tuple[int, int, int]:
     return client_delta, text_delta, corner_delta
 
 
-def validate_closed_frame(raw: bytes) -> tuple[int, int, int]:
-    w, h, px = parse_ppm_p6(raw)
+def validate_closed_frame(raw3: bytes, px0: bytes) -> dict[str, object]:
+    """
+    Verify deterministic full-frame desktop teardown after DestroyWindow:
+      1. 0 diff across all 257,125 px of BOX_WINDOW_OUTER (chrome + client + 5px drop shadow)
+      2. 0 diff across all 16,560 px of BOX_TASKBAR_TABS (taskbar window tab removed)
+      3. 0 residual window palette pixels added inside BOX_WINDOW_OUTER
+      4. 0 diff across the entire 800x600 (480,000 px) framebuffer vs pre-launch frame0
+    """
+    w, h, px3 = parse_ppm_p6(raw3)
     if (w, h) != (SCREEN_W, SCREEN_H):
         raise AssertionError(f"frame3: expected {SCREEN_W}x{SCREEN_H}, got {w}x{h}")
+    if len(px0) != SCREEN_PX * 3:
+        raise AssertionError(f"frame0: invalid pixel buffer length {len(px0)}")
+
+    outer_px = (BOX_WINDOW_OUTER[2] - BOX_WINDOW_OUTER[0]) * (BOX_WINDOW_OUTER[3] - BOX_WINDOW_OUTER[1])
+    taskbar_px = (BOX_TASKBAR_TABS[2] - BOX_TASKBAR_TABS[0]) * (BOX_TASKBAR_TABS[3] - BOX_TASKBAR_TABS[1])
+
+    outer_diff = count_changed_pixels(px0, px3, w, BOX_WINDOW_OUTER)
+    if outer_diff != 0:
+        first = first_diff_pixel(px0, px3, w, BOX_WINDOW_OUTER)
+        raise AssertionError(
+            f"frame3: {outer_diff}/{outer_px} stale pixel(s) in BOX_WINDOW_OUTER; first={first}"
+        )
+
+    taskbar_diff = count_changed_pixels(px0, px3, w, BOX_TASKBAR_TABS)
+    if taskbar_diff != 0:
+        first = first_diff_pixel(px0, px3, w, BOX_TASKBAR_TABS)
+        raise AssertionError(
+            f"frame3: {taskbar_diff}/{taskbar_px} stale pixel(s) in BOX_TASKBAR_TABS; first={first}"
+        )
+
+    full_diff = 0 if px3 == px0 else count_changed_pixels(px0, px3, w, (0, 0, SCREEN_W, SCREEN_H))
+    if full_diff != 0:
+        first = first_diff_pixel(px0, px3, w, (0, 0, SCREEN_W, SCREEN_H))
+        raise AssertionError(
+            f"frame3: {full_diff}/{SCREEN_PX} pixel(s) differ from pre-launch frame0; first={first}"
+        )
+
     off = (180 * w + 220) * 3
-    sample = (px[off], px[off + 1], px[off + 2])
-    if sample == STATE0_COLORS["banner"] or sample == STATE1_COLORS["banner"]:
-        raise AssertionError(f"frame3: stale M21 banner pixel {sample} still visible after DestroyWindow")
-    return sample
+    sample = (px3[off], px3[off + 1], px3[off + 2])
+    if sample in ALL_WINDOW_COLORS:
+        orig = (px0[off], px0[off + 1], px0[off + 2])
+        if sample != orig:
+            raise AssertionError(f"frame3: stale M21 palette pixel {sample} at (220,180)")
+
+    return {
+        "outer_px": outer_px,
+        "outer_diff": outer_diff,
+        "taskbar_px": taskbar_px,
+        "taskbar_diff": taskbar_diff,
+        "full_px": SCREEN_PX,
+        "full_diff": full_diff,
+        "sample_rgb": sample,
+    }
+
+
+def _make_blank_desktop_ppm(desktop_rgb: tuple[int, int, int] = (10, 20, 36)) -> bytes:
+    header = f"P6\n{SCREEN_W} {SCREEN_H}\n255\n".encode("ascii")
+    return header + bytes(desktop_rgb) * SCREEN_PX
 
 
 def _make_synthetic_ppm(colors: dict[str, tuple[int, int, int]], text_shift: int,
                         desktop_rgb: tuple[int, int, int] = (10, 20, 36),
                         draw_text: bool = True, draw_hex: bool = True) -> bytes:
-    buf = bytearray(bytes(desktop_rgb) * (SCREEN_W * SCREEN_H))
+    buf = bytearray(bytes(desktop_rgb) * SCREEN_PX)
 
     def fill(box: tuple[int, int, int, int], rgb: tuple[int, int, int]) -> None:
         x0, y0, x1, y1 = box
@@ -220,10 +314,12 @@ def _make_synthetic_ppm(colors: dict[str, tuple[int, int, int]], text_shift: int
             off = (y * SCREEN_W + x0) * 3
             buf[off:off + len(row)] = row
 
+    fill(BOX_WINDOW_OUTER, (0x08, 0x0C, 0x14))
     fill(BOX_CLIENT, colors["bg_tl"])
     fill((130, 131, 670, 223), colors["banner"])
     fill((130, 247, 382, 339), colors["swatch_a"])
     fill((418, 247, 670, 339), colors["swatch_b"])
+    fill((88, 575, 208, 595), (0xC8, 0xD2, 0xE0))
     if draw_text:
         fill((150 + text_shift, 370, 310 + text_shift, 380), (255, 255, 255))
         fill((150 + text_shift, 400, 310 + text_shift, 410), (255, 255, 255))
@@ -233,6 +329,14 @@ def _make_synthetic_ppm(colors: dict[str, tuple[int, int, int]], text_shift: int
     return header + bytes(buf)
 
 
+def _set_ppm_pixel(raw: bytes, x: int, y: int, rgb: tuple[int, int, int]) -> bytes:
+    hdr_end = raw.index(b"\n255\n") + 5
+    buf = bytearray(raw)
+    off = hdr_end + (y * SCREEN_W + x) * 3
+    buf[off:off + 3] = bytes(rgb)
+    return bytes(buf)
+
+
 def run_self_test() -> int:
     # Verify canonical SHA-256 table matches runtime generator
     comp = compute_expected_hashes()
@@ -240,13 +344,16 @@ def run_self_test() -> int:
         csz, csha = comp[name]
         assert str(csz) == sz_s and csha == sha_s, f"Hash constant mismatch for {name}"
 
+    f0 = _make_blank_desktop_ppm()
+    w, _, px0 = validate_desktop_baseline(f0, "synth0")
     f1 = _make_synthetic_ppm(STATE0_COLORS, 0)
     f2 = _make_synthetic_ppm(STATE1_COLORS, 12)
-    w, _, px1, b1, h1 = validate_frame_state(f1, STATE0_COLORS, "synth1", 400, 150)
+    _, _, px1, b1, h1 = validate_frame_state(f1, STATE0_COLORS, "synth1", 400, 150)
     _, _, px2, b2, h2 = validate_frame_state(f2, STATE1_COLORS, "synth2", 400, 150)
+    ld = validate_launch_delta(px0, px1, w)
     cd, td, kd = validate_pair_delta(px1, px2, w)
-    f3 = bytes(f"P6\n{SCREEN_W} {SCREEN_H}\n255\n", "ascii") + bytes((10, 20, 36)) * (SCREEN_W * SCREEN_H)
-    validate_closed_frame(f3)
+    close_info = validate_closed_frame(f0, px0)
+    assert close_info["outer_diff"] == 0 and close_info["taskbar_diff"] == 0 and close_info["full_diff"] == 0
 
     # 1. Wrong magic
     try:
@@ -295,9 +402,27 @@ def run_self_test() -> int:
     except AssertionError:
         pass
 
+    # 7. Single stale drop-shadow pixel inside BOX_WINDOW_OUTER (not at legacy (220,180))
+    f3_shadow = _set_ppm_pixel(f0, 703, 503, (0x08, 0x0C, 0x14))
+    try:
+        validate_closed_frame(f3_shadow, px0)
+        raise RuntimeError("M7 failed: stale BOX_WINDOW_OUTER pixel accepted")
+    except AssertionError:
+        pass
+
+    # 8. Single stale taskbar tab pixel inside BOX_TASKBAR_TABS
+    f3_tab = _set_ppm_pixel(f0, 140, 585, (0xC8, 0xD2, 0xE0))
+    try:
+        validate_closed_frame(f3_tab, px0)
+        raise RuntimeError("M8 failed: stale BOX_TASKBAR_TABS pixel accepted")
+    except AssertionError:
+        pass
+
     print(
-        f"[M21_QMP_SELF_TEST] PASS (6/6 negative PPM/pixel mutations rejected; "
-        f"synth_bright={b1}/{b2} hex={h1}/{h2} client_delta={cd} text_delta={td} corner_delta={kd})"
+        f"[M21_QMP_SELF_TEST] PASS (8/8 negative PPM/pixel mutations rejected; "
+        f"launch_delta={ld} synth_bright={b1}/{b2} hex={h1}/{h2} "
+        f"client_delta={cd} text_delta={td} corner_delta={kd} "
+        f"outer_px={close_info['outer_px']} taskbar_px={close_info['taskbar_px']} full_px={close_info['full_px']})"
     )
     return 0
 
@@ -381,10 +506,11 @@ def run_live_gui(args: argparse.Namespace) -> int:
     os.makedirs(out_dir, exist_ok=True)
     os.makedirs(os.path.dirname(log_path), exist_ok=True)
 
+    f0_path = os.path.join(out_dir, "m21_frame0_desktop.ppm")
     f1_path = os.path.join(out_dir, "m21_frame1.ppm")
     f2_path = os.path.join(out_dir, "m21_frame2.ppm")
     f3_path = os.path.join(out_dir, "m21_frame3_closed.ppm")
-    for p in (f1_path, f2_path, f3_path):
+    for p in (f0_path, f1_path, f2_path, f3_path):
         if os.path.exists(p):
             os.remove(p)
 
@@ -458,16 +584,27 @@ def run_live_gui(args: argparse.Namespace) -> int:
         wait_for("[PHASE 8 AMD64 GRAPHICAL SERVER READY]")
         if not seen_video:
             raise RuntimeError("BGA 800x600x32 linear framebuffer was not initialized")
+
+        qmp = QmpClient(sock_path)
+        qmp.execute("screendump", {"filename": f0_path})
+        raw0 = open(f0_path, "rb").read()
+        w, _, px0 = validate_desktop_baseline(raw0, "m21_frame0_desktop.ppm")
+        f0_sha = hashlib.sha256(px0).hexdigest()[:16]
+        print(f"[M21_QMP] frame0 captured: 800x600 P6 pre-launch desktop baseline (sha256={f0_sha}...)")
+
         assert proc.stdin is not None
         proc.stdin.write(b"extm21\n")
         proc.stdin.flush()
 
         wait_for("[M21_PAINTED]")
-        qmp = QmpClient(sock_path)
         qmp.execute("screendump", {"filename": f1_path})
         raw1 = open(f1_path, "rb").read()
-        w, _, px1, br1, hx1 = validate_frame_state(raw1, STATE0_COLORS, "m21_frame1.ppm", 400, 150)
-        print(f"[M21_QMP] frame1 verified: 800x600 P6, exact RGB regions, text_bright_px={br1}, hex_bright_px={hx1}")
+        _, _, px1, br1, hx1 = validate_frame_state(raw1, STATE0_COLORS, "m21_frame1.ppm", 400, 150)
+        ld = validate_launch_delta(px0, px1, w)
+        print(
+            f"[M21_QMP] frame1 verified: 800x600 P6, exact RGB regions, "
+            f"launch_delta={ld}, text_bright_px={br1}, hex_bright_px={hx1}"
+        )
 
         qmp.execute("send-key", {"keys": [{"type": "qcode", "data": "ret"}]})
         wait_for("[M21_INPUT_ACK]")
@@ -484,8 +621,14 @@ def run_live_gui(args: argparse.Namespace) -> int:
         wait_for("[EXTM21_64] Integrated XXD+FAT32+GUI workflow PASS (0 leaked windows, 0 leaked gdi, 0 leaked handles, 0 leaked pages)")
         qmp.execute("screendump", {"filename": f3_path})
         raw3 = open(f3_path, "rb").read()
-        post_rgb = validate_closed_frame(raw3)
-        print(f"[M21_QMP] frame3 verified: window torn down, desktop restored at (220,180)={post_rgb}")
+        cinfo = validate_closed_frame(raw3, px0)
+        print(
+            f"[M21_QMP] frame3 verified: exact desktop restore vs frame0 "
+            f"(outer_diff={cinfo['outer_diff']}/{cinfo['outer_px']}, "
+            f"taskbar_diff={cinfo['taskbar_diff']}/{cinfo['taskbar_px']}, "
+            f"full_diff={cinfo['full_diff']}/{cinfo['full_px']}, "
+            f"sample_220_180={cinfo['sample_rgb']})"
+        )
 
         proc.stdin.write(b"ci-exit\n")
         proc.stdin.flush()
@@ -497,8 +640,9 @@ def run_live_gui(args: argparse.Namespace) -> int:
         t.join(timeout=2.0)
 
         print(
-            f"[M21_QMP] PASS: frame1/frame2/frame3 exact RGB & pixel delta verified "
-            f"(changed_client_px={cd}, text_delta={td}, desktop_corner_delta={kd}, exit={rc})"
+            f"[M21_QMP] PASS: frame0/frame1/frame2/frame3 exact RGB, delta & bit-exact teardown verified "
+            f"(launch_delta={ld}, changed_client_px={cd}, text_delta={td}, desktop_corner_delta={kd}, "
+            f"full_teardown_diff={cinfo['full_diff']}/{cinfo['full_px']}, exit={rc})"
         )
         return 0
     finally:
@@ -608,8 +752,8 @@ def run_verify_persist(args: argparse.Namespace) -> int:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Auberon-OS Milestone 21 QMP & persistence harness")
-    ap.add_argument("--self-test", action="store_true", help="Run pure-Python PPM P6 & hash negative self-test")
+    ap = argparse.ArgumentParser(description="Auberon-OS Milestone 21/22 QMP & persistence harness")
+    ap.add_argument("--self-test", action="store_true", help="Run pure-Python PPM P6 & hash negative self-test (8/8)")
     ap.add_argument("--verify-persist", action="store_true", help="Run Boot 2 fresh-boot FAT32 persistence verification")
     ap.add_argument("--print-hashes", action="store_true", help="Print canonical NAME SIZE SHA256 lines")
     ap.add_argument("--iso", help="Path to amd64 Multiboot ISO")

@@ -3,7 +3,7 @@
 # Stage 1: Native host tools (build/host/*) sharing freestanding C libraries
 # Stage 2: Target OS binaries (ARCH=i386 | ARCH=amd64) using Stage 1 host tools
 
-ARCH      ?= i386
+ARCH      ?= amd64
 TOOLCHAIN ?= gcc
 RELAY     ?= 0
 

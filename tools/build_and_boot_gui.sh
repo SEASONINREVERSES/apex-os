@@ -7,7 +7,7 @@ ISO_DIR="${BUILD_DIR}/isodir"
 ISO_OUT="${BUILD_DIR}/apex_phase5.iso"
 DISK_IMG="${BUILD_DIR}/apex_disk.img"
 
-make TOOLCHAIN="${TOOLCHAIN}"
+make ARCH=i386 TOOLCHAIN="${TOOLCHAIN}"
 
 mkdir -p "${ISO_DIR}/boot/grub"
 cp "${BUILD_DIR}/apex_krnl.elf" "${ISO_DIR}/boot/apex_krnl.elf"

@@ -1,17 +1,20 @@
 /*
  * apps/ext_compat/ext_m21.c
  *
- * Milestone 21 — Integrated Application Workflow Orchestrator (EXTM21.EXE).
- * Externally compiled amd64 MinGW-w64 PE32+ Windows GUI executable
- * (-Wl,--subsystem,windows -e WinMainCRTStartup -lkernel32 -luser32 -lgdi32).
+ * Milestone 21 / hardened in Milestone 22 — Integrated Application Workflow
+ * Orchestrator (EXTM21.EXE). Externally compiled amd64 MinGW-w64 PE32+ Windows
+ * GUI executable:
+ *   -Wl,--subsystem,windows -e WinMainCRTStartup -lkernel32 -luser32 -lgdi32
  *
  * Combines:
  *   - M16 unmodified third-party XXD.EXE (real dual-CR3 child process)
  *   - M17 preemptive worker thread + CRITICAL_SECTION + Process Heap stress
+ *         with verified live overlap while XXD.EXE is actively blocked on pipe
  *   - M18 writable FAT32 multi-cluster file I/O + injected write failure rollback
  *   - M19 isolated dual-CR3 child process + redirected anonymous stdout pipe
- *         (both 204 B M16FIX.TXT exact oracle and 4,352 B M21IN.BIN > 2,048 B pipe
- *          buffer and > 4,096 B FAT32 cluster boundary)
+ *         (204 B M16FIX.TXT exact oracle + 4,352 B M21IN.BIN > 2,048 B pipe
+ *          buffer and > 4,096 B FAT32 cluster boundary, with explicit
+ *          APEX64_PROC_INFO_PIPE_BUFSZ and BlockWriteCount > 0 assertions)
  *   - M20 pure Ring 3 USER32.DLL + GDI32.DLL summary GUI window verified via
  *         serial-synced headless QMP screendump (zero KeUserModeCallback)
  *
@@ -37,6 +40,7 @@
 #define HANDLE_FLAG_INHERIT     0x00000001U
 #define STARTF_USESTDHANDLES    0x00000100U
 #define INFINITE                0xFFFFFFFFU
+#define STILL_ACTIVE_CODE       259U
 #define HEAP_ZERO_MEMORY        0x00000008U
 
 #define ERROR_FILE_NOT_FOUND    2U
@@ -70,6 +74,8 @@
 #define APEX64_PROC_INFO_CR3          1ULL
 #define APEX64_PROC_INFO_XCR3_SWITCH  2ULL
 #define APEX64_PROC_INFO_PIPE_BLK_WR  3ULL
+#define APEX64_PROC_INFO_PIPE_BLK_RD  4ULL
+#define APEX64_PROC_INFO_PIPE_BUFSZ   5ULL
 #define APEX64_PROC_INFO_OPEN_FILES   6ULL
 #define APEX64_PROC_INFO_ACTIVE_PIPES 7ULL
 #define APEX64_PROC_INFO_ACTIVE_PROCS 8ULL
@@ -85,6 +91,8 @@
 #define M21_BIG_LEN             (M21_IN_LINES * 68U)   /* 4,352 B (> 2048B pipe, > 4096B cluster) */
 #define M21_INJ_LEN             16U
 #define M21_REPEAT_COUNT        3U
+#define M21_MIN_OVERLAP_ITERS   4U
+#define M21_MIN_WORKER_ITERS    64U
 
 typedef struct _POINT64 {
     int32_t x;
@@ -248,13 +256,13 @@ __declspec(dllimport) int32_t  __attribute__((ms_abi)) SetBkMode(void *hdc, int3
 __declspec(dllimport) int32_t  __attribute__((ms_abi)) TextOutW(void *hdc, int32_t x, int32_t y, const uint16_t *s, int32_t c);
 
 /* UTF-16 static GUI strings */
-static const uint16_t kClassName[]  = u"ApexM21WorkflowWnd";
+static const uint16_t kClassName[]   = u"ApexM21WorkflowWnd";
 static const uint16_t kWindowTitle[] = u"Auberon-OS M21 Integrated Workflow";
-static const uint16_t kS0Line1[]    = u"M21 PASS: XXD.EXE -> PIPE -> FAT32";
-static const uint16_t kS0Line2[]    = u"M21OUT=204B M21BIG=4352B REP=3X";
-static const uint16_t kS1Line1[]    = u"M21 AUDIT: INJ=OK LEAKS=0 PRESS ESC";
-static const uint16_t kS1Line2[]    = u"PFN=0 FILE=0 PIPE=0 PROC=0 GDI=0";
-static const uint16_t kS1Line3[]    = u"INJ_CHILD=ERR2 INJ_FS=ERR29 BLK=OK";
+static const uint16_t kS0Line1[]     = u"M21 PASS: XXD.EXE -> PIPE -> FAT32";
+static const uint16_t kS0Line2[]     = u"M21OUT=204B M21BIG=4352B REP=3X";
+static const uint16_t kS1Line1[]     = u"M21 AUDIT: INJ=OK LEAKS=0 PRESS ESC";
+static const uint16_t kS1Line2[]     = u"PFN=0 FILE=0 PIPE=0 PROC=0 GDI=0";
+static const uint16_t kS1Line3[]     = u"INJ_CHILD=ERR2 INJ_FS=ERR29 BLK=OK";
 
 static const uint8_t kM16ExpectedIn[M16_IN_LEN] =
     "Auberon-OS M16!\nUnmodified xxd \nRing3 CRT test.\n";
@@ -279,11 +287,15 @@ static volatile uint32_t g_VkRetCount   = 0U;
 static volatile uint32_t g_WmCharCount  = 0U;
 static volatile uint32_t g_GdiError     = 0U;
 
-/* Concurrent worker thread state (M17 integration) */
+/* Concurrent worker thread state (M17 integration, hardened in M22) */
 static CRIT_SEC_BUF      g_WorkCs;
-static volatile uint32_t g_WorkDone     = 0U;
-static volatile uint32_t g_WorkFail     = 0U;
-static volatile uint32_t g_WorkSum      = 0U;
+static volatile uint32_t g_WorkDone         = 0U;
+static volatile uint32_t g_WorkFail         = 0U;
+static volatile uint32_t g_WorkSum          = 0U;
+static volatile uint32_t g_WorkIters        = 0U;
+static volatile uint32_t g_WorkOverlapIters = 0U;
+static volatile uint32_t g_ChildActive      = 0U;
+static volatile uint32_t g_WorkerStop       = 0U;
 
 static inline int64_t raw_syscall3(uint64_t num, uint64_t a0, uint64_t a1, uint64_t a2) {
     int64_t ret;
@@ -298,6 +310,10 @@ static inline int64_t raw_syscall3(uint64_t num, uint64_t a0, uint64_t a1, uint6
         : "rcx", "r11", "memory"
     );
     return ret;
+}
+
+static inline void cpu_relax(void) {
+    __asm__ __volatile__ ("pause" ::: "memory");
 }
 
 static uint64_t query_proc_info(uint64_t kind, uint64_t arg) {
@@ -464,7 +480,9 @@ static int verify_file_exact(const char *path, const uint8_t *expected, uint32_t
 }
 
 static int spawn_xxd_capture(char *cmdline, uint32_t chunk_sz,
-                             uint32_t *out_len, uint32_t *out_exit, uint64_t *out_blk_wr) {
+                             int wait_worker_overlap, int require_backpressure,
+                             uint32_t *out_len, uint32_t *out_exit,
+                             uint64_t *out_blk_wr, uint64_t *out_blk_rd) {
     SEC_ATTR64 sa;
     zero_bytes(&sa, sizeof(sa));
     sa.nLength        = (uint32_t)sizeof(sa);
@@ -507,6 +525,43 @@ static int spawn_xxd_capture(char *cmdline, uint32_t chunk_sz,
         return 0;
     }
 
+    /*
+     * Hold off draining hRd until explicit backpressure (BlockWriteCount > 0)
+     * and, when requested, concurrent worker heap/lock overlap iterations are
+     * both observed while XXD.EXE is still running (STILL_ACTIVE).
+     * Because the child emits 4,352 B into a 2,048 B kernel pipe buffer and
+     * the worker thread never touches the pipe, round-robin IRQ0 preemption
+     * guarantees deadlock-free progress across parent, worker, and child.
+     */
+    if (wait_worker_overlap) {
+        g_ChildActive = 1U;
+    }
+    if (wait_worker_overlap || require_backpressure) {
+        for (;;) {
+            int bp_ok = !require_backpressure ||
+                        (query_proc_info(APEX64_PROC_INFO_PIPE_BLK_WR, (uint64_t)(uintptr_t)hRd) > 0ULL);
+            int ov_ok = !wait_worker_overlap ||
+                        (g_WorkOverlapIters >= M21_MIN_OVERLAP_ITERS);
+            if (bp_ok && ov_ok) {
+                break;
+            }
+            if (wait_worker_overlap && g_WorkFail != 0U) {
+                g_ChildActive = 0U;
+                CloseHandle(hRd);
+                CloseHandle(pi.hThread);
+                CloseHandle(pi.hProcess);
+                return 0;
+            }
+            uint32_t poll_ex = STILL_ACTIVE_CODE;
+            if (!GetExitCodeProcess(pi.hProcess, &poll_ex) || poll_ex != STILL_ACTIVE_CODE) {
+                break;
+            }
+            for (uint32_t sp = 0U; sp < 64U; ++sp) {
+                cpu_relax();
+            }
+        }
+    }
+
     uint32_t total = 0U;
     for (;;) {
         uint32_t cap = (uint32_t)(sizeof(g_Capture) - 1U) - total;
@@ -516,6 +571,7 @@ static int spawn_xxd_capture(char *cmdline, uint32_t chunk_sz,
             uint32_t got_s = 0U;
             if (!ReadFile(hRd, sink, sizeof(sink), &got_s, NULL_PTR)) {
                 if (GetLastError() == ERROR_BROKEN_PIPE && got_s == 0U) break;
+                if (wait_worker_overlap) g_ChildActive = 0U;
                 CloseHandle(hRd);
                 CloseHandle(pi.hThread);
                 CloseHandle(pi.hProcess);
@@ -526,6 +582,7 @@ static int spawn_xxd_capture(char *cmdline, uint32_t chunk_sz,
         uint32_t got = 0U;
         if (!ReadFile(hRd, g_Capture + total, req, &got, NULL_PTR)) {
             if (GetLastError() == ERROR_BROKEN_PIPE && got == 0U) break;
+            if (wait_worker_overlap) g_ChildActive = 0U;
             CloseHandle(hRd);
             CloseHandle(pi.hThread);
             CloseHandle(pi.hProcess);
@@ -534,8 +591,12 @@ static int spawn_xxd_capture(char *cmdline, uint32_t chunk_sz,
         total += got;
     }
     g_Capture[total] = 0U;
+    if (wait_worker_overlap) {
+        g_ChildActive = 0U;
+    }
 
-    uint64_t blk = query_proc_info(APEX64_PROC_INFO_PIPE_BLK_WR, (uint64_t)(uintptr_t)hRd);
+    uint64_t blk_wr = query_proc_info(APEX64_PROC_INFO_PIPE_BLK_WR, (uint64_t)(uintptr_t)hRd);
+    uint64_t blk_rd = query_proc_info(APEX64_PROC_INFO_PIPE_BLK_RD, (uint64_t)(uintptr_t)hRd);
     if (!CloseHandle(hRd)) {
         CloseHandle(pi.hThread);
         CloseHandle(pi.hProcess);
@@ -551,7 +612,8 @@ static int spawn_xxd_capture(char *cmdline, uint32_t chunk_sz,
 
     if (out_len)    *out_len    = total;
     if (out_exit)   *out_exit   = ex;
-    if (out_blk_wr) *out_blk_wr = blk;
+    if (out_blk_wr) *out_blk_wr = blk_wr;
+    if (out_blk_rd) *out_blk_rd = blk_rd;
     return 1;
 }
 
@@ -563,7 +625,8 @@ static uint32_t __attribute__((ms_abi)) concurrent_worker_fn(void *param) {
         g_WorkDone = 1U;
         return 1U;
     }
-    for (uint32_t i = 0U; i < 64U; ++i) {
+    uint32_t i = 0U;
+    while (!g_WorkerStop || i < M21_MIN_WORKER_ITERS) {
         uint32_t sz = 64U + ((i & 7U) * 32U);
         uint8_t *blk = (uint8_t *)HeapAlloc(heap, HEAP_ZERO_MEMORY, sz);
         if (!blk) {
@@ -574,11 +637,21 @@ static uint32_t __attribute__((ms_abi)) concurrent_worker_fn(void *param) {
         for (uint32_t k = 0U; k < sz; ++k) blk[k] = (uint8_t)((i + k) & 0xFFU);
         EnterCriticalSection(&g_WorkCs);
         g_WorkSum ^= compute_checksum(blk, sz);
+        if (g_ChildActive) {
+            g_WorkOverlapIters++;
+        }
+        g_WorkIters++;
         LeaveCriticalSection(&g_WorkCs);
         if (!HeapFree(heap, 0U, blk)) {
             g_WorkFail = 3U;
             g_WorkDone = 1U;
             return 3U;
+        }
+        i++;
+        if (i >= M21_MIN_WORKER_ITERS && g_WorkOverlapIters >= 16U) {
+            for (uint32_t sp = 0U; sp < 128U; ++sp) {
+                cpu_relax();
+            }
         }
     }
     uint32_t fix_sum = compute_checksum(kM16ExpectedIn, M16_IN_LEN);
@@ -734,6 +807,12 @@ void __attribute__((ms_abi)) WinMainCRTStartup(void) {
         ExitProcess(0U);
     }
 
+    /* 0. Verify kernel anonymous pipe buffer size is strictly smaller than M21_BIG_LEN */
+    uint64_t pipe_bufsz = query_proc_info(APEX64_PROC_INFO_PIPE_BUFSZ, 0ULL);
+    if (pipe_bufsz == 0ULL || (uint64_t)M21_BIG_LEN <= pipe_bufsz) {
+        fail_exit("pipe buffer size invariant violated", 11U);
+    }
+
     /* 1. Verify input fixture \APEX\M16FIX.TXT on FAT32 and seed deterministic \APEX\M21IN.BIN */
     if (!verify_file_exact("\\APEX\\M16FIX.TXT", kM16ExpectedIn, M16_IN_LEN)) {
         fail_exit("read M16FIX.TXT mismatch", 1U);
@@ -765,7 +844,19 @@ void __attribute__((ms_abi)) WinMainCRTStartup(void) {
         fail_exit("CreateWindowExW failed", 5U);
     }
 
-    /* 3. Concurrent M17 worker thread (CRITICAL_SECTION + Process Heap) overlapping with XXD.EXE child run */
+    /*
+     * 3. Concurrent M17 worker thread (CRITICAL_SECTION + Process Heap) forced to
+     *    overlap with live dual-CR3 XXD.EXE \APEX\M21IN.BIN (4,352 B > 2,048 B pipe)
+     *    while the child is actively hitting kernel pipe write backpressure.
+     */
+    g_WorkDone         = 0U;
+    g_WorkFail         = 0U;
+    g_WorkSum          = 0U;
+    g_WorkIters        = 0U;
+    g_WorkOverlapIters = 0U;
+    g_ChildActive      = 0U;
+    g_WorkerStop       = 0U;
+
     uint64_t xcr3_before = query_proc_info(APEX64_PROC_INFO_XCR3_SWITCH, 0ULL);
     InitializeCriticalSection(&g_WorkCs);
     void *hWork = CreateThread(NULL_PTR, 0x8000U, (void *)(uintptr_t)concurrent_worker_fn, NULL_PTR, 0U, NULL_PTR);
@@ -774,13 +865,24 @@ void __attribute__((ms_abi)) WinMainCRTStartup(void) {
     }
 
     uint32_t warm_len = 0U, warm_ex = 0xFFFFFFFFU;
-    uint64_t warm_blk = 0ULL;
-    char cmd_m16_warm[] = "XXD.EXE \\APEX\\M16FIX.TXT";
-    if (!spawn_xxd_capture(cmd_m16_warm, 64U, &warm_len, &warm_ex, &warm_blk) ||
-        warm_ex != 0U || warm_len != M16_OUT_LEN || !bytes_eq(g_Capture, g_M16Exp, M16_OUT_LEN)) {
-        fail_exit("concurrent XXD.EXE M16FIX run failed", 7U);
+    uint64_t warm_blk_wr = 0ULL, warm_blk_rd = 0ULL;
+    char cmd_big_warm[] = "XXD.EXE \\APEX\\M21IN.BIN";
+    if (!spawn_xxd_capture(cmd_big_warm, 64U, 1, 1,
+                           &warm_len, &warm_ex, &warm_blk_wr, &warm_blk_rd) ||
+        warm_ex != 0U || warm_len != M21_BIG_LEN || !bytes_eq(g_Capture, g_M21BigExp, M21_BIG_LEN)) {
+        g_WorkerStop = 1U;
+        fail_exit("concurrent XXD.EXE M21IN.BIN overlap run failed", 7U);
+    }
+    if (warm_blk_wr == 0ULL) {
+        g_WorkerStop = 1U;
+        fail_exit("concurrent XXD.EXE M21IN.BIN did not trigger pipe backpressure", 12U);
+    }
+    if (g_WorkOverlapIters < M21_MIN_OVERLAP_ITERS) {
+        g_WorkerStop = 1U;
+        fail_exit("worker/child overlap count below threshold", 13U);
     }
 
+    g_WorkerStop = 1U;
     if (WaitForSingleObject(hWork, INFINITE) != 0U) {
         fail_exit("WaitForSingleObject worker failed", 8U);
     }
@@ -791,27 +893,30 @@ void __attribute__((ms_abi)) WinMainCRTStartup(void) {
         fail_exit("double CloseHandle worker succeeded", 8U);
     }
     DeleteCriticalSection(&g_WorkCs);
-    if (!g_WorkDone || g_WorkFail != 0U || g_WorkSum == 0U) {
+    if (!g_WorkDone || g_WorkFail != 0U || g_WorkSum == 0U || g_WorkIters < M21_MIN_WORKER_ITERS) {
         fail_exit("worker thread failed", 9U);
     }
 
     /* Snapshot steady-state baseline after one-time heap initialization and worker exit */
     assert_zero_handles("post-worker", 10U);
-    uint64_t pfn_steady = query_proc_info(APEX64_PROC_INFO_ACTIVE_PFN, 0ULL);
-    uint64_t total_blk_wr = warm_blk;
+    uint64_t pfn_steady   = query_proc_info(APEX64_PROC_INFO_ACTIVE_PFN, 0ULL);
+    uint64_t total_blk_wr = warm_blk_wr;
+    uint64_t total_blk_rd = warm_blk_rd;
+    uint64_t repeat_big_blk_wr = 0ULL;
 
-    /* 4. Repeat full integrated workflow 3x with strict per-iteration 0-leak verification */
+    /* 4. Repeat full integrated workflow 3x with strict per-iteration backpressure & 0-leak verification */
     for (uint32_t iter = 0U; iter < M21_REPEAT_COUNT; ++iter) {
         uint32_t cap_len = 0U, ch_ex = 0xFFFFFFFFU;
-        uint64_t blk = 0ULL;
+        uint64_t blk_wr = 0ULL, blk_rd = 0ULL;
         char cmd_small[] = "XXD.EXE \\APEX\\M16FIX.TXT";
-        if (!spawn_xxd_capture(cmd_small, 128U, &cap_len, &ch_ex, &blk)) {
+        if (!spawn_xxd_capture(cmd_small, 128U, 0, 0, &cap_len, &ch_ex, &blk_wr, &blk_rd)) {
             fail_exit("spawn XXD M16FIX failed", 20U + iter);
         }
         if (ch_ex != 0U || cap_len != M16_OUT_LEN || !bytes_eq(g_Capture, g_M16Exp, M16_OUT_LEN)) {
             fail_exit("XXD M16FIX output mismatch", 24U + iter);
         }
-        total_blk_wr += blk;
+        total_blk_wr += blk_wr;
+        total_blk_rd += blk_rd;
 
         /* Capture first 34 live ASCII bytes of XXD.EXE output into UTF-16 summary line */
         for (uint32_t k = 0U; k < 34U; ++k) {
@@ -826,16 +931,21 @@ void __attribute__((ms_abi)) WinMainCRTStartup(void) {
             fail_exit("readback M21OUT.TXT mismatch", 32U + iter);
         }
 
-        /* Large input (>2048B pipe buffer + >4096B FAT32 cluster boundary) */
-        cap_len = 0U; ch_ex = 0xFFFFFFFFU; blk = 0ULL;
+        /* Large input (>2048B pipe buffer + >4096B FAT32 cluster boundary): assert backpressure */
+        cap_len = 0U; ch_ex = 0xFFFFFFFFU; blk_wr = 0ULL; blk_rd = 0ULL;
         char cmd_big[] = "XXD.EXE \\APEX\\M21IN.BIN";
-        if (!spawn_xxd_capture(cmd_big, 256U, &cap_len, &ch_ex, &blk)) {
+        if (!spawn_xxd_capture(cmd_big, 256U, 0, 1, &cap_len, &ch_ex, &blk_wr, &blk_rd)) {
             fail_exit("spawn XXD M21IN.BIN failed", 36U + iter);
         }
         if (ch_ex != 0U || cap_len != M21_BIG_LEN || !bytes_eq(g_Capture, g_M21BigExp, M21_BIG_LEN)) {
             fail_exit("XXD M21IN.BIN output mismatch", 40U + iter);
         }
-        total_blk_wr += blk;
+        if (blk_wr == 0ULL) {
+            fail_exit("repeat XXD M21IN.BIN missing pipe backpressure", 43U);
+        }
+        total_blk_wr += blk_wr;
+        total_blk_rd += blk_rd;
+        repeat_big_blk_wr += blk_wr;
 
         if (!write_whole_file("\\APEX\\M21BIG.TXT", g_Capture, cap_len)) {
             fail_exit("write M21BIG.TXT failed", 44U + iter);
@@ -853,6 +963,9 @@ void __attribute__((ms_abi)) WinMainCRTStartup(void) {
             write_str("\n");
             ExitProcess(56U + iter);
         }
+    }
+    if (repeat_big_blk_wr < (uint64_t)M21_REPEAT_COUNT) {
+        fail_exit("aggregate repeat pipe backpressure too low", 59U);
     }
 
     /* 5a. Injected failure check: missing child executable */
@@ -961,10 +1074,18 @@ void __attribute__((ms_abi)) WinMainCRTStartup(void) {
         fail_exit("final PFN mismatch", 77U);
     }
 
-    write_str("[EXTM21] Telemetry: rep=3 xcr3_delta=");
+    write_str("[EXTM21] Telemetry: rep=3 overlap=");
+    write_u64((uint64_t)g_WorkOverlapIters);
+    write_str(" work_iters=");
+    write_u64((uint64_t)g_WorkIters);
+    write_str(" xcr3_delta=");
     write_u64(xcr3_delta);
+    write_str(" pipe_buf=");
+    write_u64(pipe_bufsz);
     write_str(" blk_wr=");
     write_u64(total_blk_wr);
+    write_str(" blk_rd=");
+    write_u64(total_blk_rd);
     write_str(" pfn=");
     write_u64(pfn_steady);
     write_str("->");

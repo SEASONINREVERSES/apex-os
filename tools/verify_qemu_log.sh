@@ -532,12 +532,19 @@ verify_m21_log() {
         '[CI64] Guest completion signal: PASS (isa-debug-exit=33)'
     )
     local m
+    local clean_b1
+    clean_b1="$(tr -d '\r' < "${boot1}")"
     for m in "${required_b1[@]}"; do
-        if ! grep -Fq "${m}" "${boot1}"; then
+        if ! printf '%s\n' "${clean_b1}" | grep -Fq "${m}"; then
             echo "[VERIFY_QEMU_M21] Missing required Boot 1 marker: ${m}" >&2
             return 1
         fi
     done
+    local telem_re='^\[EXTM21\] Telemetry: rep=3 overlap=[1-9][0-9]* work_iters=[1-9][0-9]* xcr3_delta=[1-9][0-9]* pipe_buf=2048 blk_wr=[1-9][0-9]* blk_rd=[0-9]+ pfn=([0-9]+)->\1 files=0 pipes=0 procs=0 win=0 gdi=0 dc=0$'
+    if ! printf '%s\n' "${clean_b1}" | grep -Eq "${telem_re}"; then
+        echo "[VERIFY_QEMU_M21] Invalid or missing hardened [EXTM21] Telemetry line (requires overlap>=1, pipe_buf=2048, blk_wr>=1, matched pfn)" >&2
+        return 1
+    fi
     local forbidden=(
         '[EXTM21] FAIL'
         '[EXTM21_64] FAIL'
@@ -623,7 +630,18 @@ run_m21_self_test() {
         echo "[HARNESS_SELF_TEST_M21] FAIL: injected FAIL not rejected" >&2; return 1
     fi
 
-    echo "[HARNESS_SELF_TEST_M21] PASS (6/6 negative M21 log mutations rejected)"
+    # 7. Zero worker/child overlap (overlap=0)
+    sed -E 's/overlap=[0-9]+/overlap=0/' "${good_b1}" > "${tmpdir}/b1_m7.log"
+    if verify_m21_log "${tmpdir}/b1_m7.log" "${good_b2}" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M21] FAIL: overlap=0 not rejected" >&2; return 1
+    fi
+    # 8. Zero pipe backpressure (blk_wr=0)
+    sed -E 's/blk_wr=[0-9]+/blk_wr=0/' "${good_b1}" > "${tmpdir}/b1_m8.log"
+    if verify_m21_log "${tmpdir}/b1_m8.log" "${good_b2}" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M21] FAIL: blk_wr=0 not rejected" >&2; return 1
+    fi
+
+    echo "[HARNESS_SELF_TEST_M21] PASS (8/8 negative M21 log mutations rejected)"
     return 0
 }
 

@@ -6,6 +6,18 @@ on:
   pull_request:
     branches: [ main ]
 
+  workflow_dispatch:
+    inputs:
+      verify_i386_freeze_tag:
+        description: 'Run clean-checkout verification of frozen i386 tag'
+        required: false
+        type: boolean
+        default: false
+      i386_freeze_ref:
+        description: 'Frozen i386 Git tag or commit to verify'
+        required: false
+        type: string
+        default: 'i386-freeze-v0.2.38c'
 jobs:
   build-and-boot:
     runs-on: ubuntu-latest
@@ -129,7 +141,7 @@ jobs:
           GRUB32EOF
           grub-mkrescue -o apex_os32.iso iso_ci32
           set +e
-          (for i in $(seq 1 12); do sleep 2; printf '\nci-exit\n'; done) | timeout 30s qemu-system-i386 \
+          (for i in $(seq 1 12); do sleep 2; printf '\nci-exit\n'; done) 2>/dev/null | timeout 30s qemu-system-i386 \
             -M pc -cpu pentium3,+nx -m 256 \
             -device isa-debug-exit,iobase=0xf4,iosize=0x04 \
             -cdrom apex_os32.iso -boot d \
@@ -202,9 +214,10 @@ jobs:
             build/amd64/m20_frame2.ppm
             build/amd64/m20_frame3_closed.ppm
 
-      - name: Run Milestone 21 integrated XXD+FAT32+GUI workflow verification
+      - name: Run Milestone 21 integrated XXD+FAT32+GUI workflow verification (3x hardened)
         run: |
           set -euo pipefail
+          M21_REPEAT_RUNS=3
           M21_ISO=""
           for cand in build/amd64/apex_os64.iso build/amd64/*.iso build/*amd64*.iso; do
             if [ -f "$cand" ]; then
@@ -219,32 +232,45 @@ jobs:
             test -f build/amd64/apex_krnl64.elf
             mkdir -p build/amd64/m21_isodir/boot/grub
             cp build/amd64/apex_krnl64.elf build/amd64/m21_isodir/boot/apex_krnl64.elf
-            printf 'set timeout=0\nset default=0\nmenuentry "Auberon-OS M21" {\n    multiboot /boot/apex_krnl64.elf\n    boot\n}\n' > build/amd64/m21_isodir/boot/grub/grub.cfg
+            cat << 'GRUB_EOF' > build/amd64/m21_isodir/boot/grub/grub.cfg
+          set timeout=0
+          set default=0
+          menuentry "Auberon-OS M21" {
+              multiboot /boot/apex_krnl64.elf
+              boot
+          }
+          GRUB_EOF
             M21_ISO="build/amd64/apex_m21_amd64.iso"
             grub-mkrescue -o "$M21_ISO" build/amd64/m21_isodir >/dev/null 2>&1
           fi
           test -f build/amd64/apex_disk64.img
-          cp build/amd64/apex_disk64.img build/amd64/apex_disk64_m21.img
-          echo "[M21_CI] Using ISO: $M21_ISO"
+          echo "[M21_CI] Using ISO: $M21_ISO (repeating ${M21_REPEAT_RUNS}x on fresh disk copies)"
           python3 -B tools/run_m21_qmp.py --self-test
-          python3 -B tools/run_m21_qmp.py --iso "$M21_ISO" --disk build/amd64/apex_disk64_m21.img --log build/amd64/qemu_m21_serial.log --out-dir build/amd64
-          dd if=build/amd64/apex_disk64_m21.img of=build/m21_part1.img bs=512 skip=2048 status=none
-          fsck.fat -n -v build/m21_part1.img
-          while read -r fname exp_sz exp_sha; do
-            tmpf="build/m21_check_${fname}"
-            mcopy -n -i build/m21_part1.img "::/APEX/${fname}" "$tmpf"
-            got_sz="$(wc -c < "$tmpf" | tr -d ' ')"
-            got_sha="$(sha256sum "$tmpf" | awk '{print $1}')"
-            if [ "$got_sz" != "$exp_sz" ] || [ "$got_sha" != "$exp_sha" ]; then
-              echo "[M21_HOST] FAIL: ::/APEX/${fname} size=${got_sz} (exp ${exp_sz}) sha=${got_sha} (exp ${exp_sha})" >&2
-              exit 1
-            fi
-            echo "[M21_HOST] PASS: ::/APEX/${fname} SIZE=${got_sz} SHA256=${got_sha}"
-          done < <(python3 -B tools/run_m21_qmp.py --print-hashes)
-          cmp -s build/m21_check_M21OUT.TXT apps/ext_compat/m16_expected.txt
-          echo "[M21_HOST] PASS: ::/APEX/M21OUT.TXT matches apps/ext_compat/m16_expected.txt byte-for-byte"
-          python3 -B tools/run_m21_qmp.py --verify-persist --iso "$M21_ISO" --disk build/amd64/apex_disk64_m21.img --log build/amd64/qemu_m21_persist.log
-          bash tools/verify_qemu_log.sh --m21 build/amd64/qemu_m21_serial.log build/amd64/qemu_m21_persist.log
+          for run_idx in $(seq 1 "${M21_REPEAT_RUNS}"); do
+            echo "[M21_CI] === Integration Run ${run_idx}/${M21_REPEAT_RUNS} ==="
+            cp build/amd64/apex_disk64.img build/amd64/apex_disk64_m21.img
+            python3 -B tools/run_m21_qmp.py --iso "$M21_ISO" --disk build/amd64/apex_disk64_m21.img --log build/amd64/qemu_m21_serial.log --out-dir build/amd64
+            dd if=build/amd64/apex_disk64_m21.img of=build/m21_part1.img bs=512 skip=2048 status=none
+            fsck.fat -n -v build/m21_part1.img
+            while read -r fname exp_sz exp_sha; do
+              tmpf="build/m21_check_${fname}"
+              rm -f "$tmpf"
+              mcopy -n -i build/m21_part1.img "::/APEX/${fname}" "$tmpf"
+              got_sz="$(wc -c < "$tmpf" | tr -d ' ')"
+              got_sha="$(sha256sum "$tmpf" | awk '{print $1}')"
+              if [ "$got_sz" != "$exp_sz" ] || [ "$got_sha" != "$exp_sha" ]; then
+                echo "[M21_HOST] FAIL (run ${run_idx}): ::/APEX/${fname} size=${got_sz} (exp ${exp_sz}) sha=${got_sha} (exp ${exp_sha})" >&2
+                exit 1
+              fi
+              echo "[M21_HOST] PASS (run ${run_idx}): ::/APEX/${fname} SIZE=${got_sz} SHA256=${got_sha}"
+            done < <(python3 -B tools/run_m21_qmp.py --print-hashes)
+            cmp -s build/m21_check_M21OUT.TXT apps/ext_compat/m16_expected.txt
+            python3 -B tools/run_m21_qmp.py --verify-persist --iso "$M21_ISO" --disk build/amd64/apex_disk64_m21.img --log build/amd64/qemu_m21_persist.log
+            bash tools/verify_qemu_log.sh --m21 build/amd64/qemu_m21_serial.log build/amd64/qemu_m21_persist.log
+            cp build/amd64/qemu_m21_serial.log "build/amd64/qemu_m21_run${run_idx}.log"
+            tr -d '\r' < build/amd64/qemu_m21_serial.log | grep -F '[EXTM21] Telemetry:' || true
+          done
+          echo "[M21_CI] PASS: all ${M21_REPEAT_RUNS}/${M21_REPEAT_RUNS} repeated fresh-disk hardened runs succeeded"
           bash tools/verify_qemu_log.sh --m21-self-test build/amd64/qemu_m21_serial.log build/amd64/qemu_m21_persist.log
 
       - name: Upload Milestone 21 workflow logs and screenshots
@@ -256,6 +282,8 @@ jobs:
           path: |
             build/amd64/qemu_m21_serial.log
             build/amd64/qemu_m21_persist.log
+            build/amd64/qemu_m21_run*.log
+            build/amd64/m21_frame0_desktop.ppm
             build/amd64/m21_frame1.ppm
             build/amd64/m21_frame2.ppm
             build/amd64/m21_frame3_closed.ppm
@@ -272,14 +300,24 @@ jobs:
             build/qemu_i386_pae_no_nx.log
             build/qemu_i386_no_pae.log
             build/qemu_serial_m18_persist.log
+      - name: Verify frozen i386 baseline tag (manual dispatch)
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.verify_i386_freeze_tag == true }}
+        env:
+          FREEZE_REF: ${{ inputs.i386_freeze_ref || 'i386-freeze-v0.2.38c' }}
+        run: |
+          set -euo pipefail
+          git fetch --tags --force origin
+          bash tools/verify_i386_freeze.sh "$FREEZE_REF"
+
       - name: Publish coverage summary
         run: |
-          {
-            echo "### Auberon-OS CI Coverage Breakdown"
-            echo "- **Host-Parser Coverage:** 64-bit ASan+UBSan + real 32-bit (-m32) host_ldrtest, host_ldrfuzz (per-op invariants), host_pe32test (raw PeLoadImage)"
-            echo "- **Architecture-Build Coverage:** ARCH=i386 + ARCH=amd64 freestanding GCC/MinGW-w64 kernel builds"
-            echo "- **External Compatibility Target:** Independent MinGW-w64 PE32+ EXTHELLO.EXE (6 KERNEL32.dll imports) executed in Ring 3 on amd64"
-            echo "- **Dynamic Memory & Runtime DLL Loading (Milestone 12):** VirtualAlloc/VirtualFree/VirtualProtect (W^X), Process Heap, LoadLibraryA/GetProcAddress/FreeLibrary + Ring 3 DllMain attach/detach & failure rollback verified via EXTM12.EXE + EXTMOD.DLL + EXTFAIL.DLL"
-            echo "- **File Input & CRT-Linked Target (Milestone 13):** CreateFileA/ReadFile/CloseHandle/GetCommandLineA + clean-room MSVCRT.DLL (57 exports) verified via normally CRT-linked EXTCKSUM.EXE reading M13FIX.TXT (CRC32=0x6F794936, short-read, EOF, missing-file)"
-            echo "- **Guest-Runtime Coverage:** qemu-system-x86_64 (isa-debug-exit=33 + verify_qemu_log.sh + 8/8 self-test) & qemu-system-i386 (isa-debug-exit=33 + MM32 + Ring 3)"
-          } | tee -a "$GITHUB_STEP_SUMMARY"
+          cat << 'SUMMARY_EOF' | tee -a "$GITHUB_STEP_SUMMARY"
+          ### Auberon-OS CI Coverage Breakdown (v0.2.39-m22 — AMD64-First)
+          - **Support Policy:** **AMD64** primary (`ARCH ?= amd64`); **i386** frozen at tag `i386-freeze-v0.2.38c` (`42b154e`, Run #69). Temporary i386 smoke checks active on `main` (`docs/CI_POLICY.md`).
+          - **Host-Parser Coverage:** `make host-check` + 64-bit ASan+UBSan & `-m32` `host_ldrtest`, `host_ldrfuzz` (`20,000` ops), `host_pe32test` (raw `PeLoadImage`).
+          - **PE32+ DLL Exports (`263` unique):** `KERNEL32.DLL` (`86`), `MSVCRT.DLL` (`138`), `USER32.DLL` (`27`), `GDI32.DLL` (`12`); plus `112` declarative `.spec` stubs.
+          - **AMD64 Release Gates (Required):** `RELAY=1` & release builds, M1-M19 boot/security/W^X/NX/`XXD.EXE` exact oracle/`EXTM17`-`EXTM19` (`18/18` log self-test), M20 GUI QMP (`6/6` PPM + `5/5` log self-test), and **3x repeated fresh-disk hardened M21 integrated workflow** (overlap + pipe backpressure + `frame0` bit-exact `480,000 px` teardown + `fsck.fat`/`mcopy` SHA-256 + Boot 2 persist + `8/8` PPM + `8/8` log self-test).
+          - **i386 Temporary Smoke (Required while active):** `make ARCH=i386` + `qemu-system-i386` PAE+NX (`4/4` self-test), PAE-no-NX fallback, and no-PAE halt (`5/5` fallback self-test).
+          - **Negative Self-Test Total:** `54/54` synthetic log & PPM mutations rejected.
+          SUMMARY_EOF
+

@@ -12,6 +12,12 @@
 - Hardened same-thread recursion during `UNLOADING` in `vmm64.c`/`ldr.c` (`OwnerTid` check returns `STATUS_DLL_INIT_FAILED` immediately instead of spinning on `STATUS_PENDING`).
 - Reconciled `VERSION`, `docs/STATUS.md`, `README.md`, and `CHANGELOG.md`, and published `docs/ROADMAP_M18_M21.md` incorporating rootless `dosfstools`/`mtools` FAT32 CI inspection, dual-CR3/PFN-baseline M19 criteria, serial-synced QMP `screendump`/`send-key` Ring 3 `DispatchMessageW` M20 architecture, and unmodified `XXD.EXE` integration in M21.
 
+## [0.2.39-m22] - 2026-12-05
+### Milestone 22 — Freeze i386 & Transition to AMD64-First Development
+- **Frozen i386 Baseline:** Preserved verified `v0.2.38c` commit `42b154e` (CI Run #69, 17/17 steps PASS in `2m 57s`) with annotated tag `i386-freeze-v0.2.38c`, preservation branch `i386-frozen`, `docs/I386_FREEZE_BASELINE.md`, and clean-checkout verifier `tools/verify_i386_freeze.sh`. Zero i386 source files deleted.
+- **AMD64-First Defaults & Policies:** Switched `Makefile` default to `ARCH ?= amd64`, pinned explicit `ARCH=i386` in `tools/build_and_boot.sh` and `tools/build_and_boot_gui.sh`, added `docs/CI_POLICY.md` and `docs/I386_SHARED_CODE_AUDIT.md`, and reconciled `README.md`, `docs/STATUS.md`, `docs/ROADMAP.md`, and CI Step 15 coverage summary.
+- **Hardened M21 Integration Workflow:** Updated `apps/ext_compat/ext_m21.c` with forced live worker/child overlap (`overlap>=4` while `XXD.EXE \APEX\M21IN.BIN` is blocked on the `2,048 B` pipe) and explicit per-run `APEX64_PROC_INFO_PIPE_BUFSZ`/`BlockWriteCount > 0` assertions; upgraded `tools/run_m21_qmp.py` with pre-launch `m21_frame0_desktop.ppm` capture, bit-exact `480,000 px` teardown verification (`BOX_WINDOW_OUTER` `257,125 px` + `BOX_TASKBAR_TABS` `16,560 px`), and `8/8` negative PPM self-tests; expanded `tools/verify_qemu_log.sh --m21-self-test` to `8/8` (`overlap=0`, `blk_wr=0`, PFN backreference); configured `3x` repeated fresh-disk M21 runs and optional `workflow_dispatch` freeze-tag verification in `.github/workflows/ci.yml`.
+
 ## [0.2.38-m21] - 2026-12-05
 - Milestone 21: Integrated application workflow (completes M18-M21 roadmap).
 - Added read-only resource-count telemetry queries (APEX64_PROC_INFO_OPEN_FILES, APEX64_PROC_INFO_ACTIVE_PIPES, APEX64_PROC_INFO_ACTIVE_PROCS) and Ps64QueryResourceCounts() for exact 0-leak assertions across repeated workflow cycles.
