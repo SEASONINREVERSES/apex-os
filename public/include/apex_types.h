@@ -7,8 +7,8 @@
 
 #define APEX_VERSION_MAJOR  0U
 #define APEX_VERSION_MINOR  3U
-#define APEX_VERSION_STRING "0.3.2"
-#define APEX_RELEASE_NAME   "Apex OS 0.3.2"
+#define APEX_VERSION_STRING "0.3.3"
+#define APEX_RELEASE_NAME   "Apex OS 0.3.3"
 
 typedef int32_t   NTSTATUS;
 typedef uint8_t   KIRQL;

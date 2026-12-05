@@ -695,3 +695,118 @@ void Win32kResetMessageQueue(void) {
     g_MsgTail = 0;
     g_MsgCount = 0;
 }
+
+void Win32kDrawTextRectClipped(HWND hwnd, LONG clip_x0, LONG clip_y0, LONG clip_x1, LONG clip_y1,
+                               LONG sx, LONG sy, PCSTR text, uint32_t fg_argb, uint32_t bg_argb) {
+    PVIDEO_MODE_INFO vm = VideoGetModeInfo();
+    if (!vm || !vm->Framebuffer || !text) return;
+
+    LONG sw = (LONG)vm->Width;
+    LONG sh = (LONG)vm->Height;
+    if (clip_x0 < 0) clip_x0 = 0;
+    if (clip_y0 < 0) clip_y0 = 0;
+    if (clip_x1 > sw) clip_x1 = sw;
+    if (clip_y1 > sh) clip_y1 = sh;
+    if (clip_x1 <= clip_x0 || clip_y1 <= clip_y0) return;
+
+    ULONG occ[MAX_WINDOWS];
+    ULONG cnt = 0;
+    if (!win32k_collect_occluders(hwnd, occ, &cnt)) return;
+
+    if (cnt == 0 || sw != 800 || sh != 600) {
+        EngDrawTextToBufferClipped(vm->Framebuffer, sw, sh, FALSE,
+                                   clip_x0, clip_y0, clip_x1, clip_y1,
+                                   sx, sy, text, ApexFontUiRegular, fg_argb, bg_argb);
+        g_GdiDrawOps++;
+        return;
+    }
+
+    LONG y0 = (sy < clip_y0) ? clip_y0 : sy;
+    LONG y1 = sy + EngGetFontLineHeight(ApexFontUiRegular) + 6;
+    if (y1 > clip_y1) y1 = clip_y1;
+    if (y1 <= y0) return;
+
+    uint32_t *hw_fb = vm->Framebuffer;
+    for (LONG py = y0; py < y1; ++py) {
+        LONG off = py * 800;
+        for (LONG px = clip_x0; px < clip_x1; ++px) {
+            g_Backbuffer[off + px] = hw_fb[off + px];
+        }
+    }
+    EngDrawTextToBufferClipped(g_Backbuffer, 800, 600, FALSE,
+                               clip_x0, y0, clip_x1, y1,
+                               sx, sy, text, ApexFontUiRegular, fg_argb, bg_argb);
+    for (LONG py = y0; py < y1; ++py) {
+        LONG off = py * 800;
+        for (LONG px = clip_x0; px < clip_x1; ++px) {
+            BOOLEAN blocked = FALSE;
+            for (ULONG k = 0; k < cnt; ++k) {
+                WND_OBJECT *w = &g_Windows[occ[k]];
+                if (px >= w->X && px < w->X + w->W && py >= w->Y && py < w->Y + w->H) {
+                    blocked = TRUE;
+                    break;
+                }
+            }
+            if (!blocked) hw_fb[off + px] = g_Backbuffer[off + px];
+        }
+    }
+    g_GdiDrawOps++;
+}
+
+void Win32kBlitBufferClipped(HWND hwnd, LONG dst_sx, LONG dst_sy, LONG w, LONG h,
+                             const uint32_t *src_pixels, LONG src_w, LONG src_h,
+                             BOOLEAN src_bottom_up, LONG src_x, LONG src_y, uint32_t rop) {
+    PVIDEO_MODE_INFO vm = VideoGetModeInfo();
+    if (!vm || !vm->Framebuffer || !src_pixels || w <= 0 || h <= 0 || src_w <= 0 || src_h <= 0) return;
+
+    LONG fb_w = (LONG)vm->Width;
+    LONG fb_h = (LONG)vm->Height;
+
+    /* Clamp left/top against framebuffer and source bounds */
+    if (dst_sx < 0) { LONG d = -dst_sx; dst_sx = 0; src_x += d; w -= d; }
+    if (dst_sy < 0) { LONG d = -dst_sy; dst_sy = 0; src_y += d; h -= d; }
+    if (src_x < 0)  { LONG d = -src_x;  src_x = 0;  dst_sx += d; w -= d; }
+    if (src_y < 0)  { LONG d = -src_y;  src_y = 0;  dst_sy += d; h -= d; }
+    if (w <= 0 || h <= 0) return;
+
+    if (dst_sx + w > fb_w)  w = fb_w - dst_sx;
+    if (dst_sy + h > fb_h)  h = fb_h - dst_sy;
+    if (src_x + w > src_w)  w = src_w - src_x;
+    if (src_y + h > src_h)  h = src_h - src_y;
+    if (w <= 0 || h <= 0) return;
+
+    ULONG occ[MAX_WINDOWS];
+    ULONG cnt = 0;
+    if (!win32k_collect_occluders(hwnd, occ, &cnt)) return;
+
+    for (LONG dy = 0; dy < h; ++dy) {
+        LONG py = dst_sy + dy;
+        LONG sy = src_y + dy;
+        LONG srow_i = src_bottom_up ? (src_h - 1 - sy) : sy;
+        const uint32_t *srow = src_pixels + ((size_t)srow_i * (size_t)src_w) + src_x;
+        uint32_t *drow = vm->Framebuffer + ((size_t)py * (size_t)fb_w);
+        for (LONG dx = 0; dx < w; ++dx) {
+            LONG px = dst_sx + dx;
+            if (cnt > 0) {
+                BOOLEAN blocked = FALSE;
+                for (ULONG k = 0; k < cnt; ++k) {
+                    WND_OBJECT *ow = &g_Windows[occ[k]];
+                    if (px >= ow->X && px < ow->X + ow->W && py >= ow->Y && py < ow->Y + ow->H) {
+                        blocked = TRUE;
+                        break;
+                    }
+                }
+                if (blocked) continue;
+            }
+            uint32_t sp = srow[dx] | 0xFF000000U;
+            if (rop == 0x00CC0020U) { /* SRCCOPY */
+                drow[px] = sp;
+            } else if (rop == 0x00330008U) { /* NOTSRCCOPY */
+                drow[px] = (~sp) | 0xFF000000U;
+            } else if (rop == 0x00660046U) { /* SRCINVERT */
+                drow[px] = (drow[px] ^ sp) | 0xFF000000U;
+            }
+        }
+    }
+    g_GdiDrawOps++;
+}

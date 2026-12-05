@@ -1,50 +1,154 @@
 /*
- * Apex OS — Clean-Room Ring 3 PE32+ USER32.DLL (Milestones 20/23)
+ * Apex OS — Clean-Room Ring 3 PE32+ USER32.DLL (Milestones 20/23/26)
  *
- * Implements a strictly Ring 3 Win64 message pump and WndProc dispatch
- * (RegisterClassW/ExW, CreateWindowExW, GetMessageW, PeekMessageW,
- * TranslateMessage, DispatchMessageW, DefWindowProcW, BeginPaint/EndPaint,
- * FillRect, InvalidateRect, DestroyWindow, PostQuitMessage) without
- * KeUserModeCallback kernel-to-user re-entrancy.
+ * Strictly Ring 3 Win64 message pump, WndProc dispatch, and pure Ring 3
+ * child control classes (BUTTON, EDIT, LISTBOX, STATIC) with zero
+ * KeUserModeCallback kernel-to-user upcalls and no cross-import on GDI32.DLL.
  */
 #include <stdint.h>
 #include <stddef.h>
 
-#define U32_SYSCALL_CREATE_WND_EX     0x1006ULL
-#define U32_SYSCALL_DESTROY_WND       0x1007ULL
-#define U32_SYSCALL_GET_CLIENT_RECT   0x1008ULL
-#define U32_SYSCALL_POST_MSG          0x1009ULL
-#define U32_SYSCALL_PEEK_MSG          0x100AULL
-#define U32_SYSCALL_INVALIDATE_RECT   0x100BULL
-#define U32_SYSCALL_SHOW_WND          0x100CULL
-#define U32_SYSCALL_BEGIN_PAINT       0x100DULL
-#define U32_SYSCALL_END_PAINT         0x100EULL
-#define U32_SYSCALL_GDI_FILL_RECT     0x1011ULL
-#define U32_SYSCALL_WAIT_EVENT        0x1014ULL
-#define U32_SYSCALL_QUERY_STATS       0x1015ULL
-#define U32_SYSCALL_FOCUS_OP          0x1016ULL
+/* Shadow SSDT64 ordinals */
+#define U32_SYSCALL_CREATE_WND_EX      0x1006ULL
+#define U32_SYSCALL_DESTROY_WND        0x1007ULL
+#define U32_SYSCALL_GET_CLIENT_RECT    0x1008ULL
+#define U32_SYSCALL_POST_MSG           0x1009ULL
+#define U32_SYSCALL_PEEK_MSG           0x100AULL
+#define U32_SYSCALL_INVALIDATE_RECT    0x100BULL
+#define U32_SYSCALL_SHOW_WND           0x100CULL
+#define U32_SYSCALL_BEGIN_PAINT        0x100DULL
+#define U32_SYSCALL_END_PAINT          0x100EULL
+#define U32_SYSCALL_GDI_CREATE_BRUSH   0x100FULL
+#define U32_SYSCALL_GDI_DELETE_OBJECT  0x1010ULL
+#define U32_SYSCALL_GDI_FILL_RECT      0x1011ULL
+#define U32_SYSCALL_GDI_TEXT_OUT       0x1012ULL
+#define U32_SYSCALL_GDI_SET_DC_STATE   0x1013ULL
+#define U32_SYSCALL_WAIT_EVENT         0x1014ULL
+#define U32_SYSCALL_QUERY_STATS        0x1015ULL
+#define U32_SYSCALL_FOCUS_OP           0x1016ULL
+#define U32_SYSCALL_GDI_CLIP_OP        0x101AULL
+#define U32_SYSCALL_GDI_TEXT_EXTENT    0x101BULL
 
-#define U32_FOCUS_OP_GET_FOCUS        0ULL
-#define U32_FOCUS_OP_SET_FOCUS        1ULL
-#define U32_FOCUS_OP_WND_FROM_POINT   2ULL
+#define U32_FOCUS_OP_GET_FOCUS         0ULL
+#define U32_FOCUS_OP_SET_FOCUS         1ULL
+#define U32_FOCUS_OP_WND_FROM_POINT    2ULL
 
-#define U32_STATUS_PENDING            ((int32_t)0x00000103L)
+#define U32_STOCK_BASE                 0x6F00ULL
+#define U32_PROP_TEXT_COLOR            0ULL
+#define U32_PROP_BK_COLOR              1ULL
+#define U32_PROP_BK_MODE               2ULL
 
-#define U32_WM_CREATE                 0x0001U
-#define U32_WM_DESTROY                0x0002U
-#define U32_WM_PAINT                  0x000FU
-#define U32_WM_CLOSE                  0x0010U
-#define U32_WM_QUIT                   0x0012U
-#define U32_WM_KEYDOWN                0x0100U
-#define U32_WM_CHAR                   0x0102U
+#define U32_CLIP_OP_SELECT_RGN         1ULL
+#define U32_CLIP_OP_INTERSECT_RECT     2ULL
+#define U32_RGN_NULLREGION             1U
 
-#define U32_PM_REMOVE                 0x0001U
-#define U32_CW_USEDEFAULT             ((int32_t)0x80000000U)
-#define U32_GWLP_USERDATA             (-21)
+#define U32_STATUS_PENDING             ((int32_t)0x00000103L)
 
-#define U32_MAX_CLASSES               16U
-#define U32_MAX_WNDS                  16U
-#define U32_MAX_CLASS_NAME            64U
+/* Win32 error codes */
+#define U32_ERR_NOT_ENOUGH_MEMORY      8U
+#define U32_ERR_INVALID_PARAMETER      87U
+#define U32_ERR_INVALID_WINDOW_HANDLE  1400U
+#define U32_ERR_CANNOT_FIND_WND_CLASS  1407U
+#define U32_ERR_CLASS_ALREADY_EXISTS   1410U
+#define U32_ERR_CLASS_DOES_NOT_EXIST   1411U
+
+/* Window styles */
+#define U32_WS_CHILD                   0x40000000U
+#define U32_WS_VISIBLE                 0x10000000U
+#define U32_WS_DISABLED                0x08000000U
+#define U32_WS_VSCROLL                 0x00200000U
+#define U32_WS_BORDER                  0x00800000U
+#define U32_WS_TABSTOP                 0x00010000U
+#define U32_ES_READONLY                0x00000800U
+#define U32_LBS_NOTIFY                 0x00000001U
+
+/* Messages */
+#define U32_WM_CREATE                  0x0001U
+#define U32_WM_DESTROY                 0x0002U
+#define U32_WM_SETFOCUS                0x0007U
+#define U32_WM_KILLFOCUS               0x0008U
+#define U32_WM_ENABLE                  0x000AU
+#define U32_WM_SETTEXT                 0x000CU
+#define U32_WM_GETTEXT                 0x000DU
+#define U32_WM_GETTEXTLENGTH           0x000EU
+#define U32_WM_PAINT                   0x000FU
+#define U32_WM_CLOSE                   0x0010U
+#define U32_WM_QUIT                    0x0012U
+#define U32_WM_KEYDOWN                 0x0100U
+#define U32_WM_CHAR                    0x0102U
+#define U32_WM_COMMAND                 0x0111U
+#define U32_WM_MOUSEMOVE               0x0200U
+#define U32_WM_LBUTTONDOWN             0x0201U
+#define U32_WM_LBUTTONUP               0x0202U
+#define U32_WM_RBUTTONDOWN             0x0204U
+#define U32_WM_RBUTTONUP               0x0205U
+
+/* Control messages & notifications */
+#define U32_BM_CLICK                   0x00F5U
+#define U32_BN_CLICKED                 0U
+
+#define U32_EM_GETSEL                  0x00B0U
+#define U32_EM_LIMITTEXT               0x00C5U
+#define U32_EM_SETREADONLY             0x00CFU
+#define U32_EN_CHANGE                  0x0300U
+
+#define U32_LB_ADDSTRING               0x0180U
+#define U32_LB_DELETESTRING            0x0182U
+#define U32_LB_RESETCONTENT            0x0184U
+#define U32_LB_SETCURSEL               0x0186U
+#define U32_LB_GETCURSEL               0x0188U
+#define U32_LB_GETTEXT                 0x0189U
+#define U32_LB_GETTEXTLEN              0x018AU
+#define U32_LB_GETCOUNT                0x018BU
+#define U32_LB_GETTOPINDEX             0x018EU
+#define U32_LB_SETTOPINDEX             0x0197U
+#define U32_LB_ERR                     (-1)
+#define U32_LB_ERRSPACE                (-2)
+#define U32_LBN_SELCHANGE              1U
+
+/* Virtual keys */
+#define U32_VK_BACK                    0x08ULL
+#define U32_VK_TAB                     0x09ULL
+#define U32_VK_RETURN                  0x0DULL
+#define U32_VK_ESCAPE                  0x1BULL
+#define U32_VK_SPACE                   0x20ULL
+#define U32_VK_PRIOR                   0x21ULL
+#define U32_VK_NEXT                    0x22ULL
+#define U32_VK_END                     0x23ULL
+#define U32_VK_HOME                    0x24ULL
+#define U32_VK_LEFT                    0x25ULL
+#define U32_VK_UP                      0x26ULL
+#define U32_VK_RIGHT                   0x27ULL
+#define U32_VK_DOWN                    0x28ULL
+#define U32_VK_DELETE                  0x2EULL
+
+#define U32_PM_REMOVE                  0x0001U
+#define U32_CW_USEDEFAULT              ((int32_t)0x80000000U)
+#define U32_GWLP_USERDATA              (-21)
+#define U32_GWL_STYLE                  (-16)
+#define U32_GWLP_ID                    (-12)
+
+/* Bounded capacities (matches docs/GUI_BITMAP_CONTROLS_POLICY.md) */
+#define U32_MAX_CLASSES                16U
+#define U32_MAX_TOP_WNDS               16U
+#define U32_MAX_CHILD_WNDS             32U
+#define U32_MAX_WNDS                   (U32_MAX_TOP_WNDS + U32_MAX_CHILD_WNDS)
+#define U32_MAX_CLASS_NAME             64U
+#define U32_WND_TEXT_CAP               64U
+#define U32_MAX_EDITS                  8U
+#define U32_EDIT_TEXT_CAP              256U
+#define U32_MAX_LISTBOXES              4U
+#define U32_LB_MAX_ITEMS               32U
+#define U32_LB_ITEM_CAP                64U
+#define U32_LB_ROW_H                   18
+#define U32_LB_SB_W                    16
+#define U32_CHILD_HWND_BASE            0x00020001ULL
+
+#define U32_CTRL_USER                  0U
+#define U32_CTRL_BUTTON                1U
+#define U32_CTRL_EDIT                  2U
+#define U32_CTRL_LISTBOX               3U
+#define U32_CTRL_STATIC                4U
 
 typedef int64_t (__attribute__((ms_abi)) *WNDPROC64)(void *hwnd, uint32_t msg, uint64_t wp, int64_t lp);
 
@@ -178,6 +282,7 @@ _Static_assert(sizeof(CREATESTRUCTW64) == 80U, "CREATESTRUCTW64 size");
 
 typedef struct _U32_CLASS_SLOT {
     uint8_t   InUse;
+    uint8_t   BuiltInKind;
     uint16_t  Atom;
     uint32_t  Style;
     WNDPROC64 WndProc;
@@ -188,17 +293,62 @@ typedef struct _U32_CLASS_SLOT {
 
 typedef struct _U32_WND_SLOT {
     uint8_t   InUse;
+    uint8_t   IsChild;
+    uint8_t   CtrlKind;
+    uint8_t   BtnPressed;
+    uint8_t   BtnHover;
+    int8_t    CtrlSlot;
     uint64_t  Hwnd;
+    uint64_t  ParentHwnd;
+    uint64_t  FocusedChild; /* For top-level windows */
+    uint32_t  CtrlId;
+    uint32_t  Style;
+    uint32_t  ExStyle;
+    int32_t   X;
+    int32_t   Y;
+    int32_t   W;
+    int32_t   H;
     WNDPROC64 WndProc;
     void     *BgBrush;
     int64_t   UserData;
+    uint16_t  Text[U32_WND_TEXT_CAP];
 } U32_WND_SLOT;
+
+typedef struct _U32_EDIT_STATE {
+    uint8_t  InUse;
+    uint8_t  ReadOnly;
+    int32_t  Len;
+    int32_t  Caret;
+    int32_t  Limit;
+    int32_t  ScrollX;
+    uint16_t Text[U32_EDIT_TEXT_CAP];
+} U32_EDIT_STATE;
+
+typedef struct _U32_LB_STATE {
+    uint8_t  InUse;
+    int32_t  Count;
+    int32_t  CurSel;
+    int32_t  TopIndex;
+    uint16_t Items[U32_LB_MAX_ITEMS][U32_LB_ITEM_CAP];
+} U32_LB_STATE;
 
 static U32_CLASS_SLOT g_Classes[U32_MAX_CLASSES];
 static U32_WND_SLOT   g_LocalWnds[U32_MAX_WNDS];
+static U32_EDIT_STATE g_Edits[U32_MAX_EDITS];
+static U32_LB_STATE   g_ListBoxes[U32_MAX_LISTBOXES];
 static int32_t        g_QuitPosted;
 static int32_t        g_QuitCode;
 static uint16_t       g_NextAtom;
+static uint64_t       g_NextChildHwnd;
+static uint64_t       g_CaptureHwnd;
+
+/* Forward declarations */
+__attribute__((ms_abi)) int64_t DefWindowProcW(void *hwnd, uint32_t msg, uint64_t wp, int64_t lp);
+__attribute__((ms_abi)) int64_t SendMessageW(void *hwnd, uint32_t msg, uint64_t wp, int64_t lp);
+__attribute__((ms_abi)) int32_t InvalidateRect(void *hwnd, const RECT64 *lpRect, int32_t bErase);
+__attribute__((ms_abi)) void   *SetFocus(void *hwnd);
+__attribute__((ms_abi)) void   *GetFocus(void);
+__attribute__((ms_abi)) int32_t DestroyWindow(void *hwnd);
 
 static inline int32_t u32_syscall4(uint64_t ord, uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3) {
     register uint64_t r10 __asm__("r10") = a0;
@@ -234,6 +384,25 @@ static int u32_wieq(const uint16_t *a, const uint16_t *b) {
     return (a[i] == 0 && b[i] == 0) ? 1 : 0;
 }
 
+static size_t u32_wlen(const uint16_t *s) {
+    size_t n = 0;
+    if (!s) return 0;
+    while (s[n]) n++;
+    return n;
+}
+
+static void u32_wcopy(uint16_t *dst, size_t cap, const uint16_t *src) {
+    if (!dst || cap == 0) return;
+    size_t i = 0;
+    if (src) {
+        while (src[i] && i + 1U < cap) {
+            dst[i] = src[i];
+            i++;
+        }
+    }
+    dst[i] = 0;
+}
+
 static void u32_wstr_to_ascii(const uint16_t *src, char *dst, size_t cap) {
     size_t i = 0;
     if (src && cap > 0) {
@@ -244,6 +413,21 @@ static void u32_wstr_to_ascii(const uint16_t *src, char *dst, size_t cap) {
         }
     }
     if (cap > 0) dst[i] = '\0';
+}
+
+static int32_t u32_wstr_n_to_ascii(const uint16_t *src, int32_t len, char *dst, int32_t cap) {
+    if (!dst || cap <= 0) return 0;
+    int32_t n = 0;
+    if (src && len > 0) {
+        int32_t lim = (len < cap - 1) ? len : (cap - 1);
+        for (; n < lim; ++n) {
+            uint16_t wc = src[n];
+            if (wc == 0) break;
+            dst[n] = (wc >= 0x20U && wc <= 0x7EU) ? (char)wc : '?';
+        }
+    }
+    dst[n] = '\0';
+    return n;
 }
 
 static U32_CLASS_SLOT *u32_find_class(const uint16_t *name_or_atom) {
@@ -262,8 +446,7 @@ static U32_CLASS_SLOT *u32_find_class(const uint16_t *name_or_atom) {
     return NULL;
 }
 
-static U32_WND_SLOT *u32_find_wnd(void *hwnd) {
-    uint64_t h = (uint64_t)(uintptr_t)hwnd;
+static U32_WND_SLOT *u32_find_wnd_u64(uint64_t h) {
     if (h == 0ULL) return NULL;
     for (uint32_t i = 0; i < U32_MAX_WNDS; ++i) {
         if (g_LocalWnds[i].InUse && g_LocalWnds[i].Hwnd == h) return &g_LocalWnds[i];
@@ -271,26 +454,747 @@ static U32_WND_SLOT *u32_find_wnd(void *hwnd) {
     return NULL;
 }
 
-__attribute__((section(".text.entry"), ms_abi))
-int32_t DllMain(void *hinst, uint32_t reason, void *reserved) {
-    (void)hinst; (void)reserved;
-    if (reason == 1U) { /* DLL_PROCESS_ATTACH */
-        for (uint32_t i = 0; i < U32_MAX_CLASSES; ++i) g_Classes[i].InUse = 0;
-        for (uint32_t i = 0; i < U32_MAX_WNDS; ++i) g_LocalWnds[i].InUse = 0;
-        g_QuitPosted = 0;
-        g_QuitCode   = 0;
-        g_NextAtom   = 0xC001U;
-    }
-    return 1;
+static U32_WND_SLOT *u32_find_wnd(void *hwnd) {
+    return u32_find_wnd_u64((uint64_t)(uintptr_t)hwnd);
 }
 
-static uint16_t u32_register_common(uint32_t style, WNDPROC64 wp, void *hinst, void *hbr, const uint16_t *name) {
+static int u32_is_enabled(const U32_WND_SLOT *ws) {
+    return (ws && (ws->Style & U32_WS_DISABLED) == 0U) ? 1 : 0;
+}
+
+static int u32_is_visible(const U32_WND_SLOT *ws) {
+    return (ws && (ws->Style & U32_WS_VISIBLE) != 0U) ? 1 : 0;
+}
+
+static void u32_invalidate_host(const U32_WND_SLOT *ws) {
+    if (!ws) return;
+    uint64_t target = ws->IsChild ? ws->ParentHwnd : ws->Hwnd;
+    if (target != 0ULL) {
+        (void)u32_syscall4(U32_SYSCALL_INVALIDATE_RECT, target, 1ULL, 0ULL, 0ULL);
+    }
+}
+
+static void u32_notify_parent(const U32_WND_SLOT *child, uint32_t code) {
+    if (!child || !child->IsChild || child->ParentHwnd == 0ULL) return;
+    U32_WND_SLOT *ps = u32_find_wnd_u64(child->ParentHwnd);
+    if (!ps || !ps->WndProc) return;
+    uint64_t wp = ((uint64_t)(code & 0xFFFFU) << 16) | (uint64_t)(child->CtrlId & 0xFFFFU);
+    (void)ps->WndProc((void *)(uintptr_t)ps->Hwnd, U32_WM_COMMAND, wp, (int64_t)(uintptr_t)child->Hwnd);
+}
+
+/* Ephemeral GDI drawing helpers (zero leaked brushes, direct Shadow SSDT64) */
+static void u32_fill_argb(uint64_t hdc, int32_t x0, int32_t y0, int32_t x1, int32_t y1, uint32_t argb) {
+    if (x1 <= x0 || y1 <= y0) return;
+    int32_t rc[4];
+    rc[0] = x0; rc[1] = y0; rc[2] = x1; rc[3] = y1;
+    uint64_t hb = 0ULL;
+    int own = 0;
+    if (argb == 0xFFFFFFFFU)      hb = U32_STOCK_BASE + 0ULL;
+    else if (argb == 0xFFC0C0C0U) hb = U32_STOCK_BASE + 1ULL;
+    else if (argb == 0xFF808080U) hb = U32_STOCK_BASE + 2ULL;
+    else if (argb == 0xFF404040U) hb = U32_STOCK_BASE + 3ULL;
+    else if (argb == 0xFF000000U) hb = U32_STOCK_BASE + 4ULL;
+    else {
+        if (u32_syscall4(U32_SYSCALL_GDI_CREATE_BRUSH, (uint64_t)argb,
+                         (uint64_t)(uintptr_t)&hb, 0ULL, 0ULL) < 0 || hb == 0ULL) {
+            return;
+        }
+        own = 1;
+    }
+    (void)u32_syscall4(U32_SYSCALL_GDI_FILL_RECT, hdc, (uint64_t)(uintptr_t)rc, hb, 0ULL);
+    if (own) {
+        (void)u32_syscall4(U32_SYSCALL_GDI_DELETE_OBJECT, hb, 0ULL, 0ULL, 0ULL);
+    }
+}
+
+static void u32_draw_rect_border(uint64_t hdc, int32_t x0, int32_t y0, int32_t x1, int32_t y1,
+                                 uint32_t argb, int32_t t) {
+    if (t <= 0 || x1 <= x0 || y1 <= y0) return;
+    u32_fill_argb(hdc, x0, y0, x1, y0 + t, argb);
+    u32_fill_argb(hdc, x0, y1 - t, x1, y1, argb);
+    u32_fill_argb(hdc, x0, y0, x0 + t, y1, argb);
+    u32_fill_argb(hdc, x1 - t, y0, x1, y1, argb);
+}
+
+static void u32_text_out_w(uint64_t hdc, int32_t x, int32_t y, const uint16_t *wstr, int32_t len, uint32_t fg_argb) {
+    if (!wstr || len <= 0) return;
+    char buf[128];
+    int32_t n = u32_wstr_n_to_ascii(wstr, len, buf, (int32_t)sizeof(buf));
+    if (n <= 0) return;
+    (void)u32_syscall4(U32_SYSCALL_GDI_SET_DC_STATE, hdc, U32_PROP_BK_MODE, 1ULL, 0ULL);
+    (void)u32_syscall4(U32_SYSCALL_GDI_SET_DC_STATE, hdc, U32_PROP_TEXT_COLOR, (uint64_t)fg_argb, 0ULL);
+    uint64_t packed = ((uint64_t)(uint32_t)y << 32) | (uint64_t)(uint32_t)x;
+    (void)u32_syscall4(U32_SYSCALL_GDI_TEXT_OUT, hdc, packed, (uint64_t)(uintptr_t)buf, (uint64_t)(uint32_t)n);
+}
+
+static void u32_measure_w(uint64_t hdc, const uint16_t *wstr, int32_t len, int32_t *out_cx, int32_t *out_cy) {
+    char buf[128];
+    int32_t n = (wstr && len > 0) ? u32_wstr_n_to_ascii(wstr, len, buf, (int32_t)sizeof(buf)) : 0;
+    int32_t sz[2];
+    sz[0] = n * 8;
+    sz[1] = 14;
+    (void)u32_syscall4(U32_SYSCALL_GDI_TEXT_EXTENT, hdc, (uint64_t)(uintptr_t)buf,
+                       (uint64_t)(uint32_t)n, (uint64_t)(uintptr_t)sz);
+    if (out_cx) *out_cx = sz[0];
+    if (out_cy) *out_cy = sz[1];
+}
+
+static uint32_t u32_clip_reset(uint64_t hdc) {
+    uint32_t rt = 0U;
+    (void)u32_syscall4(U32_SYSCALL_GDI_CLIP_OP, U32_CLIP_OP_SELECT_RGN, hdc, 0ULL, (uint64_t)(uintptr_t)&rt);
+    return rt;
+}
+
+static uint32_t u32_clip_intersect(uint64_t hdc, int32_t x0, int32_t y0, int32_t x1, int32_t y1) {
+    int32_t rc[4];
+    rc[0] = x0; rc[1] = y0; rc[2] = x1; rc[3] = y1;
+    uint32_t rt = 0U;
+    (void)u32_syscall4(U32_SYSCALL_GDI_CLIP_OP, U32_CLIP_OP_INTERSECT_RECT,
+                       hdc, (uint64_t)(uintptr_t)rc, (uint64_t)(uintptr_t)&rt);
+    return rt;
+}
+
+/* =========================================================================
+ * Built-In Pure Ring 3 Child Control Helpers & Window Procedures
+ * ========================================================================= */
+
+static int32_t u32_lb_vis_rows(const U32_WND_SLOT *ws) {
+    int32_t ih = ws->H - 4;
+    return (ih >= U32_LB_ROW_H) ? (ih / U32_LB_ROW_H) : 1;
+}
+
+static void u32_lb_clamp_top(U32_LB_STATE *lb, int32_t vis_rows) {
+    int32_t max_top = (lb->Count > vis_rows) ? (lb->Count - vis_rows) : 0;
+    if (lb->TopIndex > max_top) lb->TopIndex = max_top;
+    if (lb->TopIndex < 0) lb->TopIndex = 0;
+}
+
+static void u32_lb_ensure_visible(U32_LB_STATE *lb, int32_t vis_rows) {
+    if (lb->CurSel < 0 || lb->CurSel >= lb->Count) {
+        u32_lb_clamp_top(lb, vis_rows);
+        return;
+    }
+    if (lb->CurSel < lb->TopIndex) {
+        lb->TopIndex = lb->CurSel;
+    } else if (lb->CurSel >= lb->TopIndex + vis_rows) {
+        lb->TopIndex = lb->CurSel - vis_rows + 1;
+    }
+    u32_lb_clamp_top(lb, vis_rows);
+}
+
+static void u32_lb_thumb_geom(const U32_WND_SLOT *ws, const U32_LB_STATE *lb,
+                              int32_t *out_track_y0, int32_t *out_track_y1,
+                              int32_t *out_ty0, int32_t *out_ty1) {
+    int32_t track_y0 = 2 + U32_LB_SB_W;
+    int32_t track_y1 = ws->H - 2 - U32_LB_SB_W;
+    if (track_y1 < track_y0) track_y1 = track_y0;
+    int32_t track_h = track_y1 - track_y0;
+    int32_t vis_rows = u32_lb_vis_rows(ws);
+    int32_t ty0 = track_y0;
+    int32_t ty1 = track_y1;
+    if (track_h > 0 && lb->Count > vis_rows) {
+        int32_t th = (track_h * vis_rows) / lb->Count;
+        if (th < 12) th = 12;
+        if (th > track_h) th = track_h;
+        int32_t max_top = lb->Count - vis_rows;
+        int32_t travel = track_h - th;
+        ty0 = track_y0 + (travel * lb->TopIndex) / max_top;
+        ty1 = ty0 + th;
+    }
+    if (out_track_y0) *out_track_y0 = track_y0;
+    if (out_track_y1) *out_track_y1 = track_y1;
+    if (out_ty0) *out_ty0 = ty0;
+    if (out_ty1) *out_ty1 = ty1;
+}
+
+static int64_t __attribute__((ms_abi))
+u32_btn_proc(void *hwnd, uint32_t msg, uint64_t wp, int64_t lp) {
+    U32_WND_SLOT *ws = u32_find_wnd(hwnd);
+    if (!ws) return 0;
+    switch (msg) {
+        case U32_WM_LBUTTONDOWN: {
+            if (!u32_is_enabled(ws)) return 0;
+            (void)SetFocus(hwnd);
+            g_CaptureHwnd = ws->Hwnd;
+            ws->BtnPressed = 1;
+            ws->BtnHover   = 1;
+            u32_invalidate_host(ws);
+            return 0;
+        }
+        case U32_WM_MOUSEMOVE: {
+            if (ws->BtnPressed) {
+                int32_t mx = (int16_t)(uint16_t)(lp & 0xFFFF);
+                int32_t my = (int16_t)(uint16_t)((lp >> 16) & 0xFFFF);
+                uint8_t inside = (mx >= 0 && my >= 0 && mx < ws->W && my < ws->H) ? 1U : 0U;
+                if (inside != ws->BtnHover) {
+                    ws->BtnHover = inside;
+                    u32_invalidate_host(ws);
+                }
+            }
+            return 0;
+        }
+        case U32_WM_LBUTTONUP: {
+            if (ws->BtnPressed) {
+                if (g_CaptureHwnd == ws->Hwnd) g_CaptureHwnd = 0ULL;
+                int32_t mx = (int16_t)(uint16_t)(lp & 0xFFFF);
+                int32_t my = (int16_t)(uint16_t)((lp >> 16) & 0xFFFF);
+                int inside = (mx >= 0 && my >= 0 && mx < ws->W && my < ws->H) ? 1 : 0;
+                ws->BtnPressed = 0;
+                ws->BtnHover   = 0;
+                u32_invalidate_host(ws);
+                if (inside && u32_is_enabled(ws)) {
+                    u32_notify_parent(ws, U32_BN_CLICKED);
+                }
+            }
+            return 0;
+        }
+        case U32_WM_KEYDOWN: {
+            if (u32_is_enabled(ws) && (wp == U32_VK_SPACE || wp == U32_VK_RETURN)) {
+                u32_notify_parent(ws, U32_BN_CLICKED);
+                return 0;
+            }
+            return 0;
+        }
+        case U32_BM_CLICK: {
+            if (u32_is_enabled(ws)) {
+                u32_notify_parent(ws, U32_BN_CLICKED);
+            }
+            return 0;
+        }
+        case U32_WM_KILLFOCUS: {
+            if (ws->BtnPressed) {
+                ws->BtnPressed = 0;
+                ws->BtnHover   = 0;
+                if (g_CaptureHwnd == ws->Hwnd) g_CaptureHwnd = 0ULL;
+            }
+            u32_invalidate_host(ws);
+            return 0;
+        }
+        case U32_WM_SETFOCUS:
+            u32_invalidate_host(ws);
+            return 0;
+        default:
+            return DefWindowProcW(hwnd, msg, wp, lp);
+    }
+}
+
+static int64_t __attribute__((ms_abi))
+u32_edit_proc(void *hwnd, uint32_t msg, uint64_t wp, int64_t lp) {
+    U32_WND_SLOT *ws = u32_find_wnd(hwnd);
+    if (!ws) return 0;
+    if (msg == U32_WM_CREATE) {
+        int8_t slot = -1;
+        for (int8_t i = 0; i < (int8_t)U32_MAX_EDITS; ++i) {
+            if (!g_Edits[i].InUse) { slot = i; break; }
+        }
+        if (slot < 0) return -1;
+        U32_EDIT_STATE *es = &g_Edits[slot];
+        es->InUse    = 1;
+        es->ReadOnly = ((ws->Style & U32_ES_READONLY) != 0U) ? 1U : 0U;
+        es->Limit    = (int32_t)(U32_EDIT_TEXT_CAP - 1U);
+        es->ScrollX  = 0;
+        const CREATESTRUCTW64 *cs = (const CREATESTRUCTW64 *)(uintptr_t)lp;
+        u32_wcopy(es->Text, U32_EDIT_TEXT_CAP, cs ? cs->lpszName : NULL);
+        es->Len   = (int32_t)u32_wlen(es->Text);
+        es->Caret = es->Len;
+        ws->CtrlSlot = slot;
+        return 0;
+    }
+    if (ws->CtrlSlot < 0 || ws->CtrlSlot >= (int8_t)U32_MAX_EDITS) {
+        return DefWindowProcW(hwnd, msg, wp, lp);
+    }
+    U32_EDIT_STATE *es = &g_Edits[ws->CtrlSlot];
+    if (!es->InUse) return 0;
+
+    switch (msg) {
+        case U32_WM_DESTROY:
+            es->InUse = 0;
+            ws->CtrlSlot = -1;
+            return 0;
+        case U32_WM_SETTEXT: {
+            const uint16_t *s = (const uint16_t *)(uintptr_t)lp;
+            int32_t lim = es->Limit;
+            if (lim > (int32_t)(U32_EDIT_TEXT_CAP - 1U)) lim = (int32_t)(U32_EDIT_TEXT_CAP - 1U);
+            int32_t i = 0;
+            if (s) {
+                while (s[i] && i < lim) {
+                    es->Text[i] = s[i];
+                    i++;
+                }
+            }
+            es->Text[i] = 0;
+            es->Len     = i;
+            es->Caret   = i;
+            es->ScrollX = 0;
+            u32_invalidate_host(ws);
+            return 1;
+        }
+        case U32_WM_GETTEXT: {
+            int32_t cap = (int32_t)wp;
+            uint16_t *dst = (uint16_t *)(uintptr_t)lp;
+            if (!dst || cap <= 0) return 0;
+            int32_t n = (es->Len < cap - 1) ? es->Len : (cap - 1);
+            for (int32_t i = 0; i < n; ++i) dst[i] = es->Text[i];
+            dst[n] = 0;
+            return (int64_t)n;
+        }
+        case U32_WM_GETTEXTLENGTH:
+            return (int64_t)es->Len;
+        case U32_EM_LIMITTEXT: {
+            int32_t lim = (int32_t)wp;
+            if (lim <= 0 || lim > (int32_t)(U32_EDIT_TEXT_CAP - 1U)) {
+                lim = (int32_t)(U32_EDIT_TEXT_CAP - 1U);
+            }
+            es->Limit = lim;
+            return 0;
+        }
+        case U32_EM_GETSEL: {
+            uint32_t c = (uint32_t)es->Caret;
+            if (wp != 0ULL) *(uint32_t *)(uintptr_t)wp = c;
+            if (lp != 0)    *(uint32_t *)(uintptr_t)lp = c;
+            return (int64_t)(((c & 0xFFFFU) << 16) | (c & 0xFFFFU));
+        }
+        case U32_EM_SETREADONLY:
+            es->ReadOnly = (wp != 0ULL) ? 1U : 0U;
+            if (es->ReadOnly) ws->Style |= U32_ES_READONLY;
+            else              ws->Style &= ~U32_ES_READONLY;
+            u32_invalidate_host(ws);
+            return 1;
+        case U32_WM_LBUTTONDOWN: {
+            if (!u32_is_enabled(ws)) return 0;
+            (void)SetFocus(hwnd);
+            int32_t mx = (int16_t)(uint16_t)(lp & 0xFFFF);
+            int32_t rel = mx - 4 + es->ScrollX;
+            if (rel <= 0) {
+                es->Caret = 0;
+            } else {
+                es->Caret = es->Len;
+            }
+            u32_invalidate_host(ws);
+            return 0;
+        }
+        case U32_WM_KEYDOWN: {
+            if (!u32_is_enabled(ws)) return 0;
+            if (wp == U32_VK_LEFT) {
+                if (es->Caret > 0) es->Caret--;
+                u32_invalidate_host(ws);
+            } else if (wp == U32_VK_RIGHT) {
+                if (es->Caret < es->Len) es->Caret++;
+                u32_invalidate_host(ws);
+            } else if (wp == U32_VK_HOME) {
+                es->Caret = 0;
+                u32_invalidate_host(ws);
+            } else if (wp == U32_VK_END) {
+                es->Caret = es->Len;
+                u32_invalidate_host(ws);
+            } else if (wp == U32_VK_BACK) {
+                if (!es->ReadOnly && es->Caret > 0) {
+                    for (int32_t i = es->Caret - 1; i < es->Len; ++i) {
+                        es->Text[i] = es->Text[i + 1];
+                    }
+                    es->Len--;
+                    es->Caret--;
+                    u32_invalidate_host(ws);
+                    u32_notify_parent(ws, U32_EN_CHANGE);
+                }
+            } else if (wp == U32_VK_DELETE) {
+                if (!es->ReadOnly && es->Caret < es->Len) {
+                    for (int32_t i = es->Caret; i < es->Len; ++i) {
+                        es->Text[i] = es->Text[i + 1];
+                    }
+                    es->Len--;
+                    u32_invalidate_host(ws);
+                    u32_notify_parent(ws, U32_EN_CHANGE);
+                }
+            }
+            return 0;
+        }
+        case U32_WM_CHAR: {
+            if (!u32_is_enabled(ws) || es->ReadOnly) return 0;
+            uint32_t ch = (uint32_t)wp;
+            if (ch >= 0x20U && ch <= 0x7EU) {
+                int32_t lim = es->Limit;
+                if (lim > (int32_t)(U32_EDIT_TEXT_CAP - 1U)) lim = (int32_t)(U32_EDIT_TEXT_CAP - 1U);
+                if (es->Len < lim) {
+                    for (int32_t i = es->Len; i >= es->Caret; --i) {
+                        es->Text[i + 1] = es->Text[i];
+                    }
+                    es->Text[es->Caret] = (uint16_t)ch;
+                    es->Len++;
+                    es->Caret++;
+                    u32_invalidate_host(ws);
+                    u32_notify_parent(ws, U32_EN_CHANGE);
+                }
+            }
+            return 0;
+        }
+        case U32_WM_SETFOCUS:
+        case U32_WM_KILLFOCUS:
+            u32_invalidate_host(ws);
+            return 0;
+        default:
+            return DefWindowProcW(hwnd, msg, wp, lp);
+    }
+}
+
+static int64_t __attribute__((ms_abi))
+u32_lb_proc(void *hwnd, uint32_t msg, uint64_t wp, int64_t lp) {
+    U32_WND_SLOT *ws = u32_find_wnd(hwnd);
+    if (!ws) return U32_LB_ERR;
+    if (msg == U32_WM_CREATE) {
+        int8_t slot = -1;
+        for (int8_t i = 0; i < (int8_t)U32_MAX_LISTBOXES; ++i) {
+            if (!g_ListBoxes[i].InUse) { slot = i; break; }
+        }
+        if (slot < 0) return -1;
+        U32_LB_STATE *lb = &g_ListBoxes[slot];
+        lb->InUse    = 1;
+        lb->Count    = 0;
+        lb->CurSel   = -1;
+        lb->TopIndex = 0;
+        ws->CtrlSlot = slot;
+        return 0;
+    }
+    if (ws->CtrlSlot < 0 || ws->CtrlSlot >= (int8_t)U32_MAX_LISTBOXES) {
+        return DefWindowProcW(hwnd, msg, wp, lp);
+    }
+    U32_LB_STATE *lb = &g_ListBoxes[ws->CtrlSlot];
+    if (!lb->InUse) return U32_LB_ERR;
+    int32_t vis_rows = u32_lb_vis_rows(ws);
+
+    switch (msg) {
+        case U32_WM_DESTROY:
+            lb->InUse = 0;
+            ws->CtrlSlot = -1;
+            return 0;
+        case U32_LB_ADDSTRING: {
+            const uint16_t *s = (const uint16_t *)(uintptr_t)lp;
+            if (!s) return U32_LB_ERR;
+            if (lb->Count >= (int32_t)U32_LB_MAX_ITEMS) return U32_LB_ERRSPACE;
+            int32_t idx = lb->Count++;
+            u32_wcopy(lb->Items[idx], U32_LB_ITEM_CAP, s);
+            u32_invalidate_host(ws);
+            return (int64_t)idx;
+        }
+        case U32_LB_DELETESTRING: {
+            int32_t idx = (int32_t)wp;
+            if (idx < 0 || idx >= lb->Count) return U32_LB_ERR;
+            for (int32_t i = idx; i + 1 < lb->Count; ++i) {
+                u32_wcopy(lb->Items[i], U32_LB_ITEM_CAP, lb->Items[i + 1]);
+            }
+            lb->Count--;
+            if (lb->CurSel == idx) lb->CurSel = -1;
+            else if (lb->CurSel > idx) lb->CurSel--;
+            u32_lb_clamp_top(lb, vis_rows);
+            u32_invalidate_host(ws);
+            return (int64_t)lb->Count;
+        }
+        case U32_LB_RESETCONTENT:
+            lb->Count    = 0;
+            lb->CurSel   = -1;
+            lb->TopIndex = 0;
+            u32_invalidate_host(ws);
+            return 0;
+        case U32_LB_SETCURSEL: {
+            int32_t idx = (int32_t)wp;
+            if (idx == -1) {
+                lb->CurSel = -1;
+                u32_invalidate_host(ws);
+                return U32_LB_ERR;
+            }
+            if (idx < 0 || idx >= lb->Count) return U32_LB_ERR;
+            lb->CurSel = idx;
+            u32_lb_ensure_visible(lb, vis_rows);
+            u32_invalidate_host(ws);
+            return (int64_t)idx;
+        }
+        case U32_LB_GETCURSEL:
+            return (int64_t)lb->CurSel;
+        case U32_LB_GETTEXT: {
+            int32_t idx = (int32_t)wp;
+            uint16_t *dst = (uint16_t *)(uintptr_t)lp;
+            if (idx < 0 || idx >= lb->Count || !dst) return U32_LB_ERR;
+            size_t len = u32_wlen(lb->Items[idx]);
+            for (size_t i = 0; i <= len; ++i) dst[i] = lb->Items[idx][i];
+            return (int64_t)len;
+        }
+        case U32_LB_GETTEXTLEN: {
+            int32_t idx = (int32_t)wp;
+            if (idx < 0 || idx >= lb->Count) return U32_LB_ERR;
+            return (int64_t)u32_wlen(lb->Items[idx]);
+        }
+        case U32_LB_GETCOUNT:
+            return (int64_t)lb->Count;
+        case U32_LB_GETTOPINDEX:
+            return (int64_t)lb->TopIndex;
+        case U32_LB_SETTOPINDEX: {
+            int32_t top = (int32_t)wp;
+            if (top < 0 || (lb->Count > 0 && top >= lb->Count)) return U32_LB_ERR;
+            lb->TopIndex = top;
+            u32_lb_clamp_top(lb, vis_rows);
+            u32_invalidate_host(ws);
+            return 0;
+        }
+        case U32_WM_LBUTTONDOWN: {
+            if (!u32_is_enabled(ws)) return 0;
+            (void)SetFocus(hwnd);
+            int32_t mx = (int16_t)(uint16_t)(lp & 0xFFFF);
+            int32_t my = (int16_t)(uint16_t)((lp >> 16) & 0xFFFF);
+            int has_sb = ((ws->Style & U32_WS_VSCROLL) != 0U && ws->W > U32_LB_SB_W + 8) ? 1 : 0;
+            int32_t sb_x0 = ws->W - 2 - U32_LB_SB_W;
+            if (has_sb && mx >= sb_x0 && mx < ws->W - 2 && my >= 2 && my < ws->H - 2) {
+                int32_t track_y0 = 0, track_y1 = 0, ty0 = 0, ty1 = 0;
+                u32_lb_thumb_geom(ws, lb, &track_y0, &track_y1, &ty0, &ty1);
+                if (my < track_y0) {
+                    lb->TopIndex--;
+                } else if (my >= track_y1) {
+                    lb->TopIndex++;
+                } else if (my < ty0) {
+                    lb->TopIndex -= vis_rows;
+                } else if (my >= ty1) {
+                    lb->TopIndex += vis_rows;
+                }
+                u32_lb_clamp_top(lb, vis_rows);
+                u32_invalidate_host(ws);
+                return 0;
+            }
+            int32_t content_x1 = has_sb ? sb_x0 : (ws->W - 2);
+            if (mx >= 2 && mx < content_x1 && my >= 2 && my < 2 + vis_rows * U32_LB_ROW_H) {
+                int32_t row = (my - 2) / U32_LB_ROW_H;
+                int32_t idx = lb->TopIndex + row;
+                if (idx >= 0 && idx < lb->Count && idx != lb->CurSel) {
+                    lb->CurSel = idx;
+                    u32_invalidate_host(ws);
+                    if ((ws->Style & U32_LBS_NOTIFY) != 0U) {
+                        u32_notify_parent(ws, U32_LBN_SELCHANGE);
+                    }
+                } else {
+                    u32_invalidate_host(ws);
+                }
+            }
+            return 0;
+        }
+        case U32_WM_KEYDOWN: {
+            if (!u32_is_enabled(ws) || lb->Count <= 0) return 0;
+            int32_t old_sel = lb->CurSel;
+            int32_t new_sel = old_sel;
+            if (wp == U32_VK_UP) {
+                new_sel = (old_sel <= 0) ? 0 : (old_sel - 1);
+            } else if (wp == U32_VK_DOWN) {
+                new_sel = (old_sel < 0) ? 0 : ((old_sel + 1 < lb->Count) ? (old_sel + 1) : (lb->Count - 1));
+            } else if (wp == U32_VK_HOME) {
+                new_sel = 0;
+            } else if (wp == U32_VK_END) {
+                new_sel = lb->Count - 1;
+            } else if (wp == U32_VK_PRIOR) {
+                new_sel = (old_sel < 0) ? 0 : ((old_sel > vis_rows) ? (old_sel - vis_rows) : 0);
+            } else if (wp == U32_VK_NEXT) {
+                new_sel = (old_sel < 0) ? 0 : ((old_sel + vis_rows < lb->Count) ? (old_sel + vis_rows) : (lb->Count - 1));
+            } else {
+                return 0;
+            }
+            lb->CurSel = new_sel;
+            u32_lb_ensure_visible(lb, vis_rows);
+            u32_invalidate_host(ws);
+            if (new_sel != old_sel && (ws->Style & U32_LBS_NOTIFY) != 0U) {
+                u32_notify_parent(ws, U32_LBN_SELCHANGE);
+            }
+            return 0;
+        }
+        case U32_WM_SETFOCUS:
+        case U32_WM_KILLFOCUS:
+            u32_invalidate_host(ws);
+            return 0;
+        default:
+            return DefWindowProcW(hwnd, msg, wp, lp);
+    }
+}
+
+static int64_t __attribute__((ms_abi))
+u32_static_proc(void *hwnd, uint32_t msg, uint64_t wp, int64_t lp) {
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+static int u32_child_consumes_keydown(const U32_WND_SLOT *ws, uint64_t vk) {
+    if (!ws || !u32_is_enabled(ws)) return 0;
+    if (ws->CtrlKind == U32_CTRL_BUTTON) {
+        return (vk == U32_VK_SPACE || vk == U32_VK_RETURN) ? 1 : 0;
+    }
+    if (ws->CtrlKind == U32_CTRL_EDIT) {
+        if (vk == U32_VK_LEFT || vk == U32_VK_RIGHT || vk == U32_VK_HOME ||
+            vk == U32_VK_END || vk == U32_VK_BACK || vk == U32_VK_DELETE) {
+            return 1;
+        }
+        if ((vk >= '0' && vk <= '9') || (vk >= 'A' && vk <= 'Z') || vk == U32_VK_SPACE) {
+            return 1;
+        }
+        return 0;
+    }
+    if (ws->CtrlKind == U32_CTRL_LISTBOX) {
+        if (vk == U32_VK_UP || vk == U32_VK_DOWN || vk == U32_VK_HOME ||
+            vk == U32_VK_END || vk == U32_VK_PRIOR || vk == U32_VK_NEXT) {
+            return 1;
+        }
+        return 0;
+    }
+    return 0;
+}
+
+/* =========================================================================
+ * Built-In Child Painting (invoked inside parent's EndPaint)
+ * ========================================================================= */
+
+static void u32_paint_child(uint64_t hdc, const U32_WND_SLOT *parent, U32_WND_SLOT *ws) {
+    int32_t x0 = ws->X;
+    int32_t y0 = ws->Y;
+    int32_t x1 = ws->X + ws->W;
+    int32_t y1 = ws->Y + ws->H;
+    if (ws->W <= 0 || ws->H <= 0) return;
+
+    (void)u32_clip_reset(hdc);
+    if (u32_clip_intersect(hdc, x0, y0, x1, y1) == U32_RGN_NULLREGION) return;
+
+    int focused = (parent->FocusedChild == ws->Hwnd) ? 1 : 0;
+    int enabled = u32_is_enabled(ws);
+
+    if (ws->CtrlKind == U32_CTRL_BUTTON) {
+        int pressed = (enabled && ws->BtnPressed && ws->BtnHover) ? 1 : 0;
+        uint32_t bg = !enabled ? 0xFFC8CCD2U : (pressed ? 0xFFB0C4DCU : 0xFFDCE2EAU);
+        uint32_t fg = !enabled ? 0xFF787E88U : 0xFF182028U;
+        u32_fill_argb(hdc, x0, y0, x1, y1, bg);
+        if (!enabled) {
+            u32_draw_rect_border(hdc, x0, y0, x1, y1, 0xFF9096A0U, 1);
+        } else {
+            uint32_t tl = pressed ? 0xFF404854U : 0xFFFFFFFFU;
+            uint32_t br = pressed ? 0xFFFFFFFFU : 0xFF606874U;
+            u32_fill_argb(hdc, x0, y0, x1, y0 + 2, tl);
+            u32_fill_argb(hdc, x0, y0, x0 + 2, y1, tl);
+            u32_fill_argb(hdc, x0, y1 - 2, x1, y1, br);
+            u32_fill_argb(hdc, x1 - 2, y0, x1, y1, br);
+            if (focused) {
+                u32_draw_rect_border(hdc, x0 + 2, y0 + 2, x1 - 2, y1 - 2, 0xFF1C64D0U, 2);
+            }
+        }
+        int32_t tlen = (int32_t)u32_wlen(ws->Text);
+        if (tlen > 0) {
+            int32_t tw = 0, th = 0;
+            u32_measure_w(hdc, ws->Text, tlen, &tw, &th);
+            int32_t tx = x0 + (ws->W - tw) / 2 + (pressed ? 1 : 0);
+            int32_t ty = y0 + (ws->H - th) / 2 + (pressed ? 1 : 0);
+            if (tx < x0 + 4) tx = x0 + 4;
+            if (ty < y0 + 2) ty = y0 + 2;
+            (void)u32_clip_intersect(hdc, x0 + 3, y0 + 2, x1 - 3, y1 - 2);
+            u32_text_out_w(hdc, tx, ty, ws->Text, tlen, fg);
+        }
+    } else if (ws->CtrlKind == U32_CTRL_EDIT) {
+        if (ws->CtrlSlot < 0 || ws->CtrlSlot >= (int8_t)U32_MAX_EDITS) return;
+        U32_EDIT_STATE *es = &g_Edits[ws->CtrlSlot];
+        if (!es->InUse) return;
+        uint32_t bg = !enabled ? 0xFFD4D8DEU : (es->ReadOnly ? 0xFFECEFF4U : 0xFFFFFFFFU);
+        uint32_t fg = !enabled ? 0xFF707880U : 0xFF141820U;
+        u32_fill_argb(hdc, x0, y0, x1, y1, bg);
+        u32_draw_rect_border(hdc, x0, y0, x1, y1, focused ? 0xFF1C64D0U : 0xFF707884U, focused ? 2 : 1);
+
+        int32_t ix0 = x0 + 4;
+        int32_t iy0 = y0 + 2;
+        int32_t ix1 = x1 - 4;
+        int32_t iy1 = y1 - 2;
+        int32_t iw = ix1 - ix0;
+        if (iw <= 2 || iy1 <= iy0) return;
+
+        int32_t caret_x = 0, line_h = 14;
+        u32_measure_w(hdc, es->Text, es->Caret, &caret_x, &line_h);
+        if (caret_x - es->ScrollX > iw - 3) {
+            es->ScrollX = caret_x - (iw - 3);
+        }
+        if (caret_x - es->ScrollX < 0) {
+            es->ScrollX = caret_x;
+        }
+        if (es->ScrollX < 0) es->ScrollX = 0;
+
+        if (u32_clip_intersect(hdc, ix0, iy0, ix1, iy1) != U32_RGN_NULLREGION) {
+            int32_t ty = y0 + (ws->H - line_h) / 2;
+            if (ty < iy0) ty = iy0;
+            if (es->Len > 0) {
+                u32_text_out_w(hdc, ix0 - es->ScrollX, ty, es->Text, es->Len, fg);
+            }
+            if (focused && enabled) {
+                int32_t cx = ix0 + caret_x - es->ScrollX;
+                u32_fill_argb(hdc, cx, iy0 + 2, cx + 2, iy1 - 2, 0xFF102030U);
+            }
+        }
+    } else if (ws->CtrlKind == U32_CTRL_LISTBOX) {
+        if (ws->CtrlSlot < 0 || ws->CtrlSlot >= (int8_t)U32_MAX_LISTBOXES) return;
+        U32_LB_STATE *lb = &g_ListBoxes[ws->CtrlSlot];
+        if (!lb->InUse) return;
+        u32_fill_argb(hdc, x0, y0, x1, y1, 0xFFFFFFFFU);
+        u32_draw_rect_border(hdc, x0, y0, x1, y1, focused ? 0xFF1C64D0U : 0xFF707884U, focused ? 2 : 1);
+
+        int has_sb = ((ws->Style & U32_WS_VSCROLL) != 0U && ws->W > U32_LB_SB_W + 8) ? 1 : 0;
+        int32_t content_x1 = has_sb ? (x1 - 2 - U32_LB_SB_W) : (x1 - 2);
+        int32_t vis_rows = u32_lb_vis_rows(ws);
+        u32_lb_clamp_top(lb, vis_rows);
+
+        for (int32_t r = 0; r < vis_rows; ++r) {
+            int32_t idx = lb->TopIndex + r;
+            if (idx >= lb->Count) break;
+            int32_t ry0 = y0 + 2 + r * U32_LB_ROW_H;
+            int32_t ry1 = ry0 + U32_LB_ROW_H;
+            int sel = (idx == lb->CurSel) ? 1 : 0;
+            (void)u32_clip_reset(hdc);
+            if (u32_clip_intersect(hdc, x0 + 2, ry0, content_x1, ry1) == U32_RGN_NULLREGION) continue;
+            if (sel) {
+                u32_fill_argb(hdc, x0 + 2, ry0, content_x1, ry1, 0xFF1C64D0U); /* Royal Blue */
+            }
+            int32_t tlen = (int32_t)u32_wlen(lb->Items[idx]);
+            if (tlen > 0) {
+                u32_text_out_w(hdc, x0 + 6, ry0 + 2, lb->Items[idx], tlen,
+                               sel ? 0xFFFFFFFFU : 0xFF182028U);
+            }
+        }
+
+        if (has_sb) {
+            int32_t sbx0 = x1 - 2 - U32_LB_SB_W;
+            int32_t sbx1 = x1 - 2;
+            (void)u32_clip_reset(hdc);
+            if (u32_clip_intersect(hdc, sbx0, y0 + 2, sbx1, y1 - 2) != U32_RGN_NULLREGION) {
+                int32_t tr0 = 0, tr1 = 0, ty0 = 0, ty1 = 0;
+                u32_lb_thumb_geom(ws, lb, &tr0, &tr1, &ty0, &ty1);
+                /* Track */
+                u32_fill_argb(hdc, sbx0, y0 + 2, sbx1, y1 - 2, 0xFFE4E8EEU);
+                /* Up button */
+                u32_fill_argb(hdc, sbx0, y0 + 2, sbx1, y0 + tr0, 0xFFC0C8D4U);
+                u32_draw_rect_border(hdc, sbx0, y0 + 2, sbx1, y0 + tr0, 0xFF808A98U, 1);
+                u32_fill_argb(hdc, sbx0 + 6, y0 + 7, sbx0 + 10, y0 + 11, 0xFF283444U);
+                /* Down button */
+                u32_fill_argb(hdc, sbx0, y0 + tr1, sbx1, y1 - 2, 0xFFC0C8D4U);
+                u32_draw_rect_border(hdc, sbx0, y0 + tr1, sbx1, y1 - 2, 0xFF808A98U, 1);
+                u32_fill_argb(hdc, sbx0 + 6, y0 + tr1 + 6, sbx0 + 10, y0 + tr1 + 10, 0xFF283444U);
+                /* Thumb */
+                if (ty1 > ty0) {
+                    uint32_t tc = (lb->Count > vis_rows) ? 0xFF6C7A8EU : 0xFFB0B8C4U;
+                    u32_fill_argb(hdc, sbx0 + 1, y0 + ty0, sbx1 - 1, y0 + ty1, tc);
+                }
+            }
+        }
+    } else if (ws->CtrlKind == U32_CTRL_STATIC) {
+        u32_fill_argb(hdc, x0, y0, x1, y1, 0xFFF0F4F8U);
+        int32_t tlen = (int32_t)u32_wlen(ws->Text);
+        if (tlen > 0) {
+            u32_text_out_w(hdc, x0 + 2, y0 + 3, ws->Text, tlen,
+                           enabled ? 0xFF182230U : 0xFF808892U);
+        }
+    }
+}
+
+static uint16_t u32_register_common(uint32_t style, WNDPROC64 wp, void *hinst, void *hbr,
+                                    const uint16_t *name, uint8_t built_in_kind) {
     if (!wp || !name || (uintptr_t)name <= 0xFFFFU || name[0] == 0) {
-        u32_set_last_error(87U); /* ERROR_INVALID_PARAMETER */
+        u32_set_last_error(U32_ERR_INVALID_PARAMETER);
         return 0U;
     }
     if (u32_find_class(name) != NULL) {
-        u32_set_last_error(1410U); /* ERROR_CLASS_ALREADY_EXISTS */
+        u32_set_last_error(U32_ERR_CLASS_ALREADY_EXISTS);
         return 0U;
     }
     uint32_t slot = U32_MAX_CLASSES;
@@ -298,40 +1202,69 @@ static uint16_t u32_register_common(uint32_t style, WNDPROC64 wp, void *hinst, v
         if (!g_Classes[i].InUse) { slot = i; break; }
     }
     if (slot == U32_MAX_CLASSES) {
-        u32_set_last_error(8U); /* ERROR_NOT_ENOUGH_MEMORY */
+        u32_set_last_error(U32_ERR_NOT_ENOUGH_MEMORY);
         return 0U;
     }
     if (g_NextAtom < 0xC001U) g_NextAtom = 0xC001U;
     uint16_t atom = g_NextAtom++;
-    g_Classes[slot].InUse    = 1;
-    g_Classes[slot].Atom     = atom;
-    g_Classes[slot].Style    = style;
-    g_Classes[slot].WndProc  = wp;
-    g_Classes[slot].Instance = hinst;
-    g_Classes[slot].BgBrush  = hbr;
-    size_t i = 0;
-    while (name[i] && i + 1U < U32_MAX_CLASS_NAME) {
-        g_Classes[slot].Name[i] = name[i];
-        i++;
-    }
-    g_Classes[slot].Name[i] = 0;
+    g_Classes[slot].InUse       = 1;
+    g_Classes[slot].BuiltInKind = built_in_kind;
+    g_Classes[slot].Atom        = atom;
+    g_Classes[slot].Style       = style;
+    g_Classes[slot].WndProc     = wp;
+    g_Classes[slot].Instance    = hinst;
+    g_Classes[slot].BgBrush     = hbr;
+    u32_wcopy(g_Classes[slot].Name, U32_MAX_CLASS_NAME, name);
     u32_set_last_error(0U);
     return atom;
 }
 
+__attribute__((section(".text.entry"), ms_abi))
+int32_t DllMain(void *hinst, uint32_t reason, void *reserved) {
+    (void)reserved;
+    if (reason == 1U) { /* DLL_PROCESS_ATTACH */
+        for (uint32_t i = 0; i < U32_MAX_CLASSES; ++i) g_Classes[i].InUse = 0;
+        for (uint32_t i = 0; i < U32_MAX_WNDS; ++i) g_LocalWnds[i].InUse = 0;
+        for (uint32_t i = 0; i < U32_MAX_EDITS; ++i) g_Edits[i].InUse = 0;
+        for (uint32_t i = 0; i < U32_MAX_LISTBOXES; ++i) g_ListBoxes[i].InUse = 0;
+        g_QuitPosted    = 0;
+        g_QuitCode      = 0;
+        g_NextAtom      = 0xC001U;
+        g_NextChildHwnd = U32_CHILD_HWND_BASE;
+        g_CaptureHwnd   = 0ULL;
+
+        /* Pre-register built-in pure Ring 3 control classes (stack strings = zero PIE relocs) */
+        uint16_t n_btn[7] = { 'B','U','T','T','O','N', 0 };
+        uint16_t n_edt[5] = { 'E','D','I','T', 0 };
+        uint16_t n_lb[8]  = { 'L','I','S','T','B','O','X', 0 };
+        uint16_t n_st[7]  = { 'S','T','A','T','I','C', 0 };
+        (void)u32_register_common(0U, u32_btn_proc, hinst, NULL, n_btn, U32_CTRL_BUTTON);
+        (void)u32_register_common(0U, u32_edit_proc, hinst, NULL, n_edt, U32_CTRL_EDIT);
+        (void)u32_register_common(0U, u32_lb_proc, hinst, NULL, n_lb, U32_CTRL_LISTBOX);
+        (void)u32_register_common(0U, u32_static_proc, hinst, NULL, n_st, U32_CTRL_STATIC);
+    }
+    return 1;
+}
+
+/* =========================================================================
+ * Exported Win64 USER32 API (42 exports)
+ * ========================================================================= */
+
 __attribute__((ms_abi))
 uint16_t RegisterClassW(const WNDCLASSW64 *wc) {
-    if (!wc) { u32_set_last_error(87U); return 0U; }
-    return u32_register_common(wc->style, wc->lpfnWndProc, wc->hInstance, wc->hbrBackground, wc->lpszClassName);
+    if (!wc) { u32_set_last_error(U32_ERR_INVALID_PARAMETER); return 0U; }
+    return u32_register_common(wc->style, wc->lpfnWndProc, wc->hInstance,
+                               wc->hbrBackground, wc->lpszClassName, U32_CTRL_USER);
 }
 
 __attribute__((ms_abi))
 uint16_t RegisterClassExW(const WNDCLASSEXW64 *wcx) {
     if (!wcx || wcx->cbSize != sizeof(WNDCLASSEXW64)) {
-        u32_set_last_error(87U);
+        u32_set_last_error(U32_ERR_INVALID_PARAMETER);
         return 0U;
     }
-    return u32_register_common(wcx->style, wcx->lpfnWndProc, wcx->hInstance, wcx->hbrBackground, wcx->lpszClassName);
+    return u32_register_common(wcx->style, wcx->lpfnWndProc, wcx->hInstance,
+                               wcx->hbrBackground, wcx->lpszClassName, U32_CTRL_USER);
 }
 
 __attribute__((ms_abi))
@@ -339,7 +1272,7 @@ int32_t UnregisterClassW(const uint16_t *lpClassName, void *hInstance) {
     (void)hInstance;
     U32_CLASS_SLOT *cs = u32_find_class(lpClassName);
     if (!cs) {
-        u32_set_last_error(1411U); /* ERROR_CLASS_DOES_NOT_EXIST */
+        u32_set_last_error(U32_ERR_CLASS_DOES_NOT_EXIST);
         return 0;
     }
     cs->InUse = 0;
@@ -353,16 +1286,90 @@ void *CreateWindowExW(uint32_t dwExStyle, const uint16_t *lpClassName, const uin
                       void *hWndParent, void *hMenu, void *hInstance, void *lpParam) {
     U32_CLASS_SLOT *cls = u32_find_class(lpClassName);
     if (!cls) {
-        u32_set_last_error(1407U); /* ERROR_CANNOT_FIND_WND_CLASS */
+        u32_set_last_error(U32_ERR_CANNOT_FIND_WND_CLASS);
         return NULL;
     }
-    uint32_t wslot = U32_MAX_WNDS;
+    int is_child = ((dwStyle & U32_WS_CHILD) != 0U) ? 1 : 0;
+    uint32_t top_cnt = 0U, ch_cnt = 0U, wslot = U32_MAX_WNDS;
     for (uint32_t i = 0; i < U32_MAX_WNDS; ++i) {
-        if (!g_LocalWnds[i].InUse) { wslot = i; break; }
+        if (g_LocalWnds[i].InUse) {
+            if (g_LocalWnds[i].IsChild) ch_cnt++;
+            else top_cnt++;
+        } else if (wslot == U32_MAX_WNDS) {
+            wslot = i;
+        }
     }
-    if (wslot == U32_MAX_WNDS) {
-        u32_set_last_error(8U);
+    if (wslot == U32_MAX_WNDS ||
+        (is_child && ch_cnt >= U32_MAX_CHILD_WNDS) ||
+        (!is_child && top_cnt >= U32_MAX_TOP_WNDS)) {
+        u32_set_last_error(U32_ERR_NOT_ENOUGH_MEMORY);
         return NULL;
+    }
+
+    if (is_child) {
+        U32_WND_SLOT *ps = u32_find_wnd(hWndParent);
+        if (!ps || ps->IsChild) {
+            u32_set_last_error(U32_ERR_INVALID_WINDOW_HANDLE);
+            return NULL;
+        }
+        int32_t rx = (x == U32_CW_USEDEFAULT) ? 0 : x;
+        int32_t ry = (y == U32_CW_USEDEFAULT) ? 0 : y;
+        int32_t rw = (nWidth == U32_CW_USEDEFAULT) ? 100 : nWidth;
+        int32_t rh = (nHeight == U32_CW_USEDEFAULT) ? 24 : nHeight;
+        if (rw < 0 || rh < 0) {
+            u32_set_last_error(U32_ERR_INVALID_PARAMETER);
+            return NULL;
+        }
+        uint64_t hw64 = g_NextChildHwnd++;
+        U32_WND_SLOT *ws = &g_LocalWnds[wslot];
+        ws->InUse        = 1;
+        ws->IsChild      = 1;
+        ws->CtrlKind     = cls->BuiltInKind;
+        ws->BtnPressed   = 0;
+        ws->BtnHover     = 0;
+        ws->CtrlSlot     = -1;
+        ws->Hwnd         = hw64;
+        ws->ParentHwnd   = ps->Hwnd;
+        ws->FocusedChild = 0ULL;
+        ws->CtrlId       = (uint32_t)(uintptr_t)hMenu;
+        ws->Style        = dwStyle;
+        ws->ExStyle      = dwExStyle;
+        ws->X            = rx;
+        ws->Y            = ry;
+        ws->W            = rw;
+        ws->H            = rh;
+        ws->WndProc      = cls->WndProc;
+        ws->BgBrush      = cls->BgBrush;
+        ws->UserData     = 0;
+        u32_wcopy(ws->Text, U32_WND_TEXT_CAP, lpWindowName);
+
+        void *hwnd = (void *)(uintptr_t)hw64;
+        CREATESTRUCTW64 cs;
+        cs.lpCreateParams = lpParam;
+        cs.hInstance      = hInstance ? hInstance : cls->Instance;
+        cs.hMenu          = hMenu;
+        cs.hwndParent     = hWndParent;
+        cs.cy             = rh;
+        cs.cx             = rw;
+        cs.y              = ry;
+        cs.x              = rx;
+        cs.style          = (int32_t)dwStyle;
+        cs._pad0          = 0U;
+        cs.lpszName       = lpWindowName;
+        cs.lpszClass      = lpClassName;
+        cs.dwExStyle      = dwExStyle;
+        cs._pad1          = 0U;
+
+        if (cls->WndProc(hwnd, U32_WM_CREATE, 0ULL, (int64_t)(uintptr_t)&cs) == -1) {
+            ws->InUse = 0;
+            u32_set_last_error(U32_ERR_NOT_ENOUGH_MEMORY);
+            return NULL;
+        }
+        if ((dwStyle & U32_WS_VISIBLE) != 0U) {
+            u32_invalidate_host(ws);
+        }
+        u32_set_last_error(0U);
+        return hwnd;
     }
 
     int32_t rx = (x == U32_CW_USEDEFAULT) ? 100 : x;
@@ -387,19 +1394,34 @@ void *CreateWindowExW(uint32_t dwExStyle, const uint16_t *lpClassName, const uin
                               (uint64_t)(uintptr_t)&req,
                               (uint64_t)(uintptr_t)&hw64, 0ULL, 0ULL);
     if (st < 0 || hw64 == 0ULL) {
-        u32_set_last_error(8U);
+        u32_set_last_error(U32_ERR_NOT_ENOUGH_MEMORY);
         return NULL;
     }
 
-    g_LocalWnds[wslot].InUse    = 1;
-    g_LocalWnds[wslot].Hwnd     = hw64;
-    g_LocalWnds[wslot].WndProc  = cls->WndProc;
-    g_LocalWnds[wslot].BgBrush  = cls->BgBrush;
-    g_LocalWnds[wslot].UserData = 0;
+    U32_WND_SLOT *ws = &g_LocalWnds[wslot];
+    ws->InUse        = 1;
+    ws->IsChild      = 0;
+    ws->CtrlKind     = cls->BuiltInKind;
+    ws->BtnPressed   = 0;
+    ws->BtnHover     = 0;
+    ws->CtrlSlot     = -1;
+    ws->Hwnd         = hw64;
+    ws->ParentHwnd   = (uint64_t)(uintptr_t)hWndParent;
+    ws->FocusedChild = 0ULL;
+    ws->CtrlId       = 0U;
+    ws->Style        = dwStyle;
+    ws->ExStyle      = dwExStyle;
+    ws->X            = rx;
+    ws->Y            = ry;
+    ws->W            = rw;
+    ws->H            = rh;
+    ws->WndProc      = cls->WndProc;
+    ws->BgBrush      = cls->BgBrush;
+    ws->UserData     = 0;
+    u32_wcopy(ws->Text, U32_WND_TEXT_CAP, lpWindowName);
 
     void *hwnd = (void *)(uintptr_t)hw64;
 
-    /* Synchronous Ring 3 WM_CREATE dispatch (no KeUserModeCallback) */
     CREATESTRUCTW64 cs;
     cs.lpCreateParams = lpParam;
     cs.hInstance      = hInstance ? hInstance : cls->Instance;
@@ -418,7 +1440,13 @@ void *CreateWindowExW(uint32_t dwExStyle, const uint16_t *lpClassName, const uin
 
     int64_t cr = cls->WndProc(hwnd, U32_WM_CREATE, 0ULL, (int64_t)(uintptr_t)&cs);
     if (cr == -1) {
-        g_LocalWnds[wslot].InUse = 0;
+        /* Destroy any children created during WM_CREATE before tearing down */
+        for (uint32_t i = 0; i < U32_MAX_WNDS; ++i) {
+            if (g_LocalWnds[i].InUse && g_LocalWnds[i].IsChild && g_LocalWnds[i].ParentHwnd == hw64) {
+                (void)DestroyWindow((void *)(uintptr_t)g_LocalWnds[i].Hwnd);
+            }
+        }
+        ws->InUse = 0;
         (void)u32_syscall4(U32_SYSCALL_DESTROY_WND, hw64, 0ULL, 0ULL, 0ULL);
         u32_set_last_error(0U);
         return NULL;
@@ -427,23 +1455,58 @@ void *CreateWindowExW(uint32_t dwExStyle, const uint16_t *lpClassName, const uin
     return hwnd;
 }
 
+static void u32_destroy_child_slot(U32_WND_SLOT *cs) {
+    if (!cs || !cs->InUse || !cs->IsChild) return;
+    uint64_t ch_hw = cs->Hwnd;
+    uint64_t p_hw  = cs->ParentHwnd;
+    WNDPROC64 wp   = cs->WndProc;
+    if (g_CaptureHwnd == ch_hw) g_CaptureHwnd = 0ULL;
+    U32_WND_SLOT *ps = u32_find_wnd_u64(p_hw);
+    if (ps && ps->FocusedChild == ch_hw) ps->FocusedChild = 0ULL;
+    if (wp) {
+        (void)wp((void *)(uintptr_t)ch_hw, U32_WM_DESTROY, 0ULL, 0);
+    }
+    if (cs->CtrlKind == U32_CTRL_EDIT && cs->CtrlSlot >= 0 && cs->CtrlSlot < (int8_t)U32_MAX_EDITS) {
+        g_Edits[cs->CtrlSlot].InUse = 0;
+    } else if (cs->CtrlKind == U32_CTRL_LISTBOX && cs->CtrlSlot >= 0 && cs->CtrlSlot < (int8_t)U32_MAX_LISTBOXES) {
+        g_ListBoxes[cs->CtrlSlot].InUse = 0;
+    }
+    cs->CtrlSlot = -1;
+    cs->InUse    = 0;
+}
+
 __attribute__((ms_abi))
 int32_t DestroyWindow(void *hwnd) {
     U32_WND_SLOT *ws = u32_find_wnd(hwnd);
     if (!ws) {
-        u32_set_last_error(1400U); /* ERROR_INVALID_WINDOW_HANDLE */
+        u32_set_last_error(U32_ERR_INVALID_WINDOW_HANDLE);
         return 0;
     }
-    WNDPROC64 wp = ws->WndProc;
+    if (ws->IsChild) {
+        uint64_t p_hw = ws->ParentHwnd;
+        u32_destroy_child_slot(ws);
+        U32_WND_SLOT *ps = u32_find_wnd_u64(p_hw);
+        if (ps) u32_invalidate_host(ps);
+        u32_set_last_error(0U);
+        return 1;
+    }
     uint64_t h64 = ws->Hwnd;
-    /* Invoke WM_DESTROY directly in Ring 3 before freeing slot */
+    if (g_CaptureHwnd == h64) g_CaptureHwnd = 0ULL;
+    /* Cascade destruction to all Ring 3 child controls first */
+    for (uint32_t i = 0; i < U32_MAX_WNDS; ++i) {
+        if (g_LocalWnds[i].InUse && g_LocalWnds[i].IsChild && g_LocalWnds[i].ParentHwnd == h64) {
+            u32_destroy_child_slot(&g_LocalWnds[i]);
+        }
+    }
+    ws->FocusedChild = 0ULL;
+    WNDPROC64 wp = ws->WndProc;
     if (wp) {
         (void)wp(hwnd, U32_WM_DESTROY, 0ULL, 0);
     }
     ws->InUse = 0;
     int32_t st = u32_syscall4(U32_SYSCALL_DESTROY_WND, h64, 0ULL, 0ULL, 0ULL);
     if (st < 0) {
-        u32_set_last_error(1400U);
+        u32_set_last_error(U32_ERR_INVALID_WINDOW_HANDLE);
         return 0;
     }
     u32_set_last_error(0U);
@@ -452,7 +1515,20 @@ int32_t DestroyWindow(void *hwnd) {
 
 __attribute__((ms_abi))
 int32_t ShowWindow(void *hwnd, int32_t nCmdShow) {
-    if (!u32_find_wnd(hwnd)) { u32_set_last_error(1400U); return 0; }
+    U32_WND_SLOT *ws = u32_find_wnd(hwnd);
+    if (!ws) { u32_set_last_error(U32_ERR_INVALID_WINDOW_HANDLE); return 0; }
+    int prev = u32_is_visible(ws);
+    if (nCmdShow == 0) ws->Style &= ~U32_WS_VISIBLE;
+    else               ws->Style |=  U32_WS_VISIBLE;
+    if (ws->IsChild) {
+        if (nCmdShow == 0) {
+            U32_WND_SLOT *ps = u32_find_wnd_u64(ws->ParentHwnd);
+            if (ps && ps->FocusedChild == ws->Hwnd) ps->FocusedChild = 0ULL;
+            if (g_CaptureHwnd == ws->Hwnd) g_CaptureHwnd = 0ULL;
+        }
+        u32_invalidate_host(ws);
+        return prev;
+    }
     uint64_t vis = (nCmdShow == 0) ? 0ULL : 1ULL;
     (void)u32_syscall4(U32_SYSCALL_SHOW_WND, (uint64_t)(uintptr_t)hwnd, vis, 0ULL, 0ULL);
     return 1;
@@ -461,7 +1537,12 @@ int32_t ShowWindow(void *hwnd, int32_t nCmdShow) {
 __attribute__((ms_abi))
 int32_t UpdateWindow(void *hwnd) {
     U32_WND_SLOT *ws = u32_find_wnd(hwnd);
-    if (!ws) { u32_set_last_error(1400U); return 0; }
+    if (!ws) { u32_set_last_error(U32_ERR_INVALID_WINDOW_HANDLE); return 0; }
+    if (ws->IsChild) {
+        ws = u32_find_wnd_u64(ws->ParentHwnd);
+        if (!ws) return 0;
+        hwnd = (void *)(uintptr_t)ws->Hwnd;
+    }
     U32_KERN_MSG km;
     int32_t st = u32_syscall4(U32_SYSCALL_PEEK_MSG, (uint64_t)(uintptr_t)&km,
                               (uint64_t)(uintptr_t)hwnd, 0ULL, 0ULL);
@@ -474,7 +1555,7 @@ int32_t UpdateWindow(void *hwnd) {
 __attribute__((ms_abi))
 int32_t PeekMessageW(MSG64 *lpMsg, void *hWnd, uint32_t wMsgFilterMin, uint32_t wMsgFilterMax, uint32_t wRemoveMsg) {
     (void)wMsgFilterMin; (void)wMsgFilterMax;
-    if (!lpMsg) { u32_set_last_error(87U); return 0; }
+    if (!lpMsg) { u32_set_last_error(U32_ERR_INVALID_PARAMETER); return 0; }
     if (g_QuitPosted) {
         lpMsg->hwnd    = NULL;
         lpMsg->message = U32_WM_QUIT;
@@ -507,7 +1588,7 @@ int32_t PeekMessageW(MSG64 *lpMsg, void *hWnd, uint32_t wMsgFilterMin, uint32_t 
 
 __attribute__((ms_abi))
 int32_t GetMessageW(MSG64 *lpMsg, void *hWnd, uint32_t wMsgFilterMin, uint32_t wMsgFilterMax) {
-    if (!lpMsg) { u32_set_last_error(87U); return -1; }
+    if (!lpMsg) { u32_set_last_error(U32_ERR_INVALID_PARAMETER); return -1; }
     for (;;) {
         if (g_QuitPosted) {
             lpMsg->hwnd    = NULL;
@@ -540,6 +1621,10 @@ int32_t TranslateMessage(const MSG64 *lpMsg) {
         ch = vk;
     } else if (vk >= 'A' && vk <= 'Z') {
         ch = vk + ('a' - 'A');
+    } else if (vk == 0xBDULL) {
+        ch = (uint64_t)'-';
+    } else if (vk == 0xBEULL) {
+        ch = (uint64_t)'.';
     }
     if (ch != 0ULL) {
         (void)u32_syscall4(U32_SYSCALL_POST_MSG,
@@ -550,31 +1635,187 @@ int32_t TranslateMessage(const MSG64 *lpMsg) {
     return 0;
 }
 
+static U32_WND_SLOT *u32_hit_test_child(uint64_t parent_hw, int32_t mx, int32_t my) {
+    /* Reverse creation order = highest monotonic child HWND first */
+    U32_WND_SLOT *best = NULL;
+    for (uint32_t i = 0; i < U32_MAX_WNDS; ++i) {
+        U32_WND_SLOT *cs = &g_LocalWnds[i];
+        if (!cs->InUse || !cs->IsChild || cs->ParentHwnd != parent_hw) continue;
+        if (!u32_is_visible(cs)) continue;
+        if (mx >= cs->X && mx < cs->X + cs->W && my >= cs->Y && my < cs->Y + cs->H) {
+            if (!best || cs->Hwnd > best->Hwnd) best = cs;
+        }
+    }
+    return best;
+}
+
+static int u32_cycle_tabstop(U32_WND_SLOT *parent) {
+    uint64_t list[U32_MAX_CHILD_WNDS];
+    uint32_t cnt = 0U;
+    for (uint32_t i = 0; i < U32_MAX_WNDS; ++i) {
+        U32_WND_SLOT *cs = &g_LocalWnds[i];
+        if (cs->InUse && cs->IsChild && cs->ParentHwnd == parent->Hwnd &&
+            u32_is_visible(cs) && u32_is_enabled(cs) && (cs->Style & U32_WS_TABSTOP) != 0U) {
+            list[cnt++] = cs->Hwnd;
+        }
+    }
+    if (cnt == 0U) return 0;
+    /* Sort ascending by monotonic HWND (creation order) */
+    for (uint32_t i = 1U; i < cnt; ++i) {
+        uint64_t key = list[i];
+        uint32_t j = i;
+        while (j > 0U && list[j - 1U] > key) {
+            list[j] = list[j - 1U];
+            j--;
+        }
+        list[j] = key;
+    }
+    uint32_t next_i = 0U;
+    for (uint32_t i = 0; i < cnt; ++i) {
+        if (list[i] == parent->FocusedChild) {
+            next_i = (i + 1U) % cnt;
+            break;
+        }
+    }
+    (void)SetFocus((void *)(uintptr_t)list[next_i]);
+    return 1;
+}
+
+static int64_t u32_pack_xy(int32_t x, int32_t y) {
+    return (int64_t)(((uint64_t)(uint16_t)(int16_t)y << 16) | (uint64_t)(uint16_t)(int16_t)x);
+}
+
 __attribute__((ms_abi))
 int64_t DispatchMessageW(const MSG64 *lpMsg) {
     if (!lpMsg || !lpMsg->hwnd) return 0;
     U32_WND_SLOT *ws = u32_find_wnd(lpMsg->hwnd);
     if (!ws || !ws->WndProc) return 0;
+
+    if (!ws->IsChild) {
+        uint32_t m = lpMsg->message;
+        /* Mouse routing to captured or hit-tested Ring 3 child controls */
+        if (m == U32_WM_MOUSEMOVE || m == U32_WM_LBUTTONDOWN || m == U32_WM_LBUTTONUP ||
+            m == U32_WM_RBUTTONDOWN || m == U32_WM_RBUTTONUP) {
+            int32_t mx = (int16_t)(uint16_t)(lpMsg->lParam & 0xFFFF);
+            int32_t my = (int16_t)(uint16_t)((lpMsg->lParam >> 16) & 0xFFFF);
+            if (g_CaptureHwnd != 0ULL) {
+                U32_WND_SLOT *cap = u32_find_wnd_u64(g_CaptureHwnd);
+                if (!cap) {
+                    g_CaptureHwnd = 0ULL;
+                } else if (cap->IsChild && cap->ParentHwnd == ws->Hwnd && cap->WndProc) {
+                    return cap->WndProc((void *)(uintptr_t)cap->Hwnd, m, lpMsg->wParam,
+                                        u32_pack_xy(mx - cap->X, my - cap->Y));
+                }
+            }
+            U32_WND_SLOT *hit = u32_hit_test_child(ws->Hwnd, mx, my);
+            if (hit) {
+                if (!u32_is_enabled(hit)) {
+                    /* Disabled children swallow clicks without focus/notification */
+                    return 0;
+                }
+                if (hit->WndProc) {
+                    return hit->WndProc((void *)(uintptr_t)hit->Hwnd, m, lpMsg->wParam,
+                                        u32_pack_xy(mx - hit->X, my - hit->Y));
+                }
+                return 0;
+            }
+            if (m == U32_WM_LBUTTONDOWN && ws->FocusedChild != 0ULL) {
+                U32_WND_SLOT *old_fc = u32_find_wnd_u64(ws->FocusedChild);
+                ws->FocusedChild = 0ULL;
+                if (old_fc && old_fc->WndProc) {
+                    (void)old_fc->WndProc((void *)(uintptr_t)old_fc->Hwnd, U32_WM_KILLFOCUS, ws->Hwnd, 0);
+                }
+                u32_invalidate_host(ws);
+            }
+        } else if (m == U32_WM_KEYDOWN) {
+            if (lpMsg->wParam == U32_VK_TAB && u32_cycle_tabstop(ws)) {
+                return 0;
+            }
+            if (ws->FocusedChild != 0ULL) {
+                U32_WND_SLOT *fc = u32_find_wnd_u64(ws->FocusedChild);
+                if (fc && u32_is_visible(fc) && u32_is_enabled(fc) && fc->WndProc) {
+                    if (u32_child_consumes_keydown(fc, lpMsg->wParam)) {
+                        return fc->WndProc((void *)(uintptr_t)fc->Hwnd, m, lpMsg->wParam, lpMsg->lParam);
+                    }
+                }
+            }
+        } else if (m == U32_WM_CHAR) {
+            if (ws->FocusedChild != 0ULL) {
+                U32_WND_SLOT *fc = u32_find_wnd_u64(ws->FocusedChild);
+                if (fc && u32_is_visible(fc) && u32_is_enabled(fc) && fc->WndProc) {
+                    if (fc->CtrlKind == U32_CTRL_EDIT && lpMsg->wParam >= 0x20ULL && lpMsg->wParam <= 0x7EULL) {
+                        return fc->WndProc((void *)(uintptr_t)fc->Hwnd, m, lpMsg->wParam, lpMsg->lParam);
+                    }
+                    if (fc->CtrlKind == U32_CTRL_BUTTON &&
+                        (lpMsg->wParam == U32_VK_SPACE || lpMsg->wParam == U32_VK_RETURN)) {
+                        return 0;
+                    }
+                }
+            }
+        } else if (m == U32_WM_KILLFOCUS) {
+            if (ws->FocusedChild != 0ULL) {
+                U32_WND_SLOT *fc = u32_find_wnd_u64(ws->FocusedChild);
+                if (fc && fc->BtnPressed) {
+                    fc->BtnPressed = 0;
+                    fc->BtnHover   = 0;
+                    if (g_CaptureHwnd == fc->Hwnd) g_CaptureHwnd = 0ULL;
+                }
+            }
+        }
+    }
+
     /* Pure Ring 3 dispatch — no KeUserModeCallback */
     return ws->WndProc(lpMsg->hwnd, lpMsg->message, lpMsg->wParam, lpMsg->lParam);
 }
 
 __attribute__((ms_abi))
 int64_t DefWindowProcW(void *hwnd, uint32_t msg, uint64_t wp, int64_t lp) {
-    (void)wp; (void)lp;
+    U32_WND_SLOT *ws = u32_find_wnd(hwnd);
     if (msg == U32_WM_CLOSE) {
-        (void)DestroyWindow(hwnd);
+        if (ws && !ws->IsChild) (void)DestroyWindow(hwnd);
         return 0;
+    }
+    if (msg == U32_WM_SETTEXT) {
+        if (!ws) return 0;
+        u32_wcopy(ws->Text, U32_WND_TEXT_CAP, (const uint16_t *)(uintptr_t)lp);
+        u32_invalidate_host(ws);
+        return 1;
+    }
+    if (msg == U32_WM_GETTEXT) {
+        if (!ws) return 0;
+        int32_t cap = (int32_t)wp;
+        uint16_t *dst = (uint16_t *)(uintptr_t)lp;
+        if (!dst || cap <= 0) return 0;
+        size_t len = u32_wlen(ws->Text);
+        int32_t n = ((int32_t)len < cap - 1) ? (int32_t)len : (cap - 1);
+        for (int32_t i = 0; i < n; ++i) dst[i] = ws->Text[i];
+        dst[n] = 0;
+        return (int64_t)n;
+    }
+    if (msg == U32_WM_GETTEXTLENGTH) {
+        return ws ? (int64_t)u32_wlen(ws->Text) : 0;
     }
     return 0;
 }
 
 __attribute__((ms_abi))
 int32_t PostMessageW(void *hwnd, uint32_t msg, uint64_t wp, int64_t lp) {
+    if (hwnd != NULL) {
+        U32_WND_SLOT *ws = u32_find_wnd(hwnd);
+        if (!ws) {
+            u32_set_last_error(U32_ERR_INVALID_WINDOW_HANDLE);
+            return 0;
+        }
+        if (ws->IsChild) {
+            /* Kernel queue accepts top-level HWNDs only */
+            u32_set_last_error(U32_ERR_INVALID_WINDOW_HANDLE);
+            return 0;
+        }
+    }
     int32_t st = u32_syscall4(U32_SYSCALL_POST_MSG, (uint64_t)(uintptr_t)hwnd,
                               (uint64_t)msg, wp, (uint64_t)lp);
     if (st != 0) {
-        u32_set_last_error(1400U);
+        u32_set_last_error(U32_ERR_INVALID_WINDOW_HANDLE);
         return 0;
     }
     return 1;
@@ -583,7 +1824,11 @@ int32_t PostMessageW(void *hwnd, uint32_t msg, uint64_t wp, int64_t lp) {
 __attribute__((ms_abi))
 int64_t SendMessageW(void *hwnd, uint32_t msg, uint64_t wp, int64_t lp) {
     U32_WND_SLOT *ws = u32_find_wnd(hwnd);
-    if (!ws || !ws->WndProc) return 0;
+    if (!ws || !ws->WndProc) {
+        u32_set_last_error(U32_ERR_INVALID_WINDOW_HANDLE);
+        return 0;
+    }
+    u32_set_last_error(0U);
     return ws->WndProc(hwnd, msg, wp, lp);
 }
 
@@ -595,9 +1840,9 @@ void PostQuitMessage(int32_t nExitCode) {
 
 __attribute__((ms_abi))
 void *BeginPaint(void *hwnd, PAINTSTRUCT64 *lpPaint) {
-    if (!lpPaint) { u32_set_last_error(87U); return NULL; }
+    if (!lpPaint) { u32_set_last_error(U32_ERR_INVALID_PARAMETER); return NULL; }
     U32_WND_SLOT *ws = u32_find_wnd(hwnd);
-    if (!ws) { u32_set_last_error(1400U); return NULL; }
+    if (!ws || ws->IsChild) { u32_set_last_error(U32_ERR_INVALID_WINDOW_HANDLE); return NULL; }
     uint8_t *raw = (uint8_t *)lpPaint;
     for (size_t i = 0; i < sizeof(*lpPaint); ++i) raw[i] = 0;
     uint64_t flags = 1ULL; /* is_paint_dc */
@@ -618,17 +1863,46 @@ void *BeginPaint(void *hwnd, PAINTSTRUCT64 *lpPaint) {
 
 __attribute__((ms_abi))
 int32_t EndPaint(void *hwnd, const PAINTSTRUCT64 *lpPaint) {
-    (void)hwnd;
     if (!lpPaint || !lpPaint->hdc) return 0;
-    int32_t st = u32_syscall4(U32_SYSCALL_END_PAINT, (uint64_t)(uintptr_t)lpPaint->hdc, 0ULL, 0ULL, 0ULL);
+    uint64_t hdc = (uint64_t)(uintptr_t)lpPaint->hdc;
+    U32_WND_SLOT *ws = u32_find_wnd(hwnd);
+    if (ws && !ws->IsChild) {
+        /* Paint visible Ring 3 children in creation order (ascending HWND) */
+        U32_WND_SLOT *kids[U32_MAX_CHILD_WNDS];
+        uint32_t kcnt = 0U;
+        for (uint32_t i = 0; i < U32_MAX_WNDS; ++i) {
+            U32_WND_SLOT *cs = &g_LocalWnds[i];
+            if (cs->InUse && cs->IsChild && cs->ParentHwnd == ws->Hwnd && u32_is_visible(cs)) {
+                kids[kcnt++] = cs;
+            }
+        }
+        if (kcnt > 0U) {
+            for (uint32_t i = 1U; i < kcnt; ++i) {
+                U32_WND_SLOT *key = kids[i];
+                uint32_t j = i;
+                while (j > 0U && kids[j - 1U]->Hwnd > key->Hwnd) {
+                    kids[j] = kids[j - 1U];
+                    j--;
+                }
+                kids[j] = key;
+            }
+            for (uint32_t i = 0; i < kcnt; ++i) {
+                u32_paint_child(hdc, ws, kids[i]);
+            }
+            (void)u32_clip_reset(hdc);
+        }
+    }
+    int32_t st = u32_syscall4(U32_SYSCALL_END_PAINT, hdc, 0ULL, 0ULL, 0ULL);
     return (st == 0) ? 1 : 0;
 }
 
 __attribute__((ms_abi))
 int32_t InvalidateRect(void *hwnd, const RECT64 *lpRect, int32_t bErase) {
     (void)lpRect;
-    if (!u32_find_wnd(hwnd)) { u32_set_last_error(1400U); return 0; }
-    int32_t st = u32_syscall4(U32_SYSCALL_INVALIDATE_RECT, (uint64_t)(uintptr_t)hwnd,
+    U32_WND_SLOT *ws = u32_find_wnd(hwnd);
+    if (!ws) { u32_set_last_error(U32_ERR_INVALID_WINDOW_HANDLE); return 0; }
+    uint64_t target = ws->IsChild ? ws->ParentHwnd : ws->Hwnd;
+    int32_t st = u32_syscall4(U32_SYSCALL_INVALIDATE_RECT, target,
                               bErase ? 1ULL : 0ULL, 0ULL, 0ULL);
     return (st == 0) ? 1 : 0;
 }
@@ -646,6 +1920,15 @@ int32_t FillRect(void *hdc, const RECT64 *lprc, void *hbr) {
 __attribute__((ms_abi))
 int32_t GetClientRect(void *hwnd, RECT64 *lpRect) {
     if (!lpRect) return 0;
+    U32_WND_SLOT *ws = u32_find_wnd(hwnd);
+    if (!ws) { u32_set_last_error(U32_ERR_INVALID_WINDOW_HANDLE); return 0; }
+    if (ws->IsChild) {
+        lpRect->left   = 0;
+        lpRect->top    = 0;
+        lpRect->right  = ws->W;
+        lpRect->bottom = ws->H;
+        return 1;
+    }
     int32_t st = u32_syscall4(U32_SYSCALL_GET_CLIENT_RECT,
                               (uint64_t)(uintptr_t)hwnd,
                               (uint64_t)(uintptr_t)lpRect, 0ULL, 0ULL);
@@ -654,7 +1937,8 @@ int32_t GetClientRect(void *hwnd, RECT64 *lpRect) {
 
 __attribute__((ms_abi))
 void *GetDC(void *hwnd) {
-    if (!u32_find_wnd(hwnd)) return NULL;
+    U32_WND_SLOT *ws = u32_find_wnd(hwnd);
+    if (!ws || ws->IsChild) { u32_set_last_error(U32_ERR_INVALID_WINDOW_HANDLE); return NULL; }
     uint64_t out_pkg[3] = { 0ULL, 0ULL, 0ULL };
     int32_t st = u32_syscall4(U32_SYSCALL_BEGIN_PAINT, (uint64_t)(uintptr_t)hwnd,
                               0ULL, 0ULL, (uint64_t)(uintptr_t)out_pkg);
@@ -666,6 +1950,7 @@ __attribute__((ms_abi))
 int32_t ReleaseDC(void *hwnd, void *hdc) {
     (void)hwnd;
     if (!hdc) return 0;
+    /* a1 = 0ULL requires a window DC; memory DCs must use DeleteDC */
     int32_t st = u32_syscall4(U32_SYSCALL_END_PAINT, (uint64_t)(uintptr_t)hdc, 0ULL, 0ULL, 0ULL);
     return (st == 0) ? 1 : 0;
 }
@@ -684,15 +1969,17 @@ int32_t GetSystemMetrics(int32_t nIndex) {
 __attribute__((ms_abi))
 int64_t GetWindowLongPtrW(void *hwnd, int32_t nIndex) {
     U32_WND_SLOT *ws = u32_find_wnd(hwnd);
-    if (!ws) return 0;
+    if (!ws) { u32_set_last_error(U32_ERR_INVALID_WINDOW_HANDLE); return 0; }
     if (nIndex == U32_GWLP_USERDATA) return ws->UserData;
+    if (nIndex == U32_GWL_STYLE)     return (int64_t)(uint64_t)ws->Style;
+    if (nIndex == U32_GWLP_ID)       return (int64_t)(uint64_t)ws->CtrlId;
     return 0;
 }
 
 __attribute__((ms_abi))
 int64_t SetWindowLongPtrW(void *hwnd, int32_t nIndex, int64_t dwNewLong) {
     U32_WND_SLOT *ws = u32_find_wnd(hwnd);
-    if (!ws) return 0;
+    if (!ws) { u32_set_last_error(U32_ERR_INVALID_WINDOW_HANDLE); return 0; }
     if (nIndex == U32_GWLP_USERDATA) {
         int64_t prev = ws->UserData;
         ws->UserData = dwNewLong;
@@ -718,30 +2005,98 @@ void *GetFocus(void) {
     uint64_t out_hw = 0ULL;
     int32_t st = u32_syscall4(U32_SYSCALL_FOCUS_OP, U32_FOCUS_OP_GET_FOCUS, 0ULL,
                               (uint64_t)(uintptr_t)&out_hw, 0ULL);
-    if (st != 0) return NULL;
+    if (st != 0 || out_hw == 0ULL) return NULL;
+    U32_WND_SLOT *top = u32_find_wnd_u64(out_hw);
+    if (top && top->FocusedChild != 0ULL) {
+        U32_WND_SLOT *fc = u32_find_wnd_u64(top->FocusedChild);
+        if (fc && u32_is_visible(fc) && u32_is_enabled(fc)) {
+            return (void *)(uintptr_t)fc->Hwnd;
+        }
+        top->FocusedChild = 0ULL;
+    }
     return (void *)(uintptr_t)out_hw;
 }
 
 __attribute__((ms_abi))
 void *GetActiveWindow(void) {
-    return GetFocus();
+    uint64_t out_hw = 0ULL;
+    int32_t st = u32_syscall4(U32_SYSCALL_FOCUS_OP, U32_FOCUS_OP_GET_FOCUS, 0ULL,
+                              (uint64_t)(uintptr_t)&out_hw, 0ULL);
+    if (st != 0) return NULL;
+    return (void *)(uintptr_t)out_hw;
 }
 
 __attribute__((ms_abi))
 void *SetFocus(void *hwnd) {
-    if (hwnd != NULL && !u32_find_wnd(hwnd)) {
-        u32_set_last_error(1400U);
+    void *prev_focus = GetFocus();
+    if (hwnd == NULL) {
+        uint64_t cur_top = (uint64_t)(uintptr_t)GetActiveWindow();
+        U32_WND_SLOT *ts = u32_find_wnd_u64(cur_top);
+        if (ts && ts->FocusedChild != 0ULL) {
+            U32_WND_SLOT *old_fc = u32_find_wnd_u64(ts->FocusedChild);
+            ts->FocusedChild = 0ULL;
+            if (old_fc && old_fc->WndProc) {
+                (void)old_fc->WndProc((void *)(uintptr_t)old_fc->Hwnd, U32_WM_KILLFOCUS, 0ULL, 0);
+            }
+            u32_invalidate_host(ts);
+        }
+        uint64_t dummy = 0ULL;
+        (void)u32_syscall4(U32_SYSCALL_FOCUS_OP, U32_FOCUS_OP_SET_FOCUS, 0ULL,
+                           (uint64_t)(uintptr_t)&dummy, 0ULL);
+        return prev_focus;
+    }
+    U32_WND_SLOT *ws = u32_find_wnd(hwnd);
+    if (!ws || !u32_is_visible(ws) || !u32_is_enabled(ws)) {
+        u32_set_last_error(U32_ERR_INVALID_WINDOW_HANDLE);
         return NULL;
+    }
+    if (ws->IsChild) {
+        U32_WND_SLOT *ps = u32_find_wnd_u64(ws->ParentHwnd);
+        if (!ps || !u32_is_visible(ps)) {
+            u32_set_last_error(U32_ERR_INVALID_WINDOW_HANDLE);
+            return NULL;
+        }
+        uint64_t prev_top = 0ULL;
+        int32_t st = u32_syscall4(U32_SYSCALL_FOCUS_OP, U32_FOCUS_OP_SET_FOCUS,
+                                  ps->Hwnd, (uint64_t)(uintptr_t)&prev_top, 0ULL);
+        if (st != 0) {
+            u32_set_last_error(U32_ERR_INVALID_WINDOW_HANDLE);
+            return NULL;
+        }
+        uint64_t old_ch = ps->FocusedChild;
+        if (old_ch != ws->Hwnd) {
+            ps->FocusedChild = ws->Hwnd;
+            if (old_ch != 0ULL) {
+                U32_WND_SLOT *old_fc = u32_find_wnd_u64(old_ch);
+                if (old_fc && old_fc->WndProc) {
+                    (void)old_fc->WndProc((void *)(uintptr_t)old_ch, U32_WM_KILLFOCUS, ws->Hwnd, 0);
+                }
+            }
+            if (ws->WndProc) {
+                (void)ws->WndProc(hwnd, U32_WM_SETFOCUS, old_ch, 0);
+            }
+            u32_invalidate_host(ps);
+        }
+        u32_set_last_error(0U);
+        return prev_focus;
     }
     uint64_t prev_hw = 0ULL;
     int32_t st = u32_syscall4(U32_SYSCALL_FOCUS_OP, U32_FOCUS_OP_SET_FOCUS,
-                              (uint64_t)(uintptr_t)hwnd,
-                              (uint64_t)(uintptr_t)&prev_hw, 0ULL);
+                              ws->Hwnd, (uint64_t)(uintptr_t)&prev_hw, 0ULL);
     if (st != 0) {
-        u32_set_last_error(1400U);
+        u32_set_last_error(U32_ERR_INVALID_WINDOW_HANDLE);
         return NULL;
     }
-    return (void *)(uintptr_t)prev_hw;
+    if (ws->FocusedChild != 0ULL) {
+        U32_WND_SLOT *old_fc = u32_find_wnd_u64(ws->FocusedChild);
+        ws->FocusedChild = 0ULL;
+        if (old_fc && old_fc->WndProc) {
+            (void)old_fc->WndProc((void *)(uintptr_t)old_fc->Hwnd, U32_WM_KILLFOCUS, ws->Hwnd, 0);
+        }
+        u32_invalidate_host(ws);
+    }
+    u32_set_last_error(0U);
+    return prev_focus;
 }
 
 __attribute__((ms_abi))
@@ -752,4 +2107,116 @@ void *WindowFromPoint(POINT64 pt) {
                               packed, (uint64_t)(uintptr_t)&out_hw, 0ULL);
     if (st != 0) return NULL;
     return (void *)(uintptr_t)out_hw;
+}
+
+/* Milestone 26: +11 Window Text, Enable, Hierarchy, Validity & Capture Exports */
+
+__attribute__((ms_abi))
+int32_t SetWindowTextW(void *hwnd, const uint16_t *lpString) {
+    U32_WND_SLOT *ws = u32_find_wnd(hwnd);
+    if (!ws) { u32_set_last_error(U32_ERR_INVALID_WINDOW_HANDLE); return 0; }
+    u32_set_last_error(0U);
+    return (SendMessageW(hwnd, U32_WM_SETTEXT, 0ULL, (int64_t)(uintptr_t)lpString) != 0) ? 1 : 0;
+}
+
+__attribute__((ms_abi))
+int32_t GetWindowTextW(void *hwnd, uint16_t *lpString, int32_t nMaxCount) {
+    U32_WND_SLOT *ws = u32_find_wnd(hwnd);
+    if (!ws) { u32_set_last_error(U32_ERR_INVALID_WINDOW_HANDLE); return 0; }
+    if (!lpString || nMaxCount <= 0) { u32_set_last_error(U32_ERR_INVALID_PARAMETER); return 0; }
+    u32_set_last_error(0U);
+    return (int32_t)SendMessageW(hwnd, U32_WM_GETTEXT, (uint64_t)(uint32_t)nMaxCount,
+                                 (int64_t)(uintptr_t)lpString);
+}
+
+__attribute__((ms_abi))
+int32_t GetWindowTextLengthW(void *hwnd) {
+    U32_WND_SLOT *ws = u32_find_wnd(hwnd);
+    if (!ws) { u32_set_last_error(U32_ERR_INVALID_WINDOW_HANDLE); return 0; }
+    u32_set_last_error(0U);
+    return (int32_t)SendMessageW(hwnd, U32_WM_GETTEXTLENGTH, 0ULL, 0);
+}
+
+__attribute__((ms_abi))
+int32_t EnableWindow(void *hwnd, int32_t bEnable) {
+    U32_WND_SLOT *ws = u32_find_wnd(hwnd);
+    if (!ws) { u32_set_last_error(U32_ERR_INVALID_WINDOW_HANDLE); return 0; }
+    int32_t was_disabled = ((ws->Style & U32_WS_DISABLED) != 0U) ? 1 : 0;
+    if (bEnable) {
+        ws->Style &= ~U32_WS_DISABLED;
+    } else {
+        ws->Style |= U32_WS_DISABLED;
+        ws->BtnPressed = 0;
+        ws->BtnHover   = 0;
+        if (g_CaptureHwnd == ws->Hwnd) g_CaptureHwnd = 0ULL;
+        if (ws->IsChild) {
+            U32_WND_SLOT *ps = u32_find_wnd_u64(ws->ParentHwnd);
+            if (ps && ps->FocusedChild == ws->Hwnd) ps->FocusedChild = 0ULL;
+        }
+    }
+    if (ws->WndProc) {
+        (void)ws->WndProc(hwnd, U32_WM_ENABLE, bEnable ? 1ULL : 0ULL, 0);
+    }
+    u32_invalidate_host(ws);
+    u32_set_last_error(0U);
+    return was_disabled;
+}
+
+__attribute__((ms_abi))
+int32_t IsWindowEnabled(void *hwnd) {
+    U32_WND_SLOT *ws = u32_find_wnd(hwnd);
+    if (!ws) { u32_set_last_error(U32_ERR_INVALID_WINDOW_HANDLE); return 0; }
+    return u32_is_enabled(ws);
+}
+
+__attribute__((ms_abi))
+void *GetDlgItem(void *hDlg, int32_t nIDDlgItem) {
+    U32_WND_SLOT *ps = u32_find_wnd(hDlg);
+    if (!ps) { u32_set_last_error(U32_ERR_INVALID_WINDOW_HANDLE); return NULL; }
+    uint32_t id = (uint32_t)nIDDlgItem;
+    for (uint32_t i = 0; i < U32_MAX_WNDS; ++i) {
+        U32_WND_SLOT *cs = &g_LocalWnds[i];
+        if (cs->InUse && cs->IsChild && cs->ParentHwnd == ps->Hwnd && cs->CtrlId == id) {
+            u32_set_last_error(0U);
+            return (void *)(uintptr_t)cs->Hwnd;
+        }
+    }
+    u32_set_last_error(1421U); /* ERROR_CONTROL_ID_NOT_FOUND */
+    return NULL;
+}
+
+__attribute__((ms_abi))
+int32_t GetDlgCtrlID(void *hwnd) {
+    U32_WND_SLOT *ws = u32_find_wnd(hwnd);
+    if (!ws || !ws->IsChild) { u32_set_last_error(U32_ERR_INVALID_WINDOW_HANDLE); return 0; }
+    return (int32_t)ws->CtrlId;
+}
+
+__attribute__((ms_abi))
+void *GetParent(void *hwnd) {
+    U32_WND_SLOT *ws = u32_find_wnd(hwnd);
+    if (!ws) { u32_set_last_error(U32_ERR_INVALID_WINDOW_HANDLE); return NULL; }
+    return (void *)(uintptr_t)ws->ParentHwnd;
+}
+
+__attribute__((ms_abi))
+int32_t IsWindow(void *hwnd) {
+    return (u32_find_wnd(hwnd) != NULL) ? 1 : 0;
+}
+
+__attribute__((ms_abi))
+void *SetCapture(void *hwnd) {
+    U32_WND_SLOT *ws = u32_find_wnd(hwnd);
+    if (!ws) { u32_set_last_error(U32_ERR_INVALID_WINDOW_HANDLE); return NULL; }
+    void *prev = (void *)(uintptr_t)g_CaptureHwnd;
+    g_CaptureHwnd = ws->Hwnd;
+    u32_set_last_error(0U);
+    return prev;
+}
+
+__attribute__((ms_abi))
+int32_t ReleaseCapture(void) {
+    g_CaptureHwnd = 0ULL;
+    u32_set_last_error(0U);
+    return 1;
 }

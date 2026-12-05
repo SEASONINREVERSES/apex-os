@@ -35,6 +35,11 @@ typedef struct _APEX_FONT_FACE {
 void  EngDrawTextFont(LONG x, LONG y, PCSTR text, APEX_FONT_ID font_id, uint32_t fg_argb);
 void  EngDrawTextFontBg(LONG x, LONG y, PCSTR text, APEX_FONT_ID font_id, uint32_t fg_argb, uint32_t bg_argb);
 LONG  EngMeasureTextWidth(PCSTR text, APEX_FONT_ID font_id);
+LONG  EngGetFontLineHeight(APEX_FONT_ID font_id);
 PCSTR EngGetFontName(APEX_FONT_ID font_id);
+void  EngDrawTextToBufferClipped(uint32_t *buf, LONG bw, LONG bh, BOOLEAN bottom_up,
+                                 LONG clip_x0, LONG clip_y0, LONG clip_x1, LONG clip_y1,
+                                 LONG x, LONG y, PCSTR text, APEX_FONT_ID font_id,
+                                 uint32_t fg_argb, uint32_t bg_argb);
 
 #endif /* APEX_FONT_H */

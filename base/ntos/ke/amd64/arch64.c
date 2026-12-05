@@ -4,6 +4,7 @@
 #include "apex_io.h"
 #include "apex_cm.h"
 #include "apex_win32k.h"
+#include "apex_font.h"
 #include "apex_ldr.h"
 #include "arch/amd64/apex_arch64.h"
 
@@ -1450,10 +1451,26 @@ void KiTrapHandler64(PKTRAP_FRAME64 frame) {
 /* =========================================================================
  * Milestone 20: Bounded Ring 3 Win32k/GDI64 Subsystem (No KeUserModeCallback)
  * ========================================================================= */
-#define APEX64_MAX_GUI_WNDS     16U
-#define APEX64_MAX_GUI_BRUSHES  32U
-#define APEX64_MAX_GUI_DCS      16U
-#define APEX64_GUI_MSG_CAP      64U
+#define APEX64_MAX_GUI_WNDS        16U
+#define APEX64_MAX_GUI_BRUSHES     32U
+#define APEX64_MAX_GUI_DCS         32U
+#define APEX64_MAX_GUI_BITMAPS     16U
+#define APEX64_MAX_GUI_RGNS        16U
+#define APEX64_GUI_MSG_CAP         64U
+#define APEX64_MAX_BMP_DIM         1024
+#define APEX64_MAX_BMP_BYTES       (4ULL * 1024ULL * 1024ULL)
+#define APEX64_MAX_PROC_BMP_BYTES  (8ULL * 1024ULL * 1024ULL)
+
+#define APEX64_ROP_SRCCOPY         0x00CC0020U
+#define APEX64_ROP_NOTSRCCOPY      0x00330008U
+#define APEX64_ROP_SRCINVERT       0x00660046U
+#define APEX64_ROP_PATCOPY         0x00F00021U
+#define APEX64_ROP_BLACKNESS       0x00000042U
+#define APEX64_ROP_WHITENESS       0x00FF0062U
+
+#define APEX64_RGN_ERROR           0U
+#define APEX64_RGN_NULLREGION      1U
+#define APEX64_RGN_SIMPLEREGION    2U
 
 typedef struct _GUI64_WND {
     BOOLEAN  InUse;
@@ -1472,15 +1489,45 @@ typedef struct _GUI64_BRUSH {
     uint32_t Argb;
 } GUI64_BRUSH;
 
+typedef struct _GUI64_BITMAP {
+    BOOLEAN  InUse;
+    BOOLEAN  BottomUp;
+    BOOLEAN  IsDib;
+    uint32_t OwnerProcIdx;
+    int32_t  Width;
+    int32_t  Height;
+    int32_t  SelectedByDc; /* -1 when unselected */
+    uint64_t UserVa;
+    SIZE_T   MappedBytes;
+} GUI64_BITMAP;
+
+typedef struct _GUI64_RGN {
+    BOOLEAN  InUse;
+    BOOLEAN  IsEmpty;
+    uint32_t OwnerProcIdx;
+    int32_t  Left;
+    int32_t  Top;
+    int32_t  Right;
+    int32_t  Bottom;
+} GUI64_RGN;
+
 typedef struct _GUI64_DC {
     BOOLEAN  InUse;
     BOOLEAN  IsPaintDc;
+    BOOLEAN  IsMemDc;
+    BOOLEAN  HasClip;
+    BOOLEAN  ClipEmpty;
     uint32_t OwnerProcIdx;
     HWND     Hwnd;
     uint32_t TextColorArgb;
     uint32_t BkColorArgb;
     uint32_t BkMode; /* 1=TRANSPARENT, 2=OPAQUE */
     uint64_t SelectedBrush;
+    uint64_t SelectedBitmap;
+    int32_t  ClipLeft;
+    int32_t  ClipTop;
+    int32_t  ClipRight;
+    int32_t  ClipBottom;
 } GUI64_DC;
 
 typedef struct _GUI64_MSG_QUEUE {
@@ -1492,12 +1539,16 @@ typedef struct _GUI64_MSG_QUEUE {
 
 static GUI64_WND       g_GuiWnds64[APEX64_MAX_GUI_WNDS];
 static GUI64_BRUSH     g_GuiBrushes64[APEX64_MAX_GUI_BRUSHES];
+static GUI64_BITMAP    g_GuiBitmaps64[APEX64_MAX_GUI_BITMAPS];
+static GUI64_RGN       g_GuiRgns64[APEX64_MAX_GUI_RGNS];
 static GUI64_DC        g_GuiDcs64[APEX64_MAX_GUI_DCS];
 static GUI64_MSG_QUEUE g_GuiMsgQ64[MAX_USER_PROCS64];
 static HWND            g_GuiFocusHwnd64[MAX_USER_PROCS64];
 static uint32_t        g_LastGuiLeakWins64    = 0U;
 static uint32_t        g_LastGuiLeakBrushes64 = 0U;
 static uint32_t        g_LastGuiLeakDcs64     = 0U;
+static uint32_t        g_LastGuiLeakBitmaps64 = 0U;
+static uint32_t        g_LastGuiLeakRgns64    = 0U;
 
 static uint32_t gui64_cur_proc_idx(void) {
     uint32_t t = g_CurUserThreadIdx64;
@@ -1553,6 +1604,125 @@ static GUI64_DC *gui64_find_dc(uint32_t pidx, uint64_t hdc) {
     GUI64_DC *dc = &g_GuiDcs64[hdc - APEX64_GDI_DC_BASE];
     if (!dc->InUse || dc->OwnerProcIdx != pidx) return NULL;
     return dc;
+}
+
+static GUI64_BITMAP *gui64_find_bitmap(uint32_t pidx, uint64_t hbm) {
+    if (hbm < APEX64_GDI_BITMAP_BASE || hbm >= APEX64_GDI_BITMAP_BASE + APEX64_MAX_GUI_BITMAPS) return NULL;
+    GUI64_BITMAP *bm = &g_GuiBitmaps64[hbm - APEX64_GDI_BITMAP_BASE];
+    if (!bm->InUse || bm->OwnerProcIdx != pidx) return NULL;
+    return bm;
+}
+
+static GUI64_RGN *gui64_find_rgn(uint32_t pidx, uint64_t hrgn) {
+    if (hrgn < APEX64_GDI_RGN_BASE || hrgn >= APEX64_GDI_RGN_BASE + APEX64_MAX_GUI_RGNS) return NULL;
+    GUI64_RGN *rg = &g_GuiRgns64[hrgn - APEX64_GDI_RGN_BASE];
+    if (!rg->InUse || rg->OwnerProcIdx != pidx) return NULL;
+    return rg;
+}
+
+static void gui64_dc_unselect_bitmap(uint32_t pidx, GUI64_DC *dc) {
+    if (!dc || !dc->IsMemDc) return;
+    GUI64_BITMAP *bm = gui64_find_bitmap(pidx, dc->SelectedBitmap);
+    if (bm && bm->SelectedByDc == (int32_t)(dc - g_GuiDcs64)) {
+        bm->SelectedByDc = -1;
+    }
+    dc->SelectedBitmap = APEX64_GDI_DEFAULT_BITMAP;
+}
+
+static uint32_t gui64_dc_effective_clip(uint32_t pidx, const GUI64_DC *dc,
+                                        int32_t *out_x0, int32_t *out_y0,
+                                        int32_t *out_x1, int32_t *out_y1,
+                                        LONG *out_cx, LONG *out_cy) {
+    LONG cx = 0, cy = 0, sw = 0, sh = 0;
+    if (!dc) return APEX64_RGN_ERROR;
+    if (!dc->IsMemDc) {
+        if (!Win32kGetWindowClientRect(dc->Hwnd, &cx, &cy, &sw, &sh)) {
+            return APEX64_RGN_ERROR;
+        }
+    } else {
+        if (dc->SelectedBitmap == APEX64_GDI_DEFAULT_BITMAP) {
+            sw = 1;
+            sh = 1;
+        } else {
+            GUI64_BITMAP *bm = gui64_find_bitmap(pidx, dc->SelectedBitmap);
+            if (!bm) return APEX64_RGN_ERROR;
+            sw = (LONG)bm->Width;
+            sh = (LONG)bm->Height;
+        }
+    }
+    if (out_cx) *out_cx = cx;
+    if (out_cy) *out_cy = cy;
+    int32_t x0 = 0;
+    int32_t y0 = 0;
+    int32_t x1 = (int32_t)sw;
+    int32_t y1 = (int32_t)sh;
+    if (dc->ClipEmpty) {
+        if (out_x0) *out_x0 = 0;
+        if (out_y0) *out_y0 = 0;
+        if (out_x1) *out_x1 = 0;
+        if (out_y1) *out_y1 = 0;
+        return APEX64_RGN_NULLREGION;
+    }
+    if (dc->HasClip) {
+        if (dc->ClipLeft   > x0) x0 = dc->ClipLeft;
+        if (dc->ClipTop    > y0) y0 = dc->ClipTop;
+        if (dc->ClipRight  < x1) x1 = dc->ClipRight;
+        if (dc->ClipBottom < y1) y1 = dc->ClipBottom;
+    }
+    if (x1 <= x0 || y1 <= y0) {
+        if (out_x0) *out_x0 = 0;
+        if (out_y0) *out_y0 = 0;
+        if (out_x1) *out_x1 = 0;
+        if (out_y1) *out_y1 = 0;
+        return APEX64_RGN_NULLREGION;
+    }
+    if (out_x0) *out_x0 = x0;
+    if (out_y0) *out_y0 = y0;
+    if (out_x1) *out_x1 = x1;
+    if (out_y1) *out_y1 = y1;
+    return APEX64_RGN_SIMPLEREGION;
+}
+
+static NTSTATUS gui64_fill_dc_rect(uint32_t pidx, const GUI64_DC *dc,
+                                   int64_t left, int64_t top,
+                                   int64_t right, int64_t bottom,
+                                   uint32_t argb) {
+    int32_t ex0 = 0, ey0 = 0, ex1 = 0, ey1 = 0;
+    LONG cx = 0, cy = 0;
+    uint32_t ct = gui64_dc_effective_clip(pidx, dc, &ex0, &ey0, &ex1, &ey1, &cx, &cy);
+    if (ct == APEX64_RGN_ERROR) return STATUS_INVALID_HANDLE;
+    if (ct == APEX64_RGN_NULLREGION) return STATUS_SUCCESS;
+    if (left   < (int64_t)ex0) left   = (int64_t)ex0;
+    if (top    < (int64_t)ey0) top    = (int64_t)ey0;
+    if (right  > (int64_t)ex1) right  = (int64_t)ex1;
+    if (bottom > (int64_t)ey1) bottom = (int64_t)ey1;
+    if (right <= left || bottom <= top) return STATUS_SUCCESS;
+
+    if (!dc->IsMemDc) {
+        Win32kFillRectClipped(dc->Hwnd, cx + (LONG)left, cy + (LONG)top,
+                              (LONG)(right - left), (LONG)(bottom - top), argb);
+        return STATUS_SUCCESS;
+    }
+    GUI64_BITMAP *bm = gui64_find_bitmap(pidx, dc->SelectedBitmap);
+    if (!bm) return STATUS_SUCCESS; /* Default 1x1 stock bitmap is a no-op surface */
+    SIZE_T byte_sz = (SIZE_T)bm->Width * (SIZE_T)bm->Height * 4U;
+    volatile BOOLEAN ok = TRUE;
+    APEX_TRY {
+        ProbeForWrite((void *)(uintptr_t)bm->UserVa, byte_sz, 4U);
+        uint32_t *pix = (uint32_t *)(uintptr_t)bm->UserVa;
+        int32_t bw = bm->Width;
+        int32_t bh = bm->Height;
+        for (int32_t y = (int32_t)top; y < (int32_t)bottom; ++y) {
+            int32_t my = bm->BottomUp ? (bh - 1 - y) : y;
+            uint32_t *row = pix + (SIZE_T)my * (SIZE_T)bw;
+            for (int32_t x = (int32_t)left; x < (int32_t)right; ++x) {
+                row[x] = argb;
+            }
+        }
+    } APEX_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
+        ok = FALSE;
+    } APEX_END;
+    return ok ? STATUS_SUCCESS : STATUS_ACCESS_VIOLATION;
 }
 
 static BOOLEAN gui64_resolve_brush(uint32_t pidx, uint64_t hbrush, uint32_t *out_argb, BOOLEAN *out_is_null) {
@@ -1780,8 +1950,9 @@ static void gui64_drain_ps2_input(uint32_t pidx) {
     }
 }
 
-static void gui64_count_active(uint32_t *out_w, uint32_t *out_b, uint32_t *out_d) {
-    uint32_t w = 0, b = 0, d = 0;
+static void gui64_count_active_all(uint32_t *out_w, uint32_t *out_b, uint32_t *out_d,
+                                   uint32_t *out_bm, uint32_t *out_rg) {
+    uint32_t w = 0, b = 0, d = 0, bm = 0, rg = 0;
     for (uint32_t i = 0; i < APEX64_MAX_GUI_WNDS; ++i) {
         if (g_GuiWnds64[i].InUse) w++;
     }
@@ -1791,9 +1962,17 @@ static void gui64_count_active(uint32_t *out_w, uint32_t *out_b, uint32_t *out_d
     for (uint32_t i = 0; i < APEX64_MAX_GUI_DCS; ++i) {
         if (g_GuiDcs64[i].InUse) d++;
     }
-    if (out_w) *out_w = w;
-    if (out_b) *out_b = b;
-    if (out_d) *out_d = d;
+    for (uint32_t i = 0; i < APEX64_MAX_GUI_BITMAPS; ++i) {
+        if (g_GuiBitmaps64[i].InUse) bm++;
+    }
+    for (uint32_t i = 0; i < APEX64_MAX_GUI_RGNS; ++i) {
+        if (g_GuiRgns64[i].InUse) rg++;
+    }
+    if (out_w)  *out_w  = w;
+    if (out_b)  *out_b  = b;
+    if (out_d)  *out_d  = d;
+    if (out_bm) *out_bm = bm;
+    if (out_rg) *out_rg = rg;
 }
 
 static void gui64_cleanup_proc(uint32_t pidx) {
@@ -1802,11 +1981,27 @@ static void gui64_cleanup_proc(uint32_t pidx) {
     for (uint32_t i = 0; i < APEX64_MAX_GUI_DCS; ++i) {
         if (g_GuiDcs64[i].InUse && g_GuiDcs64[i].OwnerProcIdx == pidx) {
             g_GuiDcs64[i].InUse = FALSE;
+            g_GuiDcs64[i].SelectedBitmap = 0ULL;
         }
     }
     for (uint32_t i = 0; i < APEX64_MAX_GUI_BRUSHES; ++i) {
         if (g_GuiBrushes64[i].InUse && g_GuiBrushes64[i].OwnerProcIdx == pidx) {
             g_GuiBrushes64[i].InUse = FALSE;
+        }
+    }
+    for (uint32_t i = 0; i < APEX64_MAX_GUI_RGNS; ++i) {
+        if (g_GuiRgns64[i].InUse && g_GuiRgns64[i].OwnerProcIdx == pidx) {
+            g_GuiRgns64[i].InUse = FALSE;
+        }
+    }
+    /* Metadata-only bitmap cleanup: CR3 has already switched away before teardown,
+     * and Mm64DestroyAddressSpace reclaims all remaining user pages without double-free. */
+    for (uint32_t i = 0; i < APEX64_MAX_GUI_BITMAPS; ++i) {
+        if (g_GuiBitmaps64[i].InUse && g_GuiBitmaps64[i].OwnerProcIdx == pidx) {
+            g_GuiBitmaps64[i].InUse        = FALSE;
+            g_GuiBitmaps64[i].SelectedByDc = -1;
+            g_GuiBitmaps64[i].UserVa       = 0ULL;
+            g_GuiBitmaps64[i].MappedBytes  = 0U;
         }
     }
     for (uint32_t i = 0; i < APEX64_MAX_GUI_WNDS; ++i) {
@@ -1832,10 +2027,13 @@ void Win32k64ResetAllState(void) {
     g_LastGuiLeakWins64    = 0U;
     g_LastGuiLeakBrushes64 = 0U;
     g_LastGuiLeakDcs64     = 0U;
+    g_LastGuiLeakBitmaps64 = 0U;
+    g_LastGuiLeakRgns64    = 0U;
 }
 
 static void gui64_snapshot_and_cleanup_all(void) {
-    gui64_count_active(&g_LastGuiLeakWins64, &g_LastGuiLeakBrushes64, &g_LastGuiLeakDcs64);
+    gui64_count_active_all(&g_LastGuiLeakWins64, &g_LastGuiLeakBrushes64, &g_LastGuiLeakDcs64,
+                           &g_LastGuiLeakBitmaps64, &g_LastGuiLeakRgns64);
     for (uint32_t p = 0; p < MAX_USER_PROCS64; ++p) {
         gui64_cleanup_proc(p);
     }
@@ -1845,6 +2043,15 @@ void Win32k64QueryLastProcessLeaks(uint32_t *out_wins, uint32_t *out_brushes, ui
     if (out_wins)    *out_wins    = g_LastGuiLeakWins64;
     if (out_brushes) *out_brushes = g_LastGuiLeakBrushes64;
     if (out_dcs)     *out_dcs     = g_LastGuiLeakDcs64;
+}
+
+void Win32k64QueryLastProcessGdiLeaks(uint32_t *out_wins, uint32_t *out_brushes, uint32_t *out_dcs,
+                                      uint32_t *out_bitmaps, uint32_t *out_rgns) {
+    if (out_wins)    *out_wins    = g_LastGuiLeakWins64;
+    if (out_brushes) *out_brushes = g_LastGuiLeakBrushes64;
+    if (out_dcs)     *out_dcs     = g_LastGuiLeakDcs64;
+    if (out_bitmaps) *out_bitmaps = g_LastGuiLeakBitmaps64;
+    if (out_rgns)    *out_rgns    = g_LastGuiLeakRgns64;
 }
 
 void Ps64QueryResourceCounts(uint32_t *out_files, uint32_t *out_pipes, uint32_t *out_procs) {
@@ -2480,14 +2687,22 @@ static int64_t ki_dispatch_syscall64_impl(uint64_t ordinal, uint64_t a0, uint64_
                 }
                 if (slot == APEX64_MAX_GUI_DCS) return STATUS_NO_MEMORY;
                 BOOLEAN is_paint = ((a1 & 1ULL) != 0ULL) ? TRUE : FALSE;
-                g_GuiDcs64[slot].InUse         = TRUE;
-                g_GuiDcs64[slot].IsPaintDc     = is_paint;
-                g_GuiDcs64[slot].OwnerProcIdx  = pidx;
-                g_GuiDcs64[slot].Hwnd          = hw;
-                g_GuiDcs64[slot].TextColorArgb = 0xFF000000U;
-                g_GuiDcs64[slot].BkColorArgb   = 0xFFFFFFFFU;
-                g_GuiDcs64[slot].BkMode        = 2U; /* OPAQUE */
-                g_GuiDcs64[slot].SelectedBrush = APEX64_GDI_STOCK_BASE; /* WHITE_BRUSH */
+                g_GuiDcs64[slot].InUse          = TRUE;
+                g_GuiDcs64[slot].IsPaintDc      = is_paint;
+                g_GuiDcs64[slot].IsMemDc        = FALSE;
+                g_GuiDcs64[slot].HasClip        = FALSE;
+                g_GuiDcs64[slot].ClipEmpty      = FALSE;
+                g_GuiDcs64[slot].OwnerProcIdx   = pidx;
+                g_GuiDcs64[slot].Hwnd           = hw;
+                g_GuiDcs64[slot].TextColorArgb  = 0xFF000000U;
+                g_GuiDcs64[slot].BkColorArgb    = 0xFFFFFFFFU;
+                g_GuiDcs64[slot].BkMode         = 2U; /* OPAQUE */
+                g_GuiDcs64[slot].SelectedBrush  = APEX64_GDI_STOCK_BASE; /* WHITE_BRUSH */
+                g_GuiDcs64[slot].SelectedBitmap = 0ULL;
+                g_GuiDcs64[slot].ClipLeft       = 0;
+                g_GuiDcs64[slot].ClipTop        = 0;
+                g_GuiDcs64[slot].ClipRight      = 0;
+                g_GuiDcs64[slot].ClipBottom     = 0;
 
                 uint64_t out_pkg[3];
                 out_pkg[0] = APEX64_GDI_DC_BASE + (uint64_t)slot;
@@ -2511,9 +2726,18 @@ static int64_t ki_dispatch_syscall64_impl(uint64_t ordinal, uint64_t a0, uint64_
                 return STATUS_SUCCESS;
             }
             case SYSCALL64_USER_END_PAINT: {
+                /* a0=hdc, a1=0 for window DC (EndPaint/ReleaseDC), a1=1 for memory DC (DeleteDC) */
                 uint32_t pidx = gui64_cur_proc_idx();
                 GUI64_DC *dc = gui64_find_dc(pidx, a0);
                 if (!dc) return STATUS_INVALID_HANDLE;
+                if (a1 == 0ULL) {
+                    if (dc->IsMemDc) return STATUS_INVALID_HANDLE;
+                } else if (a1 == 1ULL) {
+                    if (!dc->IsMemDc) return STATUS_INVALID_HANDLE;
+                    gui64_dc_unselect_bitmap(pidx, dc);
+                } else {
+                    return STATUS_INVALID_PARAMETER;
+                }
                 dc->InUse = FALSE;
                 return STATUS_SUCCESS;
             }
@@ -2536,16 +2760,38 @@ static int64_t ki_dispatch_syscall64_impl(uint64_t ordinal, uint64_t a0, uint64_
             }
             case SYSCALL64_GDI_DELETE_OBJECT: {
                 uint32_t pidx = gui64_cur_proc_idx();
-                if (a0 >= APEX64_GDI_STOCK_BASE && a0 <= APEX64_GDI_STOCK_BASE + 5ULL) {
+                if ((a0 >= APEX64_GDI_STOCK_BASE && a0 <= APEX64_GDI_STOCK_BASE + 5ULL) ||
+                    a0 == APEX64_GDI_DEFAULT_BITMAP) {
                     return STATUS_SUCCESS; /* Deleting stock object is a valid no-op in Win32 */
                 }
-                if (a0 < APEX64_GDI_BRUSH_BASE || a0 >= APEX64_GDI_BRUSH_BASE + APEX64_MAX_GUI_BRUSHES) {
-                    return STATUS_INVALID_HANDLE;
+                if (a0 >= APEX64_GDI_BRUSH_BASE && a0 < APEX64_GDI_BRUSH_BASE + APEX64_MAX_GUI_BRUSHES) {
+                    GUI64_BRUSH *b = &g_GuiBrushes64[a0 - APEX64_GDI_BRUSH_BASE];
+                    if (!b->InUse || b->OwnerProcIdx != pidx) return STATUS_INVALID_HANDLE;
+                    b->InUse = FALSE;
+                    return STATUS_SUCCESS;
                 }
-                GUI64_BRUSH *b = &g_GuiBrushes64[a0 - APEX64_GDI_BRUSH_BASE];
-                if (!b->InUse || b->OwnerProcIdx != pidx) return STATUS_INVALID_HANDLE;
-                b->InUse = FALSE;
-                return STATUS_SUCCESS;
+                if (a0 >= APEX64_GDI_BITMAP_BASE && a0 < APEX64_GDI_BITMAP_BASE + APEX64_MAX_GUI_BITMAPS) {
+                    GUI64_BITMAP *bm = gui64_find_bitmap(pidx, a0);
+                    if (!bm) return STATUS_INVALID_HANDLE;
+                    if (bm->SelectedByDc >= 0) return STATUS_SHARING_VIOLATION;
+                    uint64_t va = bm->UserVa;
+                    SIZE_T mapped = bm->MappedBytes;
+                    bm->InUse        = FALSE;
+                    bm->SelectedByDc = -1;
+                    bm->UserVa       = 0ULL;
+                    bm->MappedBytes  = 0U;
+                    if (va != 0ULL && mapped > 0U) {
+                        Mm64FreeUserRegion(va, mapped);
+                    }
+                    return STATUS_SUCCESS;
+                }
+                if (a0 >= APEX64_GDI_RGN_BASE && a0 < APEX64_GDI_RGN_BASE + APEX64_MAX_GUI_RGNS) {
+                    GUI64_RGN *rg = gui64_find_rgn(pidx, a0);
+                    if (!rg) return STATUS_INVALID_HANDLE;
+                    rg->InUse = FALSE;
+                    return STATUS_SUCCESS;
+                }
+                return STATUS_INVALID_HANDLE;
             }
             case SYSCALL64_GDI_FILL_RECT: {
                 uint32_t pidx = gui64_cur_proc_idx();
@@ -2559,20 +2805,8 @@ static int64_t ki_dispatch_syscall64_impl(uint64_t ordinal, uint64_t a0, uint64_
                 BOOLEAN is_null = FALSE;
                 if (!gui64_resolve_brush(pidx, hb, &argb, &is_null)) return STATUS_INVALID_HANDLE;
                 if (is_null) return STATUS_SUCCESS;
-                LONG cx = 0, cy = 0, cw = 0, ch = 0;
-                if (!Win32kGetWindowClientRect(dc->Hwnd, &cx, &cy, &cw, &ch)) return STATUS_INVALID_HANDLE;
-                LONG sx0 = cx + (LONG)rc[0];
-                LONG sy0 = cy + (LONG)rc[1];
-                LONG sx1 = cx + (LONG)rc[2];
-                LONG sy1 = cy + (LONG)rc[3];
-                if (sx0 < cx) sx0 = cx;
-                if (sy0 < cy) sy0 = cy;
-                if (sx1 > cx + cw) sx1 = cx + cw;
-                if (sy1 > cy + ch) sy1 = cy + ch;
-                if (sx1 > sx0 && sy1 > sy0) {
-                    Win32kFillRectClipped(dc->Hwnd, sx0, sy0, sx1 - sx0, sy1 - sy0, argb);
-                }
-                return STATUS_SUCCESS;
+                return gui64_fill_dc_rect(pidx, dc, (int64_t)rc[0], (int64_t)rc[1],
+                                          (int64_t)rc[2], (int64_t)rc[3], argb);
             }
             case SYSCALL64_GDI_TEXT_OUT: {
                 uint32_t pidx = gui64_cur_proc_idx();
@@ -2587,13 +2821,35 @@ static int64_t ki_dispatch_syscall64_impl(uint64_t ordinal, uint64_t a0, uint64_
                 for (SIZE_T i = 0; i < sizeof(ktext); ++i) ktext[i] = '\0';
                 if (!gui64_copy_from_user(a2, ktext, len)) return STATUS_ACCESS_VIOLATION;
                 ktext[len] = '\0';
-                LONG cx = 0, cy = 0, cw = 0, ch = 0;
-                if (!Win32kGetWindowClientRect(dc->Hwnd, &cx, &cy, &cw, &ch)) return STATUS_INVALID_HANDLE;
-                if (lx >= 0 && ly >= 0 && lx < cw && ly < ch) {
-                    uint32_t bg = (dc->BkMode == 2U) ? dc->BkColorArgb : 0U;
-                    Win32kDrawTextClipped(dc->Hwnd, cx + (LONG)lx, cy + (LONG)ly, ktext, dc->TextColorArgb, bg);
+                int32_t ex0 = 0, ey0 = 0, ex1 = 0, ey1 = 0;
+                LONG cx = 0, cy = 0;
+                uint32_t ct = gui64_dc_effective_clip(pidx, dc, &ex0, &ey0, &ex1, &ey1, &cx, &cy);
+                if (ct == APEX64_RGN_ERROR) return STATUS_INVALID_HANDLE;
+                if (ct == APEX64_RGN_NULLREGION) return STATUS_SUCCESS;
+                uint32_t bg = (dc->BkMode == 2U) ? dc->BkColorArgb : 0U;
+                if (!dc->IsMemDc) {
+                    Win32kDrawTextRectClipped(dc->Hwnd,
+                                              cx + (LONG)ex0, cy + (LONG)ey0,
+                                              cx + (LONG)ex1, cy + (LONG)ey1,
+                                              cx + (LONG)lx, cy + (LONG)ly,
+                                              ktext, dc->TextColorArgb, bg);
+                    return STATUS_SUCCESS;
                 }
-                return STATUS_SUCCESS;
+                GUI64_BITMAP *bm = gui64_find_bitmap(pidx, dc->SelectedBitmap);
+                if (!bm) return STATUS_SUCCESS;
+                SIZE_T byte_sz = (SIZE_T)bm->Width * (SIZE_T)bm->Height * 4U;
+                volatile BOOLEAN ok = TRUE;
+                APEX_TRY {
+                    ProbeForWrite((void *)(uintptr_t)bm->UserVa, byte_sz, 4U);
+                    EngDrawTextToBufferClipped((uint32_t *)(uintptr_t)bm->UserVa,
+                                               (LONG)bm->Width, (LONG)bm->Height, bm->BottomUp,
+                                               (LONG)ex0, (LONG)ey0, (LONG)ex1, (LONG)ey1,
+                                               (LONG)lx, (LONG)ly, ktext, ApexFontUiRegular,
+                                               dc->TextColorArgb, bg);
+                } APEX_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
+                    ok = FALSE;
+                } APEX_END;
+                return ok ? STATUS_SUCCESS : STATUS_ACCESS_VIOLATION;
             }
             case SYSCALL64_GDI_SET_DC_STATE: {
                 uint32_t pidx = gui64_cur_proc_idx();
@@ -2615,6 +2871,33 @@ static int64_t ki_dispatch_syscall64_impl(uint64_t ordinal, uint64_t a0, uint64_
                         dc->BkMode = (uint32_t)a2;
                         break;
                     case APEX64_GDI_PROP_SELECT_BRUSH: {
+                        if (a2 == APEX64_GDI_DEFAULT_BITMAP ||
+                            (a2 >= APEX64_GDI_BITMAP_BASE && a2 < APEX64_GDI_BITMAP_BASE + APEX64_MAX_GUI_BITMAPS)) {
+                            if (!dc->IsMemDc) return STATUS_INVALID_HANDLE;
+                            int32_t dc_idx = (int32_t)(dc - g_GuiDcs64);
+                            prev = dc->SelectedBitmap;
+                            if (a2 == APEX64_GDI_DEFAULT_BITMAP) {
+                                if (a3 != 0ULL && !gui64_copy_to_user(a3, &prev, sizeof(prev))) {
+                                    return STATUS_ACCESS_VIOLATION;
+                                }
+                                gui64_dc_unselect_bitmap(pidx, dc);
+                                return STATUS_SUCCESS;
+                            }
+                            GUI64_BITMAP *bm = gui64_find_bitmap(pidx, a2);
+                            if (!bm) return STATUS_INVALID_HANDLE;
+                            if (bm->SelectedByDc >= 0 && bm->SelectedByDc != dc_idx) {
+                                return STATUS_SHARING_VIOLATION;
+                            }
+                            if (a3 != 0ULL && !gui64_copy_to_user(a3, &prev, sizeof(prev))) {
+                                return STATUS_ACCESS_VIOLATION;
+                            }
+                            if (bm->SelectedByDc != dc_idx) {
+                                gui64_dc_unselect_bitmap(pidx, dc);
+                                dc->SelectedBitmap = a2;
+                                bm->SelectedByDc = dc_idx;
+                            }
+                            return STATUS_SUCCESS;
+                        }
                         uint32_t dummy = 0U;
                         if (!gui64_resolve_brush(pidx, a2, &dummy, NULL)) return STATUS_INVALID_HANDLE;
                         prev = dc->SelectedBrush;
@@ -2659,11 +2942,13 @@ static int64_t ki_dispatch_syscall64_impl(uint64_t ordinal, uint64_t a0, uint64_
                 st_out.ActiveWindows = 0U;
                 st_out.ActiveBrushes = 0U;
                 st_out.ActiveDcs     = 0U;
-                gui64_count_active(&st_out.ActiveWindows, &st_out.ActiveBrushes, &st_out.ActiveDcs);
+                uint32_t active_bm = 0U, active_rg = 0U;
+                gui64_count_active_all(&st_out.ActiveWindows, &st_out.ActiveBrushes, &st_out.ActiveDcs,
+                                       &active_bm, &active_rg);
                 PVIDEO_MODE_INFO vm = VideoGetModeInfo();
                 st_out.ScreenWidth  = vm ? (uint32_t)vm->Width : 0U;
                 st_out.ScreenHeight = vm ? (uint32_t)vm->Height : 0U;
-                st_out.Reserved     = 0U;
+                st_out.Reserved     = ((active_rg & 0xFFFFU) << 16) | (active_bm & 0xFFFFU);
                 if (!gui64_copy_to_user(a0, &st_out, sizeof(st_out))) return STATUS_ACCESS_VIOLATION;
                 return STATUS_SUCCESS;
             }
@@ -2706,6 +2991,335 @@ static int64_t ki_dispatch_syscall64_impl(uint64_t ordinal, uint64_t a0, uint64_
                 if (a2 != 0ULL && !gui64_copy_to_user(a2, &res_hw, sizeof(res_hw))) {
                     return STATUS_ACCESS_VIOLATION;
                 }
+                return STATUS_SUCCESS;
+            }
+            case SYSCALL64_GDI_CREATE_MEM_DC: {
+                /* a0=optional ref hdc (0 allowed), a1=out_hdc_ptr */
+                uint32_t pidx = gui64_cur_proc_idx();
+                if (a0 != 0ULL && !gui64_find_dc(pidx, a0)) return STATUS_INVALID_HANDLE;
+                uint32_t slot = APEX64_MAX_GUI_DCS;
+                for (uint32_t i = 0; i < APEX64_MAX_GUI_DCS; ++i) {
+                    if (!g_GuiDcs64[i].InUse) { slot = i; break; }
+                }
+                if (slot == APEX64_MAX_GUI_DCS) return STATUS_NO_MEMORY;
+                uint64_t h = APEX64_GDI_DC_BASE + (uint64_t)slot;
+                g_GuiDcs64[slot].InUse          = TRUE;
+                g_GuiDcs64[slot].IsPaintDc      = FALSE;
+                g_GuiDcs64[slot].IsMemDc        = TRUE;
+                g_GuiDcs64[slot].HasClip        = FALSE;
+                g_GuiDcs64[slot].ClipEmpty      = FALSE;
+                g_GuiDcs64[slot].OwnerProcIdx   = pidx;
+                g_GuiDcs64[slot].Hwnd           = 0;
+                g_GuiDcs64[slot].TextColorArgb  = 0xFF000000U;
+                g_GuiDcs64[slot].BkColorArgb    = 0xFFFFFFFFU;
+                g_GuiDcs64[slot].BkMode         = 2U; /* OPAQUE */
+                g_GuiDcs64[slot].SelectedBrush  = APEX64_GDI_STOCK_BASE;
+                g_GuiDcs64[slot].SelectedBitmap = APEX64_GDI_DEFAULT_BITMAP;
+                g_GuiDcs64[slot].ClipLeft       = 0;
+                g_GuiDcs64[slot].ClipTop        = 0;
+                g_GuiDcs64[slot].ClipRight      = 0;
+                g_GuiDcs64[slot].ClipBottom     = 0;
+                if (!gui64_copy_to_user(a1, &h, sizeof(h))) {
+                    g_GuiDcs64[slot].InUse = FALSE;
+                    return STATUS_ACCESS_VIOLATION;
+                }
+                return STATUS_SUCCESS;
+            }
+            case SYSCALL64_GDI_CREATE_BITMAP: {
+                /* a0=req_ptr, a1=out_hbm_ptr, a2=optional out_bits_va_ptr, a3=optional ref_hdc */
+                uint32_t pidx = gui64_cur_proc_idx();
+                if (a3 != 0ULL && !gui64_find_dc(pidx, a3)) return STATUS_INVALID_HANDLE;
+                APEX64_CREATE_BMP_REQ req;
+                req.Width = 0; req.Height = 0; req.Bpp = 0U; req.Flags = 0U;
+                if (!gui64_copy_from_user(a0, &req, sizeof(req))) return STATUS_ACCESS_VIOLATION;
+                if (req.Bpp != 32U || req.Width < 1 || req.Width > APEX64_MAX_BMP_DIM) {
+                    return STATUS_INVALID_PARAMETER;
+                }
+                if (req.Height == 0 || req.Height == (int32_t)0x80000000U) {
+                    return STATUS_INVALID_PARAMETER;
+                }
+                BOOLEAN is_dib = ((req.Flags & APEX64_BMP_FLAG_DIB) != 0U) ? TRUE : FALSE;
+                int64_t h64 = (int64_t)req.Height;
+                int64_t abs_h = (h64 < 0) ? -h64 : h64;
+                if (!is_dib && h64 < 0) return STATUS_INVALID_PARAMETER;
+                if (abs_h < 1 || abs_h > (int64_t)APEX64_MAX_BMP_DIM) {
+                    return STATUS_INVALID_PARAMETER;
+                }
+                uint64_t raw_bytes = (uint64_t)(uint32_t)req.Width * (uint64_t)abs_h * 4ULL;
+                if (raw_bytes == 0ULL || raw_bytes > APEX64_MAX_BMP_BYTES) {
+                    return STATUS_INVALID_PARAMETER;
+                }
+                SIZE_T mapped = (SIZE_T)((raw_bytes + 4095ULL) & ~4095ULL);
+                uint64_t proc_used = 0ULL;
+                uint32_t slot = APEX64_MAX_GUI_BITMAPS;
+                for (uint32_t i = 0; i < APEX64_MAX_GUI_BITMAPS; ++i) {
+                    if (g_GuiBitmaps64[i].InUse) {
+                        if (g_GuiBitmaps64[i].OwnerProcIdx == pidx) {
+                            proc_used += (uint64_t)g_GuiBitmaps64[i].MappedBytes;
+                        }
+                    } else if (slot == APEX64_MAX_GUI_BITMAPS) {
+                        slot = i;
+                    }
+                }
+                if (slot == APEX64_MAX_GUI_BITMAPS || proc_used + (uint64_t)mapped > APEX64_MAX_PROC_BMP_BYTES) {
+                    return STATUS_NO_MEMORY;
+                }
+                uint64_t user_va = 0ULL;
+                NTSTATUS ast = Mm64AllocUserRegionAuto(0ULL, mapped,
+                                                       PAGE64_PRESENT | PAGE64_RW | PAGE64_USER | PAGE64_NX,
+                                                       &user_va);
+                if (!NT_SUCCESS(ast) || user_va == 0ULL) return STATUS_NO_MEMORY;
+                volatile BOOLEAN ok = TRUE;
+                APEX_TRY {
+                    ProbeForWrite((void *)(uintptr_t)user_va, mapped, 8U);
+                    uint64_t *p64 = (uint64_t *)(uintptr_t)user_va;
+                    SIZE_T qwords = mapped / 8U;
+                    for (SIZE_T q = 0; q < qwords; ++q) p64[q] = 0ULL;
+                } APEX_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
+                    ok = FALSE;
+                } APEX_END;
+                if (!ok) {
+                    Mm64FreeUserRegion(user_va, mapped);
+                    return STATUS_ACCESS_VIOLATION;
+                }
+                uint64_t hbm = APEX64_GDI_BITMAP_BASE + (uint64_t)slot;
+                if (!gui64_copy_to_user(a1, &hbm, sizeof(hbm)) ||
+                    (a2 != 0ULL && !gui64_copy_to_user(a2, &user_va, sizeof(user_va)))) {
+                    Mm64FreeUserRegion(user_va, mapped);
+                    return STATUS_ACCESS_VIOLATION;
+                }
+                g_GuiBitmaps64[slot].InUse        = TRUE;
+                g_GuiBitmaps64[slot].BottomUp     = (is_dib && h64 > 0) ? TRUE : FALSE;
+                g_GuiBitmaps64[slot].IsDib        = is_dib;
+                g_GuiBitmaps64[slot].OwnerProcIdx = pidx;
+                g_GuiBitmaps64[slot].Width        = req.Width;
+                g_GuiBitmaps64[slot].Height       = (int32_t)abs_h;
+                g_GuiBitmaps64[slot].SelectedByDc = -1;
+                g_GuiBitmaps64[slot].UserVa       = user_va;
+                g_GuiBitmaps64[slot].MappedBytes  = mapped;
+                return STATUS_SUCCESS;
+            }
+            case SYSCALL64_GDI_BITBLT: {
+                uint32_t pidx = gui64_cur_proc_idx();
+                APEX64_BITBLT_REQ req;
+                req.DstDc = 0ULL; req.DstX = 0; req.DstY = 0; req.W = 0; req.H = 0;
+                req.SrcDc = 0ULL; req.SrcX = 0; req.SrcY = 0; req.Rop = 0U; req.Pad = 0U;
+                if (!gui64_copy_from_user(a0, &req, sizeof(req))) return STATUS_ACCESS_VIOLATION;
+                if (req.W <= 0 || req.H <= 0) return STATUS_INVALID_PARAMETER;
+                GUI64_DC *dst_dc = gui64_find_dc(pidx, req.DstDc);
+                if (!dst_dc) return STATUS_INVALID_HANDLE;
+
+                if (req.Rop == APEX64_ROP_BLACKNESS || req.Rop == APEX64_ROP_WHITENESS ||
+                    req.Rop == APEX64_ROP_PATCOPY) {
+                    uint64_t hb = dst_dc->SelectedBrush;
+                    if (req.Rop == APEX64_ROP_BLACKNESS) hb = APEX64_GDI_STOCK_BASE + 4ULL;
+                    else if (req.Rop == APEX64_ROP_WHITENESS) hb = APEX64_GDI_STOCK_BASE + 0ULL;
+                    uint32_t argb = 0U;
+                    BOOLEAN is_null = FALSE;
+                    if (!gui64_resolve_brush(pidx, hb, &argb, &is_null)) return STATUS_INVALID_HANDLE;
+                    if (is_null) return STATUS_SUCCESS;
+                    return gui64_fill_dc_rect(pidx, dst_dc,
+                                              (int64_t)req.DstX, (int64_t)req.DstY,
+                                              (int64_t)req.DstX + (int64_t)req.W,
+                                              (int64_t)req.DstY + (int64_t)req.H, argb);
+                }
+
+                if (req.Rop != APEX64_ROP_SRCCOPY && req.Rop != APEX64_ROP_NOTSRCCOPY &&
+                    req.Rop != APEX64_ROP_SRCINVERT) {
+                    return STATUS_INVALID_PARAMETER;
+                }
+                GUI64_DC *src_dc = gui64_find_dc(pidx, req.SrcDc);
+                if (!src_dc || !src_dc->IsMemDc) return STATUS_INVALID_HANDLE;
+                GUI64_BITMAP *src_bm = gui64_find_bitmap(pidx, src_dc->SelectedBitmap);
+                if (!src_bm) return STATUS_SUCCESS;
+
+                int32_t ex0 = 0, ey0 = 0, ex1 = 0, ey1 = 0;
+                LONG cx = 0, cy = 0;
+                uint32_t ct = gui64_dc_effective_clip(pidx, dst_dc, &ex0, &ey0, &ex1, &ey1, &cx, &cy);
+                if (ct == APEX64_RGN_ERROR) return STATUS_INVALID_HANDLE;
+                if (ct == APEX64_RGN_NULLREGION) return STATUS_SUCCESS;
+
+                int64_t dx = (int64_t)req.DstX;
+                int64_t dy = (int64_t)req.DstY;
+                int64_t sx = (int64_t)req.SrcX;
+                int64_t sy = (int64_t)req.SrcY;
+                int64_t w  = (int64_t)req.W;
+                int64_t h  = (int64_t)req.H;
+
+                if (dx < (int64_t)ex0) { int64_t d = (int64_t)ex0 - dx; dx = (int64_t)ex0; sx += d; w -= d; }
+                if (dy < (int64_t)ey0) { int64_t d = (int64_t)ey0 - dy; dy = (int64_t)ey0; sy += d; h -= d; }
+                if (sx < 0)            { int64_t d = -sx; sx = 0; dx += d; w -= d; }
+                if (sy < 0)            { int64_t d = -sy; sy = 0; dy += d; h -= d; }
+                if (w <= 0 || h <= 0) return STATUS_SUCCESS;
+
+                if (dx + w > (int64_t)ex1)            w = (int64_t)ex1 - dx;
+                if (dy + h > (int64_t)ey1)            h = (int64_t)ey1 - dy;
+                if (sx + w > (int64_t)src_bm->Width)  w = (int64_t)src_bm->Width - sx;
+                if (sy + h > (int64_t)src_bm->Height) h = (int64_t)src_bm->Height - sy;
+                if (w <= 0 || h <= 0) return STATUS_SUCCESS;
+
+                SIZE_T src_bytes = (SIZE_T)src_bm->Width * (SIZE_T)src_bm->Height * 4U;
+                if (!dst_dc->IsMemDc) {
+                    volatile BOOLEAN ok = TRUE;
+                    APEX_TRY {
+                        ProbeForRead((const void *)(uintptr_t)src_bm->UserVa, src_bytes, 4U);
+                        Win32kBlitBufferClipped(dst_dc->Hwnd,
+                                                cx + (LONG)dx, cy + (LONG)dy,
+                                                (LONG)w, (LONG)h,
+                                                (const uint32_t *)(uintptr_t)src_bm->UserVa,
+                                                (LONG)src_bm->Width, (LONG)src_bm->Height,
+                                                src_bm->BottomUp,
+                                                (LONG)sx, (LONG)sy, req.Rop);
+                    } APEX_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
+                        ok = FALSE;
+                    } APEX_END;
+                    return ok ? STATUS_SUCCESS : STATUS_ACCESS_VIOLATION;
+                }
+
+                GUI64_BITMAP *dst_bm = gui64_find_bitmap(pidx, dst_dc->SelectedBitmap);
+                if (!dst_bm) return STATUS_SUCCESS;
+                SIZE_T dst_bytes = (SIZE_T)dst_bm->Width * (SIZE_T)dst_bm->Height * 4U;
+                BOOLEAN rev_y = (src_bm == dst_bm && dy > sy) ? TRUE : FALSE;
+                BOOLEAN rev_x = (src_bm == dst_bm && dy == sy && dx > sx) ? TRUE : FALSE;
+                volatile BOOLEAN ok = TRUE;
+                APEX_TRY {
+                    ProbeForRead((const void *)(uintptr_t)src_bm->UserVa, src_bytes, 4U);
+                    ProbeForWrite((void *)(uintptr_t)dst_bm->UserVa, dst_bytes, 4U);
+                    const uint32_t *spix = (const uint32_t *)(uintptr_t)src_bm->UserVa;
+                    uint32_t       *dpix = (uint32_t *)(uintptr_t)dst_bm->UserVa;
+                    int32_t sw = src_bm->Width, sh = src_bm->Height;
+                    int32_t dw = dst_bm->Width, dh = dst_bm->Height;
+                    int32_t cw = (int32_t)w, ch = (int32_t)h;
+                    for (int32_t ri = 0; ri < ch; ++ri) {
+                        int32_t r = rev_y ? (ch - 1 - ri) : ri;
+                        int32_t svy = (int32_t)sy + r;
+                        int32_t dvy = (int32_t)dy + r;
+                        int32_t smy = src_bm->BottomUp ? (sh - 1 - svy) : svy;
+                        int32_t dmy = dst_bm->BottomUp ? (dh - 1 - dvy) : dvy;
+                        const uint32_t *srow = spix + (SIZE_T)smy * (SIZE_T)sw;
+                        uint32_t       *drow = dpix + (SIZE_T)dmy * (SIZE_T)dw;
+                        for (int32_t ci = 0; ci < cw; ++ci) {
+                            int32_t c = rev_x ? (cw - 1 - ci) : ci;
+                            uint32_t sp = srow[(int32_t)sx + c];
+                            uint32_t *dp = &drow[(int32_t)dx + c];
+                            if (req.Rop == APEX64_ROP_SRCCOPY) {
+                                *dp = sp;
+                            } else if (req.Rop == APEX64_ROP_NOTSRCCOPY) {
+                                *dp = (~sp) | 0xFF000000U;
+                            } else {
+                                *dp = (*dp ^ sp) | 0xFF000000U;
+                            }
+                        }
+                    }
+                } APEX_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
+                    ok = FALSE;
+                } APEX_END;
+                return ok ? STATUS_SUCCESS : STATUS_ACCESS_VIOLATION;
+            }
+            case SYSCALL64_GDI_CLIP_OP: {
+                uint32_t pidx = gui64_cur_proc_idx();
+                if (a0 == APEX64_CLIP_OP_CREATE_RECT_RGN) {
+                    int32_t rc[4] = { 0, 0, 0, 0 };
+                    if (!gui64_copy_from_user(a1, rc, sizeof(rc))) return STATUS_ACCESS_VIOLATION;
+                    if (rc[0] > rc[2]) { int32_t t = rc[0]; rc[0] = rc[2]; rc[2] = t; }
+                    if (rc[1] > rc[3]) { int32_t t = rc[1]; rc[1] = rc[3]; rc[3] = t; }
+                    uint32_t slot = APEX64_MAX_GUI_RGNS;
+                    for (uint32_t i = 0; i < APEX64_MAX_GUI_RGNS; ++i) {
+                        if (!g_GuiRgns64[i].InUse) { slot = i; break; }
+                    }
+                    if (slot == APEX64_MAX_GUI_RGNS) return STATUS_NO_MEMORY;
+                    uint64_t hrgn = APEX64_GDI_RGN_BASE + (uint64_t)slot;
+                    if (!gui64_copy_to_user(a2, &hrgn, sizeof(hrgn))) return STATUS_ACCESS_VIOLATION;
+                    g_GuiRgns64[slot].InUse        = TRUE;
+                    g_GuiRgns64[slot].IsEmpty      = (rc[0] == rc[2] || rc[1] == rc[3]) ? TRUE : FALSE;
+                    g_GuiRgns64[slot].OwnerProcIdx = pidx;
+                    g_GuiRgns64[slot].Left         = rc[0];
+                    g_GuiRgns64[slot].Top          = rc[1];
+                    g_GuiRgns64[slot].Right        = rc[2];
+                    g_GuiRgns64[slot].Bottom       = rc[3];
+                    return STATUS_SUCCESS;
+                } else if (a0 == APEX64_CLIP_OP_SELECT_RGN) {
+                    GUI64_DC *dc = gui64_find_dc(pidx, a1);
+                    if (!dc) return STATUS_INVALID_HANDLE;
+                    if (a2 == 0ULL) {
+                        dc->HasClip   = FALSE;
+                        dc->ClipEmpty = FALSE;
+                    } else {
+                        GUI64_RGN *rg = gui64_find_rgn(pidx, a2);
+                        if (!rg) return STATUS_INVALID_HANDLE;
+                        dc->HasClip    = TRUE;
+                        dc->ClipEmpty  = rg->IsEmpty;
+                        dc->ClipLeft   = rg->Left;
+                        dc->ClipTop    = rg->Top;
+                        dc->ClipRight  = rg->Right;
+                        dc->ClipBottom = rg->Bottom;
+                    }
+                    uint32_t rtype = gui64_dc_effective_clip(pidx, dc, NULL, NULL, NULL, NULL, NULL, NULL);
+                    if (a3 != 0ULL && !gui64_copy_to_user(a3, &rtype, sizeof(rtype))) {
+                        return STATUS_ACCESS_VIOLATION;
+                    }
+                    return STATUS_SUCCESS;
+                } else if (a0 == APEX64_CLIP_OP_INTERSECT_RECT) {
+                    GUI64_DC *dc = gui64_find_dc(pidx, a1);
+                    if (!dc) return STATUS_INVALID_HANDLE;
+                    int32_t rc[4] = { 0, 0, 0, 0 };
+                    if (!gui64_copy_from_user(a2, rc, sizeof(rc))) return STATUS_ACCESS_VIOLATION;
+                    if (rc[2] <= rc[0] || rc[3] <= rc[1]) {
+                        dc->HasClip    = TRUE;
+                        dc->ClipEmpty  = TRUE;
+                        dc->ClipLeft   = 0;
+                        dc->ClipTop    = 0;
+                        dc->ClipRight  = 0;
+                        dc->ClipBottom = 0;
+                    } else if (!dc->HasClip) {
+                        dc->HasClip    = TRUE;
+                        dc->ClipEmpty  = FALSE;
+                        dc->ClipLeft   = rc[0];
+                        dc->ClipTop    = rc[1];
+                        dc->ClipRight  = rc[2];
+                        dc->ClipBottom = rc[3];
+                    } else if (!dc->ClipEmpty) {
+                        if (rc[0] > dc->ClipLeft)   dc->ClipLeft   = rc[0];
+                        if (rc[1] > dc->ClipTop)    dc->ClipTop    = rc[1];
+                        if (rc[2] < dc->ClipRight)  dc->ClipRight  = rc[2];
+                        if (rc[3] < dc->ClipBottom) dc->ClipBottom = rc[3];
+                        if (dc->ClipRight <= dc->ClipLeft || dc->ClipBottom <= dc->ClipTop) {
+                            dc->ClipEmpty = TRUE;
+                        }
+                    }
+                    uint32_t rtype = gui64_dc_effective_clip(pidx, dc, NULL, NULL, NULL, NULL, NULL, NULL);
+                    if (a3 != 0ULL && !gui64_copy_to_user(a3, &rtype, sizeof(rtype))) {
+                        return STATUS_ACCESS_VIOLATION;
+                    }
+                    return STATUS_SUCCESS;
+                } else if (a0 == APEX64_CLIP_OP_GET_CLIP_BOX) {
+                    GUI64_DC *dc = gui64_find_dc(pidx, a1);
+                    if (!dc) return STATUS_INVALID_HANDLE;
+                    int32_t rc[4] = { 0, 0, 0, 0 };
+                    uint32_t rtype = gui64_dc_effective_clip(pidx, dc, &rc[0], &rc[1], &rc[2], &rc[3], NULL, NULL);
+                    if (!gui64_copy_to_user(a2, rc, sizeof(rc))) return STATUS_ACCESS_VIOLATION;
+                    if (a3 != 0ULL && !gui64_copy_to_user(a3, &rtype, sizeof(rtype))) {
+                        return STATUS_ACCESS_VIOLATION;
+                    }
+                    return STATUS_SUCCESS;
+                }
+                return STATUS_INVALID_PARAMETER;
+            }
+            case SYSCALL64_GDI_TEXT_EXTENT: {
+                uint32_t pidx = gui64_cur_proc_idx();
+                if (!gui64_find_dc(pidx, a0)) return STATUS_INVALID_HANDLE;
+                SIZE_T len = (SIZE_T)a2;
+                if (len > 127U) len = 127U;
+                char ktext[128];
+                for (SIZE_T i = 0; i < sizeof(ktext); ++i) ktext[i] = '\0';
+                if (len > 0U) {
+                    if (!gui64_copy_from_user(a1, ktext, len)) return STATUS_ACCESS_VIOLATION;
+                    ktext[len] = '\0';
+                }
+                int32_t sz[2];
+                sz[0] = (len > 0U) ? (int32_t)EngMeasureTextWidth(ktext, ApexFontUiRegular) : 0;
+                sz[1] = (int32_t)EngGetFontLineHeight(ApexFontUiRegular);
+                if (!gui64_copy_to_user(a3, sz, sizeof(sz))) return STATUS_ACCESS_VIOLATION;
                 return STATUS_SUCCESS;
             }
             default:

@@ -352,6 +352,11 @@ typedef struct _APEX64_CREATE_PROC_OUT {
 #define SYSCALL64_USER_WAIT_EVENT        0x1014U
 #define SYSCALL64_GDI_QUERY_STATS        0x1015U
 #define SYSCALL64_USER_FOCUS_OP          0x1016U
+#define SYSCALL64_GDI_CREATE_MEM_DC      0x1017U
+#define SYSCALL64_GDI_CREATE_BITMAP      0x1018U
+#define SYSCALL64_GDI_BITBLT             0x1019U
+#define SYSCALL64_GDI_CLIP_OP            0x101AU
+#define SYSCALL64_GDI_TEXT_EXTENT        0x101BU
 
 #define APEX64_FOCUS_OP_GET_FOCUS        0ULL
 #define APEX64_FOCUS_OP_SET_FOCUS        1ULL
@@ -359,7 +364,16 @@ typedef struct _APEX64_CREATE_PROC_OUT {
 
 #define APEX64_GDI_BRUSH_BASE            0x6000ULL
 #define APEX64_GDI_DC_BASE               0x6100ULL
+#define APEX64_GDI_BITMAP_BASE           0x6200ULL
+#define APEX64_GDI_RGN_BASE              0x6300ULL
 #define APEX64_GDI_STOCK_BASE            0x6F00ULL
+#define APEX64_GDI_DEFAULT_BITMAP        0x6F10ULL
+
+#define APEX64_BMP_FLAG_DIB              0x00000001U
+#define APEX64_CLIP_OP_CREATE_RECT_RGN   0ULL
+#define APEX64_CLIP_OP_SELECT_RGN        1ULL
+#define APEX64_CLIP_OP_INTERSECT_RECT    2ULL
+#define APEX64_CLIP_OP_GET_CLIP_BOX      3ULL
 #define APEX64_GDI_PROP_TEXT_COLOR       0ULL
 #define APEX64_GDI_PROP_BK_COLOR         1ULL
 #define APEX64_GDI_PROP_BK_MODE          2ULL
@@ -394,7 +408,29 @@ typedef struct _APEX64_GUI_STATS {
     uint32_t Reserved;
 } APEX64_GUI_STATS;
 
+typedef struct _APEX64_CREATE_BMP_REQ {
+    int32_t  Width;
+    int32_t  Height;
+    uint32_t Bpp;
+    uint32_t Flags;
+} APEX64_CREATE_BMP_REQ;
+
+typedef struct _APEX64_BITBLT_REQ {
+    uint64_t DstDc;
+    int32_t  DstX;
+    int32_t  DstY;
+    int32_t  W;
+    int32_t  H;
+    uint64_t SrcDc;
+    int32_t  SrcX;
+    int32_t  SrcY;
+    uint32_t Rop;
+    uint32_t Pad;
+} APEX64_BITBLT_REQ;
+
 void Win32k64QueryLastProcessLeaks(uint32_t *out_wins, uint32_t *out_brushes, uint32_t *out_dcs);
+void Win32k64QueryLastProcessGdiLeaks(uint32_t *out_wins, uint32_t *out_brushes, uint32_t *out_dcs,
+                                      uint32_t *out_bitmaps, uint32_t *out_rgns);
 void Win32k64ResetAllState(void);
 void Ps64QueryResourceCounts(uint32_t *out_files, uint32_t *out_pipes, uint32_t *out_procs);
 uint32_t Ps64QueryActiveSyncCount(void);

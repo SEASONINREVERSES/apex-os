@@ -1169,6 +1169,149 @@ M25_PERSIST_EOF
     return 0
 }
 
+verify_m26_log() {
+    local log="$1"
+    if [ ! -f "${log}" ]; then
+        echo "[VERIFY_QEMU_M26] Missing log file: ${log}" >&2
+        return 1
+    fi
+    local clean
+    clean="$(tr -d '\r' < "${log}")"
+
+    local required=(
+        '[M26_NEG] bad_dib=10 sel_del=0 dual_dc=0 win_sel=0 bad_dc=2 bad_rop=3 cycle36=OK stale_err=1400 lb_oob=OK ro_edit=OK'
+        '[M26_DIB] td=OK bu=OK selfblit4=OK negclamp=OK rop=OK clip=OK textext=OK'
+        '[M26_READY] td=120x80 bu=100x80 off=140x80 ctrls=7 lb=12'
+        '[M26_BTN_APPLY] clicks=1 locked=0 edit=hiacz en_chg=5'
+        '[M26_BTN_SPACE] add_clicks=1 lb_cnt=13 focus_id=102'
+        '[M26_LIST_SCROLL] sel=12 top=7 sb_top5=1 item=hiacz sel_chg=4'
+        '[M26_OCCLUDED] overlay=OK bubble_key=O main_repaint=1'
+        '[EXTM26] PASS wins=0 brushes=0 dcs=0 bmps=0 rgns=0'
+        '[EXTM26_64] Bitmap GUI & reusable controls PASS (0 leaked windows, 0 leaked brushes, 0 leaked dcs, 0 leaked bitmaps, 0 leaked rgns, 0 leaked pages)'
+        '[CI64] Guest completion signal: PASS (isa-debug-exit=33)'
+    )
+    local m
+    for m in "${required[@]}"; do
+        if ! printf '%s\n' "${clean}" | grep -Fq "${m}"; then
+            echo "[VERIFY_QEMU_M26] Missing required marker: ${m}" >&2
+            return 1
+        fi
+    done
+
+    local forbidden=(
+        '[EXTM26] FAIL'
+        '[EXTM26_64] FAIL'
+        '*** STOP:'
+        'DOUBLE KERNEL EXCEPTION'
+    )
+    for m in "${forbidden[@]}"; do
+        if printf '%s\n' "${clean}" | grep -Fq "${m}"; then
+            echo "[VERIFY_QEMU_M26] Forbidden error marker found: ${m}" >&2
+            return 1
+        fi
+    done
+
+    local seq=(
+        '[M26_NEG]'
+        '[M26_DIB]'
+        '[M26_READY]'
+        '[M26_BTN_APPLY]'
+        '[M26_BTN_SPACE]'
+        '[M26_LIST_SCROLL]'
+        '[M26_OCCLUDED]'
+        '[EXTM26] PASS'
+        '[EXTM26_64] Bitmap GUI & reusable controls PASS'
+    )
+    local prev_ln=0 cur_ln
+    for m in "${seq[@]}"; do
+        cur_ln="$(printf '%s\n' "${clean}" | grep -Fn "${m}" | head -n 1 | cut -d: -f1)"
+        if [ -z "${cur_ln}" ] || [ "${cur_ln}" -le "${prev_ln}" ]; then
+            echo "[VERIFY_QEMU_M26] Out-of-order marker: ${m} (line ${cur_ln:-none} <= ${prev_ln})" >&2
+            return 1
+        fi
+        prev_ln="${cur_ln}"
+    done
+    return 0
+}
+
+run_m26_self_test() {
+    local good_log="${1:-}"
+    local tmpdir
+    tmpdir="$(mktemp -d)"
+    trap 'rm -rf "${tmpdir}"' RETURN
+
+    if [ -z "${good_log}" ] || [ ! -f "${good_log}" ]; then
+        good_log="${tmpdir}/good_m26.log"
+        cat << 'M26_GOOD_EOF' > "${good_log}"
+[M26_NEG] bad_dib=10 sel_del=0 dual_dc=0 win_sel=0 bad_dc=2 bad_rop=3 cycle36=OK stale_err=1400 lb_oob=OK ro_edit=OK
+[M26_DIB] td=OK bu=OK selfblit4=OK negclamp=OK rop=OK clip=OK textext=OK
+[M26_READY] td=120x80 bu=100x80 off=140x80 ctrls=7 lb=12
+[M26_BTN_APPLY] clicks=1 locked=0 edit=hiacz en_chg=5
+[M26_BTN_SPACE] add_clicks=1 lb_cnt=13 focus_id=102
+[M26_LIST_SCROLL] sel=12 top=7 sb_top5=1 item=hiacz sel_chg=4
+[M26_OCCLUDED] overlay=OK bubble_key=O main_repaint=1
+[EXTM26] PASS wins=0 brushes=0 dcs=0 bmps=0 rgns=0
+[EXTM26_64] Bitmap GUI & reusable controls PASS (0 leaked windows, 0 leaked brushes, 0 leaked dcs, 0 leaked bitmaps, 0 leaked rgns, 0 leaked pages)
+[CI64] Guest completion signal: PASS (isa-debug-exit=33)
+M26_GOOD_EOF
+    fi
+
+    if ! verify_m26_log "${good_log}"; then
+        echo "[HARNESS_SELF_TEST_M26] FAIL: good M26 log was rejected" >&2; return 1
+    fi
+
+    # 1. Invalid DIB rejection count regression (bad_dib=10 -> 9)
+    sed 's/bad_dib=10/bad_dib=9/' "${good_log}" > "${tmpdir}/m1.log"
+    if verify_m26_log "${tmpdir}/m1.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M26] FAIL: bad_dib regression not rejected" >&2; return 1
+    fi
+
+    # 2. Selected-bitmap deletion guard regression (sel_del=0 -> 1)
+    sed 's/sel_del=0/sel_del=1/' "${good_log}" > "${tmpdir}/m2.log"
+    if verify_m26_log "${tmpdir}/m2.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M26] FAIL: sel_del regression not rejected" >&2; return 1
+    fi
+
+    # 3. 4-direction overlapping self-blit regression
+    sed 's/selfblit4=OK/selfblit4=FAIL/' "${good_log}" > "${tmpdir}/m3.log"
+    if verify_m26_log "${tmpdir}/m3.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M26] FAIL: selfblit4 regression not rejected" >&2; return 1
+    fi
+
+    # 4. Disabled button click swallow regression (locked=0 -> 1)
+    sed 's/locked=0/locked=1/' "${good_log}" > "${tmpdir}/m4.log"
+    if verify_m26_log "${tmpdir}/m4.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M26] FAIL: disabled button click not rejected" >&2; return 1
+    fi
+
+    # 5. TAB+SPACE keyboard button / listbox add regression (lb_cnt=13 -> 12)
+    sed 's/lb_cnt=13/lb_cnt=12/' "${good_log}" > "${tmpdir}/m5.log"
+    if verify_m26_log "${tmpdir}/m5.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M26] FAIL: lb_cnt regression not rejected" >&2; return 1
+    fi
+
+    # 6. Listbox scrollbar scrollback regression (sb_top5=1 -> 0)
+    sed 's/sb_top5=1/sb_top5=0/' "${good_log}" > "${tmpdir}/m6.log"
+    if verify_m26_log "${tmpdir}/m6.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M26] FAIL: listbox scroll regression not rejected" >&2; return 1
+    fi
+
+    # 7. Missing occlusion repaint marker
+    grep -Fv '[M26_OCCLUDED]' "${good_log}" > "${tmpdir}/m7.log" || true
+    if verify_m26_log "${tmpdir}/m7.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M26] FAIL: missing [M26_OCCLUDED] not rejected" >&2; return 1
+    fi
+
+    # 8. Leaked bitmap handle (bmps=0 -> bmps=1)
+    sed '/\[EXTM26\] PASS/s/bmps=0/bmps=1/' "${good_log}" > "${tmpdir}/m8.log"
+    if verify_m26_log "${tmpdir}/m8.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M26] FAIL: leaked bmps=1 not rejected" >&2; return 1
+    fi
+
+    echo "[HARNESS_SELF_TEST_M26] PASS (8/8 negative M26 log mutations rejected)"
+    return 0
+}
+
 case "${1:-}" in
     --self-test)
         run_self_test "${2:-}"
@@ -1226,8 +1369,15 @@ case "${1:-}" in
     --m25-self-test)
         run_m25_self_test "${2:-}" "${3:-}"
         ;;
+    --m26)
+        verify_m26_log "${2:-}"
+        echo "[VERIFY_QEMU_M26] PASS: all required Milestone 26 bitmap GUI & controls markers verified"
+        ;;
+    --m26-self-test)
+        run_m26_self_test "${2:-}"
+        ;;
     "")
-        echo "Usage: $0 [--self-test|--i386|--i386-self-test|--i386-pae-no-nx|--i386-no-pae|--m20|--m20-self-test|--m21|--m21-self-test|--m23|--m23-self-test|--m24|--m24-self-test|--m25|--m25-self-test] <qemu_serial.log>" >&2
+        echo "Usage: $0 [--self-test|--i386|--i386-self-test|--i386-pae-no-nx|--i386-no-pae|--m20|--m20-self-test|--m21|--m21-self-test|--m23|--m23-self-test|--m24|--m24-self-test|--m25|--m25-self-test|--m26|--m26-self-test] <qemu_serial.log>" >&2
         exit 2
         ;;
     *)

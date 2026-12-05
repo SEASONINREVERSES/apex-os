@@ -348,7 +348,7 @@ jobs:
           test -f build/amd64/EXTM24.EXE
           test -f build/amd64/EXTM24C.EXE
           M24_LOG=""
-          for cand in build/qemu_serial_amd64.log build/qemu_serial.log build/amd64/qemu_amd64_serial.log build/amd64/qemu_amd64.log build/amd64/qemu_serial.log qemu_amd64.log; do
+          for cand in qemu_serial.log build/qemu_serial_amd64.log build/qemu_serial.log build/amd64/qemu_amd64_serial.log build/amd64/qemu_amd64.log build/amd64/qemu_serial.log qemu_amd64.log; do
             if [ -f "$cand" ] && grep -Fq "[EXTM24_64]" "$cand"; then
               M24_LOG="$cand"
               break
@@ -376,7 +376,7 @@ jobs:
           test -f build/amd64/EXTM25.EXE
           test -f build/amd64/EXTM25C.EXE
           M25_B1=""
-          for cand in build/qemu_serial_amd64.log build/qemu_serial.log build/amd64/qemu_amd64_serial.log build/amd64/qemu_amd64.log build/amd64/qemu_serial.log qemu_amd64.log; do
+          for cand in qemu_serial.log build/qemu_serial_amd64.log build/qemu_serial.log build/amd64/qemu_amd64_serial.log build/amd64/qemu_amd64.log build/amd64/qemu_serial.log qemu_amd64.log; do
             if [ -f "$cand" ] && grep -Fq "[EXTM25_64] FAT32 namespace & CRT file operations PASS" "$cand"; then
               M25_B1="$cand"
               break
@@ -434,6 +434,60 @@ jobs:
           tr -d '\r' < "$M25_B1" | grep -E '\[M25_|\[EXTM25'
           tr -d '\r' < "$M25_B2" | grep -E '\[EXTM25'
 
+      - name: Run Milestone 26 bitmap GUI & reusable controls verification
+        run: |
+          set -euo pipefail
+          test -f build/amd64/EXTM26.EXE
+          M26_ISO=""
+          for cand in build/amd64/apex_os64.iso build/amd64/*.iso build/*amd64*.iso; do
+            if [ -f "$cand" ]; then
+              M26_ISO="$cand"
+              break
+            fi
+          done
+          if [ -z "$M26_ISO" ]; then
+            M26_ISO="$(find build -maxdepth 3 -type f -name '*amd64*.iso' 2>/dev/null | head -n 1 || true)"
+          fi
+          if [ -z "$M26_ISO" ]; then
+            test -f build/amd64/apex_krnl64.elf
+            mkdir -p build/amd64/m26_isodir/boot/grub
+            cp build/amd64/apex_krnl64.elf build/amd64/m26_isodir/boot/apex_krnl64.elf
+            cat << 'GRUB_EOF' > build/amd64/m26_isodir/boot/grub/grub.cfg
+          set timeout=0
+          set default=0
+          menuentry "Apex OS M26" {
+              multiboot /boot/apex_krnl64.elf
+              boot
+          }
+          GRUB_EOF
+            M26_ISO="build/amd64/apex_m26_amd64.iso"
+            grub-mkrescue -o "$M26_ISO" build/amd64/m26_isodir >/dev/null 2>&1
+          fi
+          test -f build/amd64/apex_disk64.img
+          cp build/amd64/apex_disk64.img build/amd64/apex_disk64_m26.img
+          echo "[M26_CI] Using ISO: $M26_ISO"
+          python3 -B tools/run_m26_qmp.py --self-test
+          python3 -B tools/run_m26_qmp.py --iso "$M26_ISO" --disk build/amd64/apex_disk64_m26.img --log build/amd64/qemu_m26_serial.log --out-dir build/amd64 --timeout 120
+          bash tools/verify_qemu_log.sh --m26 build/amd64/qemu_m26_serial.log
+          bash tools/verify_qemu_log.sh --m26-self-test build/amd64/qemu_m26_serial.log
+          tr -d '\r' < build/amd64/qemu_m26_serial.log | grep -E '\[M26_|\[EXTM26'
+
+      - name: Upload Milestone 26 bitmap GUI & controls logs and screendumps
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: m26-gui-bitmap-controls-artifacts
+          if-no-files-found: ignore
+          path: |
+            build/amd64/qemu_m26_serial.log
+            build/amd64/m26_frame0_desktop.ppm
+            build/amd64/m26_frame1_initial.ppm
+            build/amd64/m26_frame2_apply.ppm
+            build/amd64/m26_frame3_space.ppm
+            build/amd64/m26_frame4_listbox.ppm
+            build/amd64/m26_frame4b_occluded.ppm
+            build/amd64/m26_frame5_closed.ppm
+
       - name: Upload QEMU serial boot log
         if: always()
         uses: actions/upload-artifact@v4
@@ -458,12 +512,12 @@ jobs:
       - name: Publish coverage summary
         run: |
           cat << 'SUMMARY_EOF' | tee -a "$GITHUB_STEP_SUMMARY"
-          ### Apex OS CI Coverage Breakdown (v0.3.2-m25 — AMD64-First)
-          - **Support Policy:** **AMD64** primary (`ARCH ?= amd64`); **i386** frozen at tag `i386-freeze-v0.2.38c` (`42b154e`, Run #69). Prior verified runs: M22 (`v0.2.39-m22`, `f1b8414`, Run #70), M23 (`v0.3.0-m23`, `f64f32d`, Run #71), and M24 (`v0.3.1-m24`, `dd49763`, Run #72 — `20` passed, `1` skipped optional freeze check, `3m 15s`). Temporary i386 smoke checks active on `main` (`docs/CI_POLICY.md`, reassessment checkpoint at M28 `v0.3.5`).
+          ### Apex OS CI Coverage Breakdown (v0.3.3-m26 — AMD64-First)
+          - **Support Policy:** **AMD64** primary (`ARCH ?= amd64`); **i386** frozen at tag `i386-freeze-v0.2.38c` (`42b154e`, Run #69). Prior verified runs: M22 (`v0.2.39-m22`, `f1b8414`, Run #70), M23 (`v0.3.0-m23`, `f64f32d`, Run #71), M24 (`v0.3.1-m24`, `dd49763`, Run #72 — `20` passed, `1` skipped, `3m 15s`), and M25 (`v0.3.2-m25`, `2c5e846`, Run #75 — `21` passed, `1` skipped optional freeze check, `0` failed, `2m 58s`). Temporary i386 smoke checks active on `main` (`docs/CI_POLICY.md`, reassessment checkpoint at M28 `v0.3.5`).
           - **Host-Parser Coverage:** `make host-check` + 64-bit ASan+UBSan & `-m32` `host_ldrtest`, `host_ldrfuzz` (`20,000` ops), `host_pe32test` (raw `PeLoadImage`).
-          - **PE32+ DLL Exports (`303` unique):** `KERNEL32.DLL` (`108`, +14 stateless namespace/seek/find/CWD exports in M25), `MSVCRT.DLL` (`152`, +14 namespace & 64-bit positioning exports, buffered file writes, 32/64-bit seek, POSIX fds `3..18` in M25), `USER32.DLL` (`31`), `GDI32.DLL` (`12`); plus `116` declarative `.spec` stubs.
-          - **AMD64 Release Gates (Required):** `RELAY=1` & release builds, M1-M19 boot/security/W^X/NX/`XXD.EXE` exact oracle (`d3cf6bee...81a47`)/`EXTCKSUM` (`0xF1DB3B08`)/`EXTM17`-`EXTM19` (`18/18` log self-test), M20 GUI QMP (`6/6` PPM + `5/5` log self-test), **3x repeated fresh-disk hardened M21 integrated workflow** (`8/8` PPM + `8/8` log self-test), **M23 interactive dual-window PS/2 mouse & keyboard routing** (`EXTM23.EXE`, 7 PPM P6 frames, `8/8` PPM + `7/7` log self-test), **M24 blocking sync & full stdin/stdout/stderr redirection** (`EXTM24.EXE` + `EXTM24C.EXE` + `XXD.EXE` stdin oracle, `8/8` log self-test), and **M25 full-volume strict-8.3 FAT32 namespace & file operations** (`EXTM25.EXE` + `EXTM25C.EXE` + `XXD.EXE` subdir oracle, Boot 2 persistence, host `mcopy` check, `10/10` log self-test).
+          - **PE32+ DLL Exports (`324` unique):** `KERNEL32.DLL` (`108`), `MSVCRT.DLL` (`152`), `USER32.DLL` (`42`, +11 pure Ring 3 child-control exports in M26), `GDI32.DLL` (`22`, +10 stateless bitmap/clipping exports in M26; 2 PE sections `.text` + `.edata`); plus `116` declarative `.spec` stubs.
+          - **AMD64 Release Gates (Required):** `RELAY=1` & release builds (`check_pe64_imports.py` incl. `EXTM20`/`EXTM21`/`EXTM23`/`EXTM26`), M1-M19 boot/security/W^X/NX/`XXD.EXE` exact oracle (`d3cf6bee...81a47`)/`EXTCKSUM` (`0xF1DB3B08`)/`EXTM17`-`EXTM19` (`18/18` log self-test), M20 GUI QMP (`6/6` PPM + `5/5` log self-test), **3x repeated fresh-disk hardened M21 integrated workflow** (`8/8` PPM + `8/8` log self-test), **M23 interactive dual-window PS/2 mouse & keyboard routing** (`EXTM23.EXE`, 7 PPM P6 frames, `8/8` PPM + `7/7` log self-test), **M24 blocking sync & full stdin/stdout/stderr redirection** (`EXTM24.EXE` + `EXTM24C.EXE` + `XXD.EXE` stdin oracle, `8/8` log self-test), **M25 full-volume strict-8.3 FAT32 namespace & file operations** (`EXTM25.EXE` + `EXTM25C.EXE` + `XXD.EXE` subdir oracle, Boot 2 persistence, host `mcopy` check, `10/10` log self-test), and **M26 bitmap-backed GUI & reusable pure Ring 3 controls** (`EXTM26.EXE`, zero `KeUserModeCallback`, 7 PPM P6 frames, `8/8` PPM + `8/8` log self-test).
           - **i386 Temporary Smoke (Required while active):** `make ARCH=i386` + `qemu-system-i386` PAE+NX (`4/4` self-test), PAE-no-NX fallback, and no-PAE halt (`5/5` fallback self-test).
-          - **Negative Self-Test Total:** `87/87` synthetic log & PPM mutations rejected.
+          - **Negative Self-Test Total:** `103/103` synthetic log & PPM mutations rejected.
           SUMMARY_EOF
 

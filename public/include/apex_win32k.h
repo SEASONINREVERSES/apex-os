@@ -110,6 +110,11 @@ HWND     Win32kGetTopmostWindow(void);
 BOOLEAN  Win32kIsPointOccluded(HWND hwnd, LONG sx, LONG sy);
 void     Win32kFillRectClipped(HWND hwnd, LONG sx, LONG sy, LONG sw, LONG sh, uint32_t argb);
 void     Win32kDrawTextClipped(HWND hwnd, LONG sx, LONG sy, PCSTR text, uint32_t fg_argb, uint32_t bg_argb);
+void     Win32kDrawTextRectClipped(HWND hwnd, LONG clip_x0, LONG clip_y0, LONG clip_x1, LONG clip_y1,
+                                   LONG sx, LONG sy, PCSTR text, uint32_t fg_argb, uint32_t bg_argb);
+void     Win32kBlitBufferClipped(HWND hwnd, LONG dst_sx, LONG dst_sy, LONG w, LONG h,
+                                 const uint32_t *src_pixels, LONG src_w, LONG src_h,
+                                 BOOLEAN src_bottom_up, LONG src_x, LONG src_y, uint32_t rop);
 void     Win32kResetMessageQueue(void);
 
 /* Eng* 2D Software Rasterizer */

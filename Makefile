@@ -250,6 +250,7 @@ EXTM24_EXE   := $(BUILD_DIR)/EXTM24.EXE
 EXTM24C_EXE  := $(BUILD_DIR)/EXTM24C.EXE
 EXTM25_EXE   := $(BUILD_DIR)/EXTM25.EXE
 EXTM25C_EXE  := $(BUILD_DIR)/EXTM25C.EXE
+EXTM26_EXE   := $(BUILD_DIR)/EXTM26.EXE
 EXTCKSUM_EXE := $(BUILD_DIR)/EXTCKSUM.EXE
 M13_FIXTURE  := apps/ext_compat/m13_fixture.txt
 XXD_SRC      := third_party/xxd/xxd.c
@@ -418,7 +419,7 @@ $(USER32_BIN): $(USER32_ELF)
 	$(OBJCOPY) -O binary $< $@
 
 $(USER32_DLL): $(USER32_ELF) $(USER32_BIN) tools/mkpe64_dll.py
-	python3 tools/mkpe64_dll.py --image-base 0x188000000 USER32.DLL $(USER32_ELF) $(USER32_BIN) $(USER32_DLL) RegisterClassW RegisterClassExW UnregisterClassW CreateWindowExW DestroyWindow ShowWindow UpdateWindow GetMessageW PeekMessageW TranslateMessage DispatchMessageW DefWindowProcW PostMessageW SendMessageW PostQuitMessage BeginPaint EndPaint InvalidateRect FillRect GetClientRect GetDC ReleaseDC GetSystemMetrics GetWindowLongPtrW SetWindowLongPtrW LoadCursorW LoadIconW GetFocus SetFocus GetActiveWindow WindowFromPoint
+	python3 tools/mkpe64_dll.py --image-base 0x188000000 USER32.DLL $(USER32_ELF) $(USER32_BIN) $(USER32_DLL) RegisterClassW RegisterClassExW UnregisterClassW CreateWindowExW DestroyWindow ShowWindow UpdateWindow GetMessageW PeekMessageW TranslateMessage DispatchMessageW DefWindowProcW PostMessageW SendMessageW PostQuitMessage BeginPaint EndPaint InvalidateRect FillRect GetClientRect GetDC ReleaseDC GetSystemMetrics GetWindowLongPtrW SetWindowLongPtrW LoadCursorW LoadIconW GetFocus SetFocus GetActiveWindow WindowFromPoint SetWindowTextW GetWindowTextW GetWindowTextLengthW EnableWindow IsWindowEnabled GetDlgItem GetDlgCtrlID GetParent IsWindow SetCapture ReleaseCapture
 
 $(BUILD_DIR)/base/subsys/gdi32_pe64.o: base/subsys/gdi32_pe64.c
 	@mkdir -p $(dir $@)
@@ -431,7 +432,7 @@ $(GDI32_BIN): $(GDI32_ELF)
 	$(OBJCOPY) -O binary $< $@
 
 $(GDI32_DLL): $(GDI32_ELF) $(GDI32_BIN) tools/mkpe64_dll.py
-	python3 tools/mkpe64_dll.py --image-base 0x18A000000 GDI32.DLL $(GDI32_ELF) $(GDI32_BIN) $(GDI32_DLL) CreateSolidBrush DeleteObject GetStockObject SelectObject SetTextColor SetBkColor SetBkMode TextOutW TextOutA PatBlt Rectangle GetDeviceCaps
+	python3 tools/mkpe64_dll.py --image-base 0x18A000000 GDI32.DLL $(GDI32_ELF) $(GDI32_BIN) $(GDI32_DLL) CreateSolidBrush DeleteObject GetStockObject SelectObject SetTextColor SetBkColor SetBkMode TextOutW TextOutA PatBlt Rectangle GetDeviceCaps CreateCompatibleDC DeleteDC CreateCompatibleBitmap CreateDIBSection BitBlt CreateRectRgn SelectClipRgn IntersectClipRect GetClipBox GetTextExtentPoint32W
 
 $(XXD_EXE): $(XXD_SRC)
 	@mkdir -p $(dir $@)
@@ -508,14 +509,18 @@ $(EXTM25_EXE): apps/ext_compat/ext_m25.c
 	@mkdir -p $(dir $@)
 	x86_64-w64-mingw32-gcc -O2 -std=c11 -nostdlib -fno-builtin -fno-asynchronous-unwind-tables -e mainCRTStartup -Wl,--subsystem,console -Wl,--image-base,0x140000000 $< -lkernel32 -o $@
 
+$(EXTM26_EXE): apps/ext_compat/ext_m26.c
+	@mkdir -p $(dir $@)
+	x86_64-w64-mingw32-gcc -O2 -std=c11 -nostdlib -fno-builtin -fno-asynchronous-unwind-tables -e WinMainCRTStartup -Wl,--subsystem,windows -Wl,--image-base,0x140000000 $< -lkernel32 -luser32 -lgdi32 -o $@
+
 $(EXTHELLO_EXE): apps/ext_compat/ext_hello.c
 	@mkdir -p $(dir $@)
 	x86_64-w64-mingw32-gcc -O2 -nostdlib -fno-asynchronous-unwind-tables -e mainCRTStartup -Wl,--subsystem,console -Wl,--image-base,0x140000000 $< -lkernel32 -o $@
 	x86_64-w64-mingw32-objdump -p $@ | grep -E 'DLL Name|GetStdHandle|WriteConsoleA|SetLastError|GetLastError|GetTickCount64|ExitProcess'
 
-$(DISK_IMG): $(NATIVE_EXE) $(SYSTEM_HIV) $(CMD_EXE) $(GUI_EXE) $(KERNEL32_DLL) $(MSVCRT_DLL) $(USER32_DLL) $(GDI32_DLL) $(WIN32HEL_EXE) $(M13_FIXTURE) $(M16_FIXTURE) $(if $(HAVE_MINGW64),$(EXTHELLO_EXE) $(EXTMOD_DLL) $(EXTFAIL_DLL) $(EXTM12_EXE) $(EXTM17A_DLL) $(EXTM17F_DLL) $(EXTM17_EXE) $(EXTM18_EXE) $(EXTM19_EXE) $(EXTM19C_EXE) $(EXTM20_EXE) $(EXTM21_EXE) $(EXTM23_EXE) $(EXTM24_EXE) $(EXTM24C_EXE) $(EXTM25_EXE) $(EXTM25C_EXE) $(EXTCKSUM_EXE) $(if $(HAVE_XXD_SRC),$(XXD_EXE),),) $(FONTS_PAK) $(ICONS_PAK) tools/mkdisk.py
-	python3 tools/mkdisk.py $(NATIVE_EXE) $(SYSTEM_HIV) $(DISK_IMG) $(CMD_EXE) $(GUI_EXE) --fonts-pak $(FONTS_PAK) --icons-pak $(ICONS_PAK) --extra KERNEL32.DLL=$(KERNEL32_DLL) --extra MSVCRT.DLL=$(MSVCRT_DLL) --extra USER32.DLL=$(USER32_DLL) --extra GDI32.DLL=$(GDI32_DLL) --extra WIN32HEL.EXE=$(WIN32HEL_EXE) --extra M13FIX.TXT=$(M13_FIXTURE) --extra M16FIX.TXT=$(M16_FIXTURE) $(if $(HAVE_MINGW64),--extra EXTHELLO.EXE=$(EXTHELLO_EXE) --extra EXTMOD.DLL=$(EXTMOD_DLL) --extra EXTFAIL.DLL=$(EXTFAIL_DLL) --extra EXTM12.EXE=$(EXTM12_EXE) --extra EXTM17A.DLL=$(EXTM17A_DLL) --extra EXTM17F.DLL=$(EXTM17F_DLL) --extra EXTM17.EXE=$(EXTM17_EXE) --extra EXTM18.EXE=$(EXTM18_EXE) --extra EXTM19.EXE=$(EXTM19_EXE) --extra EXTM19C.EXE=$(EXTM19C_EXE) --extra EXTM20.EXE=$(EXTM20_EXE) --extra EXTM21.EXE=$(EXTM21_EXE) --extra EXTM23.EXE=$(EXTM23_EXE) --extra EXTM24.EXE=$(EXTM24_EXE) --extra EXTM24C.EXE=$(EXTM24C_EXE) --extra EXTM25.EXE=$(EXTM25_EXE) --extra EXTM25C.EXE=$(EXTM25C_EXE) --extra EXTCKSUM.EXE=$(EXTCKSUM_EXE) $(if $(HAVE_XXD_SRC),--extra XXD.EXE=$(XXD_EXE),),)
-	$(if $(HAVE_MINGW64),python3 tools/check_pe64_imports.py $(BUILD_DIR) $(EXTM24_EXE) $(EXTM24C_EXE) $(EXTM25_EXE) $(EXTM25C_EXE) $(if $(HAVE_XXD_SRC),$(XXD_EXE),),)
+$(DISK_IMG): $(NATIVE_EXE) $(SYSTEM_HIV) $(CMD_EXE) $(GUI_EXE) $(KERNEL32_DLL) $(MSVCRT_DLL) $(USER32_DLL) $(GDI32_DLL) $(WIN32HEL_EXE) $(M13_FIXTURE) $(M16_FIXTURE) $(if $(HAVE_MINGW64),$(EXTHELLO_EXE) $(EXTMOD_DLL) $(EXTFAIL_DLL) $(EXTM12_EXE) $(EXTM17A_DLL) $(EXTM17F_DLL) $(EXTM17_EXE) $(EXTM18_EXE) $(EXTM19_EXE) $(EXTM19C_EXE) $(EXTM20_EXE) $(EXTM21_EXE) $(EXTM23_EXE) $(EXTM24_EXE) $(EXTM24C_EXE) $(EXTM25_EXE) $(EXTM25C_EXE) $(EXTM26_EXE) $(EXTCKSUM_EXE) $(if $(HAVE_XXD_SRC),$(XXD_EXE),),) $(FONTS_PAK) $(ICONS_PAK) tools/mkdisk.py
+	python3 tools/mkdisk.py $(NATIVE_EXE) $(SYSTEM_HIV) $(DISK_IMG) $(CMD_EXE) $(GUI_EXE) --fonts-pak $(FONTS_PAK) --icons-pak $(ICONS_PAK) --extra KERNEL32.DLL=$(KERNEL32_DLL) --extra MSVCRT.DLL=$(MSVCRT_DLL) --extra USER32.DLL=$(USER32_DLL) --extra GDI32.DLL=$(GDI32_DLL) --extra WIN32HEL.EXE=$(WIN32HEL_EXE) --extra M13FIX.TXT=$(M13_FIXTURE) --extra M16FIX.TXT=$(M16_FIXTURE) $(if $(HAVE_MINGW64),--extra EXTHELLO.EXE=$(EXTHELLO_EXE) --extra EXTMOD.DLL=$(EXTMOD_DLL) --extra EXTFAIL.DLL=$(EXTFAIL_DLL) --extra EXTM12.EXE=$(EXTM12_EXE) --extra EXTM17A.DLL=$(EXTM17A_DLL) --extra EXTM17F.DLL=$(EXTM17F_DLL) --extra EXTM17.EXE=$(EXTM17_EXE) --extra EXTM18.EXE=$(EXTM18_EXE) --extra EXTM19.EXE=$(EXTM19_EXE) --extra EXTM19C.EXE=$(EXTM19C_EXE) --extra EXTM20.EXE=$(EXTM20_EXE) --extra EXTM21.EXE=$(EXTM21_EXE) --extra EXTM23.EXE=$(EXTM23_EXE) --extra EXTM24.EXE=$(EXTM24_EXE) --extra EXTM24C.EXE=$(EXTM24C_EXE) --extra EXTM25.EXE=$(EXTM25_EXE) --extra EXTM25C.EXE=$(EXTM25C_EXE) --extra EXTM26.EXE=$(EXTM26_EXE) --extra EXTCKSUM.EXE=$(EXTCKSUM_EXE) $(if $(HAVE_XXD_SRC),--extra XXD.EXE=$(XXD_EXE),),)
+	$(if $(HAVE_MINGW64),python3 tools/check_pe64_imports.py $(BUILD_DIR) $(EXTM20_EXE) $(EXTM21_EXE) $(EXTM23_EXE) $(EXTM24_EXE) $(EXTM24C_EXE) $(EXTM25_EXE) $(EXTM25C_EXE) $(EXTM26_EXE) $(if $(HAVE_XXD_SRC),$(XXD_EXE),),)
 	@echo "[AMD64 STAGE 2 OK] Mastered 16 MiB FAT32 Disk Image (NATIVE+CMD+GUIAPP+KERNEL32.DLL+WIN32HEL.EXE): $(DISK_IMG)"
 
 $(BUILD_DIR)/%.o: %.S
