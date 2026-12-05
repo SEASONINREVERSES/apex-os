@@ -1,5 +1,5 @@
 /*
- * Auberon-OS Milestone 12 — External MinGW-w64 PE32+ Failing-Init DLL (EXTFAIL.DLL)
+ * Apex OS Milestone 12 — External MinGW-w64 PE32+ Failing-Init DLL (EXTFAIL.DLL)
  * Returns FALSE from DllMain(DLL_PROCESS_ATTACH) to verify atomic loader rollback
  * leaves 0 stale modules and 0 leaked physical pages.
  */

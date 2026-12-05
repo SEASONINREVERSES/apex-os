@@ -7,6 +7,7 @@
 #define PS2_STATUS_PORT 0x64U
 #define PS2_CMD_PORT    0x64U
 #define PS2_KEY_Q_CAP   32U
+#define PS2_MOUSE_Q_CAP 64U
 
 typedef struct _PS2_KEY_EVT {
     ULONG Vk;
@@ -15,15 +16,27 @@ typedef struct _PS2_KEY_EVT {
     char  Pad[3];
 } PS2_KEY_EVT;
 
+typedef struct _PS2_MOUSE_EVT {
+    LONG  X;
+    LONG  Y;
+    UCHAR Buttons;
+    UCHAR Changed;
+    UCHAR Pad[2];
+} PS2_MOUSE_EVT;
+
 static INPUT_STATE        g_Input;
 static LONG               g_ScreenW = 800;
 static LONG               g_ScreenH = 600;
 static uint8_t            g_MouseCycle = 0;
-static int8_t             g_MousePacket[3];
+static uint8_t            g_MousePacket[3];
 static volatile ULONG     g_KeyHead = 0;
 static volatile ULONG     g_KeyTail = 0;
 static volatile ULONG     g_KeyCount = 0;
 static PS2_KEY_EVT        g_KeyQueue[PS2_KEY_Q_CAP];
+static volatile ULONG     g_MouseHead = 0;
+static volatile ULONG     g_MouseTail = 0;
+static volatile ULONG     g_MouseCount = 0;
+static PS2_MOUSE_EVT      g_MouseQueue[PS2_MOUSE_Q_CAP];
 
 static const char g_ScancodeTable[128] = {
     0,  27, '1','2','3','4','5','6','7','8','9','0','-','=', '\b',
@@ -70,6 +83,24 @@ void Ps2FlushKeyQueue(void) {
     g_Input.LastKeyAscii = 0;
 }
 
+void Ps2FlushMouseQueue(void) {
+    g_MouseHead = 0;
+    g_MouseTail = 0;
+    g_MouseCount = 0;
+}
+
+void Ps2ResetMousePosition(LONG x, LONG y) {
+    if (x < 0) x = 0;
+    if (y < 0) y = 0;
+    if (g_ScreenW > 0 && x >= g_ScreenW) x = g_ScreenW - 1;
+    if (g_ScreenH > 0 && y >= g_ScreenH) y = g_ScreenH - 1;
+    g_Input.MouseX = x;
+    g_Input.MouseY = y;
+    g_Input.MouseButtons = 0;
+    g_MouseCycle = 0;
+    Ps2FlushMouseQueue();
+}
+
 void Ps2InitializeInput(ULONG screen_w, ULONG screen_h) {
     g_ScreenW = (LONG)screen_w;
     g_ScreenH = (LONG)screen_h;
@@ -80,6 +111,7 @@ void Ps2InitializeInput(ULONG screen_w, ULONG screen_h) {
     g_Input.KeyPending   = FALSE;
     g_MouseCycle         = 0;
     Ps2FlushKeyQueue();
+    Ps2FlushMouseQueue();
 
     /* Enable first PS/2 keyboard port and auxiliary PS/2 mouse port */
     ps2_wait_write();
@@ -152,23 +184,94 @@ BOOLEAN Ps2PopKeyEvent(ULONG *out_vk, ULONG *out_scancode, char *out_ascii) {
     return TRUE;
 }
 
+static void ps2_push_mouse_event(LONG x, LONG y, UCHAR buttons, UCHAR changed) {
+    /* Coalesce consecutive pure-move events so button edges are never dropped */
+    if (changed == 0U && g_MouseCount > 0U) {
+        ULONG last = (g_MouseTail + PS2_MOUSE_Q_CAP - 1U) % PS2_MOUSE_Q_CAP;
+        if (g_MouseQueue[last].Changed == 0U) {
+            g_MouseQueue[last].X       = x;
+            g_MouseQueue[last].Y       = y;
+            g_MouseQueue[last].Buttons = buttons;
+            return;
+        }
+    }
+    if (g_MouseCount >= PS2_MOUSE_Q_CAP) {
+        /* If full and a button edge arrives, overwrite oldest pure-move tail if possible */
+        if (changed != 0U) {
+            ULONG last = (g_MouseTail + PS2_MOUSE_Q_CAP - 1U) % PS2_MOUSE_Q_CAP;
+            if (g_MouseQueue[last].Changed == 0U) {
+                g_MouseQueue[last].X       = x;
+                g_MouseQueue[last].Y       = y;
+                g_MouseQueue[last].Buttons = buttons;
+                g_MouseQueue[last].Changed = changed;
+            }
+        }
+        return;
+    }
+    ULONG t = g_MouseTail;
+    g_MouseQueue[t].X       = x;
+    g_MouseQueue[t].Y       = y;
+    g_MouseQueue[t].Buttons = buttons;
+    g_MouseQueue[t].Changed = changed;
+    g_MouseQueue[t].Pad[0]  = 0U;
+    g_MouseQueue[t].Pad[1]  = 0U;
+    g_MouseTail  = (t + 1U) % PS2_MOUSE_Q_CAP;
+    g_MouseCount = g_MouseCount + 1U;
+}
+
 void Ps2HandleMouseIrq(void) {
+    uint8_t st = HalInByte(PS2_STATUS_PORT);
+    if ((st & 0x21U) != 0x21U) return; /* Require OBF + AUX (IRQ12) */
     uint8_t data = HalInByte(PS2_DATA_PORT);
     if (g_MouseCycle == 0 && (data & 0x08U) == 0) {
         return; /* Sync bit check */
     }
-    g_MousePacket[g_MouseCycle++] = (int8_t)data;
+    g_MousePacket[g_MouseCycle++] = data;
     if (g_MouseCycle == 3) {
         g_MouseCycle = 0;
-        g_Input.MouseButtons = (UCHAR)(g_MousePacket[0] & 0x07U);
-        g_Input.MouseX += (LONG)g_MousePacket[1];
-        g_Input.MouseY -= (LONG)g_MousePacket[2];
+        uint8_t b0 = g_MousePacket[0];
+        uint8_t b1 = g_MousePacket[1];
+        uint8_t b2 = g_MousePacket[2];
+        if ((b0 & 0xC0U) != 0U) {
+            return; /* Drop overflow packet cleanly */
+        }
+        UCHAR prev_btn = g_Input.MouseButtons;
+        LONG  prev_x   = g_Input.MouseX;
+        LONG  prev_y   = g_Input.MouseY;
 
-        if (g_Input.MouseX < 0) g_Input.MouseX = 0;
-        if (g_Input.MouseY < 0) g_Input.MouseY = 0;
-        if (g_Input.MouseX >= g_ScreenW) g_Input.MouseX = g_ScreenW - 1;
-        if (g_Input.MouseY >= g_ScreenH) g_Input.MouseY = g_ScreenH - 1;
+        LONG dx = (LONG)b1 - ((b0 & 0x10U) ? 256 : 0);
+        LONG dy = (LONG)b2 - ((b0 & 0x20U) ? 256 : 0);
+
+        UCHAR new_btn = (UCHAR)(b0 & 0x07U);
+        LONG  new_x   = prev_x + dx;
+        LONG  new_y   = prev_y - dy; /* PS/2 +Y is up; framebuffer +Y is down */
+
+        if (new_x < 0) new_x = 0;
+        if (new_y < 0) new_y = 0;
+        if (new_x >= g_ScreenW) new_x = g_ScreenW - 1;
+        if (new_y >= g_ScreenH) new_y = g_ScreenH - 1;
+
+        g_Input.MouseButtons = new_btn;
+        g_Input.MouseX       = new_x;
+        g_Input.MouseY       = new_y;
+
+        UCHAR changed = (UCHAR)(prev_btn ^ new_btn);
+        if (changed != 0U || new_x != prev_x || new_y != prev_y) {
+            ps2_push_mouse_event(new_x, new_y, new_btn, changed);
+        }
     }
+}
+
+BOOLEAN Ps2PopMouseEvent(LONG *out_x, LONG *out_y, UCHAR *out_buttons, UCHAR *out_changed) {
+    if (g_MouseCount == 0) return FALSE;
+    ULONG h = g_MouseHead;
+    if (out_x)       *out_x       = g_MouseQueue[h].X;
+    if (out_y)       *out_y       = g_MouseQueue[h].Y;
+    if (out_buttons) *out_buttons = g_MouseQueue[h].Buttons;
+    if (out_changed) *out_changed = g_MouseQueue[h].Changed;
+    g_MouseHead  = (h + 1U) % PS2_MOUSE_Q_CAP;
+    g_MouseCount = g_MouseCount - 1U;
+    return TRUE;
 }
 
 PINPUT_STATE Ps2GetInputState(void) {

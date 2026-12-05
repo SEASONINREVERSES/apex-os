@@ -1,6 +1,6 @@
-# Auberon-OS Shared-Code & Architecture Dependency Audit (`v0.2.39-m22`)
+# Apex OS Shared-Code & Architecture Dependency Audit (`v0.3.0-m23`)
 
-This audit classifies every architecture-specific file, shared kernel module, header, conditional compilation guard, declarative `.spec` table, tool, linker script, and test harness in **Auberon-OS** prior to proposing any future i386 removal.
+This audit classifies every architecture-specific file, shared kernel module, header, conditional compilation guard, declarative `.spec` table, tool, linker script, and test harness in **Apex OS** prior to proposing any future i386 removal.
 
 **Milestone 22 compliance rule:** **Zero i386 source files have been deleted or disabled by this freeze.** Every potential later cleanup candidate documented below requires its own dedicated PR and validation plan before removal.
 

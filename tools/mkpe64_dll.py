@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Auberon-OS — PE32+ Core DLL Builder (mkpe64_dll.py)
+Apex OS — PE32+ Core DLL Builder (mkpe64_dll.py)
 Wraps a compiled x86_64 ELF (linked at ImageBase + 0x1000) into a
 spec-compliant PE32+ DLL with strict W^X sections (.text RX, optional
 .data RW+NX, and .edata RO) and an Export Directory extracted from ELF64.

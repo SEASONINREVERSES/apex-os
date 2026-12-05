@@ -1246,6 +1246,40 @@ static void run_prompt64(void) {
                 Hal64Puts(")\n");
                 g_BootAllTestsPass64 = FALSE;
             }
+        } else if (str_eq(line, "extm23")) {
+            if (!VideoGetModeInfo()->HardwareBacked) {
+                Hal64Puts("[EXTM23_64] FAIL: BGA hardware framebuffer not active (launch with -vga std)\n");
+                g_BootAllTestsPass64 = FALSE;
+            } else {
+                Ps2FlushKeyQueue();
+                Ps2ResetMousePosition(400, 300);
+                uint64_t pg_before = Mm64GetActivePages();
+                ULONG    wn_before = Win32kGetActiveWindowCount();
+                NTSTATUS m23_ex = STATUS_UNSUCCESSFUL;
+                NTSTATUS m23_r  = launch_disk_pe64_ex("\\APEX\\EXTM23.EXE", &m23_ex);
+                uint32_t lk_w = 0, lk_b = 0, lk_d = 0;
+                Win32k64QueryLastProcessLeaks(&lk_w, &lk_b, &lk_d);
+                uint64_t pg_after = Mm64GetActivePages();
+                ULONG    wn_after = Win32kGetActiveWindowCount();
+                if (NT_SUCCESS(m23_r) && m23_ex == STATUS_SUCCESS &&
+                    lk_w == 0U && lk_b == 0U && lk_d == 0U &&
+                    wn_after == wn_before && pg_after == pg_before) {
+                    Hal64Puts("[EXTM23_64] Interactive GUI input & routing PASS (0 leaked windows, 0 leaked gdi, 0 leaked pages)\n");
+                } else {
+                    Hal64Puts("[EXTM23_64] FAIL (st=");
+                    Hal64PrintHex((uint64_t)(uint32_t)m23_r);
+                    Hal64Puts(" ex="); Hal64PrintHex((uint64_t)(uint32_t)m23_ex);
+                    Hal64Puts(" win="); Hal64PrintDec(lk_w);
+                    Hal64Puts(" brush="); Hal64PrintDec(lk_b);
+                    Hal64Puts(" dc="); Hal64PrintDec(lk_d);
+                    Hal64Puts(" wnd_cnt="); Hal64PrintDec(wn_before);
+                    Hal64Puts("->"); Hal64PrintDec(wn_after);
+                    Hal64Puts(" pg="); Hal64PrintDec(pg_before);
+                    Hal64Puts("->"); Hal64PrintDec(pg_after);
+                    Hal64Puts(")\n");
+                    g_BootAllTestsPass64 = FALSE;
+                }
+            }
         } else if (str_eq(line, "win32hello")) {
             launch_disk_pe64("\\APEX\\WIN32HEL.EXE");
         } else if (str_eq(line, "gui")) {
@@ -1332,7 +1366,7 @@ void KiSystemStartup64(uint64_t multiboot_magic, uint64_t mbi_phys, uint64_t ker
     (void)mbi_phys;
     Hal64InitSerial();
     Hal64Puts("\n============================================================\n");
-    Hal64Puts("  Auberon-OS (Phase 8 amd64 Graphical Server)\n");
+    Hal64Puts("  Apex OS v0.3.0 (amd64 Graphical Server)\n");
     Hal64Puts("  64-bit Long Mode | BGA 800x600x32 | Ring 3 CMD & GUIAPP\n");
     Hal64Puts("============================================================\n");
     if (multiboot_magic == 0x2BADB002ULL) {

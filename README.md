@@ -1,23 +1,43 @@
-# Auberon-OS
+# Apex OS
 
 Clean-room, MIT-licensed NT-inspired operating system written in freestanding C and assembly (`https://github.com/SEASONINREVERSES/apex-os`).
 
-## Architecture & Support Policy (`v0.2.39-m22`)
+> **Phase goal (`v0.3.0` – `v0.4.0`):** Boot AMD64, launch an external Ring 3 application from the desktop, interact with multiple windows, process data through child utilities, save the result, and reopen it after reboot—with independent CI verification.
+
+## Current Status & Versioning
+
+- **Working tree version:** `v0.3.0-m23` — **Milestone 23** (interactive external GUI input and window routing, plus full rename back to **Apex OS** and documentation reconciliation). Pending live M23 CI run until pushed.
+- **Latest verified CI baseline:** **`v0.2.39-m22`** (commit `f1b8414`, [CI Run #70](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47535333407) — public CI result and artifact listings confirmed successful; sign-in-protected logs not directly inspected) following the fully inspected `v0.2.38c` baseline (commit `42b154e`, [CI Run #69](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47526285424/job/145693444952), `17/17` steps in `2m 57s`).
+- **Frozen i386 reference:** Annotated tag **`i386-freeze-v0.2.38c`** (branch `i386-frozen`, commit `42b154e`).
+
+## Architecture & Support Policy
 
 - **AMD64 (`x86_64`) is the primary target** and default build configuration (`ARCH ?= amd64`) for all new features, external Win32/CRT/GUI compatibility work, and release acceptance.
-- **i386 (`x86-32`) is frozen** at annotated tag **`i386-freeze-v0.2.38c`** (branch `i386-frozen`, commit `42b154e`, verified green in [CI Run #69](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47526285424/job/145693444952)). New features and AMD64 parity are **not** promised on i386, and current `main` may diverge from the frozen snapshot.
+- **i386 (`x86-32`) is frozen** at tag **`i386-freeze-v0.2.38c`** (`42b154e`). New features and AMD64 parity are **not** promised on i386, and current `main` may diverge from the frozen snapshot.
 - **32-bit application support on AMD64 (WOW64)** is a separate decision and remains **deferred / undecided**.
-- **i386 fix policy:** On `i386-frozen`, only verified security fixes, upstream toolchain reproduction fixes, and baseline documentation corrections are accepted. Zero i386 source files were removed in Milestone 22; temporary i386 build/boot smoke checks remain active on `main` pending reassessment after `3–5` AMD64 milestones.
+- **i386 fix policy:** On `i386-frozen`, only verified security fixes, upstream toolchain reproduction fixes, and baseline documentation corrections are accepted. Zero i386 source files have been deleted; temporary i386 build/boot smoke checks remain active on `main` and will be formally reassessed at **Milestone 28** (`docs/CI_POLICY.md`).
 
-See `docs/I386_FREEZE_BASELINE.md`, `docs/CI_POLICY.md`, and `docs/I386_SHARED_CODE_AUDIT.md` for full details.
+## Capabilities
 
-## Verified Capabilities (`v0.2.38c` Baseline / `v0.2.39-m22`)
-
-- **AMD64 Long Mode kernel (`4` ASM + `44` C = `48` sources):** 4-level PML4 paging, strict W^X, `EFER.NXE` enforcement, atomic `Mm64ProtectUserRegion`, rollback/page-table reclamation, `200 Hz` PIT Ring 3 preemption (`FXSAVE`/`FXRSTOR`, per-thread `TEB64` `IA32_GS_BASE`), IRQL spinlocks, isolated dual-CR3 child processes, `2,048 B` kernel anonymous pipes, and bounded writable FAT32 (`\APEX\<8.3>`).
-- **PE32+ compatibility DLLs (`263` unique exports):** `KERNEL32.DLL` (`86`), `MSVCRT.DLL` (`138`), `USER32.DLL` (`27`, pure Ring 3 message pump, zero `KeUserModeCallback`), `GDI32.DLL` (`12`).
-- **Verified external MinGW-w64 PE32+ executables:** `EXTHELLO.EXE`, `EXTM12.EXE`, `EXTCKSUM.EXE`, unmodified third-party `XXD.EXE` (`vim/src/xxd/xxd.c` `v9.1.1616`, exact byte-for-byte oracle), `EXTM17.EXE`, `EXTM18.EXE`, `EXTM19.EXE` + `EXTM19C.EXE`, `EXTM20.EXE` (GUI), and `EXTM21.EXE` (integrated `XXD.EXE` + pipe + writable FAT32 + concurrent thread + injected faults + Ring 3 GUI + fresh-boot persistence).
+- **AMD64 Long Mode kernel (`4` ASM + `44` C = `48` sources):** 4-level PML4 paging, strict W^X, `EFER.NXE` enforcement, atomic `Mm64ProtectUserRegion`, rollback/page-table reclamation, `200 Hz` PIT Ring 3 preemption (`FXSAVE`/`FXRSTOR`, per-thread `TEB64` `IA32_GS_BASE`), IRQL spinlocks, isolated dual-CR3 child processes, `2,048 B` kernel anonymous pipes, bounded writable FAT32 (`\APEX\<8.3>`), and PS/2 keyboard (`IRQ1`) + mouse (`IRQ12`) ring-buffered input routing.
+- **PE32+ compatibility DLLs (`267` unique exports in `v0.3.0-m23`):** `KERNEL32.DLL` (`86`), `MSVCRT.DLL` (`138`), `USER32.DLL` (`31`, pure Ring 3 message pump, zero `KeUserModeCallback`), `GDI32.DLL` (`12`).
+- **External MinGW-w64 PE32+ executables:** `EXTHELLO.EXE`, `EXTM12.EXE`, `EXTCKSUM.EXE`, unmodified third-party `XXD.EXE` (`vim/src/xxd/xxd.c` `v9.1.1616`, exact byte-for-byte oracle), `EXTM17.EXE`, `EXTM18.EXE`, `EXTM19.EXE` + `EXTM19C.EXE`, `EXTM20.EXE` (single-window GUI), `EXTM21.EXE` (integrated `XXD.EXE` + pipe + writable FAT32 + concurrent thread + injected faults + Ring 3 GUI + fresh-boot persistence), and `EXTM23.EXE` *(M23: two overlapping interactive windows, PS/2 mouse hit-testing/click routing, focus/z-order, occlusion clipping, close-button focus transfer, stale-HWND rejection)*.
 - **Shared executive & kernel subsystems (`39` C sources):** FAT32, TJF journaled FS (`USA` fixup, torn-write detection, ARIES WAL), Security Reference Monitor (DACL/SACL), registry hive (`SYSTEM.HIV`), LPC/OB/IO, BGA `800x600x32` linear framebuffer + `win32k` compositor, `13` built-in kernel-linked app entrypoints.
-- **Automated CI verification:** Host tests (64-bit ASan+UBSan + `-m32` `lib/apex_ldr/ldr.c` 20,000-op fuzzer), `isa-debug-exit` QEMU boots, rootless `fsck.fat`/`mcopy` SHA-256 disk checks, serial-synced headless QMP `screendump` PPM P6 pixel verification (`frame0` bit-exact `480,000 px` teardown), and `54/54` negative log/PPM mutation self-tests.
+- **Automated CI verification:** Native host tests (64-bit ASan+UBSan + `-m32` `lib/apex_ldr/ldr.c` `20,000`-op fuzzer), `isa-debug-exit` QEMU boots, rootless `fsck.fat`/`mcopy` SHA-256 disk checks, serial-synced headless QMP `screendump` PPM P6 pixel verification (`frame0` bit-exact teardown), and `69/69` negative log/PPM mutation self-tests (`54/54` prior + `15` M23).
+
+## Roadmap (`v0.3.0` – `v0.4.0` Targets)
+
+Versions below are acceptance targets, not claims of implementation (`docs/ROADMAP.md`):
+
+| Milestone | Target | Main Outcome |
+| :--- | :--- | :--- |
+| **M23** | `v0.3.0` | Interactive external GUI input and window routing *(in progress)* |
+| **M24** | `v0.3.1` | Blocking synchronization and complete console redirection |
+| **M25** | `v0.3.2` | Practical filesystem namespace and file operations (8.3, ATA PIO) |
+| **M26** | `v0.3.3` | Bitmap-backed GUI rendering and reusable controls |
+| **M27** | `v0.3.4` | Broader, independently verified third-party utility compatibility |
+| **M28** | `v0.3.5` | Desktop-launched external application workflow + i386 CI checkpoint |
+| **M29** | `v0.4.0` | Integrated acceptance, failure recovery, and release hardening |
 
 ## Quick Start (Ubuntu x86_64)
 
@@ -32,10 +52,9 @@ Build AMD64 (default) and run native Stage-1 host checks:
     make host-check
     make all
 
-Fetch pinned upstream `xxd.c` (for `XXD.EXE`) or optional manifest references:
+Fetch pinned upstream `xxd.c` (for `XXD.EXE`):
 
     bash tools/fetch_m16_xxd.sh
-    bash tools/fetch_upstream_qt5_wine.sh
 
 Boot AMD64 in QEMU (headless or graphical):
 
@@ -48,11 +67,12 @@ Reproduce the frozen i386 baseline from a clean detached git worktree:
 
 ## Key Documentation
 
-- `docs/STATUS.md` — Component maturity matrix and export/test counts
-- `docs/ROADMAP.md` — Reconciled milestone history and AMD64-first direction
+- `docs/STATUS.md` — Component maturity matrix, CI evidence, and export/test counts
+- `docs/ROADMAP.md` — Reconciled M1–M22 history and `v0.3.0`–`v0.4.0` interactive platform roadmap
+- `docs/GUI_INPUT_ROUTING_POLICY.md` — Milestone 23 PS/2 mouse/keyboard routing, z-order, occlusion, and failure semantics
 - `docs/I386_FREEZE_BASELINE.md` — Frozen i386 baseline record (`i386-freeze-v0.2.38c`, `42b154e`, Run #69)
-- `docs/CI_POLICY.md` — Required vs. temporary CI checks and retirement triggers
-- `docs/I386_SHARED_CODE_AUDIT.md` — Full file-by-file shared vs. architecture-specific dependency audit
+- `docs/CI_POLICY.md` — Required vs. temporary CI checks, negative self-test inventory, and retirement triggers
+- `docs/I386_SHARED_CODE_AUDIT.md` — File-by-file shared vs. architecture-specific dependency audit
 - `docs/INTEGRATED_WORKFLOW_POLICY.md` — Hardened M21/M22 integrated `XXD.EXE` + pipe + FAT32 + GUI workflow policy
 
 ## License

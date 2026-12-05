@@ -1,4 +1,4 @@
-# Auberon-OS Roadmap: Milestones 18–21 (v0.2.34 Baseline)
+# Apex OS Roadmap: Milestones 18–21 (v0.2.34 Baseline)
 
 This roadmap builds on **v0.2.34** (Milestones 1–17 complete and verified green in CI across `amd64` and `i386` primary/fallback boot paths). It prioritizes **reliability first, then useful application workflows**, while keeping `amd64` as the primary feature-development target and deferring SMP, Wine, and Qt until Milestone 21 passes.
 

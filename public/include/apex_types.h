@@ -6,9 +6,9 @@
 #include <stdbool.h>
 
 #define APEX_VERSION_MAJOR  0U
-#define APEX_VERSION_MINOR  1U
-#define APEX_VERSION_STRING "0.1"
-#define APEX_RELEASE_NAME   "Auberon-OS 0.1"
+#define APEX_VERSION_MINOR  3U
+#define APEX_VERSION_STRING "0.3.0"
+#define APEX_RELEASE_NAME   "Apex OS 0.3.0"
 
 typedef int32_t   NTSTATUS;
 typedef uint8_t   KIRQL;

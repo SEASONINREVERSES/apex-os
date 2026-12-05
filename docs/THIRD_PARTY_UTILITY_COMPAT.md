@@ -1,4 +1,4 @@
-# Auberon-OS Milestone 16 — Unmodified Third-Party Console Utility (`xxd`, v0.2.31)
+# Apex OS Milestone 16 — Unmodified Third-Party Console Utility (`xxd`, v0.2.31)
 
 ## 1. Pinned Upstream Selection
 - **Utility:** `xxd` (canonical hexadecimal dump utility from the Vim project)
@@ -18,7 +18,7 @@
 - **Invocation:** `XXD.EXE \APEX\M16FIX.TXT` in Ring 3 on `amd64`.
 - **Verified Exact Output (`tools/verify_qemu_log.sh`):**
   ```text
-  00000000: 4175 6265 726f 6e2d 4f53 204d 3136 210a  Auberon-OS M16!.
+  00000000: 4170 6578 204f 5320 2d2d 204d 3136 210a  Apex OS -- M16!.
   00000010: 556e 6d6f 6469 6669 6564 2078 7864 200a  Unmodified xxd .
   00000020: 5269 6e67 3320 4352 5420 7465 7374 2e0a  Ring3 CRT test..
   [EXTM16_64] Unmodified third-party XXD.EXE PASS (0 leaked pages)

@@ -15,7 +15,7 @@ cp "${BUILD_DIR}/apex_krnl64.elf" "${ISO_DIR}/boot/apex_krnl64.elf"
 cat << 'EOF' > "${ISO_DIR}/boot/grub/grub.cfg"
 set timeout=0
 set default=0
-menuentry "Auberon-OS (Phase 6B Unified amd64 Server)" {
+menuentry "Apex OS (Phase 6B Unified amd64 Server)" {
     multiboot /boot/apex_krnl64.elf
     boot
 }

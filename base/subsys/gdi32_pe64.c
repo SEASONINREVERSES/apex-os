@@ -1,5 +1,5 @@
 /*
- * Auberon-OS — Clean-Room Ring 3 PE32+ GDI32.DLL (Milestone 20)
+ * Apex OS — Clean-Room Ring 3 PE32+ GDI32.DLL (Milestone 20)
  *
  * Stateless Win64 GDI client backed by Shadow SSDT64 tracked brush & DC
  * handles (0x100F..0x1013). Converts Win32 COLORREF (0x00BBGGRR) to

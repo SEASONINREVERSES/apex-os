@@ -1,5 +1,5 @@
 /*
- * Auberon-OS Milestone 13 — Normally CRT-Linked External Console Target (EXTCKSUM.EXE)
+ * Apex OS Milestone 13 — Normally CRT-Linked External Console Target (EXTCKSUM.EXE)
  * Built with standard x86_64-w64-mingw32-gcc default CRT startup (no -nostdlib).
  * Reads \APEX\M13FIX.TXT in 19-byte chunks to verify short-read and EOF handling,
  * checks missing-file error reporting, and prints deterministic IEEE CRC32.
@@ -89,7 +89,7 @@ int main(int argc, char **argv) {
         return 7;
     }
 
-    if (total != 64U || crc != 0x6F794936U || !short_read_seen || !eof_seen) {
+    if (total != 64U || crc != 0xF1DB3B08U || !short_read_seen || !eof_seen) {
         printf("[EXTCKSUM] FAIL: bytes=%u crc32=0x%08X short_read=%d eof=%d\n",
                (unsigned)total, (unsigned)crc, short_read_seen, eof_seen);
         return 8;

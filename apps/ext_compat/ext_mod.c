@@ -1,5 +1,5 @@
 /*
- * Auberon-OS Milestone 12 — External MinGW-w64 PE32+ Test DLL (EXTMOD.DLL)
+ * Apex OS Milestone 12 — External MinGW-w64 PE32+ Test DLL (EXTMOD.DLL)
  * Verifies DllMain(DLL_PROCESS_ATTACH / DLL_PROCESS_DETACH) execution outside
  * kernel locks, transitive KERNEL32.DLL import binding, and GetProcAddress exports.
  */

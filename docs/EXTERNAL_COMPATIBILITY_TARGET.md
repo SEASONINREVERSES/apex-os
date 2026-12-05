@@ -1,6 +1,6 @@
 # External Compatibility Target (Milestone 11)
 
-This document records the first independently compiled external PE32+ program executed on **Auberon-OS** (amd64), its exact build recipe, required imports, observable success criteria, and current loader/API limitations.
+This document records the first independently compiled external PE32+ program executed on **Apex OS** (amd64), its exact build recipe, required imports, observable success criteria, and current loader/API limitations.
 
 ## 1. Selected Target
 

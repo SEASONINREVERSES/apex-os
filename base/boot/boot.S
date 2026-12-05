@@ -1,5 +1,5 @@
 /*
- * Auberon-OS — Stage-2 Protected-Mode PAE + Hardware NX Bootstrap Stub (v0.2.30)
+ * Apex OS — Stage-2 Protected-Mode PAE + Hardware NX Bootstrap Stub (v0.2.30)
  *   - 32-bit Protected Mode, interrupts disabled (EFLAGS.IF = 0)
  *   - Verifies CPUID.01h:EDX[6] (PAE); halts with COM1 diagnostic if unsupported
  *   - Verifies CPUID.80000001h:EDX[20] (NX) before setting IA32_EFER.NXE = 1

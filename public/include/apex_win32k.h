@@ -15,12 +15,21 @@
 #define WM_NULL                      0x0000U
 #define WM_CREATE                    0x0001U
 #define WM_DESTROY                   0x0002U
+#define WM_SETFOCUS                  0x0007U
+#define WM_KILLFOCUS                 0x0008U
 #define WM_PAINT                     0x000FU
+#define WM_CLOSE                     0x0010U
 #define WM_KEYDOWN                   0x0100U
 #define WM_TIMER                     0x0113U
 #define WM_MOUSEMOVE                 0x0200U
 #define WM_LBUTTONDOWN               0x0201U
 #define WM_LBUTTONUP                 0x0202U
+#define WM_RBUTTONDOWN               0x0204U
+#define WM_RBUTTONUP                 0x0205U
+
+#define MK_LBUTTON                   0x0001U
+#define MK_RBUTTON                   0x0002U
+#define MK_MBUTTON                   0x0010U
 
 /* Window Style Flags */
 #define WS_VISIBLE                   0x10000000U
@@ -68,6 +77,9 @@ void         Ps2HandleMouseIrq(void);
 PINPUT_STATE Ps2GetInputState(void);
 BOOLEAN      Ps2PopKeyEvent(ULONG *out_vk, ULONG *out_scancode, char *out_ascii);
 void         Ps2FlushKeyQueue(void);
+BOOLEAN      Ps2PopMouseEvent(LONG *out_x, LONG *out_y, UCHAR *out_buttons, UCHAR *out_changed);
+void         Ps2FlushMouseQueue(void);
+void         Ps2ResetMousePosition(LONG x, LONG y);
 
 /* Kernel Graphics Engine & Interactive Window Manager (Phase 9) */
 #define HIT_NONE        0
@@ -90,6 +102,14 @@ void     Win32kCompositeDesktop(void);
 void     Win32kDumpState(void);
 ULONG    Win32kGetActiveWindowCount(void);
 BOOLEAN  Win32kGetWindowClientRect(HWND hwnd, LONG *out_x, LONG *out_y, LONG *out_w, LONG *out_h);
+BOOLEAN  Win32kGetWindowOuterRect(HWND hwnd, LONG *out_x, LONG *out_y, LONG *out_w, LONG *out_h);
+ULONG    Win32kGetWindowZOrder(HWND hwnd);
+HWND     Win32kGetActiveWindow(void);
+void     Win32kSetActiveWindow(HWND hwnd);
+HWND     Win32kGetTopmostWindow(void);
+BOOLEAN  Win32kIsPointOccluded(HWND hwnd, LONG sx, LONG sy);
+void     Win32kFillRectClipped(HWND hwnd, LONG sx, LONG sy, LONG sw, LONG sh, uint32_t argb);
+void     Win32kDrawTextClipped(HWND hwnd, LONG sx, LONG sy, PCSTR text, uint32_t fg_argb, uint32_t bg_argb);
 void     Win32kResetMessageQueue(void);
 
 /* Eng* 2D Software Rasterizer */

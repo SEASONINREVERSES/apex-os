@@ -1,4 +1,4 @@
-# Auberon-OS Milestone 12: Dynamic Memory and Runtime DLL Loader Policy (v0.2.27)
+# Apex OS Milestone 12: Dynamic Memory and Runtime DLL Loader Policy (v0.2.27)
 
 This document defines the supported initial subset of Win32 AMD64 dynamic memory, process heap, and runtime DLL loading semantics implemented in `KERNEL32.DLL` (`base/subsys/kernel32_pe64.c`) and the AMD64 executive (`base/ntos/mm/amd64/vmm64.c`, `base/ntos/ke/amd64/arch64.c`, `lib/apex_ldr/ldr.c`).
 

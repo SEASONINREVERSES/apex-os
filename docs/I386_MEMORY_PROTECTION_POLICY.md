@@ -1,4 +1,4 @@
-# Auberon-OS i386 Memory Protection Policy (PAE + Hardware NX, v0.2.30)
+# Apex OS i386 Memory Protection Policy (PAE + Hardware NX, v0.2.30)
 
 ## 1. Paging Architecture
 Starting with **v0.2.30 (Milestone 15)**, the `i386` kernel boots directly into **3-level Physical Address Extension (PAE)** paging with 64-bit page-table entries (`uint64_t`):

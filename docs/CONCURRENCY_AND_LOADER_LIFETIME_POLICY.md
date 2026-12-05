@@ -1,4 +1,4 @@
-# Auberon-OS Concurrency & Dynamic Loader Lifetime Policy (Milestone 17, v0.2.33)
+# Apex OS Concurrency & Dynamic Loader Lifetime Policy (Milestone 17, v0.2.33)
 
 ## 1. Scope & Non-Goals
 

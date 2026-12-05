@@ -1,6 +1,6 @@
 # Child Processes & Anonymous Pipes Policy (Milestone 19 — v0.2.36)
 
-This document defines the dual-CR3 process isolation model, kernel anonymous pipe semantics, handle inheritance rules, frame-reclamation guarantees, and error paths implemented for **Auberon-OS** (`amd64` only) in Milestone 19.
+This document defines the dual-CR3 process isolation model, kernel anonymous pipe semantics, handle inheritance rules, frame-reclamation guarantees, and error paths implemented for **Apex OS** (`amd64` only) in Milestone 19.
 
 ## 1. Bounded Scope & Limits
 - **Architecture scope:** `amd64` only (uniprocessor PIT IRQ0 preemptive scheduling); `i386` preserves its verified PAE/NX protection-policy and fallback boot checks.

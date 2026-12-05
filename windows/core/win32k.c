@@ -517,6 +517,179 @@ BOOLEAN Win32kGetWindowClientRect(HWND hwnd, LONG *out_x, LONG *out_y, LONG *out
     return FALSE;
 }
 
+BOOLEAN Win32kGetWindowOuterRect(HWND hwnd, LONG *out_x, LONG *out_y, LONG *out_w, LONG *out_h) {
+    for (ULONG i = 0; i < MAX_WINDOWS; ++i) {
+        if (g_Windows[i].InUse && g_Windows[i].Handle == hwnd) {
+            if (out_x) *out_x = g_Windows[i].X;
+            if (out_y) *out_y = g_Windows[i].Y;
+            if (out_w) *out_w = g_Windows[i].W;
+            if (out_h) *out_h = g_Windows[i].H;
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+ULONG Win32kGetWindowZOrder(HWND hwnd) {
+    for (ULONG i = 0; i < MAX_WINDOWS; ++i) {
+        if (g_Windows[i].InUse && g_Windows[i].Handle == hwnd) {
+            return g_Windows[i].ZOrder;
+        }
+    }
+    return 0U;
+}
+
+HWND Win32kGetActiveWindow(void) {
+    return g_ActiveHwnd;
+}
+
+void Win32kSetActiveWindow(HWND hwnd) {
+    if (hwnd == 0) {
+        g_ActiveHwnd = 0;
+        return;
+    }
+    for (ULONG i = 0; i < MAX_WINDOWS; ++i) {
+        if (g_Windows[i].InUse && g_Windows[i].Handle == hwnd) {
+            g_ActiveHwnd = hwnd;
+            return;
+        }
+    }
+}
+
+HWND Win32kGetTopmostWindow(void) {
+    HWND  best_hw = 0;
+    ULONG best_z  = 0;
+    for (ULONG i = 0; i < MAX_WINDOWS; ++i) {
+        if (g_Windows[i].InUse && g_Windows[i].ZOrder >= best_z) {
+            best_z  = g_Windows[i].ZOrder;
+            best_hw = g_Windows[i].Handle;
+        }
+    }
+    return best_hw;
+}
+
+static BOOLEAN win32k_collect_occluders(HWND hwnd, ULONG *out_idx, ULONG *out_cnt) {
+    ULONG my_z = 0;
+    BOOLEAN found = FALSE;
+    for (ULONG i = 0; i < MAX_WINDOWS; ++i) {
+        if (g_Windows[i].InUse && g_Windows[i].Handle == hwnd) {
+            my_z  = g_Windows[i].ZOrder;
+            found = TRUE;
+            break;
+        }
+    }
+    if (!found) {
+        *out_cnt = 0;
+        return FALSE;
+    }
+    ULONG cnt = 0;
+    for (ULONG i = 0; i < MAX_WINDOWS; ++i) {
+        if (g_Windows[i].InUse && g_Windows[i].Handle != hwnd && g_Windows[i].ZOrder > my_z) {
+            out_idx[cnt++] = i;
+        }
+    }
+    *out_cnt = cnt;
+    return TRUE;
+}
+
+BOOLEAN Win32kIsPointOccluded(HWND hwnd, LONG sx, LONG sy) {
+    ULONG occ[MAX_WINDOWS];
+    ULONG cnt = 0;
+    if (!win32k_collect_occluders(hwnd, occ, &cnt) || cnt == 0) return FALSE;
+    for (ULONG k = 0; k < cnt; ++k) {
+        WND_OBJECT *w = &g_Windows[occ[k]];
+        if (sx >= w->X && sx < w->X + w->W && sy >= w->Y && sy < w->Y + w->H) {
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+void Win32kFillRectClipped(HWND hwnd, LONG sx, LONG sy, LONG sw, LONG sh, uint32_t argb) {
+    PVIDEO_MODE_INFO vm = VideoGetModeInfo();
+    if (!vm || !vm->Framebuffer || sw <= 0 || sh <= 0) return;
+
+    ULONG occ[MAX_WINDOWS];
+    ULONG cnt = 0;
+    if (!win32k_collect_occluders(hwnd, occ, &cnt)) return;
+    if (cnt == 0) {
+        EngFillRect(sx, sy, sw, sh, argb);
+        return;
+    }
+
+    LONG x0 = (sx < 0) ? 0 : sx;
+    LONG y0 = (sy < 0) ? 0 : sy;
+    LONG x1 = (sx + sw > (LONG)vm->Width)  ? (LONG)vm->Width  : (sx + sw);
+    LONG y1 = (sy + sh > (LONG)vm->Height) ? (LONG)vm->Height : (sy + sh);
+
+    for (LONG py = y0; py < y1; ++py) {
+        uint32_t *row = vm->Framebuffer + (py * (LONG)vm->Width);
+        for (LONG px = x0; px < x1; ++px) {
+            BOOLEAN blocked = FALSE;
+            for (ULONG k = 0; k < cnt; ++k) {
+                WND_OBJECT *w = &g_Windows[occ[k]];
+                if (px >= w->X && px < w->X + w->W && py >= w->Y && py < w->Y + w->H) {
+                    blocked = TRUE;
+                    break;
+                }
+            }
+            if (!blocked) row[px] = argb;
+        }
+    }
+    g_GdiDrawOps++;
+}
+
+void Win32kDrawTextClipped(HWND hwnd, LONG sx, LONG sy, PCSTR text, uint32_t fg_argb, uint32_t bg_argb) {
+    PVIDEO_MODE_INFO vm = VideoGetModeInfo();
+    if (!vm || !vm->Framebuffer || !text) return;
+
+    ULONG occ[MAX_WINDOWS];
+    ULONG cnt = 0;
+    if (!win32k_collect_occluders(hwnd, occ, &cnt)) return;
+    if (cnt == 0 || vm->Width != 800U || vm->Height != 600U) {
+        EngDrawText(sx, sy, text, fg_argb, bg_argb);
+        return;
+    }
+
+    LONG cx = 0, cy = 0, cw = 0, ch = 0;
+    if (!Win32kGetWindowClientRect(hwnd, &cx, &cy, &cw, &ch)) return;
+    LONG y0 = (sy < cy) ? cy : sy;
+    LONG y1 = sy + 20;
+    if (y1 > cy + ch) y1 = cy + ch;
+    if (y0 < 0) y0 = 0;
+    if (y1 > 600) y1 = 600;
+    LONG x0 = (cx < 0) ? 0 : cx;
+    LONG x1 = (cx + cw > 800) ? 800 : (cx + cw);
+    if (y1 <= y0 || x1 <= x0) return;
+
+    uint32_t *hw_fb = vm->Framebuffer;
+    for (LONG py = y0; py < y1; ++py) {
+        LONG off = py * 800;
+        for (LONG px = x0; px < x1; ++px) {
+            g_Backbuffer[off + px] = hw_fb[off + px];
+        }
+    }
+    vm->Framebuffer = g_Backbuffer;
+    EngDrawTextFontBg(sx, sy, text, ApexFontUiRegular, fg_argb, bg_argb);
+    vm->Framebuffer = hw_fb;
+
+    for (LONG py = y0; py < y1; ++py) {
+        LONG off = py * 800;
+        for (LONG px = x0; px < x1; ++px) {
+            BOOLEAN blocked = FALSE;
+            for (ULONG k = 0; k < cnt; ++k) {
+                WND_OBJECT *w = &g_Windows[occ[k]];
+                if (px >= w->X && px < w->X + w->W && py >= w->Y && py < w->Y + w->H) {
+                    blocked = TRUE;
+                    break;
+                }
+            }
+            if (!blocked) hw_fb[off + px] = g_Backbuffer[off + px];
+        }
+    }
+    g_GdiDrawOps++;
+}
+
 void Win32kResetMessageQueue(void) {
     g_MsgHead = 0;
     g_MsgTail = 0;

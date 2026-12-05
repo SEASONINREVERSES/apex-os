@@ -257,7 +257,7 @@ __declspec(dllimport) int32_t  __attribute__((ms_abi)) TextOutW(void *hdc, int32
 
 /* UTF-16 static GUI strings */
 static const uint16_t kClassName[]   = u"ApexM21WorkflowWnd";
-static const uint16_t kWindowTitle[] = u"Auberon-OS M21 Integrated Workflow";
+static const uint16_t kWindowTitle[] = u"Apex OS M21 Integrated Workflow";
 static const uint16_t kS0Line1[]     = u"M21 PASS: XXD.EXE -> PIPE -> FAT32";
 static const uint16_t kS0Line2[]     = u"M21OUT=204B M21BIG=4352B REP=3X";
 static const uint16_t kS1Line1[]     = u"M21 AUDIT: INJ=OK LEAKS=0 PRESS ESC";
@@ -265,7 +265,7 @@ static const uint16_t kS1Line2[]     = u"PFN=0 FILE=0 PIPE=0 PROC=0 GDI=0";
 static const uint16_t kS1Line3[]     = u"INJ_CHILD=ERR2 INJ_FS=ERR29 BLK=OK";
 
 static const uint8_t kM16ExpectedIn[M16_IN_LEN] =
-    "Auberon-OS M16!\nUnmodified xxd \nRing3 CRT test.\n";
+    "Apex OS -- M16!\nUnmodified xxd \nRing3 CRT test.\n";
 static const uint8_t kInjBaseline[M21_INJ_LEN] = "M21-INJ-SAFE-OK!";
 
 /* Static BSS buffers (keeps stack frames tiny, zero chkstk needed) */

@@ -1,6 +1,6 @@
 # Writable FAT32 Application Files Policy (Milestone 18 — v0.2.35)
 
-This document defines the bounded scope, creation modes, file-size limits, flush guarantees, and failure semantics of the **Auberon-OS** `amd64` writable FAT32 path implemented for Milestone 18.
+This document defines the bounded scope, creation modes, file-size limits, flush guarantees, and failure semantics of the **Apex OS** `amd64` writable FAT32 path implemented for Milestone 18.
 
 ## 1. Bounded Scope & Non-Goals
 - **Directory & naming scope:** Writes are bounded to the fixed `\APEX\` directory using valid 8.3 short filenames (`[A-Za-z0-9_-]{1,8}(.[A-Za-z0-9_-]{1,3})?`).

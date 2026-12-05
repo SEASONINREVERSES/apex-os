@@ -1,5 +1,5 @@
 /*
- * Auberon-OS — Clean-Room Ring 3 PE32+ USER32.DLL (Milestone 20)
+ * Apex OS — Clean-Room Ring 3 PE32+ USER32.DLL (Milestones 20/23)
  *
  * Implements a strictly Ring 3 Win64 message pump and WndProc dispatch
  * (RegisterClassW/ExW, CreateWindowExW, GetMessageW, PeekMessageW,
@@ -22,6 +22,11 @@
 #define U32_SYSCALL_GDI_FILL_RECT     0x1011ULL
 #define U32_SYSCALL_WAIT_EVENT        0x1014ULL
 #define U32_SYSCALL_QUERY_STATS       0x1015ULL
+#define U32_SYSCALL_FOCUS_OP          0x1016ULL
+
+#define U32_FOCUS_OP_GET_FOCUS        0ULL
+#define U32_FOCUS_OP_SET_FOCUS        1ULL
+#define U32_FOCUS_OP_WND_FROM_POINT   2ULL
 
 #define U32_STATUS_PENDING            ((int32_t)0x00000103L)
 
@@ -568,7 +573,11 @@ __attribute__((ms_abi))
 int32_t PostMessageW(void *hwnd, uint32_t msg, uint64_t wp, int64_t lp) {
     int32_t st = u32_syscall4(U32_SYSCALL_POST_MSG, (uint64_t)(uintptr_t)hwnd,
                               (uint64_t)msg, wp, (uint64_t)lp);
-    return (st == 0) ? 1 : 0;
+    if (st != 0) {
+        u32_set_last_error(1400U);
+        return 0;
+    }
+    return 1;
 }
 
 __attribute__((ms_abi))
@@ -702,4 +711,45 @@ __attribute__((ms_abi))
 void *LoadIconW(void *hInstance, const uint16_t *lpIconName) {
     (void)hInstance; (void)lpIconName;
     return (void *)(uintptr_t)0x7002ULL;
+}
+
+__attribute__((ms_abi))
+void *GetFocus(void) {
+    uint64_t out_hw = 0ULL;
+    int32_t st = u32_syscall4(U32_SYSCALL_FOCUS_OP, U32_FOCUS_OP_GET_FOCUS, 0ULL,
+                              (uint64_t)(uintptr_t)&out_hw, 0ULL);
+    if (st != 0) return NULL;
+    return (void *)(uintptr_t)out_hw;
+}
+
+__attribute__((ms_abi))
+void *GetActiveWindow(void) {
+    return GetFocus();
+}
+
+__attribute__((ms_abi))
+void *SetFocus(void *hwnd) {
+    if (hwnd != NULL && !u32_find_wnd(hwnd)) {
+        u32_set_last_error(1400U);
+        return NULL;
+    }
+    uint64_t prev_hw = 0ULL;
+    int32_t st = u32_syscall4(U32_SYSCALL_FOCUS_OP, U32_FOCUS_OP_SET_FOCUS,
+                              (uint64_t)(uintptr_t)hwnd,
+                              (uint64_t)(uintptr_t)&prev_hw, 0ULL);
+    if (st != 0) {
+        u32_set_last_error(1400U);
+        return NULL;
+    }
+    return (void *)(uintptr_t)prev_hw;
+}
+
+__attribute__((ms_abi))
+void *WindowFromPoint(POINT64 pt) {
+    uint64_t packed = ((uint64_t)(uint32_t)pt.y << 32) | (uint64_t)(uint32_t)pt.x;
+    uint64_t out_hw = 0ULL;
+    int32_t st = u32_syscall4(U32_SYSCALL_FOCUS_OP, U32_FOCUS_OP_WND_FROM_POINT,
+                              packed, (uint64_t)(uintptr_t)&out_hw, 0ULL);
+    if (st != 0) return NULL;
+    return (void *)(uintptr_t)out_hw;
 }

@@ -1,4 +1,4 @@
-# Auberon-OS AMD64 Preemption & Synchronization Policy (`v0.2.29`)
+# Apex OS AMD64 Preemption & Synchronization Policy (`v0.2.29`)
 
 ## 1. Scope (Explicitly Uniprocessor)
 Milestone 14 establishes **timer-driven preemptive scheduling on AMD64 under an explicit uniprocessor (UP) kernel model**. Multi-processor (SMP) lock contention, inter-processor interrupts (IPIs), and remote TLB shootdowns are not yet implemented and are not claimed.

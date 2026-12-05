@@ -5,7 +5,7 @@
 #include "apex_tjf.h"
 
 void SetupRunStage1DryRun(void) {
-    HalDisplayString("\n=== Auberon-OS Stage-1 Text-Mode Setup ===\n");
+    HalDisplayString("\n=== Apex OS Stage-1 Text-Mode Setup ===\n");
     HalDisplayString("  [1/3] Storage Volume  : ");
     if (Fat32IsMounted()) {
         HalDisplayString("\\Device\\Harddisk0\\Partition1 (FAT32 MOUNTED)\n");

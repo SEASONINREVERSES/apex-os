@@ -1,4 +1,4 @@
-# Auberon-OS i386 Frozen Baseline (`i386-freeze-v0.2.38c`)
+# Apex OS i386 Frozen Baseline (`i386-freeze-v0.2.38c`)
 
 Milestone 22 establishes **AMD64 (`x86_64`)** as the primary development target and preserves a verified **i386 (`x86-32`)** snapshot for reference, shared-code regression auditing, or potential future maintenance. **Zero i386 source files were removed as part of this freeze.**
 

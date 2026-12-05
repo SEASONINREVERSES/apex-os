@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 tools/run_m21_qmp.py — Serial-synced headless QEMU QMP & persistence harness
-for Auberon-OS Milestone 21 (hardened in Milestone 22: Integrated Application
+for Apex OS Milestone 21 (hardened in Milestone 22: Integrated Application
 Workflow: XXD.EXE -> redirected pipe -> writable FAT32 -> Ring 3 GUI summary ->
 full-frame desktop teardown restoration -> fresh-boot persistence verification).
 
@@ -66,7 +66,7 @@ MIN_TEXT_DELTA   = 1000
 
 # Canonical SHA-256 expectations for persisted FAT32 workflow files
 M21_EXPECTED_HASHES = {
-    "M21OUT.TXT": ("204",  "8a949b268c821971aef07da6a12afe657158beec695304b87c34869d9ca20320"),
+    "M21OUT.TXT": ("204",  "d3cf6bee42512efda3d7e531445ed99ef507c3191fbd0dae6ed9477178d81a47"),
     "M21BIG.TXT": ("4352", "bcd10c06a71d420b7265a26b6738195ee416a53355d4267e50a04a64a1d302e0"),
     "M21IN.BIN":  ("1024", "c8d93d2928ef076d2ad606a6bd8f8dc2bba712bf1401cefebcca8d0496060871"),
     "M21INJ.TXT": ("16",   "d73ecb5acd9ca3630b54319356854b786f8276b3ab5753ca368bf4145592c160"),
@@ -74,7 +74,7 @@ M21_EXPECTED_HASHES = {
 
 
 def compute_expected_hashes() -> dict[str, tuple[int, str]]:
-    m16_in = b"Auberon-OS M16!\nUnmodified xxd \nRing3 CRT test.\n"
+    m16_in = b"Apex OS -- M16!\nUnmodified xxd \nRing3 CRT test.\n"
     m21_in = b"".join(f"M21R{i:02d}_APEX_OK!\n".encode("ascii") for i in range(64))
     m21_inj = b"M21-INJ-SAFE-OK!"
 
@@ -752,7 +752,7 @@ def run_verify_persist(args: argparse.Namespace) -> int:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Auberon-OS Milestone 21/22 QMP & persistence harness")
+    ap = argparse.ArgumentParser(description="Apex OS Milestone 21/22 QMP & persistence harness")
     ap.add_argument("--self-test", action="store_true", help="Run pure-Python PPM P6 & hash negative self-test (8/8)")
     ap.add_argument("--verify-persist", action="store_true", help="Run Boot 2 fresh-boot FAT32 persistence verification")
     ap.add_argument("--print-hashes", action="store_true", help="Print canonical NAME SIZE SHA256 lines")

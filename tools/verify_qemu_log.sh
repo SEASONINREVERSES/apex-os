@@ -645,6 +645,156 @@ run_m21_self_test() {
     return 0
 }
 
+verify_m23_log() {
+    local log="$1"
+    if [ ! -f "${log}" ]; then
+        echo "[VERIFY_QEMU_M23] Missing log file: ${log}" >&2
+        return 1
+    fi
+    local clean
+    clean="$(tr -d '\r' < "${log}")"
+
+    local required=(
+        '[M23_READY] focus=B '
+        '[M23_KEY_B] target=B a_keys=0 b_keys=1 b_chars=1'
+        '[M23_CLICK_OV_B] target=B cx=129 cy=118 sx=395 sy=315 a_lbtn=0 b_lbtn=1'
+        '[M23_FOCUS_A] target=A cx=64 cy=11 sx=150 sy=108 focus_a=2 kill_b=1 a_lbtn=1 b_lbtn=1'
+        '[M23_KEY_A] target=A a_keys=1 a_chars=1 b_keys=1'
+        '[M23_CLICK_OV_A] target=A cx=309 cy=218 sx=395 sy=315 a_lbtn=2 b_lbtn=1'
+        '[M23_RCLICK_A] target=A cx=129 cy=11 a_rbtn=1 b_rbtn=0'
+        '[M23_CLOSED_A] focus=B a_lbtn=2 b_lbtn=1 stale_post=0 stale_destroy=0 stale_err=1400'
+        '[M23_AFTER_CLOSE_B] target=B b_keys=2 b_chars=2 b_lbtn=2 cx=194 cy=23'
+        '[EXTM23] Multi-window input & routing PASS (focus_switches=3, keys=a:1/b:2, lbtn=a:2/b:2, rbtn=a:1/b:0, stale_purged=1, moves='
+        ', win=0, gdi=0, dc=0)'
+        '[EXTM23_64] Interactive GUI input & routing PASS (0 leaked windows, 0 leaked gdi, 0 leaked pages)'
+        '[CI64] Guest completion signal: PASS (isa-debug-exit=33)'
+    )
+    local m
+    for m in "${required[@]}"; do
+        if ! printf '%s\n' "${clean}" | grep -Fq "${m}"; then
+            echo "[VERIFY_QEMU_M23] Missing required marker: ${m}" >&2
+            return 1
+        fi
+    done
+
+    local forbidden=(
+        '[EXTM23] FAIL:'
+        '[EXTM23_64] FAIL'
+        '*** STOP:'
+    )
+    for m in "${forbidden[@]}"; do
+        if printf '%s\n' "${clean}" | grep -Fq "${m}"; then
+            echo "[VERIFY_QEMU_M23] Forbidden error marker found: ${m}" >&2
+            return 1
+        fi
+    done
+
+    # Strict ordering across the 9-step interactive routing sequence
+    local seq=(
+        '[M23_READY]'
+        '[M23_KEY_B]'
+        '[M23_CLICK_OV_B]'
+        '[M23_FOCUS_A]'
+        '[M23_KEY_A]'
+        '[M23_CLICK_OV_A]'
+        '[M23_RCLICK_A]'
+        '[M23_CLOSED_A]'
+        '[M23_AFTER_CLOSE_B]'
+        '[EXTM23] Multi-window input & routing PASS'
+        '[EXTM23_64] Interactive GUI input & routing PASS'
+    )
+    local prev_ln=0 cur_ln
+    for m in "${seq[@]}"; do
+        cur_ln="$(printf '%s\n' "${clean}" | grep -Fn "${m}" | head -n 1 | cut -d: -f1)"
+        if [ -z "${cur_ln}" ] || [ "${cur_ln}" -le "${prev_ln}" ]; then
+            echo "[VERIFY_QEMU_M23] Out-of-order marker: ${m} (line ${cur_ln:-none} <= ${prev_ln})" >&2
+            return 1
+        fi
+        prev_ln="${cur_ln}"
+    done
+    return 0
+}
+
+run_m23_self_test() {
+    local good_log="${1:-}"
+    local tmpdir
+    tmpdir="$(mktemp -d)"
+    trap 'rm -rf "${tmpdir}"' RETURN
+
+    if [ -z "${good_log}" ] || [ ! -f "${good_log}" ]; then
+        good_log="${tmpdir}/good_m23.log"
+        cat << 'M23_GOOD_EOF' > "${good_log}"
+[PHASE 8 AMD64 GRAPHICAL SERVER READY]
+[M23_READY] focus=B a_paint=1 b_paint=1 kill_a=1 set_b=1
+[M23_KEY_B] target=B a_keys=0 b_keys=1 b_chars=1
+[M23_CLICK_OV_B] target=B cx=129 cy=118 sx=395 sy=315 a_lbtn=0 b_lbtn=1
+[M23_FOCUS_A] target=A cx=64 cy=11 sx=150 sy=108 focus_a=2 kill_b=1 a_lbtn=1 b_lbtn=1
+[M23_KEY_A] target=A a_keys=1 a_chars=1 b_keys=1
+[M23_CLICK_OV_A] target=A cx=309 cy=218 sx=395 sy=315 a_lbtn=2 b_lbtn=1
+[M23_RCLICK_A] target=A cx=129 cy=11 a_rbtn=1 b_rbtn=0
+[M23_CLOSED_A] focus=B a_lbtn=2 b_lbtn=1 stale_post=0 stale_destroy=0 stale_err=1400
+[M23_AFTER_CLOSE_B] target=B b_keys=2 b_chars=2 b_lbtn=2 cx=194 cy=23
+[EXTM23] Multi-window input & routing PASS (focus_switches=3, keys=a:1/b:2, lbtn=a:2/b:2, rbtn=a:1/b:0, stale_purged=1, moves=12, win=0, gdi=0, dc=0)
+[EXTM23_64] Interactive GUI input & routing PASS (0 leaked windows, 0 leaked gdi, 0 leaked pages)
+[CI64] Guest completion signal: PASS (isa-debug-exit=33)
+M23_GOOD_EOF
+    fi
+
+    if ! verify_m23_log "${good_log}"; then
+        echo "[HARNESS_SELF_TEST_M23] FAIL: good M23 log was rejected" >&2; return 1
+    fi
+
+    # 1. Obscured click leaked to WndA (a_lbtn=1 instead of 0)
+    sed 's/a_lbtn=0 b_lbtn=1/a_lbtn=1 b_lbtn=1/' "${good_log}" > "${tmpdir}/m1.log"
+    if verify_m23_log "${tmpdir}/m1.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M23] FAIL: obscured WndA click leak not rejected" >&2; return 1
+    fi
+
+    # 2. Key 'a' leaked to unfocused WndB
+    sed 's/a_keys=1 a_chars=1 b_keys=1/a_keys=1 a_chars=1 b_keys=2/' "${good_log}" > "${tmpdir}/m2.log"
+    if verify_m23_log "${tmpdir}/m2.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M23] FAIL: key leak to unfocused WndB not rejected" >&2; return 1
+    fi
+
+    # 3. Missing WM_KILLFOCUS on WndB when WndA raised
+    sed 's/kill_b=1/kill_b=0/' "${good_log}" > "${tmpdir}/m3.log"
+    if verify_m23_log "${tmpdir}/m3.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M23] FAIL: missing kill_b=1 not rejected" >&2; return 1
+    fi
+
+    # 4. Stale PostMessageW to destroyed WndA succeeded
+    sed 's/stale_post=0/stale_post=1/' "${good_log}" > "${tmpdir}/m4.log"
+    if verify_m23_log "${tmpdir}/m4.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M23] FAIL: stale_post=1 not rejected" >&2; return 1
+    fi
+
+    # 5. Missing post-close WndB interactivity marker
+    grep -Fv '[M23_AFTER_CLOSE_B]' "${good_log}" > "${tmpdir}/m5.log" || true
+    if verify_m23_log "${tmpdir}/m5.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M23] FAIL: missing [M23_AFTER_CLOSE_B] not rejected" >&2; return 1
+    fi
+
+    # 6. Out-of-order focus switch vs key 'a'
+    awk '
+        /\[M23_FOCUS_A\]/ { hold=$0; next }
+        /\[M23_KEY_A\]/   { print; if (hold != "") { print hold; hold="" }; next }
+        { print }
+    ' "${good_log}" > "${tmpdir}/m6.log"
+    if verify_m23_log "${tmpdir}/m6.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M23] FAIL: out-of-order M23_FOCUS_A/M23_KEY_A not rejected" >&2; return 1
+    fi
+
+    # 7. Kernel exception / leak failure line present
+    cp "${good_log}" "${tmpdir}/m7.log"
+    echo "[EXTM23] FAIL: injected failure" >> "${tmpdir}/m7.log"
+    if verify_m23_log "${tmpdir}/m7.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M23] FAIL: injected [EXTM23] FAIL not rejected" >&2; return 1
+    fi
+
+    echo "[HARNESS_SELF_TEST_M23] PASS (7/7 negative M23 log mutations rejected)"
+    return 0
+}
+
 case "${1:-}" in
     --self-test)
         run_self_test "${2:-}"
@@ -681,8 +831,15 @@ case "${1:-}" in
     --m21-self-test)
         run_m21_self_test "${2:-}" "${3:-}"
         ;;
+    --m23)
+        verify_m23_log "${2:-}"
+        echo "[VERIFY_QEMU_M23] PASS: all required Milestone 23 GUI routing markers verified"
+        ;;
+    --m23-self-test)
+        run_m23_self_test "${2:-}"
+        ;;
     "")
-        echo "Usage: $0 [--self-test|--i386|--i386-self-test|--i386-pae-no-nx|--i386-no-pae|--m20|--m20-self-test|--m21|--m21-self-test] <qemu_serial.log>" >&2
+        echo "Usage: $0 [--self-test|--i386|--i386-self-test|--i386-pae-no-nx|--i386-no-pae|--m20|--m20-self-test|--m21|--m21-self-test|--m23|--m23-self-test] <qemu_serial.log>" >&2
         exit 2
         ;;
     *)

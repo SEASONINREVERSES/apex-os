@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # tools/verify_i386_freeze.sh
-# Reproduce and verify the frozen Auberon-OS i386 baseline from a clean
+# Reproduce and verify the frozen Apex OS i386 baseline from a clean
 # detached git worktree without modifying the caller's working tree.
 #
 # Usage:
@@ -92,7 +92,7 @@ git -C "${REPO_ROOT}" worktree add --detach "${WT_DIR}" "${RESOLVED}" >/dev/null
     cat << 'EOF' > build/isodir32/boot/grub/grub.cfg
 set timeout=0
 set default=0
-menuentry "Auberon-OS i386 Frozen Baseline" {
+menuentry "Apex OS i386 Frozen Baseline" {
     multiboot /boot/apex_krnl.elf
     boot
 }

@@ -1,4 +1,4 @@
-# Auberon-OS Milestone 13: File Input and Clean-Room CRT Target Policy (v0.2.28)
+# Apex OS Milestone 13: File Input and Clean-Room CRT Target Policy (v0.2.28)
 
 This document records the supported Win32 file-input subset, clean-room `MSVCRT.DLL` surface, compiler/linkage choices, and deterministic test fixture for Milestone 13.
 
@@ -20,7 +20,7 @@ This document records the supported Win32 file-input subset, clean-room `MSVCRT.
 
 - **Target:** `apps/ext_compat/ext_cksum.c` -> `EXTCKSUM.EXE`.
 - **Toolchain & flags:** Standard Ubuntu `x86_64-w64-mingw32-gcc -O2 -Wall -Wextra` with default CRT startup (`crt2.o`, no `-nostdlib` and no custom `-e` entry point). Exact imports are inspected in CI with `x86_64-w64-mingw32-objdump -p`.
-- **Fixture:** `apps/ext_compat/m13_fixture.txt` staged at `\APEX\M13FIX.TXT` (64 bytes exact, standard IEEE CRC32 = `0x6F794936`).
+- **Fixture:** `apps/ext_compat/m13_fixture.txt` staged at `\APEX\M13FIX.TXT` (64 bytes exact, standard IEEE CRC32 = `0xF1DB3B08`).
 
 ## 4. Known Limitations
 

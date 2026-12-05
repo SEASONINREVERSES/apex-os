@@ -1,7 +1,7 @@
 /*
- * Auberon-OS — Deployable Ring 3 PE32+ KERNEL32.DLL (Milestone 12)
+ * Apex OS — Deployable Ring 3 PE32+ KERNEL32.DLL (Milestone 12)
  * Implements Win32 x64 (MS ABI: RCX, RDX, R8, R9) exported functions
- * backed by TEB64 (GS:[0x68]), PEB64 (GS:[0x60]), and Auberon amd64 SYSCALLs.
+ * backed by TEB64 (GS:[0x68]), PEB64 (GS:[0x60]), and Apex OS amd64 SYSCALLs.
  *
  * NOTE: KERNEL32.DLL is packaged as pure RX .text + RO .edata (zero writable
  * static globals). Per-process VM tracking and default heap state live inside

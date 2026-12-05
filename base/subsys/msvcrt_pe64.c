@@ -1,5 +1,5 @@
 /*
- * Auberon-OS — Clean-Room Ring 3 PE32+ MSVCRT.DLL (Milestone 13)
+ * Apex OS — Clean-Room Ring 3 PE32+ MSVCRT.DLL (Milestone 13)
  * Provides the minimum Win64 MS-ABI C runtime surface required by a normally
  * CRT-linked MinGW-w64 console executable (crt2.o + standard stdio/stdlib/string).
  */
@@ -21,7 +21,7 @@
 /* Exported writable CRT data symbols (placed in page-aligned .data RW+NX) */
 int32_t _fmode   = 0;
 int32_t _commode = 0;
-static char g_cmdline_buf[256] = "AUBERON.EXE";
+static char g_cmdline_buf[256] = "APEX.EXE";
 char *_acmdln    = g_cmdline_buf;
 static char *g_empty_env[1] = { NULL };
 char **__initenv = g_empty_env;

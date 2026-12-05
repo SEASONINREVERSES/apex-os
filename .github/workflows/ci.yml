@@ -124,7 +124,7 @@ jobs:
           grep -Fq '[EXTCOMPAT64] External MinGW-w64 PE32+ EXTHELLO.EXE PASS' qemu_serial.log
           grep -Fq '[EXTM12] External MinGW-w64 Milestone 12 dynamic memory & DLL loading PASS' qemu_serial.log
           grep -Fq '[EXTM12_64] External MinGW-w64 Milestone 12 PASS (0 leaked pages, 0 stale modules)' qemu_serial.log
-          grep -Fq '[EXTCKSUM] file=\APEX\M13FIX.TXT bytes=64 crc32=0x6F794936 short_read=1 eof=1 missing_err=2 PASS' qemu_serial.log
+          grep -Fq '[EXTCKSUM] file=\APEX\M13FIX.TXT bytes=64 crc32=0xF1DB3B08 short_read=1 eof=1 missing_err=2 PASS' qemu_serial.log
           grep -Fq '[EXTM13_64] External CRT-linked EXTCKSUM.EXE PASS (0 leaked pages)' qemu_serial.log
       - name: Build Multiboot ISO and run QEMU i386 boot & protection-policy verification
         run: |
@@ -190,7 +190,7 @@ jobs:
             test -f build/amd64/apex_krnl64.elf
             mkdir -p build/amd64/m20_isodir/boot/grub
             cp build/amd64/apex_krnl64.elf build/amd64/m20_isodir/boot/apex_krnl64.elf
-            printf 'set timeout=0\nset default=0\nmenuentry "Auberon-OS M20" {\n    multiboot /boot/apex_krnl64.elf\n    boot\n}\n' > build/amd64/m20_isodir/boot/grub/grub.cfg
+            printf 'set timeout=0\nset default=0\nmenuentry "Apex OS M20" {\n    multiboot /boot/apex_krnl64.elf\n    boot\n}\n' > build/amd64/m20_isodir/boot/grub/grub.cfg
             M20_ISO="build/amd64/apex_m20_amd64.iso"
             grub-mkrescue -o "$M20_ISO" build/amd64/m20_isodir >/dev/null 2>&1
           fi
@@ -235,7 +235,7 @@ jobs:
             cat << 'GRUB_EOF' > build/amd64/m21_isodir/boot/grub/grub.cfg
           set timeout=0
           set default=0
-          menuentry "Auberon-OS M21" {
+          menuentry "Apex OS M21" {
               multiboot /boot/apex_krnl64.elf
               boot
           }
@@ -288,6 +288,60 @@ jobs:
             build/amd64/m21_frame2.ppm
             build/amd64/m21_frame3_closed.ppm
 
+      - name: Run Milestone 23 interactive GUI input & window routing verification
+        run: |
+          set -euo pipefail
+          test -f build/amd64/EXTM23.EXE
+          M23_ISO=""
+          for cand in build/amd64/apex_os64.iso build/amd64/*.iso build/*amd64*.iso; do
+            if [ -f "$cand" ]; then
+              M23_ISO="$cand"
+              break
+            fi
+          done
+          if [ -z "$M23_ISO" ]; then
+            M23_ISO="$(find build -maxdepth 3 -type f -name '*amd64*.iso' 2>/dev/null | head -n 1 || true)"
+          fi
+          if [ -z "$M23_ISO" ]; then
+            test -f build/amd64/apex_krnl64.elf
+            mkdir -p build/amd64/m23_isodir/boot/grub
+            cp build/amd64/apex_krnl64.elf build/amd64/m23_isodir/boot/apex_krnl64.elf
+            cat << 'GRUB_EOF' > build/amd64/m23_isodir/boot/grub/grub.cfg
+          set timeout=0
+          set default=0
+          menuentry "Apex OS M23" {
+              multiboot /boot/apex_krnl64.elf
+              boot
+          }
+          GRUB_EOF
+            M23_ISO="build/amd64/apex_m23_amd64.iso"
+            grub-mkrescue -o "$M23_ISO" build/amd64/m23_isodir >/dev/null 2>&1
+          fi
+          test -f build/amd64/apex_disk64.img
+          cp build/amd64/apex_disk64.img build/amd64/apex_disk64_m23.img
+          echo "[M23_CI] Using ISO: $M23_ISO"
+          python3 -B tools/run_m23_qmp.py --self-test
+          python3 -B tools/run_m23_qmp.py --iso "$M23_ISO" --disk build/amd64/apex_disk64_m23.img --log build/amd64/qemu_m23_serial.log --out-dir build/amd64
+          bash tools/verify_qemu_log.sh --m23 build/amd64/qemu_m23_serial.log
+          bash tools/verify_qemu_log.sh --m23-self-test build/amd64/qemu_m23_serial.log
+          tr -d '\r' < build/amd64/qemu_m23_serial.log | grep -E '\[M23_|\[EXTM23' || true
+
+      - name: Upload Milestone 23 GUI routing logs and screendumps
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: m23-gui-routing-artifacts
+          if-no-files-found: ignore
+          path: |
+            build/amd64/qemu_m23_serial.log
+            build/amd64/m23_frame0_desktop.ppm
+            build/amd64/m23_frame1_initial.ppm
+            build/amd64/m23_frame2_focus_a.ppm
+            build/amd64/m23_frame2b_a_inputs.ppm
+            build/amd64/m23_frame3_after_close_a.ppm
+            build/amd64/m23_frame4_b_interactive.ppm
+            build/amd64/m23_frame5_closed.ppm
+
       - name: Upload QEMU serial boot log
         if: always()
         uses: actions/upload-artifact@v4
@@ -312,12 +366,12 @@ jobs:
       - name: Publish coverage summary
         run: |
           cat << 'SUMMARY_EOF' | tee -a "$GITHUB_STEP_SUMMARY"
-          ### Auberon-OS CI Coverage Breakdown (v0.2.39-m22 — AMD64-First)
-          - **Support Policy:** **AMD64** primary (`ARCH ?= amd64`); **i386** frozen at tag `i386-freeze-v0.2.38c` (`42b154e`, Run #69). Temporary i386 smoke checks active on `main` (`docs/CI_POLICY.md`).
+          ### Apex OS CI Coverage Breakdown (v0.3.0-m23 — AMD64-First)
+          - **Support Policy:** **AMD64** primary (`ARCH ?= amd64`); **i386** frozen at tag `i386-freeze-v0.2.38c` (`42b154e`, Run #69). Prior M22 (`v0.2.39-m22`, `f1b8414`) passed in Run #70. Temporary i386 smoke checks active on `main` (`docs/CI_POLICY.md`, reassessment checkpoint at M28 `v0.3.5`).
           - **Host-Parser Coverage:** `make host-check` + 64-bit ASan+UBSan & `-m32` `host_ldrtest`, `host_ldrfuzz` (`20,000` ops), `host_pe32test` (raw `PeLoadImage`).
-          - **PE32+ DLL Exports (`263` unique):** `KERNEL32.DLL` (`86`), `MSVCRT.DLL` (`138`), `USER32.DLL` (`27`), `GDI32.DLL` (`12`); plus `112` declarative `.spec` stubs.
-          - **AMD64 Release Gates (Required):** `RELAY=1` & release builds, M1-M19 boot/security/W^X/NX/`XXD.EXE` exact oracle/`EXTM17`-`EXTM19` (`18/18` log self-test), M20 GUI QMP (`6/6` PPM + `5/5` log self-test), and **3x repeated fresh-disk hardened M21 integrated workflow** (overlap + pipe backpressure + `frame0` bit-exact `480,000 px` teardown + `fsck.fat`/`mcopy` SHA-256 + Boot 2 persist + `8/8` PPM + `8/8` log self-test).
+          - **PE32+ DLL Exports (`267` unique):** `KERNEL32.DLL` (`86`), `MSVCRT.DLL` (`138`), `USER32.DLL` (`31`, +4 pure Ring 3 focus/hit-test APIs), `GDI32.DLL` (`12`); plus `112` declarative `.spec` stubs.
+          - **AMD64 Release Gates (Required):** `RELAY=1` & release builds, M1-M19 boot/security/W^X/NX/`XXD.EXE` exact oracle (`d3cf6bee...81a47`)/`EXTCKSUM` (`0xF1DB3B08`)/`EXTM17`-`EXTM19` (`18/18` log self-test), M20 GUI QMP (`6/6` PPM + `5/5` log self-test), **3x repeated fresh-disk hardened M21 integrated workflow** (`8/8` PPM + `8/8` log self-test), and **M23 interactive dual-window PS/2 mouse & keyboard routing** (`EXTM23.EXE`, 7 PPM P6 frames, occlusion clipping, stale-HWND rejection, `8/8` PPM + `7/7` log self-test).
           - **i386 Temporary Smoke (Required while active):** `make ARCH=i386` + `qemu-system-i386` PAE+NX (`4/4` self-test), PAE-no-NX fallback, and no-PAE halt (`5/5` fallback self-test).
-          - **Negative Self-Test Total:** `54/54` synthetic log & PPM mutations rejected.
+          - **Negative Self-Test Total:** `69/69` synthetic log & PPM mutations rejected.
           SUMMARY_EOF
 

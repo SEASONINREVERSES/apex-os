@@ -36,7 +36,7 @@ Separately compiled with `x86_64-w64-mingw32-gcc -O2 -std=c11 -nostdlib -fno-bui
 
 | Path | Size | SHA-256 |
 | :--- | ---: | :--- |
-| `\APEX\M21OUT.TXT` | `204 B` | `8a949b268c821971aef07da6a12afe657158beec695304b87c34869d9ca20320` |
+| `\APEX\M21OUT.TXT` | `204 B` | `d3cf6bee42512efda3d7e531445ed99ef507c3191fbd0dae6ed9477178d81a47` |
 | `\APEX\M21BIG.TXT` | `4,352 B` | `bcd10c06a71d420b7265a26b6738195ee416a53355d4267e50a04a64a1d302e0` |
 | `\APEX\M21IN.BIN` | `1,024 B` | `c8d93d2928ef076d2ad606a6bd8f8dc2bba712bf1401cefebcca8d0496060871` |
 | `\APEX\M21INJ.TXT` | `16 B` | `d73ecb5acd9ca3630b54319356854b786f8276b3ab5753ca368bf4145592c160` |

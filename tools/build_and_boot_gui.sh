@@ -15,7 +15,7 @@ cp "${BUILD_DIR}/apex_krnl.elf" "${ISO_DIR}/boot/apex_krnl.elf"
 cat << 'EOF' > "${ISO_DIR}/boot/grub/grub.cfg"
 set timeout=0
 set default=0
-menuentry "Auberon-OS (Phases 1-5 Graphical)" {
+menuentry "Apex OS (Phases 1-5 Graphical)" {
     multiboot /boot/apex_krnl.elf
     boot
 }

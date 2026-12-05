@@ -1,5 +1,5 @@
 /*
- * Auberon-OS Milestone 12 — External MinGW-w64 PE32+ Dynamic Memory & DLL Target (EXTM12.EXE)
+ * Apex OS Milestone 12 — External MinGW-w64 PE32+ Dynamic Memory & DLL Target (EXTM12.EXE)
  * Exercises VirtualAlloc/VirtualProtect/VirtualFree, Process Heap, LoadLibraryA,
  * GetProcAddress, FreeLibrary, repeated loads, missing exports, and DllMain failure rollback.
  */
