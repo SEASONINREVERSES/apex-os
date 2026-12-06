@@ -184,11 +184,19 @@ static BOOLEAN run_winlogon_screen(void) {
         }
         if (done) break;
 
-        if (dirty || in->MouseX != prev_mx || in->MouseY != prev_my) {
+        LONG cur_mx = in->MouseX;
+        LONG cur_my = in->MouseY;
+        if (dirty) {
             Win32kCompositeDesktop();
             prev_mx = in->MouseX;
             prev_my = in->MouseY;
             dirty   = FALSE;
+        } else if (cur_mx != prev_mx || cur_my != prev_my) {
+            if (!EngUpdateCursorOverlay(prev_mx, prev_my, cur_mx, cur_my, ThemeGetActive()->AccentColor)) {
+                Win32kCompositeDesktop();
+            }
+            prev_mx = cur_mx;
+            prev_my = cur_my;
         }
         __asm__ __volatile__ ("sti; hlt");
     }
@@ -389,12 +397,12 @@ void ShellRunInteractiveDesktop(void) {
                 LONG mx = 0, my = 0;
                 UCHAR btn = 0, chg = 0;
                 if (!Ps2PopMouseEvent(&mx, &my, &btn, &chg)) break;
-                dirty = TRUE;
 
                 BOOLEAN l_press = ((chg & 1U) != 0U) && ((btn & 1U) != 0U);
                 BOOLEAN l_down  = ((btn & 1U) != 0U);
 
                 if (l_press) {
+                    dirty = TRUE;
                     if (mx >= 4 && mx <= 80 && my >= ty + 5) {
                         BOOLEAN next_open = !Win32kIsStartMenuOpen();
                         Win32kSetStartMenuOpen(next_open);
@@ -408,11 +416,11 @@ void ShellRunInteractiveDesktop(void) {
                         LONG rel_y = my - (ty - 226);
                         int item = (rel_y >= 0) ? (int)(rel_y / 28) : -1;
                         Win32kSetStartMenuOpen(FALSE);
-                        if (item == 0)      AppRunFileExplorer();
-                        else if (item == 1) AppRunSettingsControlPanel();
-                        else if (item == 2) AppRunNotepad("Notepad - Untitled.txt", "Welcome to Apex Notepad.\n");
-                        else if (item == 3) AppRunCalculator();
-                        else if (item == 4) AppRunRegedit();
+                        if (item == 0)      { AppRunFileExplorer(); Ps2FlushKeyQueue(); Ps2FlushMouseQueue(); }
+                        else if (item == 1) { AppRunSettingsControlPanel(); Ps2FlushKeyQueue(); Ps2FlushMouseQueue(); }
+                        else if (item == 2) { AppRunNotepad("Notepad - Untitled.txt", "Welcome to Apex Notepad.\n"); Ps2FlushKeyQueue(); Ps2FlushMouseQueue(); }
+                        else if (item == 3) { AppRunCalculator(); Ps2FlushKeyQueue(); Ps2FlushMouseQueue(); }
+                        else if (item == 4) { AppRunRegedit(); Ps2FlushKeyQueue(); Ps2FlushMouseQueue(); }
                         else if (item == 5) {
                             if (!dispatch_external_from_shell("\\APEX\\EXTM28.EXE", FALSE, w_exp)) {
                                 all_clean = FALSE;
@@ -474,6 +482,8 @@ void ShellRunInteractiveDesktop(void) {
                                     else if (s == 5) AppRunCalculator();
                                     else if (s == 6) AppRunPaint();
                                     else if (s == 7) AppRunGamesHub();
+                                    Ps2FlushKeyQueue();
+                                    Ps2FlushMouseQueue();
                                     break;
                                 }
                             }
@@ -481,6 +491,7 @@ void ShellRunInteractiveDesktop(void) {
                     }
                 } else if (l_down && drag_hwnd != 0) {
                     Win32kMoveWindow(drag_hwnd, mx - drag_off_x, my - drag_off_y);
+                    dirty = TRUE;
                 } else if (!l_down) {
                     drag_hwnd = 0;
                 }
@@ -490,11 +501,19 @@ void ShellRunInteractiveDesktop(void) {
         }
         if (!running) break;
 
-        if (dirty || in->MouseX != prev_mx || in->MouseY != prev_my) {
+        LONG cur_mx = in->MouseX;
+        LONG cur_my = in->MouseY;
+        if (dirty) {
             Win32kCompositeDesktop();
             prev_mx = in->MouseX;
             prev_my = in->MouseY;
             dirty   = FALSE;
+        } else if (cur_mx != prev_mx || cur_my != prev_my) {
+            if (!EngUpdateCursorOverlay(prev_mx, prev_my, cur_mx, cur_my, ThemeGetActive()->AccentColor)) {
+                Win32kCompositeDesktop();
+            }
+            prev_mx = cur_mx;
+            prev_my = cur_my;
         }
         __asm__ __volatile__ ("sti; hlt");
     }

@@ -41,18 +41,6 @@ static BOOLEAN pt_in(LONG px, LONG py, LONG x, LONG y, LONG w, LONG h) {
     return (BOOLEAN)(px >= x && px < x + w && py >= y && py < y + h);
 }
 
-static void draw_cursor_media(LONG mx, LONG my, uint32_t accent) {
-    static const uint8_t cur[10] = { 0x80,0xC0,0xE0,0xF0,0xF8,0xFC,0xF0,0xD8,0x8C,0x0C };
-    for (LONG r = 0; r < 10; ++r) {
-        for (LONG c = 0; c < 8; ++c) {
-            if (cur[r] & (0x80U >> c)) {
-                EngFillRect(mx + c + 1, my + r + 1, 1, 1, 0xFF000000U);
-                EngFillRect(mx + c, my + r, 1, 1, (c == 0) ? accent : 0xFFFFFFFFU);
-            }
-        }
-    }
-}
-
 typedef struct _APEX_AUDIO_TRACK {
     PCSTR    Title;
     PCSTR    Artist;
@@ -86,17 +74,21 @@ void AppRunMediaPlayer(void) {
 
     PINPUT_STATE in = Ps2GetInputState();
     UCHAR prev_btn = in->MouseButtons;
+    LONG prev_mx = -1, prev_my = -1;
+    BOOLEAN dirty = TRUE;
 
     for (;;) {
         const APEX_THEME *th = ThemeGetActive();
-        LONG sw = (LONG)vm->Width, sh = (LONG)vm->Height;
-        WallpaperRenderBackground(sw, sh);
+        LONG wx = 120, wy = 76, ww = 560, wh = 400;
+        LONG cx = wx + ww - 24, cy = wy + 5;
+        LONG by = wy + 248;
 
-        /* Advance sequencer every 22 ticks (~220ms at 100 Hz) */
+        /* Advance sequencer every 22 ticks */
         ULONGLONG now = KeQuerySystemTicks();
         if (playing && (now - last_tick >= 22ULL)) {
             last_tick = now;
             step = (step + 1U) & 15U;
+            dirty = TRUE;
         }
 
         uint32_t cur_hz = playing ? g_Tracks[track_idx].Notes[step] : 0U;
@@ -106,7 +98,11 @@ void AppRunMediaPlayer(void) {
             speaker_mute();
         }
 
-        LONG wx = 120, wy = 76, ww = 560, wh = 400;
+        LONG cur_mx = in->MouseX, cur_my = in->MouseY;
+        if (dirty) {
+            LONG sw = (LONG)vm->Width, sh = (LONG)vm->Height;
+            uint32_t *hw_fb = EngBeginFrame();
+            WallpaperRenderBackground(sw, sh);
         EngFillRect(wx + 6, wy + 6, ww, wh, th->WindowShadow);
         EngFillRect(wx, wy, ww, wh, th->WindowFrameBg);
         EngDrawRect(wx, wy, ww, wh, th->WindowBorderDark);
@@ -115,7 +111,6 @@ void AppRunMediaPlayer(void) {
         EngDrawIcon16(wx + 8, wy + 6, ApexIconMedia);
         EngDrawTextFont(wx + 28, wy + 8, "Apex Media Player - PIT Synth", ApexFontUiBold, th->TitleText);
 
-        LONG cx = wx + ww - 24, cy = wy + 5;
         EngFillRect(cx, cy, 18, 18, th->ButtonBg);
         EngDrawRect(cx, cy, 18, 18, th->WindowBorderDark);
         EngDrawTextFont(cx + 5, cy + 2, "X", ApexFontUiBold, th->ButtonText);
@@ -147,7 +142,6 @@ void AppRunMediaPlayer(void) {
         EngFillRect(pbx + 1, pby + 1, (LONG)((pbw - 2) * (step + 1U) / 16U), 8, th->AccentColor);
 
         /* Transport Buttons */
-        LONG by = wy + 248;
         static const char *const kBtnLabels[5] = { "Prev", "Play/Pause", "Stop", "Next", "Mute" };
         for (int i = 0; i < 5; ++i) {
             LONG bx = wx + 16 + i * 106;
@@ -169,14 +163,28 @@ void AppRunMediaPlayer(void) {
                             act ? th->TitleText : th->ClientText);
         }
 
-        draw_cursor_media(in->MouseX, in->MouseY, th->AccentColor);
+            EngPresentFrame(hw_fb);
+            cur_mx = in->MouseX;
+            cur_my = in->MouseY;
+            EngUpdateCursorOverlay(-1, -1, cur_mx, cur_my, th->AccentColor);
+            prev_mx = cur_mx;
+            prev_my = cur_my;
+            dirty = FALSE;
+        } else if (cur_mx != prev_mx || cur_my != prev_my) {
+            if (!EngUpdateCursorOverlay(prev_mx, prev_my, cur_mx, cur_my, th->AccentColor)) {
+                dirty = TRUE;
+                continue;
+            }
+            prev_mx = cur_mx;
+            prev_my = cur_my;
+        }
 
         if (in->KeyPending) {
             char k = in->LastKeyAscii;
             in->KeyPending = FALSE;
             if (k == 27) break;
-            if (k == ' ') playing = !playing;
-            if (k == 'm' || k == 'M') muted = !muted;
+            if (k == ' ') { playing = !playing; dirty = TRUE; }
+            if (k == 'm' || k == 'M') { muted = !muted; dirty = TRUE; }
         }
 
         BOOLEAN ldown = (in->MouseButtons & 1U) != 0;
@@ -192,6 +200,7 @@ void AppRunMediaPlayer(void) {
                     else if (i == 2) { playing = FALSE; step = 0; }
                     else if (i == 3) { track_idx = (track_idx + 1) % 3; step = 0; }
                     else if (i == 4) { muted = !muted; }
+                    dirty = TRUE;
                 }
             }
             for (int t = 0; t < 3; ++t) {
@@ -200,12 +209,15 @@ void AppRunMediaPlayer(void) {
                     track_idx = t;
                     step = 0;
                     playing = TRUE;
+                    dirty = TRUE;
                 }
             }
         }
         prev_btn = in->MouseButtons;
-        __asm__ __volatile__ ("hlt");
+        __asm__ __volatile__ ("sti; hlt");
     }
 
     speaker_mute();
+    Ps2FlushKeyQueue();
+    Ps2FlushMouseQueue();
 }

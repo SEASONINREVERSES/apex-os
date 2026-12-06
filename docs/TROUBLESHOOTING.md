@@ -33,6 +33,11 @@ On every release and diagnostic boot, the kernel verifies read-only that all 10 
 - Exit the desktop cleanly (**APEX → Exit to Serial**, then `shutdown`) rather than abruptly killing QEMU mid-write.
 - Confirm `launch-apex-os.sh` printed `Reusing existing working disk (not overwritten)` on the second boot and pointed at the same `apex-os-work.img` path.
 
+### VNC / Android AVNC pointer drift (two cursors)
+Apex OS uses a relative PS/2 mouse (`IRQ12`) and does not include a USB HID driver for QEMU's `-device usb-tablet`. When connecting over VNC (such as AVNC on Android), absolute touch mode can drift out of sync with the guest arrow, showing both the VNC client's local cursor and Apex OS's smaller inner cursor.
+- Switch your VNC client's input mode to **Touchpad** (relative movement) and follow the smaller Apex OS cursor (hide the client's local cursor if supported).
+- Inside Control Panel, keyboard shortcuts **`1`–`5`** switch tabs (`5` = **About Apex**) and **`Esc`** returns to the desktop.
+
 ### Capturing serial logs for bug reports
 Pass `--serial-log apex-serial.log` to `launch-apex-os.sh` (or redirect terminal output), and press **`d`** at the 3-second GRUB2 menu to inspect the system via `version`, `release-check`, `ls`, `mem`, and `disk`.
 

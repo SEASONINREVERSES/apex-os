@@ -6,7 +6,7 @@ static const APEX_THEME g_Themes[ThemeCount] = {
     /* 0: MONOLITH OBSIDIAN (Signature Default) */
     {
         .Id                 = ThemeMonolithObsidian,
-        .Name               = "MONOLITH OBSIDIAN",
+        .Name               = "APEX OBSIDIAN",
         .Tagline            = "SLEEK DARK INDUSTRIAL",
         .DesktopBgTop       = 0xFF0B1120U,
         .DesktopBgBottom    = 0xFF172554U,

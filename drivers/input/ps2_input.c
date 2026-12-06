@@ -42,6 +42,16 @@ static volatile ULONG     g_MouseCount = 0;
 static PS2_MOUSE_EVT      g_MouseQueue[PS2_MOUSE_Q_CAP];
 static volatile ULONG     g_InputSeq = 0;
 
+static inline uintptr_t ps2_irq_save(void) {
+    uintptr_t flags;
+    __asm__ __volatile__ ("pushf\n\tpop %0\n\tcli" : "=r"(flags) :: "memory");
+    return flags;
+}
+
+static inline void ps2_irq_restore(uintptr_t flags) {
+    __asm__ __volatile__ ("push %0\n\tpopf" :: "r"(flags) : "memory", "cc");
+}
+
 static const char g_ScancodeTable[128] = {
     0,  27, '1','2','3','4','5','6','7','8','9','0','-','=', '\b',
     '\t','q','w','e','r','t','y','u','i','o','p','[',']','\n', 0,
@@ -80,21 +90,26 @@ static void ps2_mouse_write(uint8_t cmd) {
 }
 
 void Ps2FlushKeyQueue(void) {
+    uintptr_t flags = ps2_irq_save();
     g_KeyHead = 0;
     g_KeyTail = 0;
     g_KeyCount = 0;
     g_Input.KeyPending = FALSE;
     g_Input.LastKeyAscii = 0;
     g_KeyExtPrefix = FALSE;
+    ps2_irq_restore(flags);
 }
 
 void Ps2FlushMouseQueue(void) {
+    uintptr_t flags = ps2_irq_save();
     g_MouseHead = 0;
     g_MouseTail = 0;
     g_MouseCount = 0;
+    ps2_irq_restore(flags);
 }
 
 void Ps2ResetMousePosition(LONG x, LONG y) {
+    uintptr_t flags = ps2_irq_save();
     if (x < 0) x = 0;
     if (y < 0) y = 0;
     if (g_ScreenW > 0 && x >= g_ScreenW) x = g_ScreenW - 1;
@@ -103,7 +118,10 @@ void Ps2ResetMousePosition(LONG x, LONG y) {
     g_Input.MouseY = y;
     g_Input.MouseButtons = 0;
     g_MouseCycle = 0;
-    Ps2FlushMouseQueue();
+    g_MouseHead = 0;
+    g_MouseTail = 0;
+    g_MouseCount = 0;
+    ps2_irq_restore(flags);
 }
 
 void Ps2InitializeInput(ULONG screen_w, ULONG screen_h) {
@@ -221,13 +239,18 @@ void Ps2HandleKeyboardIrq(void) {
 }
 
 BOOLEAN Ps2PopKeyEvent(ULONG *out_vk, ULONG *out_scancode, char *out_ascii) {
-    if (g_KeyCount == 0) return FALSE;
+    uintptr_t flags = ps2_irq_save();
+    if (g_KeyCount == 0) {
+        ps2_irq_restore(flags);
+        return FALSE;
+    }
     ULONG h = g_KeyHead;
     if (out_vk)       *out_vk       = g_KeyQueue[h].Vk;
     if (out_scancode) *out_scancode = g_KeyQueue[h].Scancode;
     if (out_ascii)    *out_ascii    = g_KeyQueue[h].Ascii;
     g_KeyHead  = (h + 1U) % PS2_KEY_Q_CAP;
     g_KeyCount = g_KeyCount - 1U;
+    ps2_irq_restore(flags);
     return TRUE;
 }
 
@@ -314,7 +337,11 @@ void Ps2HandleMouseIrq(void) {
 }
 
 BOOLEAN Ps2PopMouseEvent(LONG *out_x, LONG *out_y, UCHAR *out_buttons, UCHAR *out_changed) {
-    if (g_MouseCount == 0) return FALSE;
+    uintptr_t flags = ps2_irq_save();
+    if (g_MouseCount == 0) {
+        ps2_irq_restore(flags);
+        return FALSE;
+    }
     ULONG h = g_MouseHead;
     if (out_x)       *out_x       = g_MouseQueue[h].X;
     if (out_y)       *out_y       = g_MouseQueue[h].Y;
@@ -322,18 +349,26 @@ BOOLEAN Ps2PopMouseEvent(LONG *out_x, LONG *out_y, UCHAR *out_buttons, UCHAR *ou
     if (out_changed) *out_changed = g_MouseQueue[h].Changed;
     g_MouseHead  = (h + 1U) % PS2_MOUSE_Q_CAP;
     g_MouseCount = g_MouseCount - 1U;
+    ps2_irq_restore(flags);
     return TRUE;
 }
 
 ULONG Ps2PeekNextInputKind(void) {
+    uintptr_t flags = ps2_irq_save();
     ULONG mc = g_MouseCount;
     ULONG kc = g_KeyCount;
-    if (mc == 0U && kc == 0U) return 0U;
-    if (mc != 0U && kc == 0U) return 1U;
-    if (mc == 0U && kc != 0U) return 2U;
-    ULONG mseq = g_MouseQueue[g_MouseHead].Seq;
-    ULONG kseq = g_KeyQueue[g_KeyHead].Seq;
-    return ((LONG)(mseq - kseq) <= 0) ? 1U : 2U;
+    ULONG kind = 0U;
+    if (mc != 0U && kc == 0U) {
+        kind = 1U;
+    } else if (mc == 0U && kc != 0U) {
+        kind = 2U;
+    } else if (mc != 0U && kc != 0U) {
+        ULONG mseq = g_MouseQueue[g_MouseHead].Seq;
+        ULONG kseq = g_KeyQueue[g_KeyHead].Seq;
+        kind = ((LONG)(mseq - kseq) <= 0) ? 1U : 2U;
+    }
+    ps2_irq_restore(flags);
+    return kind;
 }
 
 PINPUT_STATE Ps2GetInputState(void) {

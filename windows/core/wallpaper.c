@@ -4,7 +4,7 @@
 #include "apex_wallpaper.h"
 
 static const APEX_WALLPAPER_DESC g_Wallpapers[WallpaperCount] = {
-    { WallpaperMonolithAurora, "Monolith Aurora",  "Midnight alpine peaks with aurora glow" },
+    { WallpaperMonolithAurora, "Apex Aurora",      "Midnight alpine peaks with aurora glow" },
     { WallpaperApexBlueprint,  "Apex Blueprint",   "Clean architectural grid on theme gradient" },
     { WallpaperSolarHorizon,   "Solar Horizon",    "Warm amber dusk bands over obsidian horizon" },
     { WallpaperNordicSlate,    "Nordic Slate",     "Minimalist slate-blue geometric waves" }

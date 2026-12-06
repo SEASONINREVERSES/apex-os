@@ -31,6 +31,9 @@ static MSG        g_PostedQueue[MSG_QUEUE_CAPACITY];
 static ULONG      g_MsgHead = 0, g_MsgTail = 0, g_MsgCount = 0;
 static ULONG      g_GdiDrawOps = 0;
 static uint32_t   g_Backbuffer[800U * 600U];
+static BOOLEAN    g_BackbufferValid = FALSE;
+static LONG       g_LastCursorX     = -1;
+static LONG       g_LastCursorY     = -1;
 
 static const uint8_t *get_glyph(char c) {
     static const uint8_t blank[7] = {0,0,0,0,0,0,0};
@@ -371,6 +374,65 @@ static void draw_start_menu(LONG ty, const APEX_THEME *th) {
     }
 }
 
+uint32_t *EngBeginFrame(void) {
+    PVIDEO_MODE_INFO vm = VideoGetModeInfo();
+    if (!vm || !vm->Framebuffer) return NULL;
+    if (vm->Width == 800U && vm->Height == 600U && vm->Framebuffer != g_Backbuffer) {
+        uint32_t *hw_fb = vm->Framebuffer;
+        vm->Framebuffer = g_Backbuffer;
+        g_BackbufferValid = FALSE;
+        g_LastCursorX = -1;
+        g_LastCursorY = -1;
+        return hw_fb;
+    }
+    return NULL;
+}
+
+void EngPresentFrame(uint32_t *saved_hw_fb) {
+    PVIDEO_MODE_INFO vm = VideoGetModeInfo();
+    if (!saved_hw_fb || !vm || vm->Framebuffer != g_Backbuffer) return;
+    vm->Framebuffer = saved_hw_fb;
+    for (ULONG i = 0; i < 800U * 600U; ++i) {
+        saved_hw_fb[i] = g_Backbuffer[i];
+    }
+    g_BackbufferValid = TRUE;
+    g_LastCursorX = -1;
+    g_LastCursorY = -1;
+}
+
+BOOLEAN EngUpdateCursorOverlay(LONG prev_mx, LONG prev_my, LONG mx, LONG my, uint32_t accent) {
+    PVIDEO_MODE_INFO vm = VideoGetModeInfo();
+    if (!vm || !vm->Framebuffer || vm->Framebuffer == g_Backbuffer) return FALSE;
+    if (vm->Width != 800U || vm->Height != 600U || !g_BackbufferValid) {
+        if (prev_mx < 0 && prev_my < 0) {
+            draw_cursor(mx, my, accent);
+            g_LastCursorX = mx;
+            g_LastCursorY = my;
+            return TRUE;
+        }
+        return FALSE;
+    }
+    LONG rx = (g_LastCursorX >= 0) ? g_LastCursorX : prev_mx;
+    LONG ry = (g_LastCursorY >= 0) ? g_LastCursorY : prev_my;
+    if (rx >= 0 && ry >= 0) {
+        LONG x0 = (rx < 0) ? 0 : rx;
+        LONG y0 = (ry < 0) ? 0 : ry;
+        LONG x1 = (rx + 10 > 800) ? 800 : (rx + 10);
+        LONG y1 = (ry + 12 > 600) ? 600 : (ry + 12);
+        uint32_t *hw_fb = vm->Framebuffer;
+        for (LONG py = y0; py < y1; ++py) {
+            LONG off = py * 800;
+            for (LONG px = x0; px < x1; ++px) {
+                hw_fb[off + px] = g_Backbuffer[off + px];
+            }
+        }
+    }
+    draw_cursor(mx, my, accent);
+    g_LastCursorX = mx;
+    g_LastCursorY = my;
+    return TRUE;
+}
+
 void Win32kCompositeDesktop(void) {
     PVIDEO_MODE_INFO vm = VideoGetModeInfo();
     if (!vm->Framebuffer) return;
@@ -378,10 +440,7 @@ void Win32kCompositeDesktop(void) {
     const APEX_THEME *th = ThemeGetActive();
     LONG sw = (LONG)vm->Width;
     LONG sh = (LONG)vm->Height;
-    uint32_t *hw_fb = vm->Framebuffer;
-    if (sw == 800 && sh == 600) {
-        vm->Framebuffer = g_Backbuffer;
-    }
+    uint32_t *hw_fb = EngBeginFrame();
 
     /* 1. Free-to-Use Wallpaper Engine + Optional Architectural Grid */
     WallpaperRenderBackground(sw, sh);
@@ -497,14 +556,15 @@ void Win32kCompositeDesktop(void) {
     }
 
     PINPUT_STATE in = Ps2GetInputState();
-    draw_cursor(in->MouseX, in->MouseY, th->AccentColor);
+    LONG cur_mx = in->MouseX;
+    LONG cur_my = in->MouseY;
 
-    if (vm->Framebuffer == g_Backbuffer) {
-        vm->Framebuffer = hw_fb;
-        for (ULONG i = 0; i < 800U * 600U; ++i) {
-            hw_fb[i] = g_Backbuffer[i];
-        }
+    if (hw_fb) {
+        EngPresentFrame(hw_fb);
     }
+    draw_cursor(cur_mx, cur_my, th->AccentColor);
+    g_LastCursorX = cur_mx;
+    g_LastCursorY = cur_my;
 }
 
 void Win32kDumpState(void) {
@@ -690,6 +750,9 @@ void Win32kDrawTextClipped(HWND hwnd, LONG sx, LONG sy, PCSTR text, uint32_t fg_
     LONG x1 = (cx + cw > 800) ? 800 : (cx + cw);
     if (y1 <= y0 || x1 <= x0) return;
 
+    g_BackbufferValid = FALSE;
+    g_LastCursorX = -1;
+    g_LastCursorY = -1;
     uint32_t *hw_fb = vm->Framebuffer;
     for (LONG py = y0; py < y1; ++py) {
         LONG off = py * 800;
@@ -754,6 +817,9 @@ void Win32kDrawTextRectClipped(HWND hwnd, LONG clip_x0, LONG clip_y0, LONG clip_
     if (y1 > clip_y1) y1 = clip_y1;
     if (y1 <= y0) return;
 
+    g_BackbufferValid = FALSE;
+    g_LastCursorX = -1;
+    g_LastCursorY = -1;
     uint32_t *hw_fb = vm->Framebuffer;
     for (LONG py = y0; py < y1; ++py) {
         LONG off = py * 800;

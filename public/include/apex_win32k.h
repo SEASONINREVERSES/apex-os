@@ -119,9 +119,12 @@ void     Win32kBlitBufferClipped(HWND hwnd, LONG dst_sx, LONG dst_sy, LONG w, LO
 void     Win32kResetMessageQueue(void);
 
 /* Eng* 2D Software Rasterizer */
-void     EngFillRect(LONG x, LONG y, LONG w, LONG h, uint32_t argb);
-void     EngDrawRect(LONG x, LONG y, LONG w, LONG h, uint32_t argb);
-void     EngDrawText(LONG x, LONG y, PCSTR text, uint32_t fg_argb, uint32_t bg_argb);
+void      EngFillRect(LONG x, LONG y, LONG w, LONG h, uint32_t argb);
+void      EngDrawRect(LONG x, LONG y, LONG w, LONG h, uint32_t argb);
+void      EngDrawText(LONG x, LONG y, PCSTR text, uint32_t fg_argb, uint32_t bg_argb);
+uint32_t *EngBeginFrame(void);
+void      EngPresentFrame(uint32_t *saved_hw_fb);
+BOOLEAN   EngUpdateCursorOverlay(LONG prev_mx, LONG prev_my, LONG mx, LONG my, uint32_t accent);
 
 /* Desktop Shell & Service Control Manager */
 typedef NTSTATUS (*APEX_SHELL_LAUNCH_FN)(PCSTR path, NTSTATUS *out_exit, BOOLEAN *out_clean);

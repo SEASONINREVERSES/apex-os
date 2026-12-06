@@ -27,18 +27,6 @@ static void str_copy(char *dst, PCSTR src, size_t max_len) {
     dst[i] = '\0';
 }
 
-static void draw_cursor_web(LONG mx, LONG my, uint32_t accent) {
-    static const uint8_t cur[10] = { 0x80,0xC0,0xE0,0xF0,0xF8,0xFC,0xF0,0xD8,0x8C,0x0C };
-    for (LONG r = 0; r < 10; ++r) {
-        for (LONG c = 0; c < 8; ++c) {
-            if (cur[r] & (0x80U >> c)) {
-                EngFillRect(mx + c + 1, my + r + 1, 1, 1, 0xFF000000U);
-                EngFillRect(mx + c, my + r, 1, 1, (c == 0) ? accent : 0xFFFFFFFFU);
-            }
-        }
-    }
-}
-
 typedef struct _WEB_LINK_RECT {
     LONG  X, Y, W, H;
     PCSTR TargetUrl;
@@ -187,13 +175,21 @@ void AppRunWebBrowser(void) {
     PINPUT_STATE in = Ps2GetInputState();
     UCHAR prev_btn = in->MouseButtons;
     WEB_LINK_RECT links[8];
+    int link_count = 0;
+    LONG prev_mx = -1, prev_my = -1;
+    BOOLEAN dirty = TRUE;
 
     for (;;) {
         const APEX_THEME *th = ThemeGetActive();
-        LONG sw = (LONG)vm->Width, sh = (LONG)vm->Height;
-        WallpaperRenderBackground(sw, sh);
-
         LONG wx = 56, wy = 44, ww = 688, wh = 480;
+        LONG cx = wx + ww - 24, cy = wy + 5;
+        LONG ty = wy + 32;
+        LONG cur_mx = in->MouseX, cur_my = in->MouseY;
+
+        if (dirty) {
+            LONG sw = (LONG)vm->Width, sh = (LONG)vm->Height;
+            uint32_t *hw_fb = EngBeginFrame();
+            WallpaperRenderBackground(sw, sh);
         EngFillRect(wx + 6, wy + 6, ww, wh, th->WindowShadow);
         EngFillRect(wx, wy, ww, wh, th->WindowFrameBg);
         EngDrawRect(wx, wy, ww, wh, th->WindowBorderDark);
@@ -203,13 +199,11 @@ void AppRunWebBrowser(void) {
         EngDrawIcon16(wx + 8, wy + 6, ApexIconBrowser);
         EngDrawTextFont(wx + 28, wy + 8, "Apex Web Browser", ApexFontUiBold, th->TitleText);
 
-        LONG cx = wx + ww - 24, cy = wy + 5;
         EngFillRect(cx, cy, 18, 18, th->ButtonBg);
         EngDrawRect(cx, cy, 18, 18, th->WindowBorderDark);
         EngDrawTextFont(cx + 5, cy + 2, "X", ApexFontUiBold, th->ButtonText);
 
         /* Navigation Toolbar */
-        LONG ty = wy + 32;
         EngFillRect(wx + 8, ty, 52, 24, th->ButtonBg);
         EngDrawRect(wx + 8, ty, 52, 24, th->WindowBorderLight);
         EngDrawTextFont(wx + 18, ty + 5, "Back", ApexFontUiRegular, th->ButtonText);
@@ -228,14 +222,28 @@ void AppRunWebBrowser(void) {
         EngFillRect(vx, vy, vw, vh, th->ClientBg);
         EngDrawRect(vx, vy, vw, vh, th->WindowBorderDark);
 
-        int link_count = render_html_page(get_page_html(cur_url), vx, vy, vw, vh, th, links, 8);
+        link_count = render_html_page(get_page_html(cur_url), vx, vy, vw, vh, th, links, 8);
 
         /* Status Bar */
         EngFillRect(wx + 8, wy + wh - 26, ww - 16, 20, th->ButtonBg);
         EngDrawRect(wx + 8, wy + wh - 26, ww - 16, 20, th->WindowBorderDark);
         EngDrawTextFont(wx + 16, wy + wh - 23, status_msg, ApexFontUiRegular, th->ButtonText);
 
-        draw_cursor_web(in->MouseX, in->MouseY, th->AccentColor);
+            EngPresentFrame(hw_fb);
+            cur_mx = in->MouseX;
+            cur_my = in->MouseY;
+            EngUpdateCursorOverlay(-1, -1, cur_mx, cur_my, th->AccentColor);
+            prev_mx = cur_mx;
+            prev_my = cur_my;
+            dirty = FALSE;
+        } else if (cur_mx != prev_mx || cur_my != prev_my) {
+            if (!EngUpdateCursorOverlay(prev_mx, prev_my, cur_mx, cur_my, th->AccentColor)) {
+                dirty = TRUE;
+                continue;
+            }
+            prev_mx = cur_mx;
+            prev_my = cur_my;
+        }
 
         if (in->KeyPending) {
             char k = in->LastKeyAscii;
@@ -250,10 +258,12 @@ void AppRunWebBrowser(void) {
             if (pt_in(in->MouseX, in->MouseY, wx + 8, ty, 52, 24)) {
                 str_copy(cur_url, prev_url, sizeof(cur_url));
                 str_copy(status_msg, "Navigated Back", sizeof(status_msg));
+                dirty = TRUE;
             } else if (pt_in(in->MouseX, in->MouseY, wx + 66, ty, 56, 24)) {
                 str_copy(prev_url, cur_url, sizeof(prev_url));
                 str_copy(cur_url, "apex://home", sizeof(cur_url));
                 str_copy(status_msg, "Loaded apex://home", sizeof(status_msg));
+                dirty = TRUE;
             } else {
                 for (int i = 0; i < link_count; ++i) {
                     if (pt_in(in->MouseX, in->MouseY, links[i].X, links[i].Y, links[i].W, links[i].H)) {
@@ -265,12 +275,15 @@ void AppRunWebBrowser(void) {
                             str_copy(cur_url, links[i].TargetUrl, sizeof(cur_url));
                             str_copy(status_msg, cur_url, sizeof(status_msg));
                         }
+                        dirty = TRUE;
                         break;
                     }
                 }
             }
         }
         prev_btn = in->MouseButtons;
-        __asm__ __volatile__ ("hlt");
+        __asm__ __volatile__ ("sti; hlt");
     }
+    Ps2FlushKeyQueue();
+    Ps2FlushMouseQueue();
 }

@@ -11,18 +11,6 @@ static BOOLEAN pt_in(LONG px, LONG py, LONG x, LONG y, LONG w, LONG h) {
     return (BOOLEAN)(px >= x && px < x + w && py >= y && py < y + h);
 }
 
-static void draw_cursor_overlay(LONG mx, LONG my, uint32_t accent) {
-    static const uint8_t cur[10] = { 0x80,0xC0,0xE0,0xF0,0xF8,0xFC,0xF0,0xD8,0x8C,0x0C };
-    for (LONG r = 0; r < 10; ++r) {
-        for (LONG c = 0; c < 8; ++c) {
-            if (cur[r] & (0x80U >> c)) {
-                EngFillRect(mx + c + 1, my + r + 1, 1, 1, 0xFF000000U);
-                EngFillRect(mx + c, my + r, 1, 1, (c == 0) ? accent : 0xFFFFFFFFU);
-            }
-        }
-    }
-}
-
 void AppRunSettingsTab(int initial_tab) {
     PVIDEO_MODE_INFO vm = VideoGetModeInfo();
     if (!vm || !vm->HardwareBacked || !vm->Framebuffer) return;
@@ -47,10 +35,13 @@ void AppRunSettingsTab(int initial_tab) {
     };
 
     while (running) {
-        if (dirty || in->MouseX != prev_mx || in->MouseY != prev_my) {
-            const APEX_THEME *th = ThemeGetActive();
+        const APEX_THEME *th = ThemeGetActive();
+        LONG cur_mx = in->MouseX;
+        LONG cur_my = in->MouseY;
+        if (dirty) {
             LONG sw = (LONG)vm->Width;
             LONG sh = (LONG)vm->Height;
+            uint32_t *hw_fb = EngBeginFrame();
 
             WallpaperRenderBackground(sw, sh);
 
@@ -168,10 +159,20 @@ void AppRunSettingsTab(int initial_tab) {
                 EngDrawTextFont(px + 16, py + 252, "Press ESC or click [X] to return to desktop.", ApexFontUiRegular, th->AccentColor);
             }
 
-            draw_cursor_overlay(in->MouseX, in->MouseY, th->AccentColor);
-            prev_mx = in->MouseX;
-            prev_my = in->MouseY;
+            EngPresentFrame(hw_fb);
+            cur_mx = in->MouseX;
+            cur_my = in->MouseY;
+            EngUpdateCursorOverlay(-1, -1, cur_mx, cur_my, th->AccentColor);
+            prev_mx = cur_mx;
+            prev_my = cur_my;
             dirty = FALSE;
+        } else if (cur_mx != prev_mx || cur_my != prev_my) {
+            if (!EngUpdateCursorOverlay(prev_mx, prev_my, cur_mx, cur_my, th->AccentColor)) {
+                dirty = TRUE;
+                continue;
+            }
+            prev_mx = cur_mx;
+            prev_my = cur_my;
         }
 
         ULONG kind = 0U;
@@ -187,7 +188,6 @@ void AppRunSettingsTab(int initial_tab) {
                 LONG mx = 0, my = 0;
                 UCHAR btn = 0, chg = 0;
                 if (!Ps2PopMouseEvent(&mx, &my, &btn, &chg)) break;
-                dirty = TRUE;
                 if ((chg & 1U) && (btn & 1U)) {
                     LONG wx = 80, wy = 56, ww = 640;
                     LONG cx = wx + ww - 24, cy = wy + 5;
@@ -197,7 +197,10 @@ void AppRunSettingsTab(int initial_tab) {
                     for (int i = 0; i < 5; ++i) {
                         LONG ty = sy + 10 + i * 38;
                         if (pt_in(mx, my, sx + 6, ty, s_w - 12, 30)) {
-                            active_tab = i;
+                            if (active_tab != i) {
+                                active_tab = i;
+                                dirty = TRUE;
+                            }
                         }
                     }
                     if (active_tab == 0) {
@@ -205,6 +208,7 @@ void AppRunSettingsTab(int initial_tab) {
                             LONG by = py + 64 + (LONG)i * 56;
                             if (pt_in(mx, my, px + 16, by, pw - 32, 46)) {
                                 ThemeSetActive((APEX_THEME_ID)i);
+                                dirty = TRUE;
                             }
                         }
                     } else if (active_tab == 1) {
@@ -212,16 +216,19 @@ void AppRunSettingsTab(int initial_tab) {
                             LONG by = py + 64 + (LONG)i * 54;
                             if (pt_in(mx, my, px + 16, by, pw - 32, 44)) {
                                 WallpaperSetActive((APEX_WALLPAPER_ID)i);
+                                dirty = TRUE;
                             }
                         }
                         if (pt_in(mx, my, px + 16, py + 296, 240, 32)) {
                             WallpaperSetGridEnabled(!WallpaperIsGridEnabled());
+                            dirty = TRUE;
                         }
                     } else if (active_tab == 2 && !is_rel) {
                         if (pt_in(mx, my, px + 16, py + 140, 260, 32)) {
                             OobeRunGraphicalSetup();
                             Ps2FlushKeyQueue();
                             Ps2FlushMouseQueue();
+                            dirty = TRUE;
                         }
                     }
                 }

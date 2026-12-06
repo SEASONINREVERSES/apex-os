@@ -15,8 +15,23 @@
 static void wait_app_close(HWND w) {
     PINPUT_STATE in = Ps2GetInputState();
     UCHAR prev_btn  = in->MouseButtons;
+    LONG prev_mx    = -1;
+    LONG prev_my    = -1;
+    BOOLEAN dirty   = TRUE;
     for (;;) {
-        Win32kCompositeDesktop();
+        LONG cur_mx = in->MouseX, cur_my = in->MouseY;
+        if (dirty) {
+            Win32kCompositeDesktop();
+            prev_mx = in->MouseX;
+            prev_my = in->MouseY;
+            dirty = FALSE;
+        } else if (cur_mx != prev_mx || cur_my != prev_my) {
+            if (!EngUpdateCursorOverlay(prev_mx, prev_my, cur_mx, cur_my, ThemeGetActive()->AccentColor)) {
+                Win32kCompositeDesktop();
+            }
+            prev_mx = cur_mx;
+            prev_my = cur_my;
+        }
         if (in->KeyPending) {
             char k = in->LastKeyAscii;
             in->KeyPending = FALSE;
@@ -30,8 +45,10 @@ static void wait_app_close(HWND w) {
             }
         }
         prev_btn = in->MouseButtons;
-        __asm__ __volatile__ ("hlt");
+        __asm__ __volatile__ ("sti; hlt");
     }
+    Ps2FlushKeyQueue();
+    Ps2FlushMouseQueue();
 }
 
 void AppRunSystemMonitor(void) {
@@ -73,21 +90,36 @@ void AppRunFossSuiteHub(void) {
 
     PINPUT_STATE in = Ps2GetInputState();
     UCHAR prev_btn  = in->MouseButtons;
+    LONG prev_mx    = -1;
+    LONG prev_my    = -1;
+    BOOLEAN dirty   = TRUE;
     for (;;) {
-        Win32kCompositeDesktop();
+        LONG cur_mx = in->MouseX, cur_my = in->MouseY;
+        if (dirty) {
+            Win32kCompositeDesktop();
+            prev_mx = in->MouseX;
+            prev_my = in->MouseY;
+            dirty = FALSE;
+        } else if (cur_mx != prev_mx || cur_my != prev_my) {
+            if (!EngUpdateCursorOverlay(prev_mx, prev_my, cur_mx, cur_my, ThemeGetActive()->AccentColor)) {
+                Win32kCompositeDesktop();
+            }
+            prev_mx = cur_mx;
+            prev_my = cur_my;
+        }
         if (in->KeyPending) {
             char k = in->LastKeyAscii;
             in->KeyPending = FALSE;
             if (k == 27 || k == 'q' || k == 'Q') break;
-            if (k == '1') AppRunSystemMonitor();
-            else if (k == '2') AppRunArchiveInspector();
-            else if (k == '3') AppRunDocumentReader();
-            else if (k == '4') AppRunWebBrowser();
-            else if (k == '5') AppRunMediaPlayer();
-            else if (k == '6') AppRunPaint();
-            else if (k == '7') AppRunGamesHub();
-            else if (k == '8') AppRunSettingsControlPanel();
-            else if (k == '9') AppRunFileExplorer();
+            if (k == '1') { AppRunSystemMonitor(); dirty = TRUE; }
+            else if (k == '2') { AppRunArchiveInspector(); dirty = TRUE; }
+            else if (k == '3') { AppRunDocumentReader(); dirty = TRUE; }
+            else if (k == '4') { AppRunWebBrowser(); dirty = TRUE; }
+            else if (k == '5') { AppRunMediaPlayer(); dirty = TRUE; }
+            else if (k == '6') { AppRunPaint(); dirty = TRUE; }
+            else if (k == '7') { AppRunGamesHub(); dirty = TRUE; }
+            else if (k == '8') { AppRunSettingsControlPanel(); dirty = TRUE; }
+            else if (k == '9') { AppRunFileExplorer(); dirty = TRUE; }
         }
         if ((in->MouseButtons & 1U) && !(prev_btn & 1U)) {
             int reg = HIT_NONE;
@@ -97,7 +129,9 @@ void AppRunFossSuiteHub(void) {
             }
         }
         prev_btn = in->MouseButtons;
-        __asm__ __volatile__ ("hlt");
+        __asm__ __volatile__ ("sti; hlt");
     }
     Win32kDestroyWindow(w);
+    Ps2FlushKeyQueue();
+    Ps2FlushMouseQueue();
 }

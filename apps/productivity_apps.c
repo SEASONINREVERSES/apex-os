@@ -11,18 +11,6 @@ static BOOLEAN pt_in(LONG px, LONG py, LONG x, LONG y, LONG w, LONG h) {
     return (BOOLEAN)(px >= x && px < x + w && py >= y && py < y + h);
 }
 
-static void draw_cursor_prod(LONG mx, LONG my, uint32_t accent) {
-    static const uint8_t cur[10] = { 0x80,0xC0,0xE0,0xF0,0xF8,0xFC,0xF0,0xD8,0x8C,0x0C };
-    for (LONG r = 0; r < 10; ++r) {
-        for (LONG c = 0; c < 8; ++c) {
-            if (cur[r] & (0x80U >> c)) {
-                EngFillRect(mx + c + 1, my + r + 1, 1, 1, 0xFF000000U);
-                EngFillRect(mx + c, my + r, 1, 1, (c == 0) ? accent : 0xFFFFFFFFU);
-            }
-        }
-    }
-}
-
 static void int_to_str(int32_t v, char *out, size_t max_len) {
     char tmp[32];
     size_t i = 0, p = 0;
@@ -67,13 +55,18 @@ void AppRunNotepad(PCSTR initial_title, PCSTR initial_text) {
 
     PINPUT_STATE in = Ps2GetInputState();
     UCHAR prev_btn = in->MouseButtons;
+    LONG prev_mx = -1, prev_my = -1;
+    BOOLEAN dirty = TRUE;
 
     for (;;) {
         const APEX_THEME *th = ThemeGetActive();
-        LONG sw = (LONG)vm->Width, sh = (LONG)vm->Height;
-        WallpaperRenderBackground(sw, sh);
-
         LONG wx = 90, wy = 64, ww = 620, wh = 430;
+        LONG cx = wx + ww - 24, cy = wy + 5;
+        LONG cur_mx = in->MouseX, cur_my = in->MouseY;
+        if (dirty) {
+            LONG sw = (LONG)vm->Width, sh = (LONG)vm->Height;
+            uint32_t *hw_fb = EngBeginFrame();
+            WallpaperRenderBackground(sw, sh);
         EngFillRect(wx + 6, wy + 6, ww, wh, th->WindowShadow);
         EngFillRect(wx, wy, ww, wh, th->WindowFrameBg);
         EngDrawRect(wx, wy, ww, wh, th->WindowBorderDark);
@@ -83,7 +76,6 @@ void AppRunNotepad(PCSTR initial_title, PCSTR initial_text) {
         EngDrawTextFont(wx + 28, wy + 8, initial_title ? initial_title : "Notepad - Untitled.txt",
                         ApexFontUiBold, th->TitleText);
 
-        LONG cx = wx + ww - 24, cy = wy + 5;
         EngFillRect(cx, cy, 18, 18, th->ButtonBg);
         EngDrawRect(cx, cy, 18, 18, th->WindowBorderDark);
         EngDrawTextFont(cx + 5, cy + 2, "X", ApexFontUiBold, th->ButtonText);
@@ -108,7 +100,21 @@ void AppRunNotepad(PCSTR initial_title, PCSTR initial_text) {
         LONG caret_y = ey + 10 + cur_line * 22;
         EngFillRect(caret_x, caret_y, 2, 16, th->AccentColor);
 
-        draw_cursor_prod(in->MouseX, in->MouseY, th->AccentColor);
+            EngPresentFrame(hw_fb);
+            cur_mx = in->MouseX;
+            cur_my = in->MouseY;
+            EngUpdateCursorOverlay(-1, -1, cur_mx, cur_my, th->AccentColor);
+            prev_mx = cur_mx;
+            prev_my = cur_my;
+            dirty = FALSE;
+        } else if (cur_mx != prev_mx || cur_my != prev_my) {
+            if (!EngUpdateCursorOverlay(prev_mx, prev_my, cur_mx, cur_my, th->AccentColor)) {
+                dirty = TRUE;
+                continue;
+            }
+            prev_mx = cur_mx;
+            prev_my = cur_my;
+        }
 
         if (in->KeyPending) {
             char k = in->LastKeyAscii;
@@ -131,6 +137,7 @@ void AppRunNotepad(PCSTR initial_title, PCSTR initial_text) {
                 lines[cur_line][cur_col++] = k;
                 lines[cur_line][cur_col] = '\0';
             }
+            dirty = TRUE;
         }
 
         BOOLEAN ldown = (in->MouseButtons & 1U) != 0;
@@ -140,11 +147,14 @@ void AppRunNotepad(PCSTR initial_title, PCSTR initial_text) {
             if (pt_in(in->MouseX, in->MouseY, wx + 8, wy + 30, 80, 22)) {
                 for (int r = 0; r < NP_MAX_LINES; ++r) lines[r][0] = '\0';
                 cur_line = 0; cur_col = 0;
+                dirty = TRUE;
             }
         }
         prev_btn = in->MouseButtons;
-        __asm__ __volatile__ ("hlt");
+        __asm__ __volatile__ ("sti; hlt");
     }
+    Ps2FlushKeyQueue();
+    Ps2FlushMouseQueue();
 }
 
 /* =========================================================================
@@ -167,13 +177,18 @@ void AppRunCalculator(void) {
 
     PINPUT_STATE in = Ps2GetInputState();
     UCHAR prev_btn = in->MouseButtons;
+    LONG prev_mx = -1, prev_my = -1;
+    BOOLEAN dirty = TRUE;
 
     for (;;) {
         const APEX_THEME *th = ThemeGetActive();
-        LONG sw = (LONG)vm->Width, sh = (LONG)vm->Height;
-        WallpaperRenderBackground(sw, sh);
-
         LONG wx = 260, wy = 110, ww = 280, wh = 340;
+        LONG cx = wx + ww - 24, cy = wy + 5;
+        LONG cur_mx = in->MouseX, cur_my = in->MouseY;
+        if (dirty) {
+            LONG sw = (LONG)vm->Width, sh = (LONG)vm->Height;
+            uint32_t *hw_fb = EngBeginFrame();
+            WallpaperRenderBackground(sw, sh);
         EngFillRect(wx + 6, wy + 6, ww, wh, th->WindowShadow);
         EngFillRect(wx, wy, ww, wh, th->WindowFrameBg);
         EngDrawRect(wx, wy, ww, wh, th->WindowBorderDark);
@@ -182,7 +197,6 @@ void AppRunCalculator(void) {
         EngDrawIcon16(wx + 8, wy + 6, ApexIconCalculator);
         EngDrawTextFont(wx + 28, wy + 8, "Apex Calculator", ApexFontUiBold, th->TitleText);
 
-        LONG cx = wx + ww - 24, cy = wy + 5;
         EngFillRect(cx, cy, 18, 18, th->ButtonBg);
         EngDrawRect(cx, cy, 18, 18, th->WindowBorderDark);
         EngDrawTextFont(cx + 5, cy + 2, "X", ApexFontUiBold, th->ButtonText);
@@ -203,7 +217,21 @@ void AppRunCalculator(void) {
             EngDrawTextFont(bx + 22, by + 16, kKeys[i], ApexFontUiBold, th->ButtonText);
         }
 
-        draw_cursor_prod(in->MouseX, in->MouseY, th->AccentColor);
+            EngPresentFrame(hw_fb);
+            cur_mx = in->MouseX;
+            cur_my = in->MouseY;
+            EngUpdateCursorOverlay(-1, -1, cur_mx, cur_my, th->AccentColor);
+            prev_mx = cur_mx;
+            prev_my = cur_my;
+            dirty = FALSE;
+        } else if (cur_mx != prev_mx || cur_my != prev_my) {
+            if (!EngUpdateCursorOverlay(prev_mx, prev_my, cur_mx, cur_my, th->AccentColor)) {
+                dirty = TRUE;
+                continue;
+            }
+            prev_mx = cur_mx;
+            prev_my = cur_my;
+        }
 
         char press = 0;
         if (in->KeyPending) {
@@ -243,10 +271,13 @@ void AppRunCalculator(void) {
             entering = FALSE;
             op = (press == '=') ? 0 : press;
         }
+        if (press != 0) dirty = TRUE;
 
         prev_btn = in->MouseButtons;
-        __asm__ __volatile__ ("hlt");
+        __asm__ __volatile__ ("sti; hlt");
     }
+    Ps2FlushKeyQueue();
+    Ps2FlushMouseQueue();
 }
 
 /* =========================================================================
@@ -269,13 +300,18 @@ void AppRunRegedit(void) {
     int sel = 0;
     PINPUT_STATE in = Ps2GetInputState();
     UCHAR prev_btn = in->MouseButtons;
+    LONG prev_mx = -1, prev_my = -1;
+    BOOLEAN dirty = TRUE;
 
     for (;;) {
         const APEX_THEME *th = ThemeGetActive();
-        LONG sw = (LONG)vm->Width, sh = (LONG)vm->Height;
-        WallpaperRenderBackground(sw, sh);
-
         LONG wx = 60, wy = 68, ww = 680, wh = 420;
+        LONG cx = wx + ww - 24, cy = wy + 5;
+        LONG cur_mx = in->MouseX, cur_my = in->MouseY;
+        if (dirty) {
+            LONG sw = (LONG)vm->Width, sh = (LONG)vm->Height;
+            uint32_t *hw_fb = EngBeginFrame();
+            WallpaperRenderBackground(sw, sh);
         EngFillRect(wx + 6, wy + 6, ww, wh, th->WindowShadow);
         EngFillRect(wx, wy, ww, wh, th->WindowFrameBg);
         EngDrawRect(wx, wy, ww, wh, th->WindowBorderDark);
@@ -284,7 +320,6 @@ void AppRunRegedit(void) {
         EngDrawIcon16(wx + 8, wy + 6, ApexIconRegedit);
         EngDrawTextFont(wx + 28, wy + 8, "Registry Editor - HKLM\\SYSTEM (APXH v1)", ApexFontUiBold, th->TitleText);
 
-        LONG cx = wx + ww - 24, cy = wy + 5;
         EngFillRect(cx, cy, 18, 18, th->ButtonBg);
         EngDrawRect(cx, cy, 18, 18, th->WindowBorderDark);
         EngDrawTextFont(cx + 5, cy + 2, "X", ApexFontUiBold, th->ButtonText);
@@ -314,7 +349,21 @@ void AppRunRegedit(void) {
         EngDrawTextFont(wx + 20, wy + 240, kValNames[sel], ApexFontMono, th->AccentColor);
         EngDrawTextFont(wx + 20, wy + 264, val_buf, ApexFontMono, th->ClientText);
 
-        draw_cursor_prod(in->MouseX, in->MouseY, th->AccentColor);
+            EngPresentFrame(hw_fb);
+            cur_mx = in->MouseX;
+            cur_my = in->MouseY;
+            EngUpdateCursorOverlay(-1, -1, cur_mx, cur_my, th->AccentColor);
+            prev_mx = cur_mx;
+            prev_my = cur_my;
+            dirty = FALSE;
+        } else if (cur_mx != prev_mx || cur_my != prev_my) {
+            if (!EngUpdateCursorOverlay(prev_mx, prev_my, cur_mx, cur_my, th->AccentColor)) {
+                dirty = TRUE;
+                continue;
+            }
+            prev_mx = cur_mx;
+            prev_my = cur_my;
+        }
 
         if (in->KeyPending) {
             char k = in->LastKeyAscii;
@@ -327,12 +376,14 @@ void AppRunRegedit(void) {
             if (pt_in(in->MouseX, in->MouseY, cx, cy, 18, 18)) break;
             for (int i = 0; i < 4; ++i) {
                 LONG ry = wy + 46 + i * 36;
-                if (pt_in(in->MouseX, in->MouseY, wx + 18, ry, ww - 36, 28)) sel = i;
+                if (pt_in(in->MouseX, in->MouseY, wx + 18, ry, ww - 36, 28)) { sel = i; dirty = TRUE; }
             }
         }
         prev_btn = in->MouseButtons;
-        __asm__ __volatile__ ("hlt");
+        __asm__ __volatile__ ("sti; hlt");
     }
+    Ps2FlushKeyQueue();
+    Ps2FlushMouseQueue();
 }
 
 /* =========================================================================
@@ -357,13 +408,19 @@ void AppRunPaint(void) {
 
     PINPUT_STATE in = Ps2GetInputState();
     UCHAR prev_btn = in->MouseButtons;
+    LONG prev_mx = -1, prev_my = -1;
+    BOOLEAN dirty = TRUE;
 
     for (;;) {
         const APEX_THEME *th = ThemeGetActive();
-        LONG sw = (LONG)vm->Width, sh = (LONG)vm->Height;
-        WallpaperRenderBackground(sw, sh);
-
         LONG wx = 100, wy = 60, ww = 600, wh = 440;
+        LONG cx = wx + ww - 24, cy = wy + 5;
+        LONG can_x = wx + 20, can_y = wy + 68;
+        LONG cur_mx = in->MouseX, cur_my = in->MouseY;
+        if (dirty) {
+            LONG sw = (LONG)vm->Width, sh = (LONG)vm->Height;
+            uint32_t *hw_fb = EngBeginFrame();
+            WallpaperRenderBackground(sw, sh);
         EngFillRect(wx + 6, wy + 6, ww, wh, th->WindowShadow);
         EngFillRect(wx, wy, ww, wh, th->WindowFrameBg);
         EngDrawRect(wx, wy, ww, wh, th->WindowBorderDark);
@@ -372,7 +429,6 @@ void AppRunPaint(void) {
         EngDrawIcon16(wx + 8, wy + 6, ApexIconPaint);
         EngDrawTextFont(wx + 28, wy + 8, "Apex Paint - Canvas", ApexFontUiBold, th->TitleText);
 
-        LONG cx = wx + ww - 24, cy = wy + 5;
         EngFillRect(cx, cy, 18, 18, th->ButtonBg);
         EngDrawRect(cx, cy, 18, 18, th->WindowBorderDark);
         EngDrawTextFont(cx + 5, cy + 2, "X", ApexFontUiBold, th->ButtonText);
@@ -388,7 +444,6 @@ void AppRunPaint(void) {
         EngDrawTextFont(wx + 308, wy + 38, "Clear", ApexFontUiRegular, th->ButtonText);
 
         /* Blit 2x scaled canvas */
-        LONG can_x = wx + 20, can_y = wy + 68;
         for (int py = 0; py < PAINT_H; ++py) {
             for (int px = 0; px < PAINT_W; ++px) {
                 EngFillRect(can_x + px * 2, can_y + py * 2, 2, 2, g_PaintCanvas[py * PAINT_W + px]);
@@ -396,7 +451,21 @@ void AppRunPaint(void) {
         }
         EngDrawRect(can_x - 1, can_y - 1, PAINT_W * 2 + 2, PAINT_H * 2 + 2, th->WindowBorderDark);
 
-        draw_cursor_prod(in->MouseX, in->MouseY, th->AccentColor);
+            EngPresentFrame(hw_fb);
+            cur_mx = in->MouseX;
+            cur_my = in->MouseY;
+            EngUpdateCursorOverlay(-1, -1, cur_mx, cur_my, th->AccentColor);
+            prev_mx = cur_mx;
+            prev_my = cur_my;
+            dirty = FALSE;
+        } else if (cur_mx != prev_mx || cur_my != prev_my) {
+            if (!EngUpdateCursorOverlay(prev_mx, prev_my, cur_mx, cur_my, th->AccentColor)) {
+                dirty = TRUE;
+                continue;
+            }
+            prev_mx = cur_mx;
+            prev_my = cur_my;
+        }
 
         if (in->KeyPending) {
             char k = in->LastKeyAscii;
@@ -412,10 +481,12 @@ void AppRunPaint(void) {
                 for (int i = 0; i < 8; ++i) {
                     if (pt_in(in->MouseX, in->MouseY, wx + 14 + i * 32, wy + 34, 26, 22)) {
                         cur_color = kPalette[i];
+                        dirty = TRUE;
                     }
                 }
                 if (pt_in(in->MouseX, in->MouseY, wx + 290, wy + 34, 72, 22)) {
                     for (int i = 0; i < PAINT_W * PAINT_H; ++i) g_PaintCanvas[i] = 0xFFFFFFFFU;
+                    dirty = TRUE;
                 }
             }
             if (pt_in(in->MouseX, in->MouseY, can_x, can_y, PAINT_W * 2, PAINT_H * 2)) {
@@ -429,9 +500,12 @@ void AppRunPaint(void) {
                         }
                     }
                 }
+                dirty = TRUE;
             }
         }
         prev_btn = in->MouseButtons;
-        __asm__ __volatile__ ("hlt");
+        __asm__ __volatile__ ("sti; hlt");
     }
+    Ps2FlushKeyQueue();
+    Ps2FlushMouseQueue();
 }

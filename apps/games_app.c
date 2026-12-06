@@ -11,18 +11,6 @@ static BOOLEAN pt_in(LONG px, LONG py, LONG x, LONG y, LONG w, LONG h) {
     return (BOOLEAN)(px >= x && px < x + w && py >= y && py < y + h);
 }
 
-static void draw_cursor_game(LONG mx, LONG my, uint32_t accent) {
-    static const uint8_t cur[10] = { 0x80,0xC0,0xE0,0xF0,0xF8,0xFC,0xF0,0xD8,0x8C,0x0C };
-    for (LONG r = 0; r < 10; ++r) {
-        for (LONG c = 0; c < 8; ++c) {
-            if (cur[r] & (0x80U >> c)) {
-                EngFillRect(mx + c + 1, my + r + 1, 1, 1, 0xFF000000U);
-                EngFillRect(mx + c, my + r, 1, 1, (c == 0) ? accent : 0xFFFFFFFFU);
-            }
-        }
-    }
-}
-
 static uint32_t g_RngState = 0x1337A5E5U;
 static uint32_t next_rand(void) {
     g_RngState = g_RngState * 1664525U + 1013904223U;
@@ -112,12 +100,18 @@ static void run_minesweeper(void) {
     int state = 0; /* 0=playing, 1=won, 2=lost */
     PINPUT_STATE in = Ps2GetInputState();
     UCHAR prev_btn = in->MouseButtons;
+    LONG prev_mx = -1, prev_my = -1;
+    BOOLEAN dirty = TRUE;
 
     for (;;) {
         const APEX_THEME *th = ThemeGetActive();
-        WallpaperRenderBackground((LONG)vm->Width, (LONG)vm->Height);
-
         LONG wx = 220, wy = 76, ww = 360, wh = 420;
+        LONG cx = wx + ww - 24, cy = wy + 5;
+        LONG gx = wx + 27, gy = wy + 72, cs = 34;
+        LONG cur_mx = in->MouseX, cur_my = in->MouseY;
+        if (dirty) {
+            uint32_t *hw_fb = EngBeginFrame();
+            WallpaperRenderBackground((LONG)vm->Width, (LONG)vm->Height);
         EngFillRect(wx + 6, wy + 6, ww, wh, th->WindowShadow);
         EngFillRect(wx, wy, ww, wh, th->WindowFrameBg);
         EngDrawRect(wx, wy, ww, wh, th->WindowBorderDark);
@@ -126,7 +120,6 @@ static void run_minesweeper(void) {
         EngDrawIcon16(wx + 8, wy + 6, ApexIconGames);
         EngDrawTextFont(wx + 28, wy + 8, "Apex Minesweeper", ApexFontUiBold, th->TitleText);
 
-        LONG cx = wx + ww - 24, cy = wy + 5;
         EngFillRect(cx, cy, 18, 18, th->ButtonBg);
         EngDrawRect(cx, cy, 18, 18, th->WindowBorderDark);
         EngDrawTextFont(cx + 5, cy + 2, "X", ApexFontUiBold, th->ButtonText);
@@ -140,7 +133,6 @@ static void run_minesweeper(void) {
         EngDrawRect(wx + ww - 104, wy + 34, 88, 24, th->AccentColor);
         EngDrawTextFont(wx + ww - 94, wy + 39, "New Game", ApexFontUiBold, th->ButtonText);
 
-        LONG gx = wx + 27, gy = wy + 72, cs = 34;
         for (int r = 0; r < MS_N; ++r) {
             for (int c = 0; c < MS_N; ++c) {
                 LONG tx = gx + c * cs, ty = gy + r * cs;
@@ -165,7 +157,21 @@ static void run_minesweeper(void) {
             }
         }
 
-        draw_cursor_game(in->MouseX, in->MouseY, th->AccentColor);
+            EngPresentFrame(hw_fb);
+            cur_mx = in->MouseX;
+            cur_my = in->MouseY;
+            EngUpdateCursorOverlay(-1, -1, cur_mx, cur_my, th->AccentColor);
+            prev_mx = cur_mx;
+            prev_my = cur_my;
+            dirty = FALSE;
+        } else if (cur_mx != prev_mx || cur_my != prev_my) {
+            if (!EngUpdateCursorOverlay(prev_mx, prev_my, cur_mx, cur_my, th->AccentColor)) {
+                dirty = TRUE;
+                continue;
+            }
+            prev_mx = cur_mx;
+            prev_my = cur_my;
+        }
 
         if (in->KeyPending) {
             char k = in->LastKeyAscii;
@@ -180,7 +186,9 @@ static void run_minesweeper(void) {
             if (pt_in(in->MouseX, in->MouseY, wx + ww - 104, wy + 34, 88, 24)) {
                 ms_init(board);
                 state = 0;
+                dirty = TRUE;
             } else if (state == 0 && pt_in(in->MouseX, in->MouseY, gx, gy, MS_N * cs, MS_N * cs)) {
+                dirty = TRUE;
                 int c = (int)((in->MouseX - gx) / cs);
                 int r = (int)((in->MouseY - gy) / cs);
                 if (!board[r][c].Flagged) {
@@ -200,12 +208,14 @@ static void run_minesweeper(void) {
         } else if (rclick && state == 0 && pt_in(in->MouseX, in->MouseY, gx, gy, MS_N * cs, MS_N * cs)) {
             int c = (int)((in->MouseX - gx) / cs);
             int r = (int)((in->MouseY - gy) / cs);
-            if (!board[r][c].Revealed) board[r][c].Flagged = !board[r][c].Flagged;
+            if (!board[r][c].Revealed) { board[r][c].Flagged = !board[r][c].Flagged; dirty = TRUE; }
         }
 
         prev_btn = in->MouseButtons;
-        __asm__ __volatile__ ("hlt");
+        __asm__ __volatile__ ("sti; hlt");
     }
+    Ps2FlushKeyQueue();
+    Ps2FlushMouseQueue();
 }
 
 /* =========================================================================
@@ -228,14 +238,18 @@ static void run_snake(void) {
 
     PINPUT_STATE in = Ps2GetInputState();
     UCHAR prev_btn = in->MouseButtons;
+    LONG prev_mx = -1, prev_my = -1;
+    BOOLEAN dirty = TRUE;
 
     for (;;) {
         const APEX_THEME *th = ThemeGetActive();
-        WallpaperRenderBackground((LONG)vm->Width, (LONG)vm->Height);
+        LONG wx = 140, wy = 70, ww = 520, wh = 420;
+        LONG cx = wx + ww - 24, cy = wy + 5;
 
         ULONGLONG now = KeQuerySystemTicks();
         if (!dead && (now - last_tick >= 14ULL)) {
             last_tick = now;
+            dirty = TRUE;
             int nx = sx[0] + dx, ny = sy[0] + dy;
             if (nx < 0 || nx >= SN_W || ny < 0 || ny >= SN_H) {
                 dead = TRUE;
@@ -257,7 +271,10 @@ static void run_snake(void) {
             }
         }
 
-        LONG wx = 140, wy = 70, ww = 520, wh = 420;
+        LONG cur_mx = in->MouseX, cur_my = in->MouseY;
+        if (dirty) {
+            uint32_t *hw_fb = EngBeginFrame();
+            WallpaperRenderBackground((LONG)vm->Width, (LONG)vm->Height);
         EngFillRect(wx + 6, wy + 6, ww, wh, th->WindowShadow);
         EngFillRect(wx, wy, ww, wh, th->WindowFrameBg);
         EngDrawRect(wx, wy, ww, wh, th->WindowBorderDark);
@@ -266,7 +283,6 @@ static void run_snake(void) {
         EngDrawIcon16(wx + 8, wy + 6, ApexIconGames);
         EngDrawTextFont(wx + 28, wy + 8, "Apex Snake - W/A/S/D to Steer", ApexFontUiBold, th->TitleText);
 
-        LONG cx = wx + ww - 24, cy = wy + 5;
         EngFillRect(cx, cy, 18, 18, th->ButtonBg);
         EngDrawRect(cx, cy, 18, 18, th->WindowBorderDark);
         EngDrawTextFont(cx + 5, cy + 2, "X", ApexFontUiBold, th->ButtonText);
@@ -289,7 +305,21 @@ static void run_snake(void) {
             EngFillRect(bx + sx[i] * cs + 1, by + sy[i] * cs + 1, cs - 2, cs - 2, col);
         }
 
-        draw_cursor_game(in->MouseX, in->MouseY, th->AccentColor);
+            EngPresentFrame(hw_fb);
+            cur_mx = in->MouseX;
+            cur_my = in->MouseY;
+            EngUpdateCursorOverlay(-1, -1, cur_mx, cur_my, th->AccentColor);
+            prev_mx = cur_mx;
+            prev_my = cur_my;
+            dirty = FALSE;
+        } else if (cur_mx != prev_mx || cur_my != prev_my) {
+            if (!EngUpdateCursorOverlay(prev_mx, prev_my, cur_mx, cur_my, th->AccentColor)) {
+                dirty = TRUE;
+                continue;
+            }
+            prev_mx = cur_mx;
+            prev_my = cur_my;
+        }
 
         if (in->KeyPending) {
             char k = in->LastKeyAscii;
@@ -302,14 +332,17 @@ static void run_snake(void) {
             if (k == 'r' || k == 'R') {
                 len = 4; dx = 1; dy = 0; score = 0; dead = FALSE;
                 for (int i = 0; i < len; ++i) { sx[i] = 10 - i; sy[i] = 8; }
+                dirty = TRUE;
             }
         }
         BOOLEAN lclick = ((in->MouseButtons & 1U) != 0) && ((prev_btn & 1U) == 0);
         if (lclick && pt_in(in->MouseX, in->MouseY, cx, cy, 18, 18)) break;
 
         prev_btn = in->MouseButtons;
-        __asm__ __volatile__ ("hlt");
+        __asm__ __volatile__ ("sti; hlt");
     }
+    Ps2FlushKeyQueue();
+    Ps2FlushMouseQueue();
 }
 
 /* =========================================================================
@@ -353,12 +386,18 @@ static void run_tictactoe(void) {
     int result = 0;
     PINPUT_STATE in = Ps2GetInputState();
     UCHAR prev_btn = in->MouseButtons;
+    LONG prev_mx = -1, prev_my = -1;
+    BOOLEAN dirty = TRUE;
 
     for (;;) {
         const APEX_THEME *th = ThemeGetActive();
-        WallpaperRenderBackground((LONG)vm->Width, (LONG)vm->Height);
-
         LONG wx = 240, wy = 95, ww = 320, wh = 370;
+        LONG cx = wx + ww - 24, cy = wy + 5;
+        LONG gx = wx + 25, gy = wy + 76, cs = 90;
+        LONG cur_mx = in->MouseX, cur_my = in->MouseY;
+        if (dirty) {
+            uint32_t *hw_fb = EngBeginFrame();
+            WallpaperRenderBackground((LONG)vm->Width, (LONG)vm->Height);
         EngFillRect(wx + 6, wy + 6, ww, wh, th->WindowShadow);
         EngFillRect(wx, wy, ww, wh, th->WindowFrameBg);
         EngDrawRect(wx, wy, ww, wh, th->WindowBorderDark);
@@ -367,7 +406,6 @@ static void run_tictactoe(void) {
         EngDrawIcon16(wx + 8, wy + 6, ApexIconGames);
         EngDrawTextFont(wx + 28, wy + 8, "Apex Tic-Tac-Toe", ApexFontUiBold, th->TitleText);
 
-        LONG cx = wx + ww - 24, cy = wy + 5;
         EngFillRect(cx, cy, 18, 18, th->ButtonBg);
         EngDrawRect(cx, cy, 18, 18, th->WindowBorderDark);
         EngDrawTextFont(cx + 5, cy + 2, "X", ApexFontUiBold, th->ButtonText);
@@ -382,7 +420,6 @@ static void run_tictactoe(void) {
         EngDrawRect(wx + ww - 104, wy + 34, 88, 24, th->AccentColor);
         EngDrawTextFont(wx + ww - 94, wy + 39, "New Round", ApexFontUiBold, th->ButtonText);
 
-        LONG gx = wx + 25, gy = wy + 76, cs = 90;
         for (int i = 0; i < 9; ++i) {
             LONG tx = gx + (i % 3) * cs, ty = gy + (i / 3) * cs;
             EngFillRect(tx, ty, cs - 6, cs - 6, th->ClientBg);
@@ -394,7 +431,21 @@ static void run_tictactoe(void) {
             }
         }
 
-        draw_cursor_game(in->MouseX, in->MouseY, th->AccentColor);
+            EngPresentFrame(hw_fb);
+            cur_mx = in->MouseX;
+            cur_my = in->MouseY;
+            EngUpdateCursorOverlay(-1, -1, cur_mx, cur_my, th->AccentColor);
+            prev_mx = cur_mx;
+            prev_my = cur_my;
+            dirty = FALSE;
+        } else if (cur_mx != prev_mx || cur_my != prev_my) {
+            if (!EngUpdateCursorOverlay(prev_mx, prev_my, cur_mx, cur_my, th->AccentColor)) {
+                dirty = TRUE;
+                continue;
+            }
+            prev_mx = cur_mx;
+            prev_my = cur_my;
+        }
 
         if (in->KeyPending) {
             char k = in->LastKeyAscii;
@@ -407,7 +458,9 @@ static void run_tictactoe(void) {
             if (pt_in(in->MouseX, in->MouseY, wx + ww - 104, wy + 34, 88, 24)) {
                 for (int i = 0; i < 9; ++i) board[i] = 0;
                 result = 0;
+                dirty = TRUE;
             } else if (result == 0 && pt_in(in->MouseX, in->MouseY, gx, gy, cs * 3, cs * 3)) {
+                dirty = TRUE;
                 int c = (int)((in->MouseX - gx) / cs);
                 int r = (int)((in->MouseY - gy) / cs);
                 int idx = r * 3 + c;
@@ -423,8 +476,10 @@ static void run_tictactoe(void) {
         }
 
         prev_btn = in->MouseButtons;
-        __asm__ __volatile__ ("hlt");
+        __asm__ __volatile__ ("sti; hlt");
     }
+    Ps2FlushKeyQueue();
+    Ps2FlushMouseQueue();
 }
 
 /* =========================================================================
@@ -443,11 +498,17 @@ void AppRunGamesHub(void) {
         "3. Tic-Tac-Toe  (Mouse vs Tactical AI)"
     };
 
+    LONG prev_mx = -1, prev_my = -1;
+    BOOLEAN dirty = TRUE;
+
     for (;;) {
         const APEX_THEME *th = ThemeGetActive();
-        WallpaperRenderBackground((LONG)vm->Width, (LONG)vm->Height);
-
         LONG wx = 190, wy = 140, ww = 420, wh = 260;
+        LONG cx = wx + ww - 24, cy = wy + 5;
+        LONG cur_mx = in->MouseX, cur_my = in->MouseY;
+        if (dirty) {
+            uint32_t *hw_fb = EngBeginFrame();
+            WallpaperRenderBackground((LONG)vm->Width, (LONG)vm->Height);
         EngFillRect(wx + 6, wy + 6, ww, wh, th->WindowShadow);
         EngFillRect(wx, wy, ww, wh, th->WindowFrameBg);
         EngDrawRect(wx, wy, ww, wh, th->WindowBorderDark);
@@ -456,7 +517,6 @@ void AppRunGamesHub(void) {
         EngDrawIcon16(wx + 8, wy + 6, ApexIconGames);
         EngDrawTextFont(wx + 28, wy + 8, "Apex Classic Games Suite", ApexFontUiBold, th->TitleText);
 
-        LONG cx = wx + ww - 24, cy = wy + 5;
         EngFillRect(cx, cy, 18, 18, th->ButtonBg);
         EngDrawRect(cx, cy, 18, 18, th->WindowBorderDark);
         EngDrawTextFont(cx + 5, cy + 2, "X", ApexFontUiBold, th->ButtonText);
@@ -472,15 +532,29 @@ void AppRunGamesHub(void) {
             EngDrawTextFont(wx + 64, by + 13, kNames[i], ApexFontUiBold, th->ButtonText);
         }
 
-        draw_cursor_game(in->MouseX, in->MouseY, th->AccentColor);
+            EngPresentFrame(hw_fb);
+            cur_mx = in->MouseX;
+            cur_my = in->MouseY;
+            EngUpdateCursorOverlay(-1, -1, cur_mx, cur_my, th->AccentColor);
+            prev_mx = cur_mx;
+            prev_my = cur_my;
+            dirty = FALSE;
+        } else if (cur_mx != prev_mx || cur_my != prev_my) {
+            if (!EngUpdateCursorOverlay(prev_mx, prev_my, cur_mx, cur_my, th->AccentColor)) {
+                dirty = TRUE;
+                continue;
+            }
+            prev_mx = cur_mx;
+            prev_my = cur_my;
+        }
 
         if (in->KeyPending) {
             char k = in->LastKeyAscii;
             in->KeyPending = FALSE;
             if (k == 27) break;
-            if (k == '1') run_minesweeper();
-            if (k == '2') run_snake();
-            if (k == '3') run_tictactoe();
+            if (k == '1') { run_minesweeper(); dirty = TRUE; }
+            if (k == '2') { run_snake(); dirty = TRUE; }
+            if (k == '3') { run_tictactoe(); dirty = TRUE; }
         }
 
         BOOLEAN lclick = ((in->MouseButtons & 1U) != 0) && ((prev_btn & 1U) == 0);
@@ -489,13 +563,15 @@ void AppRunGamesHub(void) {
             for (int i = 0; i < 3; ++i) {
                 LONG by = wy + 72 + i * 54;
                 if (pt_in(in->MouseX, in->MouseY, wx + 20, by, ww - 40, 42)) {
-                    if (i == 0) run_minesweeper();
-                    else if (i == 1) run_snake();
-                    else if (i == 2) run_tictactoe();
+                    if (i == 0) { run_minesweeper(); dirty = TRUE; }
+                    else if (i == 1) { run_snake(); dirty = TRUE; }
+                    else if (i == 2) { run_tictactoe(); dirty = TRUE; }
                 }
             }
         }
         prev_btn = in->MouseButtons;
-        __asm__ __volatile__ ("hlt");
+        __asm__ __volatile__ ("sti; hlt");
     }
+    Ps2FlushKeyQueue();
+    Ps2FlushMouseQueue();
 }
