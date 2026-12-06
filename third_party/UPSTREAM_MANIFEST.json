@@ -1,0 +1,380 @@
+{
+  "schema_version": "1.0.0",
+  "project": "Apex OS / Ape X",
+  "project_license": "MIT",
+  "milestone": "M31",
+  "updated_utc": "2026-12-06",
+  "reactos_pin": {
+    "repository": "https://github.com/reactos/reactos",
+    "revision": "9425bc517909906e8299c99653e2558c618a48bd",
+    "commit_url": "https://github.com/reactos/reactos/commit/9425bc517909906e8299c99653e2558c618a48bd",
+    "pin_source": "Work order through 0.5.0; commit existence sighted on reactos.org front page (author Julen Urizar Compains, Oct 2026); full shallow git tree checkout pending host run of tools/fetch_reactos_pin.sh",
+    "top_level_license_note": "ReactOS mixes GPL-2.0-or-later (COPYING), LGPL-2.1-or-later (COPYING.LIB / Wine-synced DLLs), BSD, MIT, and third-party licenses. File-level verification at the pinned commit is mandatory before any import or adaptation."
+  },
+  "active_third_party": [
+    {
+      "id": "dejavu-fonts",
+      "name": "DejaVu Fonts (DejaVuSans, DejaVuSans-Bold, DejaVuSansMono)",
+      "target_milestone": "pre-M30",
+      "upstream_repo": "https://dejavu-fonts.github.io/",
+      "revision": "system-package:/usr/share/fonts/truetype/dejavu/",
+      "upstream_paths": [
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf"
+      ],
+      "original_provenance": "DejaVu Fonts Project / Bitstream Vera / Arev Fonts",
+      "license_spdx": "Bitstream-Vera",
+      "license_audit_status": "VERIFIED",
+      "decision": "import",
+      "imported": true,
+      "modified": false,
+      "distribution_obligation": "Retain copyright notice and Bitstream Vera / Arev license terms.",
+      "notice_files": [
+        "THIRD_PARTY_LICENSES.md"
+      ],
+      "delta_doc": "none (pre-rasterized unmodified into FONTS.PAK via tools/mkfontpack.py)",
+      "sha256": null
+    },
+    {
+      "id": "adwaita-icon-theme",
+      "name": "GNOME Adwaita Icon Theme",
+      "target_milestone": "pre-M30",
+      "upstream_repo": "https://gitlab.gnome.org/GNOME/adwaita-icon-theme",
+      "revision": "system-package:/usr/share/icons/Adwaita/",
+      "upstream_paths": [
+        "/usr/share/icons/Adwaita/"
+      ],
+      "original_provenance": "GNOME Project",
+      "license_spdx": "LGPL-3.0-only OR CC-BY-SA-3.0",
+      "license_audit_status": "VERIFIED",
+      "decision": "import",
+      "imported": true,
+      "modified": false,
+      "distribution_obligation": "Dual-licensed LGPL-3.0 or CC-BY-SA-3.0; retain attribution and license notices.",
+      "notice_files": [
+        "THIRD_PARTY_LICENSES.md"
+      ],
+      "delta_doc": "none (pre-rasterized unmodified into ICONS.PAK via tools/mkiconpack.py)",
+      "sha256": null
+    },
+    {
+      "id": "vim-xxd",
+      "name": "Vim xxd (XXD.EXE)",
+      "target_milestone": "M16",
+      "upstream_repo": "https://github.com/vim/vim",
+      "revision": "eeef7c77436a78cd27047b0f5fa6925d56de3cb0",
+      "version_tag": "v9.1.1616",
+      "upstream_paths": [
+        "src/xxd/xxd.c"
+      ],
+      "original_provenance": "Juergen Weigert / Vim Project",
+      "license_spdx": "Vim",
+      "license_audit_status": "VERIFIED",
+      "decision": "import",
+      "imported": true,
+      "modified": false,
+      "distribution_obligation": "Retain Vim License notice; fetched unmodified at build time by tools/fetch_m16_xxd.sh.",
+      "notice_files": [
+        "THIRD_PARTY_LICENSES.md"
+      ],
+      "delta_doc": "none (zero source modifications; SHA-256 verified)",
+      "sha256": "722d845d0457d22648fb0a960f81c9098d59ad8df0a437a716edb8ac1a7d5fb3"
+    },
+    {
+      "id": "zlib-minigzip",
+      "name": "zlib / minigzip (MINIGZIP.EXE)",
+      "target_milestone": "M27",
+      "upstream_repo": "https://github.com/madler/zlib",
+      "revision": "da607da",
+      "version_tag": "v1.3.2",
+      "upstream_paths": [
+        "zlib-1.3.2.tar.gz"
+      ],
+      "original_provenance": "Jean-loup Gailly and Mark Adler",
+      "license_spdx": "Zlib",
+      "license_audit_status": "VERIFIED",
+      "decision": "import",
+      "imported": true,
+      "modified": false,
+      "distribution_obligation": "Retain zlib license notice; fetched unmodified at build time by tools/fetch_m27_utils.sh.",
+      "notice_files": [
+        "THIRD_PARTY_LICENSES.md"
+      ],
+      "delta_doc": "none (zero source modifications; SHA-256 verified)",
+      "sha256": "bb329a0a2cd0274d05519d61c667c062e06990d72e125ee2dfa8de64f0119d16"
+    },
+    {
+      "id": "md4c-md2html",
+      "name": "md4c / md2html (MD2HTML.EXE)",
+      "target_milestone": "M27",
+      "upstream_repo": "https://github.com/mity/md4c",
+      "revision": "v0.6.0",
+      "version_tag": "v0.6.0",
+      "upstream_paths": [
+        "v0.6.0.tar.gz"
+      ],
+      "original_provenance": "Martin Mitas (mity/md4c)",
+      "license_spdx": "MIT",
+      "license_audit_status": "VERIFIED",
+      "decision": "import",
+      "imported": true,
+      "modified": false,
+      "distribution_obligation": "Retain MIT copyright and permission notice; fetched unmodified at build time by tools/fetch_m27_utils.sh.",
+      "notice_files": [
+        "THIRD_PARTY_LICENSES.md"
+      ],
+      "delta_doc": "none (zero source modifications; SHA-256 verified)",
+      "sha256": "4d151298125a81da3b2efa2e0eed8bdb7a9318569804e4fa4d7a2375ab83ef70"
+    }
+  ],
+  "candidates": [
+    {
+      "id": "ros-null-drv",
+      "name": "ReactOS Null device driver (M32 proof-port candidate A)",
+      "target_milestone": "M32",
+      "upstream_repo": "https://github.com/reactos/reactos",
+      "revision": "9425bc517909906e8299c99653e2558c618a48bd",
+      "upstream_paths": [
+        "drivers/base/null/"
+      ],
+      "original_provenance": "ReactOS Project",
+      "preliminary_license": "GPL-2.0-or-later (verify exact file headers at pinned commit)",
+      "license_conflict_flag": "COPYLEFT_KERNEL_BOUNDARY: Linking GPL-2.0-or-later source into apex_krnl64.elf triggers GPL-2.0-or-later copyleft & corresponding-source obligations for the combined distributed binary.",
+      "license_audit_status": "PENDING_EXACT_COMMIT_FILE_AUDIT",
+      "decision": "pending",
+      "imported": false,
+      "modified": false,
+      "notice_files": [],
+      "delta_doc": null,
+      "notes": "Smallest non-boot-critical NT driver candidate; exercises DriverEntry, IoCreateDevice, FastIO/IRP_MJ_CREATE/READ/WRITE/LOCK_CONTROL/CLOSE, and unload."
+    },
+    {
+      "id": "ros-beep-drv",
+      "name": "ReactOS Beep device driver (M32 proof-port candidate B)",
+      "target_milestone": "M32",
+      "upstream_repo": "https://github.com/reactos/reactos",
+      "revision": "9425bc517909906e8299c99653e2558c618a48bd",
+      "upstream_paths": [
+        "drivers/base/beep/beep.c"
+      ],
+      "original_provenance": "ReactOS Project",
+      "preliminary_license": "GPL-2.0-or-later (verify exact file header at pinned commit)",
+      "license_conflict_flag": "COPYLEFT_KERNEL_BOUNDARY: GPL-2.0-or-later if linked into kernel binary; verify separate loadable .sys vs static boundary.",
+      "license_audit_status": "PENDING_EXACT_COMMIT_FILE_AUDIT",
+      "decision": "pending",
+      "imported": false,
+      "modified": false,
+      "notice_files": [],
+      "delta_doc": null,
+      "notes": "Strong M32 proof-port candidate because it exercises IRP queueing, pending IOCTL_BEEP_SET, DPC timer completion, BeepCancel() cancellation path, and unload without requiring DMA."
+    },
+    {
+      "id": "ros-remlock",
+      "name": "ReactOS I/O Remove Lock (remlock.c)",
+      "target_milestone": "M32",
+      "upstream_repo": "https://github.com/reactos/reactos",
+      "revision": "9425bc517909906e8299c99653e2558c618a48bd",
+      "upstream_paths": [
+        "ntoskrnl/io/iomgr/remlock.c"
+      ],
+      "original_provenance": "ReactOS Project",
+      "preliminary_license": "GPL-2.0-or-later (verify exact file header at pinned commit)",
+      "license_conflict_flag": "COPYLEFT_KERNEL_BOUNDARY: If referenced only, Apex implementation remains MIT; if imported/adapted, GPL-2.0-or-later applies to combined kernel.",
+      "license_audit_status": "PENDING_EXACT_COMMIT_FILE_AUDIT",
+      "decision": "pending",
+      "imported": false,
+      "modified": false,
+      "notice_files": [],
+      "delta_doc": null,
+      "notes": "Explicitly named in M32.5 as a reference for device teardown lifetime protection (IoAcquireRemoveLockEx / IoReleaseRemoveLockAndWaitEx)."
+    },
+    {
+      "id": "ros-win32ss-gdi",
+      "name": "ReactOS win32ss GDI DIB / BitBlt / Region engine",
+      "target_milestone": "M33",
+      "upstream_repo": "https://github.com/reactos/reactos",
+      "revision": "9425bc517909906e8299c99653e2558c618a48bd",
+      "upstream_paths": [
+        "win32ss/gdi/eng/bitblt.c",
+        "win32ss/gdi/dib/dib.c",
+        "win32ss/gdi/dib/dib32bppc.c"
+      ],
+      "original_provenance": "ReactOS Project",
+      "preliminary_license": "GPL-2.0-or-later (refers to top-level COPYING; verify exact headers at pinned commit)",
+      "license_conflict_flag": "COPYLEFT_KERNEL_BOUNDARY: GPL-2.0-or-later obligations if adapted/imported into kernel win32k.",
+      "license_audit_status": "PENDING_EXACT_COMMIT_FILE_AUDIT",
+      "decision": "pending",
+      "imported": false,
+      "modified": false,
+      "notice_files": [],
+      "delta_doc": null,
+      "notes": "Candidate for M33 software raster matrix (ROP3/ROP4, overlapping blits, clipping). Heavy win32k.h coupling; trace full dependency closure in M33.0."
+    },
+    {
+      "id": "ros-freetype",
+      "name": "FreeType font rasterizer (via ReactOS sdk/lib/3rdparty/freetype)",
+      "target_milestone": "M33",
+      "upstream_repo": "https://github.com/reactos/reactos",
+      "revision": "9425bc517909906e8299c99653e2558c618a48bd",
+      "upstream_paths": [
+        "sdk/lib/3rdparty/freetype/"
+      ],
+      "original_provenance": "FreeType Project (David Turner, Robert Wilhelm, Werner Lemberg)",
+      "preliminary_license": "FTL OR GPL-2.0-or-later (verify LICENSE.TXT at pinned commit)",
+      "license_conflict_flag": "LOW_CONFLICT: FTL (BSD-style with credit clause) or GPL-2.0-or-later dual license; credit clause required under FTL.",
+      "license_audit_status": "PENDING_EXACT_COMMIT_FILE_AUDIT",
+      "decision": "pending",
+      "imported": false,
+      "modified": false,
+      "notice_files": [],
+      "delta_doc": null,
+      "notes": "Mature TrueType/OpenType rasterizer for M33.4 font metrics and Unicode glyph rendering."
+    },
+    {
+      "id": "ros-ext2fs",
+      "name": "ReactOS ext2 filesystem driver (Ext2fsd-derived)",
+      "target_milestone": "M34",
+      "upstream_repo": "https://github.com/reactos/reactos",
+      "revision": "9425bc517909906e8299c99653e2558c618a48bd",
+      "upstream_paths": [
+        "drivers/filesystems/ext2/"
+      ],
+      "original_provenance": "Ext2fsd by Matt Wu (mattwu@163.com, imported into ReactOS trunk at r69509 / 897634c)",
+      "preliminary_license": "GPL-2.0 (CRITICAL: verify whether GPL-2.0-only vs GPL-2.0-or-later at file level!)",
+      "license_conflict_flag": "HIGH_AUDIT_PRIORITY: Verify GPL-2.0-only vs GPL-2.0-or-later across every file in drivers/filesystems/ext2/; GPL-2.0-only cannot be combined with GPL-3.0/LGPL-3.0 code inside the same binary.",
+      "license_audit_status": "PENDING_EXACT_COMMIT_FILE_AUDIT",
+      "decision": "pending",
+      "imported": false,
+      "modified": false,
+      "notice_files": [],
+      "delta_doc": null,
+      "notes": "Do NOT infer ext3/ext4 support from source filenames. Heavy NT Cc (Cache Manager) & FsRtl dependency closure must be audited in M34.0 before choosing import vs adapt."
+    },
+    {
+      "id": "ros-e1000",
+      "name": "ReactOS Intel PRO/1000 (e1000) NDIS miniport",
+      "target_milestone": "M36",
+      "upstream_repo": "https://github.com/reactos/reactos",
+      "revision": "9425bc517909906e8299c99653e2558c618a48bd",
+      "upstream_paths": [
+        "drivers/network/dd/e1000/"
+      ],
+      "original_provenance": "ReactOS Project (Mark Jansen, Victor Perevertkin)",
+      "preliminary_license": "GPL-2.0-or-later (SPDX GPL-2.0+ sighted in e1000hw.h; verify all files at pinned commit)",
+      "license_conflict_flag": "COPYLEFT_KERNEL_BOUNDARY: GPL-2.0-or-later obligations for combined binary.",
+      "license_audit_status": "PENDING_EXACT_COMMIT_FILE_AUDIT",
+      "decision": "pending",
+      "imported": false,
+      "modified": false,
+      "notice_files": [],
+      "delta_doc": null,
+      "notes": "Primary M36 NIC candidate: QEMU default x86_64 NIC (82540EM), clean C codebase, native 64-bit DMA descriptor addresses (UINT64 Address)."
+    },
+    {
+      "id": "ros-rtl8139",
+      "name": "ReactOS Realtek RTL8139 NDIS miniport",
+      "target_milestone": "M36",
+      "upstream_repo": "https://github.com/reactos/reactos",
+      "revision": "9425bc517909906e8299c99653e2558c618a48bd",
+      "upstream_paths": [
+        "drivers/network/dd/rtl8139/"
+      ],
+      "original_provenance": "ReactOS Project",
+      "preliminary_license": "GPL-2.0-or-later (verify exact file headers at pinned commit)",
+      "license_conflict_flag": "COPYLEFT_KERNEL_BOUNDARY: GPL-2.0-or-later obligations for combined binary.",
+      "license_audit_status": "PENDING_EXACT_COMMIT_FILE_AUDIT",
+      "decision": "pending",
+      "imported": false,
+      "modified": false,
+      "notice_files": [],
+      "delta_doc": null,
+      "notes": "Secondary M36 NIC candidate; requires strictly 32-bit (< 4 GiB) physical DMA buffer addresses on AMD64."
+    },
+    {
+      "id": "ros-lwip",
+      "name": "lwIP TCP/IP stack (via ReactOS sdk/lib/drivers/lwip)",
+      "target_milestone": "M36",
+      "upstream_repo": "https://github.com/reactos/reactos",
+      "revision": "9425bc517909906e8299c99653e2558c618a48bd",
+      "upstream_paths": [
+        "sdk/lib/drivers/lwip/"
+      ],
+      "original_provenance": "Swedish Institute of Computer Science / lwIP Project",
+      "preliminary_license": "BSD-3-Clause (verify exact headers and ReactOS glue files at pinned commit)",
+      "license_conflict_flag": "LOW_CONFLICT: BSD-3-Clause core is MIT- and GPL-compatible; check ReactOS rosip/ wrapper file headers separately.",
+      "license_audit_status": "PENDING_EXACT_COMMIT_FILE_AUDIT",
+      "decision": "pending",
+      "imported": false,
+      "modified": false,
+      "notice_files": [],
+      "delta_doc": null,
+      "notes": "Provides IPv4, ARP, ICMP, DHCP, DNS, UDP, TCP; document threading, timer, and pbuf ownership model explicitly in M36.2."
+    },
+    {
+      "id": "ros-ac97-audio",
+      "name": "ReactOS AC'97 WDM miniport & PortCls",
+      "target_milestone": "M37",
+      "upstream_repo": "https://github.com/reactos/reactos",
+      "revision": "9425bc517909906e8299c99653e2558c618a48bd",
+      "upstream_paths": [
+        "drivers/wdm/audio/drivers/ac97/",
+        "drivers/wdm/audio/backpln/portcls/"
+      ],
+      "original_provenance": "ReactOS Project / verify whether ac97 files derive from Microsoft WDK sample (MS-PL/WDK EULA check mandatory!)",
+      "preliminary_license": "UNVERIFIED (portcls is GPL-2.0-or-later per COPYING; ac97 header provenance MUST be audited before reuse!)",
+      "license_conflict_flag": "HIGH_AUDIT_PRIORITY: Verify drivers/wdm/audio/drivers/ac97/ license headers (also note C++ COM/portcls dependency closure). Compare against BSD-3-Clause CMIDriver headers or thin C AC'97 controller driver.",
+      "license_audit_status": "PENDING_EXACT_COMMIT_FILE_AUDIT",
+      "decision": "pending",
+      "imported": false,
+      "modified": false,
+      "notice_files": [],
+      "delta_doc": null,
+      "notes": "AC'97 is a candidate, NOT pre-approved. Both AC'97 and PortCls are C++ COM-heavy; evaluate full dependency closure in M37.0."
+    },
+    {
+      "id": "wine-dll-candidates",
+      "name": "Selective Wine DLLs (candidate shortlist: shlwapi.dll, version.dll, comdlg32.dll)",
+      "target_milestone": "M38",
+      "upstream_repo": "https://github.com/reactos/reactos",
+      "revision": "9425bc517909906e8299c99653e2558c618a48bd",
+      "upstream_paths": [
+        "dll/win32/shlwapi/",
+        "dll/win32/version/"
+      ],
+      "original_provenance": "Wine Project (synced into ReactOS; exact upstream Wine version to be pinned in M38.0)",
+      "preliminary_license": "LGPL-2.1-or-later (verify exact file headers at pinned commit)",
+      "license_conflict_flag": "LGPL_SEPARATE_DLL: Distributed as separate Ring 3 PE32+ DLLs; retain notices and corresponding source / relinking rights under LGPL-2.1-or-later.",
+      "license_audit_status": "PENDING_EXACT_COMMIT_FILE_AUDIT",
+      "decision": "pending",
+      "imported": false,
+      "modified": false,
+      "notice_files": [],
+      "delta_doc": null,
+      "notes": "Chosen early for low wineserver/Unix coupling; final >=2 DLL selection and upstream revision pin occur in M38.0 after M35 dependency matrix."
+    },
+    {
+      "id": "qt-widgets-target",
+      "name": "Qt 5.15 LTS Windows-targeted Widgets runtime (qualification target candidate)",
+      "target_milestone": "M39",
+      "upstream_repo": "https://code.qt.io/cgit/qt/qtbase.git",
+      "revision": "PENDING_M35_PIN",
+      "upstream_paths": [
+        "Qt5Core.dll",
+        "Qt5Gui.dll",
+        "Qt5Widgets.dll",
+        "platforms/qwindows.dll"
+      ],
+      "original_provenance": "The Qt Company / Qt Project",
+      "preliminary_license": "LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only",
+      "license_conflict_flag": "USERMODE_SYSCALL_BOUNDARY: Qt runs strictly as a separate Ring 3 user-mode process + dynamic DLLs over Win32/NT syscall boundary (never statically linked into kernel); comply with LGPL-3.0 dynamic relinking & notice/corresponding-source obligations.",
+      "license_audit_status": "PENDING_EXACT_COMMIT_FILE_AUDIT",
+      "decision": "pending",
+      "imported": false,
+      "modified": false,
+      "notice_files": [],
+      "delta_doc": null,
+      "notes": "Evaluate exact open-source Qt 5.15 LTS KDE patch collection or Qt 6 MinGW-w64 x86_64 target in M35.0; freeze in M39.0."
+    }
+  ]
+}

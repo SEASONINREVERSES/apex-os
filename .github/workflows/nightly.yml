@@ -1,0 +1,178 @@
+name: Apex OS Nightly Qualification
+
+on:
+  schedule:
+    - cron: '0 7 * * *'
+  workflow_dispatch:
+    inputs:
+      timeout_seconds:
+        description: 'Per-boot QEMU timeout in seconds for M30 qualification'
+        required: false
+        default: '120'
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  nightly-qualification:
+    name: Nightly Build, Double-Build & Qualification
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install build and qualification dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            gcc-multilib gcc-mingw-w64-x86-64 nasm mtools dosfstools e2fsprogs \
+            grub-pc-bin xorriso qemu-system-x86 python3 python3-pil python3-yaml \
+            fonts-dejavu-core adwaita-icon-theme zlib1g-dev curl
+
+      - name: Record toolchain and test-tool versions
+        run: |
+          set -euo pipefail
+          mkdir -p build/nightly
+          {
+            echo "commit=$(git rev-parse HEAD)"
+            echo "version=$(tr -d ' \r\n' < VERSION)"
+            echo "date_utc=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            echo "gcc=$(gcc --version | head -n1)"
+            echo "mingw=$(x86_64-w64-mingw32-gcc --version | head -n1)"
+            echo "nasm=$(nasm -v)"
+            echo "qemu=$(qemu-system-x86_64 --version | head -n1)"
+            echo "python3=$(python3 --version)"
+            echo "fsck.fat=$(fsck.fat --version 2>&1 | head -n1 || true)"
+            echo "mcopy=$(mcopy --version 2>&1 | head -n1 || true)"
+            echo "grub-mkrescue=$(grub-mkrescue --version | head -n1)"
+            echo "xorriso=$(xorriso -version 2>&1 | head -n1)"
+            echo "mke2fs=$(mke2fs -V 2>&1 | head -n1 || true)"
+          } | tee build/nightly/toolchain_versions.txt
+
+      - name: Verify M31 reuse controls & manifest
+        run: |
+          set -euo pipefail
+          bash -n tools/fetch_reactos_pin.sh
+          python3 -B tools/verify_m31_reuse_controls.py --self-test
+          python3 -B tools/verify_m31_reuse_controls.py --repo-root .
+
+      - name: Run native Stage-1 host checks
+        run: |
+          set -euo pipefail
+          make host-check
+
+      - name: Run 64-bit ASan+UBSan and -m32 host loader/PE32 suites
+        run: |
+          set -euo pipefail
+          mkdir -p build/host_asan build/host32
+          gcc -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer \
+            -Wall -Wextra -Werror -std=c11 -Ipublic/include \
+            tools/host_ldrtest.c lib/apex_ldr/ldr.c -o build/host_asan/host_ldrtest
+          gcc -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer \
+            -Wall -Wextra -Werror -std=c11 -Ipublic/include \
+            tools/host_ldrfuzz.c lib/apex_ldr/ldr.c -o build/host_asan/host_ldrfuzz
+          gcc -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer \
+            -Wall -Wextra -Werror -std=c11 -Ipublic/include -Ibase/ntos/mm \
+            tools/host_pe32test.c base/ntos/mm/pe.c -o build/host_asan/host_pe32test
+          ./build/host_asan/host_ldrtest
+          ./build/host_asan/host_ldrfuzz
+          ./build/host_asan/host_pe32test
+          gcc -m32 -O2 -Wall -Wextra -Werror -std=c11 -Ipublic/include \
+            tools/host_ldrtest.c lib/apex_ldr/ldr.c -o build/host32/host_ldrtest32
+          gcc -m32 -O2 -Wall -Wextra -Werror -std=c11 -Ipublic/include \
+            tools/host_ldrfuzz.c lib/apex_ldr/ldr.c -o build/host32/host_ldrfuzz32
+          gcc -m32 -O2 -Wall -Wextra -Werror -std=c11 -Ipublic/include -Ibase/ntos/mm \
+            tools/host_pe32test.c base/ntos/mm/pe.c -o build/host32/host_pe32test32
+          ./build/host32/host_ldrtest32
+          ./build/host32/host_ldrfuzz32
+          ./build/host32/host_pe32test32
+
+      - name: Verify M31-T04 clean double-build kernel reproducibility
+        run: |
+          set -euo pipefail
+          make ARCH=amd64 clean
+          make ARCH=amd64 build/amd64/apex_krnl64.elf
+          SHA1="$(sha256sum build/amd64/apex_krnl64.elf | awk '{print $1}')"
+          SIZE1="$(stat -c %s build/amd64/apex_krnl64.elf)"
+          make ARCH=amd64 clean
+          make ARCH=amd64 build/amd64/apex_krnl64.elf
+          SHA2="$(sha256sum build/amd64/apex_krnl64.elf | awk '{print $1}')"
+          SIZE2="$(stat -c %s build/amd64/apex_krnl64.elf)"
+          echo "build1=${SHA1} (${SIZE1} B)" | tee build/nightly/double_build_sha256.txt
+          echo "build2=${SHA2} (${SIZE2} B)" | tee -a build/nightly/double_build_sha256.txt
+          if [ "${SHA1}" != "${SHA2}" ] || [ "${SIZE1}" != "${SIZE2}" ]; then
+            echo "[M31-T04 FAIL] Kernel double-build mismatch: ${SHA1} vs ${SHA2}" >&2
+            exit 1
+          fi
+          echo "[M31-T04 PASS] apex_krnl64.elf identical across 2 clean builds (${SIZE1} B, sha256=${SHA1})"
+
+      - name: Fetch pinned unmodified upstream utilities (M16 + M27)
+        run: |
+          set -euo pipefail
+          bash tools/fetch_m16_xxd.sh
+          bash tools/fetch_m27_utils.sh
+
+      - name: Build AMD64 RELAY=1, AMD64 full release, and deprecated i386 smoke
+        run: |
+          set -euo pipefail
+          make ARCH=amd64 clean
+          make ARCH=amd64 RELAY=1 build/amd64/apex_krnl64.elf
+          make ARCH=amd64 clean
+          make ARCH=amd64 all
+          make ARCH=i386 build/apex_krnl.elf
+
+      - name: Build VM release bundle & run 4-boot qualification
+        env:
+          QEMU_TIMEOUT: ${{ inputs.timeout_seconds || '120' }}
+        run: |
+          set -euo pipefail
+          VER="$(tr -d ' \r\n' < VERSION)"
+          OUT_DIR="build/amd64/release-v${VER}"
+          python3 -B tools/build_release_bundle.py --self-test
+          python3 -B tools/build_release_bundle.py --repo-root . --build-dir build/amd64 --out-dir "${OUT_DIR}"
+          python3 -B tools/run_m30_qualification.py --self-test
+          python3 -B tools/run_m30_qualification.py \
+            --bundle-tar "${OUT_DIR}/apex-os-v${VER}-amd64.tar.gz" \
+            --bundle-zip "${OUT_DIR}/apex-os-v${VER}-amd64.zip" \
+            --out-dir build/amd64/m30-qual \
+            --timeout "${QEMU_TIMEOUT}"
+          bash tools/verify_qemu_log.sh --m30 \
+            build/amd64/m30-qual/qemu_m30_boot1_release.log \
+            build/amd64/m30-qual/qemu_m30_boot2_reopen.log \
+            build/amd64/m30-qual/qemu_m30_boot3_missing.log \
+            build/amd64/m30-qual/qemu_m30_boot4_diag.log
+          bash tools/verify_qemu_log.sh --m30-self-test \
+            build/amd64/m30-qual/qemu_m30_boot1_release.log \
+            build/amd64/m30-qual/qemu_m30_boot2_reopen.log \
+            build/amd64/m30-qual/qemu_m30_boot3_missing.log \
+            build/amd64/m30-qual/qemu_m30_boot4_diag.log
+          cp "${OUT_DIR}/apex-os-v${VER}-SHA256SUMS.txt" build/nightly/SHA256SUMS.txt
+
+      - name: Upload nightly qualification artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: nightly-qualification-artifacts
+          if-no-files-found: error
+          retention-days: 14
+          path: |
+            build/nightly/toolchain_versions.txt
+            build/nightly/double_build_sha256.txt
+            build/nightly/SHA256SUMS.txt
+            build/amd64/m30-qual/*.log
+
+      - name: Publish nightly qualification summary
+        run: |
+          set -euo pipefail
+          {
+            echo "## Apex OS Nightly Qualification Summary"
+            echo ""
+            echo "- **Commit:** \`$(git rev-parse --short HEAD)\` (\`VERSION=$(tr -d ' \r\n' < VERSION)\`)"
+            echo "- **M31 Reuse Controls:** PASS (\`8/8\` negative self-tests + manifest check)"
+            echo "- **Host Suites:** \`make host-check\` + 64-bit ASan+UBSan + \`-m32\` (\`host_ldrfuzz 20000\`, \`host_pe32test\`) PASS"
+            echo "- **M31-T04 Clean Double-Build:** $(head -n1 build/nightly/double_build_sha256.txt)"
+            echo "- **4-Boot Exact-Media Qualification:** PASS (\`--m30\` + \`--m30-self-test\`)"
+            echo "- **Policy:** All gates fail-fast (no soft-failing steps); standalone i386 Option 2 build smoke preserved."
+          } >> "$GITHUB_STEP_SUMMARY"

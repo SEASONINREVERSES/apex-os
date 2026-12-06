@@ -1,6 +1,8 @@
 build/
 release-*/
-third_party/
+third_party/*
+!third_party/UPSTREAM_MANIFEST.json
+!third_party/imported/
 upstream_stage/
 /*.sh
 *.o

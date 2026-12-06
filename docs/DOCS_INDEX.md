@@ -1,32 +1,40 @@
-# Apex OS Documentation Index
+# Apex OS / Ape X Documentation Index
 
-Navigation guide for all project documentation in `docs/` and the repository root.
+Navigation guide for all project documentation in `docs/`, `third_party/`, and the repository root.
 
-## Start Here (`v0.4.0` Developer Preview)
-- [`../README.md`](../README.md) — Project overview, verified baselines, quick build & boot links.
+## Start Here (`v0.4.1` Verified Developer Preview)
+- [`../README.md`](../README.md) — Project overview, verified baselines, `0.5.0` roadmap summary, quick build & boot commands.
 - [`QUICKSTART.md`](QUICKSTART.md) — Download, verify, boot, and run **APEX DOC STUDIO** end-to-end.
 - [`ARCHITECTURE.md`](ARCHITECTURE.md) — High-level AMD64 kernel, PE32+ subsystem, storage, graphics, and boot mode overview.
-- [`TROUBLESHOOTING.md`](TROUBLESHOOTING.md) — QEMU setup fixes, missing-file diagnostics, and known `v0.4.0` limitations.
+- [`TROUBLESHOOTING.md`](TROUBLESHOOTING.md) — QEMU setup fixes, missing-file diagnostics, and known `v0.4.x` limitations.
+
+## `0.5.0` Work Order & Milestone 31 (Baseline, CI Tiers & Reuse Controls)
+- [`M31_BASELINE_REPORT.md`](M31_BASELINE_REPORT.md) — Formal 10-point M31 baseline & exit report (`M31-T01`–`T06`, commit `8853b08`, licensing flags).
+- [`REUSE_POLICY.md`](REUSE_POLICY.md) — 8-step ReactOS-first procedure, 4 reuse decisions, source separation, MIT ↔ GPL/LGPL matrix, and 7-row shared-interface template.
+- [`UPSTREAM_INVENTORY.md`](UPSTREAM_INVENTORY.md) — M31.2 pinned ReactOS (`9425bc517909906e8299c99653e2558c618a48bd`), Wine, and Qt candidate license/provenance inventory.
+- [`INFRA_INVENTORY_M31.md`](INFRA_INVENTORY_M31.md) — Evidence-backed M31.3 audit of all 9 kernel/driver infrastructure areas.
+- [`QUALIFICATION_PROFILES.md`](QUALIFICATION_PROFILES.md) — M31.4 QEMU VM, firmware, storage, display, input, NIC/audio comparison, and Wine/Qt target shortlist.
+- [`../third_party/UPSTREAM_MANIFEST.json`](../third_party/UPSTREAM_MANIFEST.json) — Machine-verified upstream manifest checked by `tools/verify_m31_reuse_controls.py`.
 
 ## Release Management & Status
-- [`RELEASE_NOTES_v0.4.1.md`](RELEASE_NOTES_v0.4.1.md) — `v0.4.1` (M30.1 planned deviation) interactive desktop polish release notes (candidate until tagged).
+- [`RELEASE_NOTES_v0.4.1.md`](RELEASE_NOTES_v0.4.1.md) — `v0.4.1` (M30.1 planned deviation) interactive desktop polish release notes (CI-qualified at `8853b08`, Run #94; untagged).
 - [`RELEASE_NOTES_v0.4.0.md`](RELEASE_NOTES_v0.4.0.md) — `v0.4.0` developer preview release notes (CI-qualified at `26a8cb7`, Run #93).
-- [`RELEASE_CHECKLIST_v0.4.0.md`](RELEASE_CHECKLIST_v0.4.0.md) — Milestone 30 qualification matrix (`M30-T01`–`M30-T14`) and release blockers.
+- [`RELEASE_CHECKLIST_v0.4.0.md`](RELEASE_CHECKLIST_v0.4.0.md) — Milestone 30 qualification matrix (`M30-T01`–`M30-T14`) and release record.
 - [`RELEASE_PROCESS.md`](RELEASE_PROCESS.md) — Reproducible bundle build, qualification gates, tagging, and prerelease parity policy.
-- [`STATUS.md`](STATUS.md) — Current project status distinguishing implemented, verified, and published work.
-- [`ROADMAP.md`](ROADMAP.md) — Phase history (M1–M30), M30.1 (`v0.4.1`) planned deviation, planned M31 CI restructuring, and future milestones.
+- [`STATUS.md`](STATUS.md) — Current project status distinguishing implemented, verified (Run #94), and published work.
+- [`ROADMAP.md`](ROADMAP.md) — Complete M1–M30.1 verified history and active `M31`–`M42` (`0.5.0`) ReactOS-first work order.
 - [`../CHANGELOG.md`](../CHANGELOG.md) — Chronological milestone changelog.
 - [`../THIRD_PARTY_LICENSES.md`](../THIRD_PARTY_LICENSES.md) — Pinned upstream source commits, SHA-256 digests, and full third-party license texts.
 
 ## CI, i386 Preservation & Future PE32 Compatibility
-- [`CI_POLICY.md`](CI_POLICY.md) — Required CI gates, Option 2 i386 policy through `v0.4.0`, and planned M31 transition criteria.
+- [`CI_POLICY.md`](CI_POLICY.md) — 3-tier CI architecture (`ci.yml`, `nightly.yml`, `release-candidate.yml`), `M31-T03` test registry, `190/190` negative self-tests, and Option 2/3 i386 criteria.
 - [`I386_FREEZE_BASELINE.md`](I386_FREEZE_BASELINE.md) — Frozen standalone i386 baseline (`i386-freeze-v0.2.38c`, `42b154e`), preservation export, and manual reproduction.
 - [`I386_SHARED_CODE_AUDIT.md`](I386_SHARED_CODE_AUDIT.md) — Refreshed classification of i386-only, shared, host-test, and PE32-reusable source files.
-- [`PE32_ON_AMD64_COMPATIBILITY_PLAN.md`](PE32_ON_AMD64_COMPATIBILITY_PLAN.md) — Post-`v0.4.0` engineering plan for future 32-bit Windows PE32 compatibility on AMD64.
+- [`PE32_ON_AMD64_COMPATIBILITY_PLAN.md`](PE32_ON_AMD64_COMPATIBILITY_PLAN.md) — Post-`v0.4.x` engineering plan for future 32-bit Windows PE32 compatibility on AMD64.
 - [`I386_MEMORY_PROTECTION_POLICY.md`](I386_MEMORY_PROTECTION_POLICY.md) — Historical i386 PAE+NX memory protection contract.
 
 ## Subsystem & Milestone Engineering Policies
-- [`RELEASE_HARDENING_M29_POLICY.md`](RELEASE_HARDENING_M29_POLICY.md) — M29 negative-path & lifecycle hardening (`EXTM29.EXE` / `EXTM29L.EXE`, verified Run #91).
+- [`RELEASE_HARDENING_M29_POLICY.md`](RELEASE_HARDENING_M29_POLICY.md) — M29 negative-path & lifecycle hardening (`EXTM29.EXE` / `EXTM29L.EXE`, verified Runs #91–#94).
 - [`DESKTOP_EXTERNAL_APP_M28_POLICY.md`](DESKTOP_EXTERNAL_APP_M28_POLICY.md) — M28 **APEX DOC STUDIO** (`EXTM28.EXE`) desktop external app workflow.
 - [`THIRD_PARTY_UTILITIES_M27_POLICY.md`](THIRD_PARTY_UTILITIES_M27_POLICY.md) — M27 unmodified upstream `md2html`, `minigzip`, and `xxd` qualification policy.
 - [`GUI_BITMAP_CONTROLS_POLICY.md`](GUI_BITMAP_CONTROLS_POLICY.md) — M26 bitmap/DIB and reusable Win32 control suite contract.

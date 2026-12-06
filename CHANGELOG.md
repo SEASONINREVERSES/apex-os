@@ -12,6 +12,19 @@
 - Hardened same-thread recursion during `UNLOADING` in `vmm64.c`/`ldr.c` (`OwnerTid` check returns `STATUS_DLL_INIT_FAILED` immediately instead of spinning on `STATUS_PENDING`).
 - Reconciled `VERSION`, `docs/STATUS.md`, `README.md`, and `CHANGELOG.md`, and published `docs/ROADMAP_M18_M21.md` incorporating rootless `dosfstools`/`mtools` FAT32 CI inspection, dual-CR3/PFN-baseline M19 criteria, serial-synced QMP `screendump`/`send-key` Ring 3 `DispatchMessageW` M20 architecture, and unmodified `XXD.EXE` integration in M21.
 
+## [Unreleased] - Milestone 31 (Baseline, CI Tiers & Reuse Controls)
+
+### Added
+- Pinned ReactOS upstream reference revision `9425bc517909906e8299c99653e2558c618a48bd` in `third_party/UPSTREAM_MANIFEST.json` (`5` active verified third-party dependencies, `12` M32-M39 candidates gated pending exact-commit license-header audit).
+- Added `tools/verify_m31_reuse_controls.py` (`8/8` negative self-tests, raising repository total to **`190/190`**: `181/181` automatic + `9/9` manual i386) and `tools/fetch_reactos_pin.sh` (sparse checkout & license header extractor).
+- Added 3-tier CI workflows: `.github/workflows/nightly.yml` (daily `07:00 UTC` + manual, incl. `M31-T04` clean double-build SHA-256 verification) and `.github/workflows/release-candidate.yml` (manual exact-media qualification, never auto-tags).
+- Added M31 engineering documentation: `docs/REUSE_POLICY.md`, `docs/UPSTREAM_INVENTORY.md`, `docs/INFRA_INVENTORY_M31.md`, `docs/QUALIFICATION_PROFILES.md`, and `docs/M31_BASELINE_REPORT.md`.
+
+### Changed
+- Synced `docs/ROADMAP.md` (`M31`-`M42` `0.5.0` ReactOS-first work order + M41.4 mascot preservation rule), `docs/CI_POLICY.md` (3-tier CI matrix + `M31-T03` test registry), `docs/STATUS.md`, `docs/RELEASE_NOTES_v0.4.1.md` (verified CI Run #94 `8853b08` SHA-256 digests), `docs/DOCS_INDEX.md`, and `README.md`.
+- Added `Verify M31 reuse controls & manifest` gate to `.github/workflows/ci.yml` and updated coverage summary to `190/190` negative self-tests.
+- Intentionally held `VERSION` at `0.4.1` with zero `.c`/`.h`/`.S`/`Makefile` changes pending maintainer decision on tagging `v0.4.1` at `8853b08` before bumping to `0.4.2`.
+
 ## [0.4.1] - 2026-12-06 (Interactive Desktop Polish Candidate -- Untagged)
 
 ### Milestone 30.1 -- Planned Roadmap Deviation (Before Milestone 31 CI Tier Restructuring)

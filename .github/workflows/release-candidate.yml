@@ -1,0 +1,201 @@
+name: Apex OS Release Candidate Qualification
+
+on:
+  workflow_dispatch:
+    inputs:
+      expected_version:
+        description: 'Expected contents of VERSION file (workflow never creates Git tags)'
+        required: true
+        default: '0.4.1'
+        type: string
+      timeout_seconds:
+        description: 'Per-boot QEMU timeout in seconds for exact-media qualification'
+        required: false
+        default: '120'
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  rc-qualification:
+    name: Exact-Media Release Candidate Qualification
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify VERSION matches expected_version
+        env:
+          EXPECTED_VER: ${{ inputs.expected_version }}
+        run: |
+          set -euo pipefail
+          ACTUAL_VER="$(tr -d ' \r\n' < VERSION)"
+          echo "expected_version=${EXPECTED_VER}"
+          echo "actual_version=${ACTUAL_VER}"
+          if [ "${ACTUAL_VER}" != "${EXPECTED_VER}" ]; then
+            echo "[RC FAIL] VERSION mismatch: file has '${ACTUAL_VER}', expected '${EXPECTED_VER}'" >&2
+            exit 1
+          fi
+          echo "[RC OK] VERSION matches '${ACTUAL_VER}'"
+
+      - name: Install build and qualification dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            gcc-multilib gcc-mingw-w64-x86-64 nasm mtools dosfstools e2fsprogs \
+            grub-pc-bin xorriso qemu-system-x86 python3 python3-pil python3-yaml \
+            fonts-dejavu-core adwaita-icon-theme zlib1g-dev curl
+
+      - name: Record commit and toolchain versions
+        run: |
+          set -euo pipefail
+          mkdir -p build/rc
+          {
+            echo "commit=$(git rev-parse HEAD)"
+            echo "version=$(tr -d ' \r\n' < VERSION)"
+            echo "date_utc=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            echo "gcc=$(gcc --version | head -n1)"
+            echo "mingw=$(x86_64-w64-mingw32-gcc --version | head -n1)"
+            echo "nasm=$(nasm -v)"
+            echo "qemu=$(qemu-system-x86_64 --version | head -n1)"
+            echo "python3=$(python3 --version)"
+            echo "grub-mkrescue=$(grub-mkrescue --version | head -n1)"
+            echo "xorriso=$(xorriso -version 2>&1 | head -n1)"
+          } | tee build/rc/toolchain_versions.txt
+
+      - name: Verify M31 reuse controls & manifest
+        run: |
+          set -euo pipefail
+          bash -n tools/fetch_reactos_pin.sh
+          python3 -B tools/verify_m31_reuse_controls.py --self-test
+          python3 -B tools/verify_m31_reuse_controls.py --repo-root .
+
+      - name: Run native Stage-1 host, ASan+UBSan, and -m32 checks
+        run: |
+          set -euo pipefail
+          make host-check
+          mkdir -p build/host_asan build/host32
+          gcc -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer \
+            -Wall -Wextra -Werror -std=c11 -Ipublic/include \
+            tools/host_ldrtest.c lib/apex_ldr/ldr.c -o build/host_asan/host_ldrtest
+          gcc -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer \
+            -Wall -Wextra -Werror -std=c11 -Ipublic/include \
+            tools/host_ldrfuzz.c lib/apex_ldr/ldr.c -o build/host_asan/host_ldrfuzz
+          gcc -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer \
+            -Wall -Wextra -Werror -std=c11 -Ipublic/include -Ibase/ntos/mm \
+            tools/host_pe32test.c base/ntos/mm/pe.c -o build/host_asan/host_pe32test
+          ./build/host_asan/host_ldrtest
+          ./build/host_asan/host_ldrfuzz
+          ./build/host_asan/host_pe32test
+          gcc -m32 -O2 -Wall -Wextra -Werror -std=c11 -Ipublic/include \
+            tools/host_ldrtest.c lib/apex_ldr/ldr.c -o build/host32/host_ldrtest32
+          gcc -m32 -O2 -Wall -Wextra -Werror -std=c11 -Ipublic/include \
+            tools/host_ldrfuzz.c lib/apex_ldr/ldr.c -o build/host32/host_ldrfuzz32
+          gcc -m32 -O2 -Wall -Wextra -Werror -std=c11 -Ipublic/include -Ibase/ntos/mm \
+            tools/host_pe32test.c base/ntos/mm/pe.c -o build/host32/host_pe32test32
+          ./build/host32/host_ldrtest32
+          ./build/host32/host_ldrfuzz32
+          ./build/host32/host_pe32test32
+
+      - name: Fetch pinned unmodified upstream utilities (M16 + M27)
+        run: |
+          set -euo pipefail
+          bash tools/fetch_m16_xxd.sh
+          bash tools/fetch_m27_utils.sh
+
+      - name: Verify M31-T04 clean double-build & build full AMD64 release
+        run: |
+          set -euo pipefail
+          make ARCH=amd64 clean
+          make ARCH=amd64 build/amd64/apex_krnl64.elf
+          SHA1="$(sha256sum build/amd64/apex_krnl64.elf | awk '{print $1}')"
+          make ARCH=amd64 clean
+          make ARCH=amd64 build/amd64/apex_krnl64.elf
+          SHA2="$(sha256sum build/amd64/apex_krnl64.elf | awk '{print $1}')"
+          if [ "${SHA1}" != "${SHA2}" ]; then
+            echo "[RC FAIL] Clean double-build mismatch: ${SHA1} vs ${SHA2}" >&2
+            exit 1
+          fi
+          echo "double_build_sha256=${SHA1}" | tee build/rc/double_build_sha256.txt
+          make ARCH=amd64 clean
+          make ARCH=amd64 all
+          make ARCH=i386 build/apex_krnl.elf
+
+      - name: Build & checksum-verify exact-media release bundle
+        env:
+          VER: ${{ inputs.expected_version }}
+        run: |
+          set -euo pipefail
+          OUT_DIR="build/amd64/release-v${VER}"
+          python3 -B tools/build_release_bundle.py --self-test
+          python3 -B tools/build_release_bundle.py --repo-root . --build-dir build/amd64 --out-dir "${OUT_DIR}"
+          (cd "${OUT_DIR}" && sha256sum -c "apex-os-v${VER}-SHA256SUMS.txt")
+          echo "=== SHA256SUMS (${VER}) ==="
+          cat "${OUT_DIR}/apex-os-v${VER}-SHA256SUMS.txt"
+
+      - name: Run 4-boot exact-media qualification in path with spaces
+        env:
+          VER: ${{ inputs.expected_version }}
+          QEMU_TIMEOUT: ${{ inputs.timeout_seconds || '120' }}
+        run: |
+          set -euo pipefail
+          OUT_DIR="build/amd64/release-v${VER}"
+          python3 -B tools/run_m30_qualification.py --self-test
+          python3 -B tools/run_m30_qualification.py \
+            --bundle-tar "${OUT_DIR}/apex-os-v${VER}-amd64.tar.gz" \
+            --bundle-zip "${OUT_DIR}/apex-os-v${VER}-amd64.zip" \
+            --out-dir build/amd64/m30-qual \
+            --timeout "${QEMU_TIMEOUT}"
+          bash tools/verify_qemu_log.sh --m30 \
+            build/amd64/m30-qual/qemu_m30_boot1_release.log \
+            build/amd64/m30-qual/qemu_m30_boot2_reopen.log \
+            build/amd64/m30-qual/qemu_m30_boot3_missing.log \
+            build/amd64/m30-qual/qemu_m30_boot4_diag.log
+          bash tools/verify_qemu_log.sh --m30-self-test \
+            build/amd64/m30-qual/qemu_m30_boot1_release.log \
+            build/amd64/m30-qual/qemu_m30_boot2_reopen.log \
+            build/amd64/m30-qual/qemu_m30_boot3_missing.log \
+            build/amd64/m30-qual/qemu_m30_boot4_diag.log
+
+      - name: Upload exact-media release candidate bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: rc-release-bundle-v${{ inputs.expected_version }}
+          if-no-files-found: error
+          path: |
+            build/amd64/release-v${{ inputs.expected_version }}/apex-os-v${{ inputs.expected_version }}-amd64.tar.gz
+            build/amd64/release-v${{ inputs.expected_version }}/apex-os-v${{ inputs.expected_version }}-amd64.zip
+            build/amd64/release-v${{ inputs.expected_version }}/apex-os-v${{ inputs.expected_version }}-amd64.iso
+            build/amd64/release-v${{ inputs.expected_version }}/apex-os-v${{ inputs.expected_version }}-disk-template.img
+            build/amd64/release-v${{ inputs.expected_version }}/apex-os-v${{ inputs.expected_version }}-SHA256SUMS.txt
+
+      - name: Upload RC qualification logs & toolchain record
+        uses: actions/upload-artifact@v4
+        with:
+          name: rc-qualification-artifacts-v${{ inputs.expected_version }}
+          if-no-files-found: error
+          path: |
+            build/rc/toolchain_versions.txt
+            build/rc/double_build_sha256.txt
+            build/amd64/m30-qual/*.log
+
+      - name: Publish RC qualification summary
+        env:
+          VER: ${{ inputs.expected_version }}
+        run: |
+          set -euo pipefail
+          {
+            echo "## Apex OS Release Candidate Qualification (\`v${VER}\`)"
+            echo ""
+            echo "- **Commit:** \`$(git rev-parse HEAD)\`"
+            echo "- **Tag status:** **Not auto-tagged** (publish manually after review using the release publish script)."
+            echo "- **Double-build:** \`$(cat build/rc/double_build_sha256.txt)\`"
+            echo "- **Exact-media 4-boot qualification:** PASS (\`--m30\` + \`--m30-self-test\`)"
+            echo ""
+            echo "### SHA-256 Manifest"
+            echo ""
+            sed 's/^/    /' "build/amd64/release-v${VER}/apex-os-v${VER}-SHA256SUMS.txt"
+          } >> "$GITHUB_STEP_SUMMARY"
