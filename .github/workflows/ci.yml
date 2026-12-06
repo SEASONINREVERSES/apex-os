@@ -624,6 +624,59 @@ jobs:
             build/amd64/m28_b2_frame1_reopened.ppm
             build/amd64/m28_b2_frame2_restored.ppm
 
+      - name: Run Milestone 29 negative-path & lifecycle hardening verification
+        run: |
+          set -euo pipefail
+          test -f build/amd64/EXTM29.EXE
+          test -f build/amd64/EXTM29L.EXE
+          test -f build/amd64/MD2HTML.EXE
+          test -f build/amd64/MINIGZIP.EXE
+          test -f build/amd64/XXD.EXE
+          M29_ISO=""
+          for cand in build/amd64/apex_os64.iso build/amd64/*.iso build/*amd64*.iso; do
+            if [ -f "$cand" ]; then
+              M29_ISO="$cand"
+              break
+            fi
+          done
+          if [ -z "$M29_ISO" ]; then
+            M29_ISO="$(find build -maxdepth 3 -type f -name '*amd64*.iso' 2>/dev/null | head -n 1 || true)"
+          fi
+          if [ -z "$M29_ISO" ]; then
+            test -f build/amd64/apex_krnl64.elf
+            mkdir -p build/amd64/m29_isodir/boot/grub
+            cp build/amd64/apex_krnl64.elf build/amd64/m29_isodir/boot/apex_krnl64.elf
+            cat << 'GRUB_EOF' > build/amd64/m29_isodir/boot/grub/grub.cfg
+          set timeout=0
+          set default=0
+          menuentry "Apex OS M29" {
+              multiboot /boot/apex_krnl64.elf
+              boot
+          }
+          GRUB_EOF
+            M29_ISO="build/amd64/apex_m29_amd64.iso"
+            grub-mkrescue -o "$M29_ISO" build/amd64/m29_isodir >/dev/null 2>&1
+          fi
+          test -f build/amd64/apex_disk64.img
+          echo "[M29_CI] Using ISO: $M29_ISO"
+          bash -n tools/export_i386_preservation_repo.sh
+          python3 -B tools/run_m29_hardening.py --self-test
+          python3 -B tools/run_m29_hardening.py --iso "$M29_ISO" --disk build/amd64/apex_disk64.img --log-b1 build/amd64/qemu_m29_boot1_serial.log --log-b2 build/amd64/qemu_m29_boot2_serial.log --timeout 120
+          bash tools/verify_qemu_log.sh --m29 build/amd64/qemu_m29_boot1_serial.log build/amd64/qemu_m29_boot2_serial.log
+          bash tools/verify_qemu_log.sh --m29-self-test build/amd64/qemu_m29_boot1_serial.log build/amd64/qemu_m29_boot2_serial.log
+          tr -d '\r' < build/amd64/qemu_m29_boot1_serial.log | grep -E '\[EXTM29|\[M29_'
+          tr -d '\r' < build/amd64/qemu_m29_boot2_serial.log | grep -E '\[EXTM29|\[M29_'
+
+      - name: Upload Milestone 29 release hardening logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: m29-release-hardening-artifacts
+          if-no-files-found: ignore
+          path: |
+            build/amd64/qemu_m29_boot1_serial.log
+            build/amd64/qemu_m29_boot2_serial.log
+
       - name: Upload QEMU serial boot log
         if: always()
         uses: actions/upload-artifact@v4
@@ -648,13 +701,13 @@ jobs:
       - name: Publish coverage summary
         run: |
           cat << 'SUMMARY_EOF' >> "$GITHUB_STEP_SUMMARY"
-          ## Apex OS CI Summary (`v0.3.5-m28`)
+          ## Apex OS CI Summary (`v0.4.0-rc1`)
           
-          - **Primary target (`ARCH=amd64`):** `RELEASE` + `RELAY=1` kernels, `331` unique PE32+ DLL exports (`KERNEL32.DLL` `108`, `MSVCRT.DLL` `159`, `USER32.DLL` `42`, `GDI32.DLL` `22` strictly 2 PE sections `.text` + `.edata`), `116` `.spec` stubs, `13` images audited by `tools/check_pe64_imports.py`.
+          - **Sole active kernel target (`ARCH=amd64`):** `RELEASE` + `RELAY=1` kernels, `331` unique PE32+ DLL exports (`KERNEL32.DLL` `108`, `MSVCRT.DLL` `159`, `USER32.DLL` `42`, `GDI32.DLL` `22` strictly 2 PE sections `.text` + `.edata`, zero `KeUserModeCallback`), `116` `.spec` stubs, **`15` PE32+ images** audited by `tools/check_pe64_imports.py`.
           - **Pinned unmodified upstream C utilities (`3`, zero source patches):** `XXD.EXE` (`vim/vim` `v9.1.1616`), `MINIGZIP.EXE` (`madler/zlib` `v1.3.2`), `MD2HTML.EXE` (`mity/md4c` `v0.6.0`).
-          - **M27 baseline (`v0.3.4-m27`, `eaffab9`, Run #84):** `11/11` guest FAT32 artifacts matched native host `gcc` oracles byte-for-byte (`manifest_crc=3C6CE326`, `fsck.fat 4.2` `70 files, 433/3828 clusters`, `0` leaks).
-          - **M28 desktop-launched external workflow (`EXTM28.EXE`):** Launched from desktop Start menu via PS/2 mouse clicks, pure Ring 3 controls + 2 top-down 32-bpp DIBs, `MD2HTML -> MINIGZIP -> MINIGZIP -d -> XXD` blocking pipe chain (`> 2,048 B`), `5` strict-8.3 files persisted in `C:\M28\*`, in-app & shell negative recovery (`\M28\MISSING.MD`, `\APEX\NOAPP.EXE`), cold-boot **Boot 2** reopen & pure Ring 3 `Close`, `12` QMP PPM screendumps (`m28-desktop-workflow-artifacts`), `fsck.fat -n`, and native host `gcc` oracle parity.
-          - **i386 CI policy (Option 2 -- build-only smoke on `main`):** `make ARCH=i386` (`5s`) and `-m32` host tests (`host_ldrtest`/`host_ldrfuzz` `20,000` ops + `host_pe32test`) remain active on every push/PR; `qemu-system-i386` 3-boot runtime (`56s`) is manual `workflow_dispatch` only (`verify_i386_freeze_tag=true`). Frozen boot baseline: `i386-freeze-v0.2.38c` (`42b154e`, Run #69). Zero i386 source deletions.
-          - **Negative mutation self-tests:** `139/139` total (`130/130` automatic on every `main` push/PR + `9/9` i386 on manual `workflow_dispatch`).
+          - **M28 baseline (`v0.3.5-m28`, `4421aa4`, Run #87):** Green (`26/2/0`, `3m 5s` job / `3m 8s` workflow, `fsck.fat` `77 files, 450/3828 clusters`, `13.20 MiB` free, `6` artifacts). **APEX DOC STUDIO** (`EXTM28.EXE`) remains a required `v0.4.0` acceptance gate.
+          - **M29 release hardening (`EXTM29.EXE` + `EXTM29L.EXE`):** Dual-boot `tools/run_m29_hardening.py` covering missing files/EXEs, invalid args & malformed utility inputs, pipe EOF/closure/child failure, invalid handles & user pointers (`998` vs `87`), open-resource exit cleanup (`--leak` & `--fault` `0xC0000005`), repeated lifecycle cycles, cold-boot sentinel persistence (`64 B` CRC-32 `978576E4`, `7/7` temps absent), `fsck.fat -n`, and `0` kernel leaks (`m29-release-hardening-artifacts`).
+          - **Deprecated standalone i386 policy (Option 2 through `v0.4.0`):** `make ARCH=i386` and `-m32` host/PE32 tests (`host_pe32test`, `host_ldrtest`/`host_ldrfuzz` `20,000` ops) remain active on every push/PR; `qemu-system-i386` 3-boot runtime stays manual `workflow_dispatch` only (`verify_i386_freeze_tag=true`). Frozen boot baseline: `i386-freeze-v0.2.38c` (`42b154e`, Run #69). Archival exporter: `tools/export_i386_preservation_repo.sh`. Zero i386 source deletions.
+          - **Negative mutation self-tests:** `155/155` total (`146/146` automatic on every `main` push/PR + `9/9` i386 on manual `workflow_dispatch`).
           SUMMARY_EOF
 

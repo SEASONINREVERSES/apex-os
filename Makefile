@@ -253,6 +253,8 @@ EXTM25C_EXE  := $(BUILD_DIR)/EXTM25C.EXE
 EXTM26_EXE   := $(BUILD_DIR)/EXTM26.EXE
 EXTM27_EXE   := $(BUILD_DIR)/EXTM27.EXE
 EXTM28_EXE   := $(BUILD_DIR)/EXTM28.EXE
+EXTM29_EXE   := $(BUILD_DIR)/EXTM29.EXE
+EXTM29L_EXE  := $(BUILD_DIR)/EXTM29L.EXE
 M27_DOC_FIX  := apps/ext_compat/m27_doc.md
 M27_DATA_FIX := apps/ext_compat/m27_data.bin
 M27_BAD_FIX  := apps/ext_compat/m27_bad.gz
@@ -546,14 +548,22 @@ $(EXTM28_EXE): apps/ext_compat/ext_m28.c
 	@mkdir -p $(dir $@)
 	x86_64-w64-mingw32-gcc -O2 -std=c11 -nostdlib -fno-builtin -fno-asynchronous-unwind-tables -e WinMainCRTStartup -Wl,--subsystem,windows -Wl,--image-base,0x140000000 $< -lkernel32 -luser32 -lgdi32 -o $@
 
+$(EXTM29L_EXE): apps/ext_compat/ext_m29l.c
+	@mkdir -p $(dir $@)
+	x86_64-w64-mingw32-gcc -O2 -std=c11 -nostdlib -fno-builtin -fno-asynchronous-unwind-tables -e mainCRTStartup -Wl,--subsystem,console -Wl,--image-base,0x140000000 $< -lkernel32 -luser32 -lgdi32 -o $@
+
+$(EXTM29_EXE): apps/ext_compat/ext_m29.c
+	@mkdir -p $(dir $@)
+	x86_64-w64-mingw32-gcc -O2 -std=c11 -nostdlib -fno-builtin -fno-asynchronous-unwind-tables -e mainCRTStartup -Wl,--subsystem,console -Wl,--image-base,0x140000000 $< -lkernel32 -luser32 -lgdi32 -o $@
+
 $(EXTHELLO_EXE): apps/ext_compat/ext_hello.c
 	@mkdir -p $(dir $@)
 	x86_64-w64-mingw32-gcc -O2 -nostdlib -fno-asynchronous-unwind-tables -e mainCRTStartup -Wl,--subsystem,console -Wl,--image-base,0x140000000 $< -lkernel32 -o $@
 	x86_64-w64-mingw32-objdump -p $@ | grep -E 'DLL Name|GetStdHandle|WriteConsoleA|SetLastError|GetLastError|GetTickCount64|ExitProcess'
 
-$(DISK_IMG): $(NATIVE_EXE) $(SYSTEM_HIV) $(CMD_EXE) $(GUI_EXE) $(KERNEL32_DLL) $(MSVCRT_DLL) $(USER32_DLL) $(GDI32_DLL) $(WIN32HEL_EXE) $(M13_FIXTURE) $(M16_FIXTURE) $(M27_DOC_FIX) $(M27_DATA_FIX) $(M27_BAD_FIX) $(if $(HAVE_MINGW64),$(EXTHELLO_EXE) $(EXTMOD_DLL) $(EXTFAIL_DLL) $(EXTM12_EXE) $(EXTM17A_DLL) $(EXTM17F_DLL) $(EXTM17_EXE) $(EXTM18_EXE) $(EXTM19_EXE) $(EXTM19C_EXE) $(EXTM20_EXE) $(EXTM21_EXE) $(EXTM23_EXE) $(EXTM24_EXE) $(EXTM24C_EXE) $(EXTM25_EXE) $(EXTM25C_EXE) $(EXTM26_EXE) $(EXTM27_EXE) $(EXTM28_EXE) $(EXTCKSUM_EXE) $(if $(HAVE_XXD_SRC),$(XXD_EXE),) $(if $(HAVE_ZLIB_SRC),$(MINIGZIP_EXE),) $(if $(HAVE_MD4C_SRC),$(MD2HTML_EXE),),) $(FONTS_PAK) $(ICONS_PAK) tools/mkdisk.py
-	python3 tools/mkdisk.py $(NATIVE_EXE) $(SYSTEM_HIV) $(DISK_IMG) $(CMD_EXE) $(GUI_EXE) --fonts-pak $(FONTS_PAK) --icons-pak $(ICONS_PAK) --extra KERNEL32.DLL=$(KERNEL32_DLL) --extra MSVCRT.DLL=$(MSVCRT_DLL) --extra USER32.DLL=$(USER32_DLL) --extra GDI32.DLL=$(GDI32_DLL) --extra WIN32HEL.EXE=$(WIN32HEL_EXE) --extra M13FIX.TXT=$(M13_FIXTURE) --extra M16FIX.TXT=$(M16_FIXTURE) --extra M27DOC.MD=$(M27_DOC_FIX) --extra M27DATA.BIN=$(M27_DATA_FIX) --extra M27BAD.GZ=$(M27_BAD_FIX) $(if $(HAVE_MINGW64),--extra EXTHELLO.EXE=$(EXTHELLO_EXE) --extra EXTMOD.DLL=$(EXTMOD_DLL) --extra EXTFAIL.DLL=$(EXTFAIL_DLL) --extra EXTM12.EXE=$(EXTM12_EXE) --extra EXTM17A.DLL=$(EXTM17A_DLL) --extra EXTM17F.DLL=$(EXTM17F_DLL) --extra EXTM17.EXE=$(EXTM17_EXE) --extra EXTM18.EXE=$(EXTM18_EXE) --extra EXTM19.EXE=$(EXTM19_EXE) --extra EXTM19C.EXE=$(EXTM19C_EXE) --extra EXTM20.EXE=$(EXTM20_EXE) --extra EXTM21.EXE=$(EXTM21_EXE) --extra EXTM23.EXE=$(EXTM23_EXE) --extra EXTM24.EXE=$(EXTM24_EXE) --extra EXTM24C.EXE=$(EXTM24C_EXE) --extra EXTM25.EXE=$(EXTM25_EXE) --extra EXTM25C.EXE=$(EXTM25C_EXE) --extra EXTM26.EXE=$(EXTM26_EXE) --extra EXTM27.EXE=$(EXTM27_EXE) --extra EXTM28.EXE=$(EXTM28_EXE) --extra EXTCKSUM.EXE=$(EXTCKSUM_EXE) $(if $(HAVE_XXD_SRC),--extra XXD.EXE=$(XXD_EXE),) $(if $(HAVE_ZLIB_SRC),--extra MINIGZIP.EXE=$(MINIGZIP_EXE),) $(if $(HAVE_MD4C_SRC),--extra MD2HTML.EXE=$(MD2HTML_EXE),),)
-	$(if $(HAVE_MINGW64),python3 tools/check_pe64_imports.py $(BUILD_DIR) $(EXTM20_EXE) $(EXTM21_EXE) $(EXTM23_EXE) $(EXTM24_EXE) $(EXTM24C_EXE) $(EXTM25_EXE) $(EXTM25C_EXE) $(EXTM26_EXE) $(EXTM27_EXE) $(EXTM28_EXE) $(if $(HAVE_XXD_SRC),$(XXD_EXE),) $(if $(HAVE_ZLIB_SRC),$(MINIGZIP_EXE),) $(if $(HAVE_MD4C_SRC),$(MD2HTML_EXE),),)
+$(DISK_IMG): $(NATIVE_EXE) $(SYSTEM_HIV) $(CMD_EXE) $(GUI_EXE) $(KERNEL32_DLL) $(MSVCRT_DLL) $(USER32_DLL) $(GDI32_DLL) $(WIN32HEL_EXE) $(M13_FIXTURE) $(M16_FIXTURE) $(M27_DOC_FIX) $(M27_DATA_FIX) $(M27_BAD_FIX) $(if $(HAVE_MINGW64),$(EXTHELLO_EXE) $(EXTMOD_DLL) $(EXTFAIL_DLL) $(EXTM12_EXE) $(EXTM17A_DLL) $(EXTM17F_DLL) $(EXTM17_EXE) $(EXTM18_EXE) $(EXTM19_EXE) $(EXTM19C_EXE) $(EXTM20_EXE) $(EXTM21_EXE) $(EXTM23_EXE) $(EXTM24_EXE) $(EXTM24C_EXE) $(EXTM25_EXE) $(EXTM25C_EXE) $(EXTM26_EXE) $(EXTM27_EXE) $(EXTM28_EXE) $(EXTM29_EXE) $(EXTM29L_EXE) $(EXTCKSUM_EXE) $(if $(HAVE_XXD_SRC),$(XXD_EXE),) $(if $(HAVE_ZLIB_SRC),$(MINIGZIP_EXE),) $(if $(HAVE_MD4C_SRC),$(MD2HTML_EXE),),) $(FONTS_PAK) $(ICONS_PAK) tools/mkdisk.py
+	python3 tools/mkdisk.py $(NATIVE_EXE) $(SYSTEM_HIV) $(DISK_IMG) $(CMD_EXE) $(GUI_EXE) --fonts-pak $(FONTS_PAK) --icons-pak $(ICONS_PAK) --extra KERNEL32.DLL=$(KERNEL32_DLL) --extra MSVCRT.DLL=$(MSVCRT_DLL) --extra USER32.DLL=$(USER32_DLL) --extra GDI32.DLL=$(GDI32_DLL) --extra WIN32HEL.EXE=$(WIN32HEL_EXE) --extra M13FIX.TXT=$(M13_FIXTURE) --extra M16FIX.TXT=$(M16_FIXTURE) --extra M27DOC.MD=$(M27_DOC_FIX) --extra M27DATA.BIN=$(M27_DATA_FIX) --extra M27BAD.GZ=$(M27_BAD_FIX) $(if $(HAVE_MINGW64),--extra EXTHELLO.EXE=$(EXTHELLO_EXE) --extra EXTMOD.DLL=$(EXTMOD_DLL) --extra EXTFAIL.DLL=$(EXTFAIL_DLL) --extra EXTM12.EXE=$(EXTM12_EXE) --extra EXTM17A.DLL=$(EXTM17A_DLL) --extra EXTM17F.DLL=$(EXTM17F_DLL) --extra EXTM17.EXE=$(EXTM17_EXE) --extra EXTM18.EXE=$(EXTM18_EXE) --extra EXTM19.EXE=$(EXTM19_EXE) --extra EXTM19C.EXE=$(EXTM19C_EXE) --extra EXTM20.EXE=$(EXTM20_EXE) --extra EXTM21.EXE=$(EXTM21_EXE) --extra EXTM23.EXE=$(EXTM23_EXE) --extra EXTM24.EXE=$(EXTM24_EXE) --extra EXTM24C.EXE=$(EXTM24C_EXE) --extra EXTM25.EXE=$(EXTM25_EXE) --extra EXTM25C.EXE=$(EXTM25C_EXE) --extra EXTM26.EXE=$(EXTM26_EXE) --extra EXTM27.EXE=$(EXTM27_EXE) --extra EXTM28.EXE=$(EXTM28_EXE) --extra EXTM29.EXE=$(EXTM29_EXE) --extra EXTM29L.EXE=$(EXTM29L_EXE) --extra EXTCKSUM.EXE=$(EXTCKSUM_EXE) $(if $(HAVE_XXD_SRC),--extra XXD.EXE=$(XXD_EXE),) $(if $(HAVE_ZLIB_SRC),--extra MINIGZIP.EXE=$(MINIGZIP_EXE),) $(if $(HAVE_MD4C_SRC),--extra MD2HTML.EXE=$(MD2HTML_EXE),),)
+	$(if $(HAVE_MINGW64),python3 tools/check_pe64_imports.py $(BUILD_DIR) $(EXTM20_EXE) $(EXTM21_EXE) $(EXTM23_EXE) $(EXTM24_EXE) $(EXTM24C_EXE) $(EXTM25_EXE) $(EXTM25C_EXE) $(EXTM26_EXE) $(EXTM27_EXE) $(EXTM28_EXE) $(EXTM29_EXE) $(EXTM29L_EXE) $(if $(HAVE_XXD_SRC),$(XXD_EXE),) $(if $(HAVE_ZLIB_SRC),$(MINIGZIP_EXE),) $(if $(HAVE_MD4C_SRC),$(MD2HTML_EXE),),)
 	@echo "[AMD64 STAGE 2 OK] Mastered 16 MiB FAT32 Disk Image (NATIVE+CMD+GUIAPP+KERNEL32.DLL+WIN32HEL.EXE): $(DISK_IMG)"
 
 $(BUILD_DIR)/%.o: %.S

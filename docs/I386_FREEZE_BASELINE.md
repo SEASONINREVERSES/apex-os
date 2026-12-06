@@ -1,20 +1,35 @@
-# Apex OS i386 Frozen Baseline (`i386-freeze-v0.2.38c`)
+# Apex OS i386 Frozen Baseline & Archival Preservation (`i386-freeze-v0.2.38c`)
 
-Milestone 22 establishes **AMD64 (`x86_64`)** as the primary development target and preserves a verified **i386 (`x86-32`)** snapshot for reference, shared-code regression auditing, or potential future maintenance. **Zero i386 source files were removed as part of this freeze.**
+The **standalone i386 (`x86-32`) kernel is officially deprecated** in the main **Apex OS** repository as of **Milestone 29 (`v0.4.0`)**. **AMD64 (`x86_64`)** is the sole actively developed kernel target.
 
-## 1. Designated Preservation References
+The verified frozen i386 baseline is preserved both inside this repository (`i386-freeze-v0.2.38c` / branch `i386-frozen`) and via a dedicated **archival** standalone preservation repository exported strictly from commit `42b154ea93884e05ad7ede6e60aeb91dc2568467` (`42b154e`). **Zero i386 source files were deleted in `v0.4.0-rc1`.**
+
+## 1. Designated Preservation References & Maintenance Status
 
 | Field | Value |
 | :--- | :--- |
-| Accepted release version | `v0.2.38c` (`VERSION`: `0.2.38-m21`) |
+| Mainline status | **Deprecated** (effective `v0.4.0`; AMD64 is the sole actively developed kernel) |
+| Accepted frozen version | `v0.2.38c` (`VERSION`: `0.2.38-m21`) |
 | Accepted commit SHA | `42b154ea93884e05ad7ede6e60aeb91dc2568467` (`42b154e`) |
 | Commit subject | `v0.2.38c: Fix worker thread CloseHandle, M21 GUI stats/inject-open bugs, and QMP fail-fast` |
-| Annotated Git tag | `i386-freeze-v0.2.38c` |
-| Optional preservation branch | `i386-frozen` (points to `42b154ea93884e05ad7ede6e60aeb91dc2568467`) |
+| Annotated Git tag (main repo & archive) | `i386-freeze-v0.2.38c` (immutable; never force-rewritten) |
+| Preservation branch (main repo) | `i386-frozen` (points to `42b154ea93884e05ad7ede6e60aeb91dc2568467`) |
+| Separate preservation repository | Target `SEASONINREVERSES/apex-os-i386` *(pending publication via `tools/export_i386_preservation_repo.sh --push`; exact live URL recorded prior to final `v0.4.0` tag)* |
+| Separate repository maintenance status | **Archival** (read-only historical preservation; no new features, no active pull-request backlog, no AMD64 parity) |
 | Authoritative CI evidence | [GitHub Actions Run #69](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47526285424/job/145693444952) (`17/17` steps succeeded in `2m 57s`) |
 | Clean-checkout verifier | `bash tools/verify_i386_freeze.sh [i386-freeze-v0.2.38c]` |
+| Archival repo export tool | `bash tools/export_i386_preservation_repo.sh [--dry-run | --push]` |
 
-## 2. Verified CI Evidence (Run #69, Commit `42b154e`)
+## 2. Relationship Between Frozen Baseline (`42b154e`) and Later Changes on `main`
+
+**Do not assume the frozen baseline includes any commit merged to `main` after `42b154e`.**
+
+- **`i386-freeze-v0.2.38c` (`42b154e`)** contains the exact repository history up to and including `v0.2.38c` (verified in [CI Run #69](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47526285424/job/145693444952)). That snapshot predates Milestones 22–29.
+- **Later i386-related changes on `main` (M22–M29)** — such as silencing the harmless serial pipe warning in `tools/build_and_boot.sh`, updating `base/ntos/init/main.c` boot-banner strings (`Apex OS v0.4.0-rc1 (Deprecated i386 Baseline Build)`), compiling shared C files updated for AMD64 (`fat32.c`, `ps2_input.c`, `win32k.c`, `oobe_gui.c`, `shell/desktop.c`), or adding `ShellLaunchExternalApp` returning `STATUS_NOT_SUPPORTED` on i386 — live **only on `main`** for temporary build-only smoke testing (`make ARCH=i386`).
+- **Strict ancestry export:** `tools/export_i386_preservation_repo.sh` uses `git bundle create ... i386-freeze-v0.2.38c` so **zero post-freeze commits from `main` leak** into the separate archival repository. By default it adds a single top-level `ARCHIVAL_NOTICE.md` commit on `main` of the exported repository while keeping the annotated tag `i386-freeze-v0.2.38c` pointing **verbatim** to `42b154ea93884e05ad7ede6e60aeb91dc2568467` (pass `--no-archive-doc` to export `42b154e` with no extra commit).
+- **Future 32-bit user-mode apps:** Deprecating the standalone i386 kernel does **not** preclude running 32-bit Windows PE32 applications on the AMD64 kernel later; see `docs/PE32_ON_AMD64_COMPATIBILITY_PLAN.md` and `docs/I386_SHARED_CODE_AUDIT.md`.
+
+## 3. Verified CI Evidence (Run #69, Commit `42b154e`)
 
 ### Step 4 — Host Tools & Shared 32-bit / 64-bit Parser Checks (`9s`)
 
@@ -55,9 +70,9 @@ Packaged via `grub-mkrescue` (`xorriso 1.5.6`, `6,436` ISO sectors) and booted u
    - `[BOOT32] FATAL: CPU lacks PAE (CPUID.01h:EDX[6]=0); halting.`
    - Cleanly bounded by `timeout 8s`, `[VERIFY_QEMU_I386_NO_PAE] PASS`, `[HARNESS_SELF_TEST_I386_FALLBACKS] PASS (5/5)`
 
-## 3. Capabilities vs. Untested Paths & Limitations
+## 4. Capabilities vs. Untested Paths & Limitations
 
-### Verified Capabilities on i386
+### Verified Capabilities on Frozen i386
 - Multiboot v1 -> 3-level PAE paging (`CR4.PAE=1`) with higher-half kernel at `0x80000000`
 - Hardware NX (`EFER.NXE=1`, bit 63) when supported by CPUID, graceful RO/RWX/overlap-only fallback when absent, deterministic halt when PAE is absent (`docs/I386_MEMORY_PROTECTION_POLICY.md`)
 - Strict W^X PE32 image loader (`base/ntos/mm/pe.c`) rejecting RWX sections and page-rounded overlaps
@@ -68,12 +83,11 @@ Packaged via `grub-mkrescue` (`xorriso 1.5.6`, `6,436` ISO sectors) and booted u
 ### Not Implemented on i386 (AMD64-Only Features)
 - Dynamic Ring 3 `VirtualAlloc`/`VirtualFree`/`VirtualProtect` and Process Heap (`M12`)
 - Runtime PE DLL loading (`LoadLibraryA`/`GetProcAddress`/`FreeLibrary`, `M12`/`M17`)
-- Preemptive `200 Hz` timer-driven Ring 3 scheduling & `FXSAVE`/`FXRSTOR` switching (`M14`)
-- External MinGW-w64 Win32/MSVCRT compatibility DLLs (`KERNEL32.DLL`, `MSVCRT.DLL`, `USER32.DLL`, `GDI32.DLL`) and external applications (`EXTHELLO`–`EXTM21`, `XXD.EXE`)
-- Writable FAT32 application file creation/extension (`M18`)
-- Multi-process dual-CR3 isolation and anonymous stdout pipes (`M19`)
-- External Ring 3 GUI apps and headless QMP pixel verification (`M20`/`M21`)
-- SMP/APIC, USB/AHCI/NVMe, or WOW64 32-bit user-mode execution on AMD64 (WOW64 remains a separate, deferred/undecided architectural decision)
+- Preemptive `200 Hz` timer-driven Ring 3 scheduling, blocking sync (`Event`/`Mutex`/`Semaphore`), & `FXSAVE`/`FXRSTOR` switching (`M14`/`M24`)
+- External MinGW-w64 Win32/MSVCRT compatibility DLLs (`KERNEL32.DLL`, `MSVCRT.DLL`, `USER32.DLL`, `GDI32.DLL`) and external applications (`EXTHELLO`–`EXTM29`, `XXD.EXE`, `MINIGZIP.EXE`, `MD2HTML.EXE`)
+- Writable strict-8.3 FAT32 namespace (`M18`/`M25`)
+- Multi-process dual-CR3 isolation and blocking `stdin`/`stdout`/`stderr` pipes (`M19`/`M24`)
+- External Ring 3 bitmap GUI apps, pure Ring 3 controls, desktop launcher, and headless QMP pixel verification (`M20`/`M21`/`M23`/`M26`/`M28`)
 
 ### Paths NOT Exercised by CI at `42b154e`
 - Interactive graphical i386 boot (`tools/build_and_boot_gui.sh` with `-vga std`)
@@ -82,23 +96,29 @@ Packaged via `grub-mkrescue` (`xorriso 1.5.6`, `6,436` ISO sectors) and booted u
 - Clang target builds for `ARCH=i386` (CI builds with `TOOLCHAIN=gcc`)
 - External 32-bit third-party Win32 executables
 
-## 4. Toolchain Requirements & Build/Test Commands
+## 5. Toolchain Requirements, Reproduction & Export Commands
 
 Tested CI runner environment: Ubuntu x86_64 (`ubuntu-latest`) with:
 
     sudo apt-get install -y gcc-multilib nasm mtools grub-pc-bin xorriso \
       qemu-system-x86 python3 python3-pil fonts-dejavu-core
 
-Manual clean-checkout verification using the bundled script (does not modify the active working tree):
+Validate a clean detached checkout of the frozen tag inside the main repo:
 
     bash tools/verify_i386_freeze.sh i386-freeze-v0.2.38c
 
-Manual direct build & boot from a checkout of `i386-freeze-v0.2.38c`:
+Build & boot directly inside a clone of the separate archival repository (or checkout of `i386-freeze-v0.2.38c`):
 
+    git checkout i386-freeze-v0.2.38c
     make ARCH=i386 TOOLCHAIN=gcc all
     TOOLCHAIN=gcc bash tools/build_and_boot.sh
 
-## 5. Known Issues & Cosmetic Drift at `42b154e`
+Export and publish the standalone archival preservation repository (dry-run first, then push):
+
+    bash tools/export_i386_preservation_repo.sh --dry-run
+    bash tools/export_i386_preservation_repo.sh --push --target SEASONINREVERSES/apex-os-i386
+
+## 6. Known Issues & Cosmetic Drift at `42b154e`
 
 The frozen commit is preserved verbatim (never force-rewritten). Known non-blocking items observed on `42b154e`:
 
@@ -107,17 +127,9 @@ The frozen commit is preserved verbatim (never force-rewritten). Known non-block
 3. **Harmless pipe warning on Step 9 serial shutdown:** Closing QEMU before the background `ci-exit` loop terminates emits `printf: write error: Broken pipe` on the first i386 run (silenced with `2>/dev/null` on `main` in Milestone 22).
 4. **GitHub Actions Node.js 20 warning:** Run #69 logged 1 annotation warning that `actions/checkout@v4` and `actions/upload-artifact@v4` are transitioning to Node.js 24.
 
-## 6. Reproduction Status & Gaps
+## 7. Archival Maintenance Policy
 
-- **Automated CI verification of commit `42b154e`:** Confirmed green in [Run #69](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47526285424/job/145693444952).
-- **Local mobile/sandbox reproduction gap:** Authoring environments without x86-32 glibc multilib (`gcc-multilib`), `grub-mkrescue`, or `qemu-system-i386` (such as ARM64 Termux or isolated build containers) cannot execute `tools/verify_i386_freeze.sh` end-to-end. On `main`, the GitHub Actions workflow exposes a manual `workflow_dispatch` input (`verify_i386_freeze_tag`) to execute `bash tools/verify_i386_freeze.sh` on a clean Ubuntu x86_64 runner directly against the pushed `i386-freeze-v0.2.38c` tag.
-- The Milestone 22 deployment script validates locally that `git worktree add --detach` checks out `i386-freeze-v0.2.38c` cleanly at exact commit `42b154ea93884e05ad7ede6e60aeb91dc2568467` before pushing the tag and `i386-frozen` branch.
-
-## 7. i386 Fix-Acceptance Policy
-
-- **No new features or parity:** New kernel subsystems, Win32/CRT APIs, filesystem write features, and GUI capabilities target **AMD64 only**.
-- **Accepted changes on `i386-frozen` (tag remains immutable; point releases use `i386-freeze-v0.2.38c.<n>`):**
-  1. Verified security or memory-corruption fixes affecting the frozen i386 baseline.
-  2. Toolchain compatibility fixes strictly required to keep clean-checkout reproduction building on supported Ubuntu LTS runners.
-  3. Documentation clarifications correcting factual inaccuracies about `42b154e`.
-- **Changes on `main`:** `main` may freely diverge from `i386-freeze-v0.2.38c`. See `docs/CI_POLICY.md` for temporary i386 smoke checks on `main` and their reassessment criteria.
+- **Status: Archival.** Once published to `SEASONINREVERSES/apex-os-i386`, the standalone repository should be marked read-only (GitHub Archive) and carries no SLA for feature additions, PR reviews, or active maintenance.
+- **No new features or parity:** All kernel subsystems, Win32/CRT APIs, filesystem write features, and GUI capabilities target **AMD64 only**.
+- **Community forks:** Anyone wishing to maintain or extend the standalone 32-bit kernel may freely fork `i386-freeze-v0.2.38c` under the MIT License (preserving `THIRD_PARTY_LICENSES.md`).
+- **Mainline preservation references:** `i386-freeze-v0.2.38c` and `i386-frozen` remain retained inside `SEASONINREVERSES/apex-os` permanently.

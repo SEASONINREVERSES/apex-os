@@ -1757,6 +1757,189 @@ SYN_B2
     return 0
 }
 
+verify_m29_log() {
+    local b1_log="${1:-}"
+    local b2_log="${2:-}"
+    if [ -z "${b1_log}" ] || [ ! -f "${b1_log}" ]; then
+        echo "[VERIFY_QEMU_M29] FAIL: Boot 1 log not found: ${b1_log}" >&2
+        return 1
+    fi
+    if [ -z "${b2_log}" ] || [ ! -f "${b2_log}" ]; then
+        echo "[VERIFY_QEMU_M29] FAIL: Boot 2 log not found: ${b2_log}" >&2
+        return 1
+    fi
+
+    local c1 c2
+    c1="$(tr -d '\r' < "${b1_log}")"
+    c2="$(tr -d '\r' < "${b2_log}")"
+
+    local bad
+    for bad in '[M29_FAIL]' '[EXTM29_64] FAIL' 'BugCheck' 'KERNEL PANIC' 'leaks=1'; do
+        if printf '%s\n' "${c1}" | grep -Fq "${bad}"; then
+            echo "[VERIFY_QEMU_M29] FAIL: forbidden marker '${bad}' in Boot 1 log" >&2
+            return 1
+        fi
+        if printf '%s\n' "${c2}" | grep -Fq "${bad}"; then
+            echo "[VERIFY_QEMU_M29] FAIL: forbidden marker '${bad}' in Boot 2 log" >&2
+            return 1
+        fi
+    done
+
+    local req_b1=(
+        '[M29_MISSING] cases=6/6 leaks=0'
+        '[M29_UTILS] cases=6/6 '
+        '[M29_PIPES] cases=4/4 eof=OK broken=109 leaks=0'
+        '[M29_BOUNDS] checks=24 wx=OK unsup=50 leaks=0'
+        '[M29_RECLAIM] leak_rc=7 fault_rc=C0000005 leaks=0'
+        '[M29_CYCLES] completed=5/5 leaks=0'
+        '[M29_PASS] sentinel=64:'
+        ' missing=6 utils=6 pipes=4 bounds=24 leak_rc=7 fault_rc=C0000005 cycles=5/5 leaks=0'
+        '[EXTM29_64] Release hardening PASS (0 leaked windows, 0 leaked brushes, 0 leaked dcs, 0 leaked bitmaps, 0 leaked rgns, 0 leaked files, 0 leaked finds, 0 leaked pipes, 0 leaked procs, 0 leaked sync, 0 leaked pages)'
+        '[CI64] Guest completion signal: PASS (isa-debug-exit=33)'
+    )
+    local m
+    for m in "${req_b1[@]}"; do
+        if ! printf '%s\n' "${c1}" | grep -Fq "${m}"; then
+            echo "[VERIFY_QEMU_M29] FAIL: Boot 1 missing required marker: ${m}" >&2
+            return 1
+        fi
+    done
+
+    # Confirm all 6 utility negative-path exit codes are non-zero
+    local uline
+    uline="$(printf '%s\n' "${c1}" | grep -E '^\[M29_UTILS\] cases=6/6 md=[1-9][0-9]*/[1-9][0-9]* gz=[1-9][0-9]*/[1-9][0-9]* xxd=[1-9][0-9]*/[1-9][0-9]* leaks=0$' | head -n 1)"
+    if [ -z "${uline}" ]; then
+        echo "[VERIFY_QEMU_M29] FAIL: Boot 1 [M29_UTILS] missing or contains zero exit code" >&2
+        return 1
+    fi
+
+    local req_b2=(
+        '[M29_PERSIST] PASS sentinel=64:'
+        ' temps_absent=7/7 leaks=0'
+        '[EXTM29_64] Fresh-boot sentinel persistence PASS (0 leaked files, 0 leaked finds, 0 leaked pipes, 0 leaked procs, 0 leaked sync, 0 leaked pages)'
+        '[CI64] Guest completion signal: PASS (isa-debug-exit=33)'
+    )
+    for m in "${req_b2[@]}"; do
+        if ! printf '%s\n' "${c2}" | grep -Fq "${m}"; then
+            echo "[VERIFY_QEMU_M29] FAIL: Boot 2 missing required marker: ${m}" >&2
+            return 1
+        fi
+    done
+
+    # Cross-boot sentinel CRC-32 parity check
+    local crc_b1 crc_b2
+    crc_b1="$(printf '%s\n' "${c1}" | sed -n 's/.*\[M29_PASS\] sentinel=64:\([0-9A-Fa-f]\{8\}\).*/\1/p' | head -n 1)"
+    crc_b2="$(printf '%s\n' "${c2}" | sed -n 's/.*\[M29_PERSIST\] PASS sentinel=64:\([0-9A-Fa-f]\{8\}\).*/\1/p' | head -n 1)"
+    if [ -z "${crc_b1}" ] || [ -z "${crc_b2}" ] || [ "${crc_b1}" != "${crc_b2}" ]; then
+        echo "[VERIFY_QEMU_M29] FAIL: cross-boot sentinel CRC mismatch (b1='${crc_b1}' b2='${crc_b2}')" >&2
+        return 1
+    fi
+    return 0
+}
+
+run_m29_self_test() {
+    local b1_in="${1:-}"
+    local b2_in="${2:-}"
+    local tmpdir
+    tmpdir="$(mktemp -d)"
+    trap 'rm -rf "${tmpdir}"' RETURN
+
+    local good_b1="${tmpdir}/good_m29_b1.log"
+    local good_b2="${tmpdir}/good_m29_b2.log"
+    if [ -n "${b1_in}" ] && [ -f "${b1_in}" ] && [ -n "${b2_in}" ] && [ -f "${b2_in}" ]; then
+        cp "${b1_in}" "${good_b1}"
+        cp "${b2_in}" "${good_b2}"
+    else
+        cat > "${good_b1}" << 'SYN_M29_B1'
+[M29_MISSING] cases=6/6 leaks=0
+[M29_UTILS] cases=6/6 md=1/1 gz=1/1 xxd=1/1 leaks=0
+[M29_PIPES] cases=4/4 eof=OK broken=109 leaks=0
+[M29_BOUNDS] checks=24 wx=OK unsup=50 leaks=0
+[M29_RECLAIM] leak_rc=7 fault_rc=C0000005 leaks=0
+[M29_CYCLES] completed=5/5 leaks=0
+[M29_PASS] sentinel=64:A1B2C3D4 missing=6 utils=6 pipes=4 bounds=24 leak_rc=7 fault_rc=C0000005 cycles=5/5 leaks=0
+[EXTM29_64] Release hardening PASS (0 leaked windows, 0 leaked brushes, 0 leaked dcs, 0 leaked bitmaps, 0 leaked rgns, 0 leaked files, 0 leaked finds, 0 leaked pipes, 0 leaked procs, 0 leaked sync, 0 leaked pages)
+[CI64] Guest completion signal: PASS (isa-debug-exit=33)
+SYN_M29_B1
+        cat > "${good_b2}" << 'SYN_M29_B2'
+[M29_PERSIST] PASS sentinel=64:A1B2C3D4 temps_absent=7/7 leaks=0
+[EXTM29_64] Fresh-boot sentinel persistence PASS (0 leaked files, 0 leaked finds, 0 leaked pipes, 0 leaked procs, 0 leaked sync, 0 leaked pages)
+[CI64] Guest completion signal: PASS (isa-debug-exit=33)
+SYN_M29_B2
+    fi
+
+    if ! verify_m29_log "${good_b1}" "${good_b2}"; then
+        echo "[HARNESS_SELF_TEST_M29] FAIL: baseline M29 logs rejected" >&2
+        return 1
+    fi
+
+    # 1. Missing [M29_MISSING] marker
+    grep -Fv '[M29_MISSING]' "${good_b1}" > "${tmpdir}/m1.log"
+    if verify_m29_log "${tmpdir}/m1.log" "${good_b2}" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M29] FAIL: missing [M29_MISSING] not rejected" >&2; return 1
+    fi
+
+    # 2. Missing [M29_UTILS] marker (or zero exit code)
+    sed 's/gz=\([0-9][0-9]*\)\/[0-9][0-9]*/gz=\1\/0/' "${good_b1}" > "${tmpdir}/m2.log"
+    if verify_m29_log "${tmpdir}/m2.log" "${good_b2}" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M29] FAIL: zero exit code in [M29_UTILS] not rejected" >&2; return 1
+    fi
+
+    # 3. Missing [M29_PIPES] marker
+    grep -Fv '[M29_PIPES]' "${good_b1}" > "${tmpdir}/m3.log"
+    if verify_m29_log "${tmpdir}/m3.log" "${good_b2}" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M29] FAIL: missing [M29_PIPES] not rejected" >&2; return 1
+    fi
+
+    # 4. Wrong broken-pipe Win32 error code (109 -> 87)
+    sed 's/broken=109/broken=87/' "${good_b1}" > "${tmpdir}/m4.log"
+    if verify_m29_log "${tmpdir}/m4.log" "${good_b2}" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M29] FAIL: broken=87 not rejected" >&2; return 1
+    fi
+
+    # 5. Missing/reduced [M29_BOUNDS] check count (24 -> 23)
+    sed 's/checks=24/checks=23/' "${good_b1}" > "${tmpdir}/m5.log"
+    if verify_m29_log "${tmpdir}/m5.log" "${good_b2}" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M29] FAIL: checks=23 not rejected" >&2; return 1
+    fi
+
+    # 6. Wrong leak-child exit code (leak_rc=7 -> leak_rc=0)
+    sed 's/leak_rc=7/leak_rc=0/g' "${good_b1}" > "${tmpdir}/m6.log"
+    if verify_m29_log "${tmpdir}/m6.log" "${good_b2}" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M29] FAIL: leak_rc=0 not rejected" >&2; return 1
+    fi
+
+    # 7. Wrong faulting-child exit code (C0000005 -> 00000000)
+    sed 's/fault_rc=C0000005/fault_rc=00000000/g' "${good_b1}" > "${tmpdir}/m7.log"
+    if verify_m29_log "${tmpdir}/m7.log" "${good_b2}" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M29] FAIL: fault_rc=00000000 not rejected" >&2; return 1
+    fi
+
+    # 8. Incomplete repeated lifecycle cycles (5/5 -> 4/5)
+    sed 's/completed=5\/5/completed=4\/5/' "${good_b1}" > "${tmpdir}/m8.log"
+    if verify_m29_log "${tmpdir}/m8.log" "${good_b2}" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M29] FAIL: completed=4/5 not rejected" >&2; return 1
+    fi
+
+    # 9. Forbidden [M29_FAIL] marker injected
+    printf '%s\n' '[M29_FAIL] where=injected' | cat "${good_b1}" - > "${tmpdir}/m9.log"
+    if verify_m29_log "${tmpdir}/m9.log" "${good_b2}" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M29] FAIL: injected [M29_FAIL] not rejected" >&2; return 1
+    fi
+
+    # 10. Cross-boot sentinel CRC-32 mismatch
+    sed 's/sentinel=64:[0-9A-Fa-f]\{8\}/sentinel=64:00000000/' "${good_b2}" > "${tmpdir}/m10.log"
+    if grep -Fq 'sentinel=64:00000000' "${good_b1}"; then
+        sed 's/sentinel=64:[0-9A-Fa-f]\{8\}/sentinel=64:FFFFFFFF/' "${good_b2}" > "${tmpdir}/m10.log"
+    fi
+    if verify_m29_log "${good_b1}" "${tmpdir}/m10.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M29] FAIL: cross-boot sentinel CRC mismatch not rejected" >&2; return 1
+    fi
+
+    echo "[HARNESS_SELF_TEST_M29] PASS (10/10 negative M29 log mutations rejected)"
+    return 0
+}
+
 case "${1:-}" in
     --self-test)
         run_self_test "${2:-}"
@@ -1835,8 +2018,15 @@ case "${1:-}" in
     --m28-self-test)
         run_m28_self_test "${2:-}" "${3:-}"
         ;;
+    --m29)
+        verify_m29_log "${2:-}" "${3:-}"
+        echo "[VERIFY_QEMU_M29] PASS: all required Milestone 29 release hardening markers verified"
+        ;;
+    --m29-self-test)
+        run_m29_self_test "${2:-}" "${3:-}"
+        ;;
     "")
-        echo "Usage: $0 [--self-test|--i386|--i386-self-test|--i386-pae-no-nx|--i386-no-pae|--m20|--m20-self-test|--m21|--m21-self-test|--m23|--m23-self-test|--m24|--m24-self-test|--m25|--m25-self-test|--m26|--m26-self-test|--m27|--m27-self-test|--m28|--m28-self-test] <qemu_serial.log>" >&2
+        echo "Usage: $0 [--self-test|--i386|--i386-self-test|--i386-pae-no-nx|--i386-no-pae|--m20|--m20-self-test|--m21|--m21-self-test|--m23|--m23-self-test|--m24|--m24-self-test|--m25|--m25-self-test|--m26|--m26-self-test|--m27|--m27-self-test|--m28|--m28-self-test|--m29|--m29-self-test] <qemu_serial.log>" >&2
         exit 2
         ;;
     *)

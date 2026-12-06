@@ -1,48 +1,36 @@
 # Apex OS
 
-Clean-room MIT AMD64-first NT-inspired OS in C/ASM with PE32+ DLLs (`KERNEL32`/`MSVCRT`/`USER32`/`GDI32`), desktop-launched Ring 3 bitmap GUI apps & controls, blocking sync & stdio pipes, writable strict-8.3 FAT32, unmodified upstream C utilities (`xxd`, `zlib` `minigzip`, `md4c` `md2html`), frozen i386 baseline, and automated QMP/`fsck.fat` CI (`https://github.com/SEASONINREVERSES/apex-os`).
+Clean-room MIT **AMD64** NT-inspired OS in C/ASM with PE32+ DLLs (`KERNEL32`/`MSVCRT`/`USER32`/`GDI32`), desktop-launched Ring 3 bitmap GUI apps & controls, blocking sync & stdio pipes, writable strict-8.3 FAT32, unmodified upstream C utilities (`xxd`, `zlib` `minigzip`, `md4c` `md2html`), negative-path/lifecycle hardening, archival i386 preservation, and automated QMP/`fsck.fat` CI (`https://github.com/SEASONINREVERSES/apex-os`).
 
-> **Phase goal (`v0.3.0` – `v0.4.0`):** Boot AMD64, launch an external Ring 3 application from the desktop, interact with multiple windows, process data through child utilities, save the result, and reopen it after reboot—with independent CI verification.
+> **Phase goal (`v0.3.0` – `v0.4.0`):** Boot AMD64, launch an external Ring 3 application from the desktop, interact with multiple windows, process data through child utilities, save the result, and reopen it after reboot—with independent CI verification, negative-path hardening, and archival preservation of the deprecated standalone i386 kernel.
 
 ## Current Status & Versioning
 
-- **Working tree version:** `v0.3.5-m28` — **Milestone 28** (desktop-launched external application workflow + mandatory i386 CI smoke reassessment checkpoint: launches `\APEX\EXTM28.EXE` — **APEX DOC STUDIO** — directly from the interactive desktop shell `Start` menu via real PS/2 mouse clicks after `gui` -> OOBE `esc` -> Winlogon click; exercises pure Ring 3 controls `STATIC`/`LISTBOX`/`EDIT`/`BUTTON` and two top-down 32-bpp DIB previews, orchestrates unmodified upstream child utilities `MD2HTML.EXE`, `MINIGZIP.EXE`, and `XXD.EXE` over blocking `stdin`/`stdout`/`stderr` pipes `> 2,048 B`, persists `5` strict-8.3 files under `C:\M28\*` (`DOC.HTM`, `DOC.GZ`, `HDR.HEX`, `NOTE.TXT`, `STATE.TXT`), tests negative recovery inside both the app (`Bad Input` -> `MD2HTML.EXE \M28\MISSING.MD`) and the desktop shell (`Probe Missing App` -> `\APEX\NOAPP.EXE`), restores the live desktop bit-exact across `800x600` (cursor-aware) with `0` leaks, and verifies cold-boot **Boot 2** relaunch, reopen, CRC-32 parity, pure Ring 3 `Close` button teardown, `12` QMP PPM P6 screendumps, `fsck.fat -n`, and native host `gcc` byte-for-byte oracles). **Also executes the scheduled M28 i386 CI smoke reassessment checkpoint (Option 2 — build-only smoke on `main`).** Pending live M28 CI run until pushed.
-- **Latest verified CI baseline:** **`v0.3.4-m27`** (commit `eaffab9`, [CI Run #84](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47594243951/job/145907414005) — `25` passed, `1` skipped optional manual-dispatch freeze-tag check, `0` failed; workflow `3m 53s`, job `3m 49s`, Step 21 M27 oracle verifier `6s`, `[CHECK_PE64_IMPORTS] PASS (12 image(s), 540 imports resolved cleanly)`, `11/11` guest FAT32 artifacts matching native host `gcc` oracles byte-for-byte, `fsck.fat 4.2` clean `70 files, 433/3828 clusters` with `13.26 MiB` free, `5` artifacts), following **`v0.3.3-m26`** (`37fbf62`, [CI Run #79](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47577476149/job/145853999553), `23/1/0`, `3m 50s` wf / `3m 47s` job), **`v0.3.2-m25`** (`2c5e846`, [CI Run #75](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47555551138/job/145784847620#step:41:1), `21/1/0`, `2m 58s`), **`v0.3.1-m24`** (`dd49763`, [CI Run #72](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47546778262/job/145757052359), `20/1/0`, `3m 15s`), **`v0.3.0-m23`** (`f64f32d`, [CI Run #71](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47539760515/job/145735136798), `19/1/0`, `3m 13s`), **`v0.2.39-m22`** (`f1b8414`, [CI Run #70](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47535333407)), and **`v0.2.38c`** (`42b154e`, [CI Run #69](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47526285424/job/145693444952), `17/17`, `2m 57s`).
-- **Frozen i386 reference:** Annotated tag **`i386-freeze-v0.2.38c`** (branch `i386-frozen`, commit `42b154e`).
+- **Working tree version:** **`v0.4.0-rc1`** — **Milestone 29 Release Candidate 1** (AMD64 release hardening, negative-path & lifecycle suite `EXTM29.EXE` + `EXTM29L.EXE` over dual-boot `tools/run_m29_hardening.py` + `fsck.fat -n` + host sentinel oracle, formal deprecation & archival preservation tooling `tools/export_i386_preservation_repo.sh`, refreshed 4-bucket shared-code audit `docs/I386_SHARED_CODE_AUDIT.md`, finalized CI transition policy `docs/CI_POLICY.md`, future 32-bit PE32-on-AMD64 compatibility plan `docs/PE32_ON_AMD64_COMPATIBILITY_PLAN.md`, and `docs/RELEASE_NOTES_v0.4.0.md`). **Final `v0.4.0` tag awaits green RC1 CI and published preservation repository URL.**
+- **Latest verified CI baseline:** **`v0.3.5-m28`** (commit `4421aa4`, [CI Run #87](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47623642065/job/146000082684) — **`26` passed, `2` skipped** manual-dispatch i386 steps, **`0` failed**; job `3m 5s`, workflow `3m 8s`, `[CHECK_PE64_IMPORTS] PASS (13 image(s), 583 imports resolved cleanly)`, `[M28_QMP:boot1]` + `[M28_QMP:boot2]` PASS across `12` PPMs, `[M28_FSCK] PASS (77 files, 450/3828 clusters, 13.20 MiB free)`, `[M28_ORACLE] PASS: 5/5 desktop-saved C:\M28 artifacts verified`, `0` leaks, `6` uploaded artifacts).
+- **Prior verified baselines:** `v0.3.4-m27` (`eaffab9`, [Run #84](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47594243951/job/145907414005), `25/1/0`), `v0.3.3-m26` (`37fbf62`, [Run #79](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47577476149/job/145853999553), `23/1/0`), `v0.3.2-m25` (`2c5e846`, [Run #75](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47555551138/job/145784847620#step:41:1), `21/1/0`), `v0.3.1-m24` (`dd49763`, [Run #72](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47546778262/job/145757052359), `20/1/0`), `v0.3.0-m23` (`f64f32d`, [Run #71](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47539760515/job/145735136798), `19/1/0`), `v0.2.39-m22` (`f1b8414`, [Run #70](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47535333407)), and frozen i386 baseline `v0.2.38c` (`42b154e`, [Run #69](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47526285424/job/145693444952), `17/17`, `2m 57s`).
 
-## Architecture & Support Policy
+## Architecture & Four-Tier Support Matrix
 
-- **AMD64 (`x86_64`) is the primary target** and default build configuration (`ARCH ?= amd64`) for all new features, external Win32/CRT/GUI compatibility work, and release acceptance.
-- **i386 (`x86-32`) is frozen** at tag **`i386-freeze-v0.2.38c`** (`42b154e`). New features and AMD64 parity are **not** promised on i386, and current `main` may diverge from the frozen snapshot.
-- **i386 CI disclosure (Option 2, effective `v0.3.5-m28`):** Current `main` is still compile-checked on every push/PR (`make ARCH=i386`) and `-m32` host-tested (`host_ldrtest`/`host_ldrfuzz` `20,000` ops + `host_pe32test`), but **current `main` is no longer automatically booted on `qemu-system-i386` in CI**. After `5` consecutive green AMD64 milestones (M23–M27) with `0` shared-code defects caught by `qemu-system-i386` (~`56s` / `24.5%` of job runtime), the `qemu-system-i386` 3-boot step is gated behind manual `workflow_dispatch` (`verify_i386_freeze_tag: true`). **`i386-freeze-v0.2.38c` (`42b154e`, [CI Run #69](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47526285424/job/145693444952)) is the last verified boot baseline for i386.** Zero i386 source files have been deleted (`docs/CI_POLICY.md`, `docs/DESKTOP_EXTERNAL_APP_M28_POLICY.md`).
-- **32-bit application support on AMD64 (WOW64)** is a separate decision and remains **deferred / undecided**.
-- **i386 fix policy:** On `i386-frozen`, only verified security fixes, upstream toolchain reproduction fixes, and baseline documentation corrections are accepted.
+**AMD64 (`x86_64`) is the sole actively developed kernel target** (`ARCH ?= amd64`). The standalone **i386 (`x86-32`) kernel is officially deprecated** in this repository.
+
+| Tier | Scope | Details |
+| :--- | :--- | :--- |
+| **Supported & tested** | **AMD64 kernel & `331`-export PE32+ compatibility runtime** | Desktop-launched **APEX DOC STUDIO** (`EXTM28.EXE`), unmodified upstream `XXD.EXE` / `MINIGZIP.EXE` / `MD2HTML.EXE`, M1–M29 regression & negative-path hardening suites (`15` audited MinGW-w64 images), host 64-bit ASan+UBSan & `-m32` shared/PE32 parser checks. |
+| **Deprecated & preserved separately** | **Standalone i386 (`x86-32`) kernel** | Preserved immutably at tag **`i386-freeze-v0.2.38c`** (commit `42b154e`, [CI Run #69](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47526285424/job/145693444952)) and exported as a separate **archival** repository (`SEASONINREVERSES/apex-os-i386` via `tools/export_i386_preservation_repo.sh`). `make ARCH=i386` build-only smoke remains through `v0.4.0`; automatic `qemu-system-i386` boots are retired (manual `workflow_dispatch` only). Later i386-related commits on `main` are **not** part of the frozen baseline. Zero i386 source files deleted in `v0.4.0-rc1`. |
+| **Planned, not currently supported** | **32-bit PE32 user-mode apps on AMD64** | Architecture & feasibility plan published in `docs/PE32_ON_AMD64_COMPATIBILITY_PLAN.md`. Core PE32 assets (`public/include/apex_pe.h`, `base/ntos/mm/pe.c`, `tools/host_pe32test.c`, `tools/mkpe32.py`) and `-m32` host tests are actively retained. **Working PE32 execution is not part of `v0.4.0`.** |
+| **Outside this milestone** | **Drivers & broad Windows compatibility** | 32-bit kernel-mode drivers (`.sys`), arbitrary unmodified Windows binaries, `ucrtbase.dll`, Wine/Qt runtimes, SMP/APIC, AHCI/NVMe DMA, live TCP/IP workloads, FAT32 LFN, multiple drive letters, named sync objects/pipes, overlapped I/O, TLS callbacks, and Ring 3 `.pdata`/`.xdata` SEH unwinding. |
 
 ## Capabilities
 
-- **AMD64 Long Mode kernel (`4` ASM + `44` C = `48` sources):** 4-level PML4 paging, strict W^X, `EFER.NXE` enforcement, `1 MiB` kernel pool (`POOL64_SIZE`), atomic `Mm64ProtectUserRegion`, rollback/page-table reclamation, preemptive & blocking Ring 3 scheduler (`FXSAVE`/`FXRSTOR`, per-thread `TEB64` `IA32_GS_BASE`, `sti; hlt; cli` idle halt, FIFO wakeups, `Rip -= 2` pipe syscall restart, deadlock detection), bounded sync objects (`32` Event/Mutex/Semaphore slots, atomic `bWaitAll`, abandoned mutex tracking), IRQL spinlocks, isolated dual-CR3 child processes, `2,048 B` binary-clean kernel anonymous `stdin`/`stdout`/`stderr` pipes, full-volume strict-8.3 writable FAT32 (subdirectories up to depth `8`, dual `FAT1`/`FAT2` + rollback, FSInfo sectors `1` & `7`, create/remove dir, delete, rename & cross-dir move updating `..`, seek/append/truncate, per-process CWD & inheritance, `8` bounded find handles), PS/2 keyboard (`IRQ1`, incl. `0xE0` arrows/Home/End/PgUp/PgDn/Delete) + mouse (`IRQ12`) ring-buffered input routing, Shadow SSDT64 bitmap/clipping GDI pools (`32` DCs, `16` 32-bpp DIB/compatible bitmaps up to `4 MiB` each / `8 MiB` per process, `16` rectangular `HRGN`s, `BitBlt`, clipped text/blit occlusion), and interactive desktop shell external PE32+ launcher hook (`ShellRegisterExternalLauncher` / `ShellLaunchExternalApp`) with pre/post leak accounting.
-- **PE32+ compatibility DLLs (`331` unique exports, zero new exports in `v0.3.5-m28`):** `KERNEL32.DLL` (`108`), `MSVCRT.DLL` (`159`; `2 MiB` heap arena), `USER32.DLL` (`42`; pure Ring 3 `WS_CHILD` tree and built-in `BUTTON`/`EDIT`/`LISTBOX`/`STATIC` controls, zero `KeUserModeCallback`, no cross-import on `GDI32.DLL`), `GDI32.DLL` (`22`; strictly stateless 2-section `.text` + `.edata` PE).
+- **AMD64 Long Mode kernel (`4` ASM + `44` C = `48` sources):** 4-level PML4 paging, strict W^X, `EFER.NXE`, `1 MiB` kernel pool (`POOL64_SIZE`), atomic `Mm64ProtectUserRegion`, rollback/PT reclamation, preemptive & blocking Ring 3 scheduler (`FXSAVE`/`FXRSTOR`, per-thread `TEB64` `IA32_GS_BASE`, `sti; hlt; cli` idle halt, FIFO wakeups, `Rip -= 2` pipe syscall restart, deadlock detection), `32`-slot sync objects (`Event`/`Mutex`/`Semaphore`), IRQL spinlocks, dual-CR3 child processes, `2,048 B` binary-clean anonymous `stdin`/`stdout`/`stderr` pipes, `APEX_TRY` + `ProbeForRead`/`ProbeForWrite` user-pointer guards returning `STATUS_ACCESS_VIOLATION` (`ERROR_NOACCESS=998`) for non-NULL invalid/kernel VAs, isolated Ring 3 fault termination (`0xC0000005`) with full handle/GDI/page reclamation, full-volume strict-8.3 writable FAT32 (depth `<= 8`, dual `FAT1`/`FAT2` + rollback, FSInfo sync, create/remove dir, delete, rename/move, seek/append/truncate, per-process CWD, `8` find handles), PS/2 keyboard (`IRQ1`, incl. `0xE0` nav) + mouse (`IRQ12`) input routing, Shadow SSDT64 bitmap/clipping GDI pools (`32` DCs, `16` 32-bpp DIBs, `16` `HRGN`s, `BitBlt`), and interactive desktop shell external launcher with pre/post leak accounting.
+- **PE32+ compatibility DLLs (`331` unique exports, zero new exports in M28 or M29):** `KERNEL32.DLL` (`108`), `MSVCRT.DLL` (`159`; `2 MiB` heap arena), `USER32.DLL` (`42`; pure Ring 3 `WS_CHILD` tree and built-in `BUTTON`/`EDIT`/`LISTBOX`/`STATIC` controls, zero `KeUserModeCallback`, no cross-import on `GDI32.DLL`), `GDI32.DLL` (`22`; strictly stateless 2-section `.text` + `.edata` PE).
 - **Pinned unmodified upstream C utilities (`3` total, zero source patches):**
   - `XXD.EXE` — `vim/vim` `v9.1.1616` (`src/xxd/xxd.c`, Vim License)
   - `MINIGZIP.EXE` — `madler/zlib` `v1.3.2` (`test/minigzip.c` + 15 root `.c`, zlib License)
   - `MD2HTML.EXE` — `mity/md4c` `v0.6.0` (CommonMark 0.31.2 + GFM, MIT License)
-- **External MinGW-w64 PE32+ test targets (`13` checked by `tools/check_pe64_imports.py`):** `EXTHELLO.EXE`, `EXTM12.EXE`, `EXTCKSUM.EXE`, `EXTM17.EXE`, `EXTM18.EXE`, `EXTM19.EXE` + `EXTM19C.EXE`, `EXTM20.EXE`, `EXTM21.EXE` (hardened `XXD.EXE` + pipe + FAT32 + GUI workflow), `EXTM23.EXE` (dual-window PS/2 routing & occlusion), `EXTM24.EXE` + `EXTM24C.EXE` (blocking sync & stdio pipes), `EXTM25.EXE` + `EXTM25C.EXE` (FAT32 namespace & CRT file ops), `EXTM26.EXE` (offscreen memory DCs, DIBs, `BitBlt`, `HRGN` clipping, pure Ring 3 controls — verified Run #79), `EXTM27.EXE` (3-utility suite exercising `MD2HTML.EXE`, `MINIGZIP.EXE`, `XXD.EXE`, `11/11` host `gcc` oracle parity — verified Run #84), and `EXTM28.EXE` *(M28: **APEX DOC STUDIO** launched from the desktop shell Start menu, chaining `MD2HTML.EXE`/`MINIGZIP.EXE`/`XXD.EXE`, saving `5` files in `C:\M28\*`, verifying negative recovery & Boot 2 reopen, `0` leaks)*.
-- **Shared executive & kernel subsystems (`39` C sources):** FAT32, TJF journaled FS (`USA` fixup, torn-write detection, ARIES WAL), Security Reference Monitor (DACL/SACL), registry hive (`SYSTEM.HIV`), LPC/OB/IO, BGA `800x600x32` linear framebuffer + `win32k` compositor (`8`-item Start menu), `13` built-in kernel-linked app entrypoints.
-- **Automated CI verification:** Native host tests (64-bit ASan+UBSan + `-m32` `lib/apex_ldr/ldr.c` `20,000`-op fuzzer), `isa-debug-exit` QEMU boots, rootless `fsck.fat`/`mcopy` SHA-256 disk checks, independent native host `gcc` byte-for-byte reference oracles (`tools/verify_m27_oracles.py`, `tools/run_m28_qmp.py`), serial-synced headless QMP `screendump` PPM P6 pixel verification, and **`139/139`** total negative log/PPM/oracle mutation self-tests (`130/130` automatic on every `main` push/PR + `9/9` i386 on manual `workflow_dispatch`).
-
-## Roadmap (`v0.3.0` – `v0.4.0` Targets)
-
-Versions below are acceptance targets, not claims of implementation (`docs/ROADMAP.md`):
-
-| Milestone | Target | Main Outcome |
-| :--- | :--- | :--- |
-| **M23** | `v0.3.0` | Interactive external GUI input and window routing *(verified, Run #71)* |
-| **M24** | `v0.3.1` | Blocking synchronization and complete console redirection *(verified, Run #72)* |
-| **M25** | `v0.3.2` | Practical filesystem namespace and file operations *(verified, Run #75)* |
-| **M26** | `v0.3.3` | Bitmap-backed GUI rendering and reusable controls *(verified, Run #79)* |
-| **M27** | `v0.3.4` | Broader, independently verified third-party utility compatibility *(verified, Run #84)* |
-| **M28** | `v0.3.5` | Desktop-launched external application workflow + i386 CI checkpoint *(implemented, pending CI)* |
-| **M29** | `v0.4.0` | Integrated acceptance, failure recovery, and release hardening |
+- **External MinGW-w64 PE32+ test targets (`15` audited by `tools/check_pe64_imports.py`):** `EXTHELLO`–`EXTM27`, `EXTM28.EXE` (**APEX DOC STUDIO** desktop-launched workflow), plus `EXTM29.EXE` & `EXTM29L.EXE` (M29 negative-path, pointer-boundary, leak-on-exit, fault-containment & `5x` lifecycle hardening suite).
+- **Automated CI verification:** Native host tests (64-bit ASan+UBSan + `-m32` `host_ldrtest`/`host_ldrfuzz` `20,000` ops + `host_pe32test`), `isa-debug-exit` QEMU boots, rootless `fsck.fat`/`mcopy` disk checks, native host `gcc` byte-for-byte reference oracles, headless QMP `screendump` PPM P6 pixel verification, and **`155/155`** total negative mutation self-tests (`146/146` automatic on every `main` push/PR + `9/9` i386 on manual `workflow_dispatch`).
 
 ## Quick Start (Ubuntu x86_64)
 
@@ -57,7 +45,7 @@ Fetch pinned, unmodified upstream C utilities (`XXD.EXE`, `MINIGZIP.EXE`, `MD2HT
     bash tools/fetch_m16_xxd.sh
     bash tools/fetch_m27_utils.sh
 
-Build AMD64 (default) and run native Stage-1 host checks:
+Build AMD64 (default) and run native Stage-1 host checks (including `-m32` PE32/loader tests):
 
     make host-check
     make all
@@ -67,24 +55,23 @@ Boot AMD64 in QEMU (headless or graphical):
     bash tools/build_and_boot_amd64.sh
     bash tools/build_and_boot_amd64_gui.sh
 
-Reproduce the frozen i386 baseline from a clean detached git worktree:
+Reproduce or export the deprecated frozen i386 baseline (`i386-freeze-v0.2.38c`, `42b154e`):
 
     bash tools/verify_i386_freeze.sh i386-freeze-v0.2.38c
+    bash tools/export_i386_preservation_repo.sh --dry-run
 
 ## Key Documentation
 
-- `docs/STATUS.md` — Component maturity matrix, CI evidence, and export/test counts
-- `docs/ROADMAP.md` — Reconciled M1–M27 history and `v0.3.0`–`v0.4.0` interactive platform roadmap
-- `docs/DESKTOP_EXTERNAL_APP_M28_POLICY.md` — Milestone 28 desktop launcher contract, window isolation, leak accounting, dual-boot QMP/oracle gates, and Option 2 i386 CI reassessment decision
-- `docs/THIRD_PARTY_UTILITIES_M27_POLICY.md` — Milestone 27 pinned upstream utility sourcing, SHA-256 verification, zero-patch policy, failure semantics, and host `gcc` oracle rules
-- `docs/GUI_BITMAP_CONTROLS_POLICY.md` — Milestone 26 offscreen memory DCs, 32-bpp `BI_RGB` DIB/bitmap bounds, `BitBlt`, `HRGN` clipping, and pure Ring 3 child controls policy
-- `docs/FILESYSTEM_NAMESPACE_POLICY.md` — Milestone 25 strict-8.3 FAT32 namespace, CWD, seek/truncate/append, rename/move, enumeration, rollback, and `MSVCRT` buffering policy
-- `docs/SYNC_AND_CONSOLE_REDIR_POLICY.md` — Milestone 24 blocking scheduler, sync object bounds, locking order, and `stdin`/`stdout`/`stderr` redirection policy
-- `docs/GUI_INPUT_ROUTING_POLICY.md` — Milestone 23 PS/2 mouse/keyboard routing, z-order, occlusion, and failure semantics
-- `docs/I386_FREEZE_BASELINE.md` — Frozen i386 baseline record (`i386-freeze-v0.2.38c`, `42b154e`, Run #69)
-- `docs/CI_POLICY.md` — Required vs. manual-dispatch CI checks, negative self-test inventory, and Option 2 i386 transition record
-- `docs/I386_SHARED_CODE_AUDIT.md` — File-by-file shared vs. architecture-specific dependency audit
-- `docs/INTEGRATED_WORKFLOW_POLICY.md` — Hardened M21/M22 integrated `XXD.EXE` + pipe + FAT32 + GUI workflow policy
+- `docs/RELEASE_NOTES_v0.4.0.md` — `v0.4.0` release notes (RC1 draft; sign-off pending green RC1 CI & preservation repo URL)
+- `docs/RELEASE_HARDENING_M29_POLICY.md` — Milestone 29 negative-path, pointer-boundary, lifecycle reclamation expected-result catalog & unsupported-behavior list
+- `docs/PE32_ON_AMD64_COMPATIBILITY_PLAN.md` — Architecture & feasibility plan for future 32-bit PE32 execution on AMD64 (post-`v0.4.0`)
+- `docs/I386_SHARED_CODE_AUDIT.md` — Refreshed 4-bucket shared-code audit with keep/remove/defer decisions & PE32 retention table
+- `docs/I386_FREEZE_BASELINE.md` — Official i386 deprecation record, frozen baseline (`i386-freeze-v0.2.38c`, `42b154e`, Run #69), and archival export instructions
+- `docs/CI_POLICY.md` — M29 / `v0.4.0` CI matrix, `155/155` negative self-tests, and post-`v0.4.0` criteria for dropping `make ARCH=i386`
+- `docs/STATUS.md` — Component maturity matrix, verified CI evidence through Run #87, and export/test counts
+- `docs/ROADMAP.md` — Complete M1–M29 history and post-`v0.4.0` outlook
+- `docs/EXTERNAL_COMPATIBILITY_TARGET.md` — Historical M11 record reconciled against `v0.4.0-rc1`
+- `docs/DESKTOP_EXTERNAL_APP_M28_POLICY.md` — Integrated desktop **APEX DOC STUDIO** workflow acceptance specification
 
 ## License
 

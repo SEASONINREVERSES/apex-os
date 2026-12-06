@@ -1,44 +1,49 @@
-# Apex OS CI Verification & i386 Transition Policy (`v0.3.5-m28`)
+# Apex OS CI Verification & i386 Transition Policy (`v0.4.0-rc1`)
 
-This policy governs `.github/workflows/ci.yml` after declaring **AMD64 (`x86_64`)** the primary target, freezing **i386 (`x86-32`)** at tag `i386-freeze-v0.2.38c` (`42b154e`), and executing the scheduled **Milestone 28 i386 CI smoke reassessment checkpoint**.
+This policy governs `.github/workflows/ci.yml` for the **Milestone 29 / `v0.4.0` release transition**, where **AMD64 (`x86_64`)** is the sole actively developed kernel target and the standalone **i386 (`x86-32`)** kernel is formally **deprecated** and preserved separately from tag `i386-freeze-v0.2.38c` (`42b154ea93884e05ad7ede6e60aeb91dc2568467`).
 
-- **Latest verified CI baseline:** `v0.3.4-m27` (commit `eaffab9`, [Run #84](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47594243951/job/145907414005) — `25` passed, `1` skipped optional manual-dispatch freeze-tag check, `0` failed; workflow `3m 53s`, job `3m 49s`, Step 21 M27 oracle verifier `6s`, `5` uploaded artifacts).
-- **Prior verified baselines:** `v0.3.3-m26` (`37fbf62`, [Run #79](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47577476149/job/145853999553), `23/1/0`, `3m 50s` wf / `3m 47s` job), `v0.3.2-m25` (`2c5e846`, [Run #75](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47555551138/job/145784847620#step:41:1), `21/1/0`, `2m 58s`), `v0.3.1-m24` (`dd49763`, [Run #72](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47546778262/job/145757052359), `20/1/0`, `3m 15s`), `v0.3.0-m23` (`f64f32d`, [Run #71](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47539760515/job/145735136798), `19/1/0`, `3m 13s`), `v0.2.39-m22` (`f1b8414`, [Run #70](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47535333407)), and frozen i386 baseline `v0.2.38c` (`42b154e`, [Run #69](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47526285424/job/145693444952), `17/17` steps, `2m 57s`).
+- **Latest verified CI baseline:** **`v0.3.5-m28`** (commit `4421aa4`, [Run #87](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47623642065/job/146000082684) — **`26` passed, `2` skipped** (`qemu-system-i386` Step 10 + freeze-tag Step 25, both gated on `workflow_dispatch`), **`0` failed**; job `3m 5s`, workflow `3m 8s`, `6` uploaded artifacts: `m20` `74.8 KB`, `m21` `116 KB`, `m23` `180 KB`, `m26` `177 KB`, `m28` `438 KB`, `qemu-guest-logs` `7.8 KB`).
+- **Prior verified baselines:** `v0.3.4-m27` (`eaffab9`, [Run #84](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47594243951/job/145907414005), `25/1/0`, `3m 53s` wf / `3m 49s` job), `v0.3.3-m26` (`37fbf62`, [Run #79](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47577476149/job/145853999553), `23/1/0`, `3m 50s` wf / `3m 47s` job), `v0.3.2-m25` (`2c5e846`, [Run #75](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47555551138/job/145784847620#step:41:1), `21/1/0`, `2m 58s`), `v0.3.1-m24` (`dd49763`, [Run #72](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47546778262/job/145757052359), `20/1/0`, `3m 15s`), `v0.3.0-m23` (`f64f32d`, [Run #71](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47539760515/job/145735136798), `19/1/0`, `3m 13s`), `v0.2.39-m22` (`f1b8414`, [Run #70](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47535333407)), and frozen i386 baseline `v0.2.38c` (`42b154e`, [Run #69](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47526285424/job/145693444952), `17/17` steps, `2m 57s`).
+- **Release-candidate CI run (`v0.4.0-rc1`):** Pending push. The final `v0.4.0` Git tag will **not** be created until the `v0.4.0-rc1` CI run passes all required checks and its commit/URL are recorded in `docs/RELEASE_NOTES_v0.4.0.md`.
 
-> **Mandatory Disclosure (`v0.3.5-m28`, Option 2 — Build-Only i386 Smoke on `main`):**
-> Current `main` is still compile-checked (`make ARCH=i386`, `5s`) and `-m32` host-tested (`host_ldrtest`/`host_ldrfuzz` `20,000` ops + `host_pe32test`) on every push and PR, **but current `main` is no longer automatically booted on `qemu-system-i386` on `main`**. The `qemu-system-i386` 3-boot runtime step (`56s`) is gated behind manual `workflow_dispatch` (`verify_i386_freeze_tag: true`). **`i386-freeze-v0.2.38c` (`42b154e`, [CI Run #69](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47526285424/job/145693444952)) is the last verified boot baseline for i386.** Zero i386 source files have been deleted.
+## 1. M29 / `v0.4.0` Policy Matrix (Matches `.github/workflows/ci.yml`)
 
-## 1. Active Policy
+| Area | M29 / `v0.4.0` Policy | Enforcement in `.github/workflows/ci.yml` |
+| :--- | :--- | :--- |
+| AMD64 builds and release-critical tests (M1–M29) | **Required** (zero `continue-on-error`) | Every push and pull request |
+| `make ARCH=i386` (build-only smoke) | **Retained through `v0.4.0` release** | Every push and pull request (`~5s`) |
+| Relevant PE32 and `-m32` host tests (`host_pe32test`, `host_ldrtest`, `host_ldrfuzz`) | **Required independently of the i386 kernel** | Every push and pull request inside `make host-check` |
+| Automatic `qemu-system-i386` boots | **Retired** from ordinary push/PR CI | Manual `workflow_dispatch` (`verify_i386_freeze_tag: true`) only |
+| Frozen i386 reproduction | **Preserved** manual procedure (`tools/verify_i386_freeze.sh`) + archival export (`tools/export_i386_preservation_repo.sh`) | Manual `workflow_dispatch` or local Ubuntu x86_64 run |
 
-1. **AMD64 release-critical checks are strictly required.** No AMD64 build, boot, security, sync/redirection, filesystem, GUI, input-routing, bitmap/control, third-party utility oracle, desktop-launched external workflow, or integrated workflow check may use `continue-on-error` or silently ignore failures.
-2. **i386 build-only smoke remains active on `main` (Option 2).** `make ARCH=i386` (`5s`) and `-m32` host tests (`host_ldrtest`/`host_ldrfuzz` `20,000` ops + `host_pe32test`) run on every push/PR to catch prototype/header drift and 32-bit truncation bugs in shared code. The `56s` `qemu-system-i386` 3-boot runtime check (`PAE+NX`, `PAE-no-NX`, `no-PAE` halt) is retired from automatic `main` push CI and retained on manual `workflow_dispatch` (`inputs.verify_i386_freeze_tag == true`).
-3. **Frozen baseline reproduction is independently runnable.** `tools/verify_i386_freeze.sh` reproduces `i386-freeze-v0.2.38c` inside a clean detached git worktree and runs on GitHub Actions via `workflow_dispatch` (`verify_i386_freeze_tag: true`).
+> **Mandatory Disclosure (`v0.4.0`, Option 2 — Build-Only i386 Smoke on `main`):**
+> Current `main` is compile-checked (`make ARCH=i386`) and `-m32` host-tested (`host_ldrtest`/`host_ldrfuzz` `20,000` ops + `host_pe32test`) on every push and PR, **but current `main` is not automatically booted on `qemu-system-i386`**. The standalone i386 kernel is officially **deprecated**. **`i386-freeze-v0.2.38c` (`42b154e`, [CI Run #69](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47526285424/job/145693444952)) is the last verified boot baseline for i386.** Zero i386 source files have been deleted in `v0.4.0-rc1`.
 
 ## 2. Complete CI Check Classification
 
-| Check / Step | Arch Scope | Baseline Value | Shared-Code Regression Value | Required on `main`? | Reference Time (Run #84) |
-| :--- | :--- | :--- | :--- | :--- | ---: |
-| `make host-check` (`tjfutil`, `sehtest`, `apextest`, `ldrtest`, `k32test`, `w32test`, `compat15d`, `stage_compat_runtime.py`) | Shared / Host 64-bit | High | **High** (exercises shared `cmlib`, `tjflib`, `ldr`, `seh`, `k32`, `win32`) | **Yes (Release-critical)** | `6s` (Step 4) |
-| 64-bit ASan+UBSan `host_ldrfuzz` (`20,000` ops) & `host_pe32test` | Shared / Host 64-bit | High | **High** (memory safety & overflow checks on `ldr.c`/`pe.c`) | **Yes (Release-critical)** | incl. in Step 4 |
-| 32-bit `-m32` `host_ldrtest` & `host_ldrfuzz` (`20,000` ops) | Shared (`-m32`) | High | **High** (catches `size_t`/32-bit truncation in shared `ldr.c`) | **Yes (Retained under Option 2)** | incl. in Step 4 |
-| 32-bit `-m32` `host_pe32test` (`base/ntos/mm/pe.c`) | i386 parser | High | Low (only `base/ntos/mm/pe.c`) | **Yes (Retained under Option 2)** | incl. in Step 4 |
-| `bash tools/fetch_m16_xxd.sh` & `bash tools/fetch_m27_utils.sh` (SHA-256 verified pinned upstream `xxd`, `zlib v1.3.2`, `md4c v0.6.0`) | AMD64 + Host Oracle | High | Low | **Yes (Release-critical)** | `0s` cached (Step 5) |
-| `make ARCH=amd64 RELAY=1` | AMD64 | High | High | **Yes (Release-critical)** | `20s` (Step 6) |
-| `make ARCH=amd64` (release + PE32+ DLLs + external MinGW-w64 targets incl. `EXTM23`–`EXTM28`, `XXD.EXE`, `MINIGZIP.EXE`, `MD2HTML.EXE`, `check_pe64_imports.py` `13` images) | AMD64 | High | High | **Yes (Release-critical)** | `20s` (Step 7) |
-| `make ARCH=i386` (kernel + `NATIVE.EXE` + hive + disk/TJF images) | i386 | High (on tag) | Medium (catches prototype/header drift in `39` shared C files) | **Yes (Build-only smoke, Option 2)** | `5s` (Step 8) |
-| `qemu-system-x86_64` boot + M1–M19 security, `XXD.EXE` oracle, `EXTM17`–`EXTM19` + `EXTM24` + `EXTM25` + `EXTM27` + Boot 2 persistence + `fsck.fat`/`mcopy` + `18/18` boot log self-test | AMD64 | **Critical** | **High** | **Yes (Release-critical)** | `36s` (Step 9) |
-| `qemu-system-i386` 3-boot verification (`pentium3,+nx`, `pentium3` fallback, `pentium` no-PAE halt + `4/4` & `5/5` self-tests) | i386 | High (on tag) | Low after M23–M27 (`0` shared defects caught) | **No — manual `workflow_dispatch` only (`verify_i386_freeze_tag: true`)** | `56s` saved (Step 10) |
-| Milestone 20 headless QMP GUI (`EXTM20.EXE`, `6/6` PPM + `5/5` log self-test) | AMD64 | **Critical** | High | **Yes (Release-critical)** | `3s` (Step 11) |
-| Milestone 21/22 hardened integrated workflow (`EXTM21.EXE` + `XXD.EXE`, **repeated `3x` on fresh disks**, `8/8` PPM + `8/8` log self-test) | AMD64 | **Critical** | **High** | **Yes (Release-critical)** | `16s` (Step 13) |
-| Milestone 23 headless QMP multi-window GUI input & routing (`EXTM23.EXE`, `7` PPM screendumps, `8/8` PPM + `7/7` log self-test) | AMD64 | **Critical** | **High** (`ps2_input.c`, `win32k.c`, `arch64.c`, `USER32.DLL`) | **Yes (Release-critical)** | `4s` (Step 15) |
-| Milestone 24 blocking sync & console redirection verifier (`verify_qemu_log.sh --m24` + `--m24-self-test`, `8/8` mutations) | AMD64 | **Critical** | **High** (`arch64.c`, `arch64_asm.S`, `KERNEL32.DLL`, `MSVCRT.DLL`) | **Yes (Release-critical)** | `1s` (Step 17) |
-| Milestone 25 FAT32 namespace & file operations verifier (`verify_qemu_log.sh --m25` Boot 1 + Boot 2, `--m25-self-test` `10/10`, host `mcopy` oracle) | AMD64 | **Critical** | **High** (`fat32.c`, `arch64.c`, `KERNEL32.DLL`, `MSVCRT.DLL`) | **Yes (Release-critical)** | `0s` (Step 18) |
-| Milestone 26 headless QMP bitmap GUI & pure Ring 3 child controls (`EXTM26.EXE`, `7` PPM screendumps, `8/8` PPM + `8/8` log self-test) | AMD64 | **Critical** | **High** (`font.c`, `win32k.c`, `ps2_input.c`, `arch64.c`, `USER32.DLL`, `GDI32.DLL`) | **Yes (Release-critical)** | `5s` (Step 19) |
-| Milestone 27 third-party utilities & host `gcc` reference oracle verifier (`verify_qemu_log.sh --m27`, `--m27-self-test` `10/10`, `verify_m27_oracles.py` `6/6` + live `11/11` byte-for-byte parity) | AMD64 + Host Oracle | **Critical** | **High** (`msvcrt_pe64.c`, `hal64_bridge.c`, `arch64.c`, `fat32.c`, `KERNEL32.DLL`) | **Yes (Release-critical)** | `6s` (Step 21) |
-| **Milestone 28 dual-boot QMP desktop-launched external app workflow (`EXTM28.EXE` from Start menu, `12` PPM screendumps, `fsck.fat -n`, host `gcc` oracles, `10/10` QMP/oracle + `10/10` log self-tests)** | AMD64 + Host Oracle | **Critical** | **High** (`shell/desktop.c`, `win32k.c`, `oobe_gui.c`, `main64.c`, `USER32.DLL`, `GDI32.DLL`, `KERNEL32.DLL`) | **Yes (Release-critical, added in `v0.3.5-m28`)** | Pending M28 CI run |
-| Manual `workflow_dispatch`: `tools/verify_i386_freeze.sh i386-freeze-v0.2.38c` | Frozen i386 tag | **Authoritative tag verifier** | None (tests frozen commit `42b154e`) | **Optional (on-demand)** | ~`65s` when invoked |
+| Check / Step | Arch Scope | Shared-Code / PE32 Value | Required on `main`? |
+| :--- | :--- | :--- | :--- |
+| `make host-check` (`tjfutil`, `sehtest`, `apextest`, `ldrtest`, `k32test`, `w32test`, `compat15d`, `stage_compat_runtime.py`) | Shared / Host 64-bit | **High** (`cmlib`, `tjflib`, `ldr`, `seh`, `k32`, `win32`) | **Yes (Release-critical)** |
+| 64-bit ASan+UBSan `host_ldrfuzz` (`20,000` ops) & `host_pe32test` (`base/ntos/mm/pe.c`) | Shared + PE32 (`B3`/`B4`) | **High** (memory safety & W^X PE32 checks) | **Yes (Release-critical, independent of i386 kernel)** |
+| 32-bit `-m32` `host_ldrtest`, `host_ldrfuzz` (`20,000` ops) & `host_pe32test` | Shared + PE32 (`-m32`, `B4`) | **High** (`size_t`/32-bit truncation & PE32 loader) | **Yes (Required independently of i386 kernel)** |
+| `tools/fetch_m16_xxd.sh` & `tools/fetch_m27_utils.sh` (SHA-256 verified pinned upstream `xxd`, `zlib v1.3.2`, `md4c v0.6.0`) | AMD64 + Host Oracle | Low | **Yes (Release-critical)** |
+| `make ARCH=amd64 RELAY=1` | AMD64 | High | **Yes (Release-critical)** |
+| `make ARCH=amd64` (release + `4` PE32+ DLLs + external MinGW-w64 targets incl. `EXTM23`–`EXTM29`, `EXTM29L`, `XXD`/`MINIGZIP`/`MD2HTML`, `check_pe64_imports.py` **`15` images**) | AMD64 | High | **Yes (Release-critical)** |
+| `make ARCH=i386` (kernel + `NATIVE.EXE` + hive + disk/TJF images) | Deprecated i386 | Medium (header/prototype drift in `39` shared C files) | **Yes (Build-only smoke through `v0.4.0`)** |
+| `qemu-system-x86_64` boot + M1–M19 security, `XXD.EXE`, `EXTM17`–`EXTM19` + `EXTM24` + `EXTM25` + `EXTM27` + Boot 2 persistence + `fsck.fat`/`mcopy` + `18/18` boot log self-test | AMD64 | **High** | **Yes (Release-critical)** |
+| `qemu-system-i386` 3-boot verification (`pentium3,+nx`, `pentium3` fallback, `pentium` no-PAE halt + `4/4` & `5/5` self-tests) | Deprecated i386 | Low (`0` shared defects caught across M23–M27) | **No — manual `workflow_dispatch` only** |
+| Milestone 20 headless QMP GUI (`EXTM20.EXE`, `6/6` PPM + `5/5` log self-test) | AMD64 | High | **Yes (Release-critical)** |
+| Milestone 21/22 hardened integrated workflow (`EXTM21.EXE` + `XXD.EXE`, `3x` fresh disks, `8/8` PPM + `8/8` log self-test) | AMD64 | **High** | **Yes (Release-critical)** |
+| Milestone 23 headless QMP multi-window GUI routing (`EXTM23.EXE`, `7` PPMs, `8/8` PPM + `7/7` log self-test) | AMD64 | **High** | **Yes (Release-critical)** |
+| Milestone 24 blocking sync & stdio redirection (`--m24` + `--m24-self-test` `8/8`) | AMD64 | **High** | **Yes (Release-critical)** |
+| Milestone 25 FAT32 namespace & file ops (`--m25` Boot 1+2, `--m25-self-test` `10/10`, `mcopy` oracle) | AMD64 | **High** | **Yes (Release-critical)** |
+| Milestone 26 headless QMP bitmap GUI & pure Ring 3 controls (`EXTM26.EXE`, `7` PPMs, `8/8` PPM + `8/8` log self-test) | AMD64 | **High** | **Yes (Release-critical)** |
+| Milestone 27 third-party utilities & host `gcc` oracle (`--m27`, `--m27-self-test` `10/10`, `verify_m27_oracles.py` `6/6` + `11/11` parity) | AMD64 + Host Oracle | **High** | **Yes (Release-critical)** |
+| Milestone 28 dual-boot QMP desktop external app workflow (`EXTM28.EXE` **APEX DOC STUDIO** from Start menu, `12` PPMs, `fsck.fat -n`, host `gcc` oracles, `10/10` QMP/oracle + `10/10` log self-tests — **v0.4.0 integrated acceptance gate**) | AMD64 + Host Oracle | **High** | **Yes (Release-critical, verified Run #87)** |
+| **Milestone 29 dual-boot negative-path & lifecycle hardening (`tools/run_m29_hardening.py` `EXTM29.EXE` + `EXTM29L.EXE`, `fsck.fat -n`, sentinel oracle, `6/6` oracle + `10/10` log self-tests)** | AMD64 + Host Oracle | **High** (`arch64.c`, `kernel32_pe64.c`, `user32_pe64.c`, `fat32.c`, `win32k.c`) | **Yes (Release-critical, added in `v0.4.0-rc1`)** |
+| Manual `workflow_dispatch`: `tools/verify_i386_freeze.sh i386-freeze-v0.2.38c` | Frozen i386 tag | None (reproduces `42b154e`) | **Optional (on-demand)** |
 
-## 3. Hardened Negative Self-Test Inventory (`v0.3.5-m28`)
+## 3. Hardened Negative Self-Test Inventory (`v0.4.0-rc1`)
 
 | Suite | Command | Automatic on `main`? | Mutations Rejected |
 | :--- | :--- | :--- | ---: |
@@ -55,27 +60,29 @@ This policy governs `.github/workflows/ci.yml` after declaring **AMD64 (`x86_64`
 | M26 bitmap GUI & child controls QMP PPM verifier | `tools/run_m26_qmp.py --self-test` | Yes | `8/8` |
 | M27 third-party utilities log verifier | `tools/verify_qemu_log.sh --m27-self-test` | Yes | `10/10` |
 | M27 host `gcc` oracle verifier | `tools/verify_m27_oracles.py --self-test` | Yes | `6/6` |
-| **M28 desktop workflow log verifier** | `tools/verify_qemu_log.sh --m28-self-test` | **Yes** | **`10/10`** |
-| **M28 desktop workflow QMP PPM & oracle verifier** | `tools/run_m28_qmp.py --self-test` | **Yes** | **`10/10`** |
+| M28 desktop workflow log verifier | `tools/verify_qemu_log.sh --m28-self-test` | Yes | `10/10` |
+| M28 desktop workflow QMP PPM & oracle verifier | `tools/run_m28_qmp.py --self-test` | Yes | `10/10` |
+| **M29 release hardening log verifier** | `tools/verify_qemu_log.sh --m29-self-test` | **Yes** | **`10/10`** |
+| **M29 sentinel & temp-cleanup oracle verifier** | `tools/run_m29_hardening.py --self-test` | **Yes** | **`6/6`** |
 | i386 PAE+NX log verifier | `tools/verify_qemu_log.sh --i386-self-test` | Manual `workflow_dispatch` / freeze script | `4/4` |
 | i386 CPU fallback log verifier | `tools/verify_qemu_log.sh --i386-fallbacks-self-test` | Manual `workflow_dispatch` / freeze script | `5/5` |
-| **Subtotal automatic on every `main` push/PR** | | | **`130/130`** |
-| **Total negative mutations in repository** | | | **`139/139`** |
+| **Subtotal automatic on every `main` push/PR** | | | **`146/146`** |
+| **Total negative mutations in repository** | | | **`155/155`** |
 
-## 4. Reassessment Record for `main` i386 Checks (Completed at Milestone 28)
+## 4. Historical M28 Reassessment Record (`qemu-system-i386` Retirement)
 
-At the scheduled **Milestone 28 (`v0.3.5`) checkpoint** (after `5` consecutive green AMD64 milestones post-M22):
+Across `5` consecutive post-freeze AMD64 milestones (`M23` `f64f32d` Run #71, `M24` `dd49763` Run #72, `M25` `2c5e846` Run #75, `M26` `37fbf62` Run #79, `M27` `eaffab9` Run #84), `qemu-system-i386` consumed ~`56s` (`24.5%` of job runtime) and caught **`0`** shared-code defects. Moving it to manual `workflow_dispatch` in `v0.3.5-m28` reduced total Run #87 job time to **`3m 5s`** while adding the dual-boot M28 desktop workflow gate (`438 KB` artifact).
 
-| Milestone | Commit | CI Run | i386 Runtime Result | Shared-Code Defects Caught by `qemu-system-i386` | `qemu-system-i386` Step Time |
-| :--- | :--- | :--- | :--- | ---: | ---: |
-| **M23** (`v0.3.0-m23`) | `f64f32d` | [Run #71](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47539760515/job/145735136798) | PASS | `0` | ~`56s` |
-| **M24** (`v0.3.1-m24`) | `dd49763` | [Run #72](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47546778262/job/145757052359) | PASS | `0` | ~`56s` |
-| **M25** (`v0.3.2-m25`) | `2c5e846` | [Run #75](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47555551138/job/145784847620#step:41:1) | PASS | `0` | `56s` |
-| **M26** (`v0.3.3-m26`) | `37fbf62` | [Run #79](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47577476149/job/145853999553) | PASS | `0` | ~`56s` |
-| **M27** (`v0.3.4-m27`) | `eaffab9` | [Run #84](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47594243951/job/145907414005) | PASS | `0` | `56s` (`24.5%` of `229s` job) |
+## 5. Post-`v0.4.0` Criteria for Dropping Mainline `make ARCH=i386`
 
-**Decision enacted in `v0.3.5-m28`: Option 2 — Build-only i386 smoke on `main`.**
-- **Kept on every push/PR:** `make ARCH=i386` (`5s`) and `-m32` `host_ldrtest`/`host_ldrfuzz` (`20,000` ops) + `host_pe32test`.
-- **Moved to manual `workflow_dispatch` (`verify_i386_freeze_tag == true`):** `Build Multiboot ISO and run QEMU i386 boot & protection-policy verification` (`56s` saved per run, offsetting the new dual-boot M28 QMP gate).
-- **Retained unchanged:** All i386 source files (`0` deletions) and `tools/verify_i386_freeze.sh i386-freeze-v0.2.38c`.
-- **Option 3 (future consideration):** Dropping `make ARCH=i386` from `main` CI may be considered after `v0.4.0` if an AMD64-only refactor breaks i386 compilation without revealing a shared-code defect, subject to the same-commit disclosure rule.
+Dropping the `make ARCH=i386` build-only requirement from ordinary push/PR CI (**Option 3**) is permitted **only after `v0.4.0` is tagged** and **all five** criteria below are satisfied:
+
+1. **Tag & preservation verified:** `v0.4.0` is tagged against a green CI run, and the separate archival preservation repository (`SEASONINREVERSES/apex-os-i386`, rooted at `i386-freeze-v0.2.38c` / `42b154e`) is publicly accessible with its clean-checkout build/reproduction documented and verified.
+2. **Concrete trigger on `main`:** Either an AMD64 architectural change (e.g., SMP/APIC, AHCI/DMA, 64-bit-only driver refactor, or PE32-on-AMD64 adapter work) requires non-trivial throwaway i386 kernel shims, **or** maintainers open a dedicated post-`v0.4.0` cleanup PR executing Bucket **B1** removal (`docs/I386_SHARED_CODE_AUDIT.md` §8).
+3. **PE32 & `-m32` host validation MUST remain active (non-negotiable):** Removing `make ARCH=i386` **must NOT silently remove or disable**:
+   - `host_pe32test` (64-bit ASan+UBSan and `-m32`) exercising `base/ntos/mm/pe.c` and `public/include/apex_pe.h`,
+   - `host_ldrtest` (`64-bit` and `-m32`), or
+   - `host_ldrfuzz` (`64-bit` ASan+UBSan and `-m32`, `20,000` ops each).
+   Verify `gcc-multilib` remains installed in `.github/workflows/ci.yml` so `-m32` host checks stay mandatory!
+4. **Separate reviewable PR:** Dropping `make ARCH=i386` (and any **B1** source removals) lands in its own dedicated PR separate from unrelated feature work, keeping `base/ntos/mm/pe.c`, `public/include/apex_pe.h`, `tools/host_pe32test.c`, `tools/mkpe32.py`, and `tools/verify_i386_freeze.sh` intact.
+5. **Same-commit documentation update:** `README.md`, `docs/STATUS.md`, `docs/CI_POLICY.md`, and `docs/I386_SHARED_CODE_AUDIT.md` are updated in the same commit to state that `main` no longer builds `ARCH=i386`.

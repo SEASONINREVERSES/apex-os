@@ -1180,8 +1180,11 @@ static NTSTATUS ps64_pipe_write_user(uint32_t pipe_idx, uint64_t user_buf,
                                      uint64_t req_len, uint64_t user_out_written,
                                      const KTRAP_FRAME64 *frame) {
     if (pipe_idx >= APEX64_MAX_PIPES) return STATUS_INVALID_HANDLE;
-    if (req_len > 0ULL && (user_buf == 0ULL || user_buf >= MM_USER_PROBE_ADDRESS64)) {
+    if (req_len > 0ULL && user_buf == 0ULL) {
         return STATUS_INVALID_PARAMETER;
+    }
+    if (req_len > 0ULL && user_buf >= MM_USER_PROBE_ADDRESS64) {
+        return STATUS_ACCESS_VIOLATION;
     }
     if (req_len > (4ULL * 1024ULL * 1024ULL)) {
         return STATUS_INVALID_PARAMETER;
@@ -2230,7 +2233,8 @@ static __attribute__((noinline)) NTSTATUS ps64_handle_fs_op(uint64_t op, uint64_
 
     char raw1[128];
     char canon1[128];
-    if (!copy_user_cstr64(a1, raw1, sizeof(raw1))) return STATUS_INVALID_PARAMETER;
+    if (a1 == 0ULL) return STATUS_INVALID_PARAMETER;
+    if (!copy_user_cstr64(a1, raw1, sizeof(raw1))) return STATUS_ACCESS_VIOLATION;
     if (raw1[0] == '\0') return STATUS_INVALID_PARAMETER;
 
     if (op == APEX64_FS_OP_FULL_PATH) {
@@ -2292,9 +2296,9 @@ static __attribute__((noinline)) NTSTATUS ps64_handle_fs_op(uint64_t op, uint64_
     if (op == APEX64_FS_OP_MOVE) {
         char raw2[128];
         char canon2[128];
-        if (!copy_user_cstr64(a2, raw2, sizeof(raw2)) || raw2[0] == '\0') {
-            return STATUS_INVALID_PARAMETER;
-        }
+        if (a2 == 0ULL) return STATUS_INVALID_PARAMETER;
+        if (!copy_user_cstr64(a2, raw2, sizeof(raw2))) return STATUS_ACCESS_VIOLATION;
+        if (raw2[0] == '\0') return STATUS_INVALID_PARAMETER;
         if (!normalize_fat32_path64_cwd(raw2, pr->Cwd, canon2, sizeof(canon2))) {
             return (NTSTATUS)0xC000003AL;
         }
@@ -2326,7 +2330,8 @@ static __attribute__((noinline)) NTSTATUS ps64_handle_find_first(uint64_t a0, ui
     if (a0 == 0ULL || a1 == 0ULL || a2 == 0ULL) return STATUS_INVALID_PARAMETER;
     char raw[128];
     char canon[128];
-    if (!copy_user_cstr64(a0, raw, sizeof(raw)) || raw[0] == '\0') return STATUS_INVALID_PARAMETER;
+    if (!copy_user_cstr64(a0, raw, sizeof(raw))) return STATUS_ACCESS_VIOLATION;
+    if (raw[0] == '\0') return STATUS_INVALID_PARAMETER;
     SIZE_T rlen = 0U;
     while (raw[rlen]) rlen++;
     if (raw[rlen - 1U] == '\\' || raw[rlen - 1U] == '/') return STATUS_OBJECT_NAME_NOT_FOUND;
@@ -3635,7 +3640,13 @@ static int64_t ki_dispatch_syscall64_impl(uint64_t ordinal, uint64_t a0, uint64_
         case SYSCALL64_OPEN_FILE: {
             char user_path[128];
             char norm_path[128];
-            if (!copy_user_cstr64(a0, user_path, sizeof(user_path)) || a3 == 0) {
+            if (a0 == 0ULL || a3 == 0ULL) {
+                return STATUS_INVALID_PARAMETER;
+            }
+            if (!copy_user_cstr64(a0, user_path, sizeof(user_path))) {
+                return STATUS_ACCESS_VIOLATION;
+            }
+            if (user_path[0] == '\0') {
                 return STATUS_INVALID_PARAMETER;
             }
             BOOLEAN has_gen_wr  = ((a1 & (0x40000000ULL | 0x00000002ULL)) != 0ULL) ? TRUE : FALSE;

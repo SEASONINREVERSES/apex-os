@@ -843,7 +843,7 @@ void *CreateFileA(const char *lpFileName, uint32_t dwDesiredAccess, uint32_t dwS
                   void *lpSecurityAttributes, uint32_t dwCreationDisposition,
                   uint32_t dwFlagsAndAttributes, void *hTemplateFile) {
     (void)dwShareMode; (void)lpSecurityAttributes; (void)dwFlagsAndAttributes; (void)hTemplateFile;
-    if (!lpFileName || lpFileName[0] == '\0') {
+    if (!lpFileName) {
         k32_set_err(ERROR_INVALID_PARAMETER);
         return (void *)(uintptr_t)0xFFFFFFFFFFFFFFFFULL;
     }
@@ -1963,7 +1963,7 @@ int32_t FlushFileBuffers(void *hFile) {
 
 __attribute__((ms_abi))
 uint32_t GetFileAttributesA(const char *lpFileName) {
-    if (!lpFileName || lpFileName[0] == '\0') {
+    if (!lpFileName) {
         k32_set_err(ERROR_INVALID_PARAMETER);
         return INVALID_FILE_ATTRIBUTES;
     }
@@ -1984,7 +1984,7 @@ uint32_t GetFileAttributesA(const char *lpFileName) {
 __attribute__((ms_abi))
 int32_t CreateDirectoryA(const char *lpPathName, void *lpSecurityAttributes) {
     (void)lpSecurityAttributes;
-    if (!lpPathName || lpPathName[0] == '\0') {
+    if (!lpPathName) {
         k32_set_err(ERROR_INVALID_PARAMETER);
         return 0;
     }
@@ -2004,7 +2004,7 @@ int32_t CreateDirectoryA(const char *lpPathName, void *lpSecurityAttributes) {
 
 __attribute__((ms_abi))
 int32_t RemoveDirectoryA(const char *lpPathName) {
-    if (!lpPathName || lpPathName[0] == '\0') {
+    if (!lpPathName) {
         k32_set_err(ERROR_INVALID_PARAMETER);
         return 0;
     }
@@ -2022,7 +2022,7 @@ int32_t RemoveDirectoryA(const char *lpPathName) {
 
 __attribute__((ms_abi))
 int32_t DeleteFileA(const char *lpFileName) {
-    if (!lpFileName || lpFileName[0] == '\0') {
+    if (!lpFileName) {
         k32_set_err(ERROR_INVALID_PARAMETER);
         return 0;
     }
@@ -2040,8 +2040,7 @@ int32_t DeleteFileA(const char *lpFileName) {
 
 __attribute__((ms_abi))
 int32_t MoveFileExA(const char *lpExistingFileName, const char *lpNewFileName, uint32_t dwFlags) {
-    if (!lpExistingFileName || lpExistingFileName[0] == '\0' ||
-        !lpNewFileName || lpNewFileName[0] == '\0') {
+    if (!lpExistingFileName || !lpNewFileName) {
         k32_set_err(ERROR_INVALID_PARAMETER);
         return 0;
     }
@@ -2072,7 +2071,7 @@ int32_t MoveFileA(const char *lpExistingFileName, const char *lpNewFileName) {
 
 __attribute__((ms_abi))
 void *FindFirstFileA(const char *lpFileName, K32_WIN32_FIND_DATAA *lpFindFileData) {
-    if (!lpFileName || lpFileName[0] == '\0' || !lpFindFileData) {
+    if (!lpFileName || !lpFindFileData) {
         k32_set_err(ERROR_INVALID_PARAMETER);
         return (void *)(uintptr_t)0xFFFFFFFFFFFFFFFFULL;
     }
@@ -2144,7 +2143,7 @@ uint32_t GetCurrentDirectoryA(uint32_t nBufferLength, char *lpBuffer) {
 
 __attribute__((ms_abi))
 int32_t SetCurrentDirectoryA(const char *lpPathName) {
-    if (!lpPathName || lpPathName[0] == '\0') {
+    if (!lpPathName) {
         k32_set_err(ERROR_INVALID_PARAMETER);
         return 0;
     }
@@ -2164,7 +2163,7 @@ __attribute__((ms_abi))
 uint32_t GetFullPathNameA(const char *lpFileName, uint32_t nBufferLength,
                           char *lpBuffer, char **lpFilePart) {
     if (lpFilePart) *lpFilePart = NULL;
-    if (!lpFileName || lpFileName[0] == '\0') {
+    if (!lpFileName) {
         k32_set_err(ERROR_INVALID_PARAMETER);
         return 0U;
     }
