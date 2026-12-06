@@ -692,7 +692,10 @@ void mainCRTStartup(void) {
         char rb[16];
         if (!ReadFile(pr, rb, sizeof(rb), &rd, NULL) || rd != 7U || !mem_eq(rb, "M29PIPE", 7U))
             fail_at("g3_rd_data", rd, GetLastError());
-        if (!ReadFile(pr, rb, sizeof(rb), &rd, NULL) || rd != 0U)
+        /* Win32 anonymous-pipe EOF after write end closes: FALSE, rd=0, ERROR_BROKEN_PIPE (109) */
+        rd = 99U;
+        if (ReadFile(pr, rb, sizeof(rb), &rd, NULL) != 0 || rd != 0U ||
+            GetLastError() != ERROR_BROKEN_PIPE)
             fail_at("g3_rd_eof", rd, GetLastError());
         /* Closed write handle rejected */
         if (WriteFile(pw, "X", 1U, &wr, NULL) != 0 || GetLastError() != ERROR_INVALID_HANDLE)

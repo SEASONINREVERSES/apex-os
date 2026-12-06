@@ -53,7 +53,7 @@ All 3 pinned unmodified utilities (`MD2HTML.EXE`, `MINIGZIP.EXE`, `XXD.EXE`) are
 
 | # | Scenario | Expected Result |
 | ---: | :--- | :--- |
-| 1 | Write `"M29PIPE"` (`7 B`), close write end, read data, read again | First read `7 B` exact; second read succeeds (`TRUE`) with `0 B` (EOF) |
+| 1 | Write `"M29PIPE"` (`7 B`), close write end, read data, read again | First read `7 B` exact; second read fails (`FALSE`) with `0 B` and **`ERROR_BROKEN_PIPE` (`109`)** (Win32 anonymous-pipe EOF) |
 | 2 | `WriteFile` to closed write end & `ReadFile` from closed read end | Both fail (`FALSE`) with `ERROR_INVALID_HANDLE` (`6`) |
 | 3 | Close read end of pipe, then `WriteFile` `"FAIL"` (`4 B`) | Fails (`FALSE`) with **`ERROR_BROKEN_PIPE` (`109`)** |
 | 4 | Zero-byte `WriteFile(..., 0)` and `ReadFile(..., 0)` on open pipe | Both succeed (`TRUE`) with `bytes_transferred = 0` |
