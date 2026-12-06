@@ -56,7 +56,7 @@ In accordance with roadmap Execution Rule #4, only runtime capacities and export
 | Failure / Edge Condition | Required Behavior |
 | :--- | :--- |
 | **`MINIGZIP.EXE` missing input file (`\M27\NOFILE`)** | Emits diagnostic to `stderr` (non-empty), leaves no stray output file, exits **non-zero**. |
-| **`MINIGZIP.EXE` corrupt gzip stream (`-d -c \APEX\M27BAD.GZ`)** | Starts with valid RFC 1952 header `1f 8b 08 ...` followed by invalid deflate/CRC bytes (preventing transparent `gzdirect` passthrough); emits diagnostic to `stderr`, exits **non-zero**. |
+| **`MINIGZIP.EXE` corrupt gzip stream (`-d -c \APEX\M27BAD.GZ`)** | Valid RFC 1952 header `1f 8b 08 ... 0a` + 9-byte stored DEFLATE block (`APEX-M27\n`) + inverted CRC-32 trailer (`0x74C5CC16` vs `0x8B3A33E9`); emitting `9 B` clears `state->junk` in unmodified `zlib v1.3.2` (avoiding upstream `gz_look()` trailing-garbage regression fixed in `madler/zlib` commit `03a7e0d` / `v1.4`) so `gzread()` reports `Z_DATA_ERROR` (`incorrect data check`) to `stderr` and exits **non-zero**. |
 | **`MD2HTML.EXE` unknown CLI flag (`--no-such-flag`)** | Emits error/usage message to `stderr`, writes zero HTML output file, exits **non-zero**. |
 | **`MD2HTML.EXE` missing input file (`\M27\NOFILE.MD`)** | Emits `Cannot open` diagnostic to `stderr`, leaves no stray output file, exits **non-zero**. |
 | **`bsearch` edge cases (`nmemb == 0`, `size == 0`, `NULL` pointers, not-found)** | Returns `NULL` without dereferencing invalid pointers or invoking comparator. |
@@ -75,7 +75,7 @@ In accordance with roadmap Execution Rule #4, only runtime capacities and export
 Deterministic fixtures staged into `\APEX\`:
 - `M27DOC.MD` (`apps/ext_compat/m27_doc.md`, `> 2,500 B` — exceeds `2,048 B` pipe buffer): CommonMark + GFM headings, fenced code blocks, tables, strikethrough, task lists, nested blockquotes, autolinks, reference links, percent-encoded URLs, named HTML entities (`&copy;`, `&mdash;`, `&euro;`, `&nbsp;`, `&lt;`, `&amp;`, `&gt;`), and numeric/hex entities (`&#65;`, `&#x2605;`).
 - `M27DATA.BIN` (`apps/ext_compat/m27_data.bin`, `4,096 B` — exceeds `2,048 B` pipe buffer): all `256` byte values `0x00..0xFF` (including `NUL`, `LF`, `CR`, `0x1A` Ctrl-Z, `0xFF`) plus structured compressible blocks.
-- `M27BAD.GZ` (`apps/ext_compat/m27_bad.gz`, `32 B`): valid 10-byte RFC 1952 header (`1f 8b 08 ... 0a`) + corrupted deflate payload for negative error-exit testing.
+- `M27BAD.GZ` (`apps/ext_compat/m27_bad.gz`, `32 B`, IEEE CRC-32 `0xF8CB9600`): valid 10-byte RFC 1952 header (`1f 8b 08 ... 0a`) + valid 14-byte stored DEFLATE block (`APEX-M27\n`) + inverted 4-byte CRC-32 trailer (`0x74C5CC16`) + 4-byte `ISIZE` (`9`), triggering `Z_DATA_ERROR` (`incorrect data check`) consistently across unmodified `zlib v1.3.2`, GNU `gzip`, and Python `gzip`.
 
 Guest execution (`EXTM27.EXE`, artifacts persisted under `C:\M27\`):
 1. **`MD2HTML.EXE --version`** -> exits `0`, `stdout` contains `0.6.0`.

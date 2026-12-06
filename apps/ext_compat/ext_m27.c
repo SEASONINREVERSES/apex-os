@@ -58,6 +58,7 @@
 #define M27_DATA_EXP_LEN  4096U
 #define M27_DATA_EXP_CRC  0x448A2548U
 #define M27_BAD_EXP_LEN   32U
+#define M27_BAD_EXP_CRC   0xF8CB9600U
 
 #define M27_MAX_DOC_OUT   20480U
 #define M27_MAX_ERR_OUT   8192U
@@ -238,6 +239,34 @@ static void __attribute__((noreturn)) fail(const char *tag, uint32_t detail) {
     put_u32(detail);
     put_str(" gle=");
     put_u32(GetLastError());
+    put_str("\n");
+    ExitProcess(1U);
+}
+
+static void __attribute__((noreturn)) fail_neg(const char *tag, uint32_t ex, uint32_t out_len,
+                                               uint32_t err_len, const uint8_t *err_buf) {
+    put_str("[EXTM27] FAIL at ");
+    put_str(tag);
+    put_str(" detail=");
+    put_u32(ex);
+    put_str(" out=");
+    put_u32(out_len);
+    put_str(" err=");
+    put_u32(err_len);
+    put_str(" gle=");
+    put_u32(GetLastError());
+    if (err_buf && err_len > 0U) {
+        char snip[65];
+        uint32_t n = (err_len < 64U) ? err_len : 64U;
+        for (uint32_t i = 0U; i < n; ++i) {
+            uint8_t c = err_buf[i];
+            snip[i] = (c >= 32U && c <= 126U) ? (char)c : ' ';
+        }
+        snip[n] = '\0';
+        put_str(" msg=\"");
+        put_str(snip);
+        put_str("\"");
+    }
     put_str("\n");
     ExitProcess(1U);
 }
@@ -610,7 +639,8 @@ void __attribute__((ms_abi, noreturn)) mainCRTStartup(void) {
         fail("data_fixture", data_len);
     }
     uint32_t bad_len = read_whole_file("\\APEX\\M27BAD.GZ", g_TmpBuf, sizeof(g_TmpBuf));
-    if (bad_len != M27_BAD_EXP_LEN) {
+    uint32_t bad_crc = crc32_ieee(g_TmpBuf, bad_len);
+    if (bad_len != M27_BAD_EXP_LEN || bad_crc != M27_BAD_EXP_CRC) {
         fail("bad_fixture", bad_len);
     }
 
@@ -783,22 +813,28 @@ void __attribute__((ms_abi, noreturn)) mainCRTStartup(void) {
      * --------------------------------------------------------------------- */
     RUN_RES n1 = run_child_piped("\\APEX\\MD2HTML.EXE", "MD2HTML.EXE --no-such-flag",
                                  NULL, NULL, 0U, 0, g_OutBuf, sizeof(g_OutBuf), g_ErrBuf, sizeof(g_ErrBuf));
-    if (n1.exit_code == 0U || n1.err_len == 0U) fail("neg_md_flag", n1.exit_code);
+    if (n1.exit_code == 0U || n1.err_len == 0U) {
+        fail_neg("neg_md_flag", n1.exit_code, n1.out_len, n1.err_len, g_ErrBuf);
+    }
 
     RUN_RES n2 = run_child_piped("\\APEX\\MD2HTML.EXE", "MD2HTML.EXE \\M27\\NOFILE.MD",
                                  NULL, NULL, 0U, 0, g_OutBuf, sizeof(g_OutBuf), g_ErrBuf, sizeof(g_ErrBuf));
     if (n2.exit_code == 0U || n2.err_len == 0U ||
         !s_contains((const char *)g_ErrBuf, n2.err_len, "Cannot open")) {
-        fail("neg_md_missing", n2.exit_code);
+        fail_neg("neg_md_missing", n2.exit_code, n2.out_len, n2.err_len, g_ErrBuf);
     }
 
     RUN_RES n3 = run_child_piped("\\APEX\\MINIGZIP.EXE", "MINIGZIP.EXE \\M27\\NOFILE",
                                  NULL, NULL, 0U, 0, g_OutBuf, sizeof(g_OutBuf), g_ErrBuf, sizeof(g_ErrBuf));
-    if (n3.exit_code == 0U || n3.err_len == 0U) fail("neg_gz_missing", n3.exit_code);
+    if (n3.exit_code == 0U || n3.err_len == 0U) {
+        fail_neg("neg_gz_missing", n3.exit_code, n3.out_len, n3.err_len, g_ErrBuf);
+    }
 
     RUN_RES n4 = run_child_piped("\\APEX\\MINIGZIP.EXE", "MINIGZIP.EXE -d -c \\APEX\\M27BAD.GZ",
                                  NULL, NULL, 0U, 0, g_OutBuf, sizeof(g_OutBuf), g_ErrBuf, sizeof(g_ErrBuf));
-    if (n4.exit_code == 0U || n4.err_len == 0U) fail("neg_gz_corrupt", n4.exit_code);
+    if (n4.exit_code == 0U || n4.err_len == 0U) {
+        fail_neg("neg_gz_corrupt", n4.exit_code, n4.out_len, n4.err_len, g_ErrBuf);
+    }
 
     put_str("[M27_NEG] md_flag="); put_u32(n1.exit_code);
     put_str(" md_miss="); put_u32(n2.exit_code);
