@@ -213,6 +213,7 @@ __attribute__((dllimport, ms_abi)) int32_t  SetEvent(void *h);
 __attribute__((dllimport, ms_abi)) int32_t  ResetEvent(void *h);
 __attribute__((dllimport, ms_abi)) int32_t  ReleaseMutex(void *h);
 __attribute__((dllimport, ms_abi)) int32_t  ReleaseSemaphore(void *h, int32_t cnt, int32_t *prev);
+__attribute__((dllimport, ms_abi)) void    *GetProcessHeap(void);
 __attribute__((dllimport, ms_abi)) void    *VirtualAlloc(void *addr, size_t sz, uint32_t type, uint32_t prot);
 __attribute__((dllimport, ms_abi)) int32_t  VirtualFree(void *addr, size_t sz, uint32_t type);
 __attribute__((dllimport, ms_abi)) int32_t  VirtualProtect(void *addr, size_t sz, uint32_t prot, uint32_t *oldp);
@@ -576,6 +577,11 @@ void mainCRTStartup(void) {
     if (has_substr(cmd, "--verify-persist")) {
         run_verify_persist();
     }
+
+    /* Pre-warm one-time 256 KiB default process heap (64 leaf + 1 PD + 1 PT = 66 PFN frames)
+     * lazily allocated at 0x120000000 on first CreateThread() so steady-state per-group checks
+     * enforce exact pfn == base.pfn (matching ext_m21.c). */
+    if (!GetProcessHeap()) fail_at("init_heap", 0ULL, GetLastError());
 
     M29_SNAP base;
     take_snap(&base);
