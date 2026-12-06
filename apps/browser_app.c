@@ -48,9 +48,9 @@ static PCSTR get_page_html(PCSTR url) {
     if (str_eq(url, "apex://docs")) {
         return
             "<h1>Apex Technical Documentation</h1>"
-            "<p>Project Monolith: Apex is a clean-room dual-architecture NT OS.</p>"
+            "<p>Apex OS v0.4.0 is a clean-room AMD64 Developer Preview (MIT).</p>"
             "<h2>Core Subsystems</h2>"
-            "<li>Kernel: Higher-half i386 & 4-level PML4 amd64</li>"
+            "<li>Kernel: 4-level PML4 AMD64 (i386 frozen at v0.2.38c)</li>"
             "<li>Storage: FAT32 + TJF ($MFT USA fixups + ARIES WAL)</li>"
             "<li>Security: Portable SEH, ProbeForRead/Write, Guarded Pool</li>"
             "<li>Graphics: 800x600x32 BGA, DejaVu Fonts, Adwaita Icons</li>"
@@ -60,7 +60,7 @@ static PCSTR get_page_html(PCSTR url) {
     if (str_eq(url, "apex://network") || str_eq(url, "http://10.0.2.2/")) {
         return
             "<h1>Apex Network & HTTP Diagnostics</h1>"
-            "<p>Active NDIS Miniport: RTL8139 DMA Fast Ethernet</p>"
+            "<p>Network Demo: Software loopback NDIS stub (no live internet)</p>"
             "<pre>IPv4 Address : 10.0.2.15 / 255.255.255.0</pre>"
             "<pre>Gateway      : 10.0.2.2 (QEMU SLIRP / ARP+ICMP)</pre>"
             "<p>Click below to send a live ARP/ICMP probe to the gateway:</p>"
@@ -70,7 +70,7 @@ static PCSTR get_page_html(PCSTR url) {
     if (str_eq(url, "apex://about")) {
         return
             "<h1>About Apex Web Browser</h1>"
-            "<p>Clean-room lightweight HTML renderer for Project Monolith: Apex.</p>"
+            "<p>Built-in offline HTML demo viewer for Apex OS v0.4.0.</p>"
             "<li>Supports h1, h2, p, li, pre, and clickable hyperlinks</li>"
             "<li>Rendered with FOSS DejaVu Sans, Bold, and Mono fonts</li>"
             "<a href=\"apex://home\">[Return to Start Page]</a>";
@@ -78,7 +78,7 @@ static PCSTR get_page_html(PCSTR url) {
     /* Default: apex://home */
     return
         "<h1>Welcome to Apex Web Browser</h1>"
-        "<p>Fast, clean-room hypertext viewer built for Project Monolith: Apex.</p>"
+        "<p>Offline built-in hypertext demo viewer for Apex OS v0.4.0.</p>"
         "<h2>Quick Bookmarks</h2>"
         "<a href=\"apex://docs\">[Apex Architecture & Subsystem Docs]</a>"
         "<a href=\"apex://network\">[Network Stack & Gateway HTTP Probe]</a>"

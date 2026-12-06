@@ -1,4 +1,10 @@
-# Apex OS Milestone 29 Release Hardening Policy (`v0.4.0-rc1`)
+# Apex OS Milestone 29 Release Hardening Policy (`v0.4.0-rc1` — Verified Green)
+
+> **Verified CI Evidence:** Commit `1a9725d` ([CI Run #91](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47635646610) / [job](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47635646610/job/146038055725)) — **`28` passed, `2` skipped, `0` failed** (`3m 35s` job / `3m 40s` workflow):
+> - `[M29_PASS] sentinel=64:978576E4 missing=6 utils=6 pipes=4 bounds=24 leak_rc=7 fault_rc=C0000005 cycles=5/5 leaks=0`
+> - `[M29_PERSIST] PASS sentinel=64:978576E4 temps_absent=7/7 leaks=0`
+> - `[M29_FSCK] PASS (75 files, 457/3828 clusters)` and `[M29_ORACLE] PASS: C:\M29\SENTINEL.TXT verified (64B:978576E4, 7/7 temps absent)`
+> - `[M29_HARNESS_SELF_TEST] PASS (6/6)` and `[HARNESS_SELF_TEST_M29] PASS (10/10)`
 
 This policy documents every negative-path, pointer-boundary, isolation, resource-reclamation, and repeated-lifecycle test added in **Milestone 29 (`v0.4.0`)**, its exact expected return value and Win32 error code, its verification oracle, and the behaviors explicitly outside the supported `v0.4.0` contract.
 

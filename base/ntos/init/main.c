@@ -39,7 +39,7 @@ static int str_eq(const char *a, const char *b) {
 
 static void print_banner(PLOADER_PARAMETER_BLOCK loader_block) {
     HalDisplayString("\n============================================================\n");
-    HalDisplayString("  Apex OS v0.4.0-rc1 (Deprecated i386 Baseline Build)\n");
+    HalDisplayString("  Apex OS v0.4.0 (Deprecated i386 Baseline Build)\n");
     HalDisplayString("  Target: 32-bit x86 PAE+NX | Higher-Half Kernel @ 0x80000000\n");
     HalDisplayString("============================================================\n");
     HalDisplayString("  ARC Boot Device : ");

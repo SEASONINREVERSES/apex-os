@@ -1,6 +1,7 @@
 #include "apex_types.h"
 #include "apex_hal.h"
 #include "apex_ke.h"
+#include "apex_io.h"
 #include "apex_cm.h"
 #include "apex_lpc.h"
 #include "apex_win32k.h"
@@ -31,6 +32,8 @@ static SCM_SERVICE_RECORD g_Services[] = {
 
 static APEX_SHELL_LAUNCH_FN g_ExternalLauncher = NULL;
 static BOOLEAN              g_LastShellExitClean = TRUE;
+static BOOLEAN              g_ShellReleaseMode = FALSE;
+static ULONG                g_RuntimeMissingCount = 0U;
 
 void ShellRegisterExternalLauncher(APEX_SHELL_LAUNCH_FN fn) {
     g_ExternalLauncher = fn;
@@ -38,6 +41,22 @@ void ShellRegisterExternalLauncher(APEX_SHELL_LAUNCH_FN fn) {
 
 BOOLEAN ShellGetLastExitClean(void) {
     return g_LastShellExitClean;
+}
+
+void ShellSetReleaseMode(BOOLEAN release_mode) {
+    g_ShellReleaseMode = release_mode ? TRUE : FALSE;
+}
+
+BOOLEAN ShellIsReleaseMode(void) {
+    return g_ShellReleaseMode;
+}
+
+void ShellSetRuntimeMissingCount(ULONG missing_count) {
+    g_RuntimeMissingCount = missing_count;
+}
+
+ULONG ShellGetRuntimeMissingCount(void) {
+    return g_RuntimeMissingCount;
 }
 
 NTSTATUS ShellLaunchExternalApp(PCSTR path, NTSTATUS *out_exit, BOOLEAN *out_clean) {
@@ -112,7 +131,7 @@ static BOOLEAN run_winlogon_screen(void) {
     build_prefixed(user_line, sizeof(user_line), "USER NAME : ", prof->Username);
     build_prefixed(host_line, sizeof(host_line), "HOST NAME : ", prof->ComputerName);
 
-    HWND wlog = Win32kCreateWindow("APEX // MONOLITH LOGON", 200, 170, 400, 175, WS_VISIBLE | WS_CAPTION);
+    HWND wlog = Win32kCreateWindow("APEX OS LOGON (PROTOTYPE)", 200, 170, 400, 175, WS_VISIBLE | WS_CAPTION);
     Win32kSetWindowTextLines(wlog, user_line, host_line, "PRESS ENTER OR CLICK TO SIGN IN");
 
     Ps2FlushKeyQueue();
@@ -179,6 +198,54 @@ static BOOLEAN run_winlogon_screen(void) {
         EventLogWrite(4624U, EventInfo, "Winlogon", "Interactive user logon succeeded.");
     }
     return logged_in;
+}
+
+static void fmt_missing_line(char *dst, SIZE_T max_len, ULONG missing) {
+    PCSTR pfx = "RUNTIME : MISSING ";
+    PCSTR sfx = " FILE(S) - SEE LOG";
+    SIZE_T p = 0;
+    char digits[12];
+    int dn = 0;
+    ULONG v = missing;
+    if (v == 0U) {
+        digits[dn++] = '0';
+    } else {
+        while (v > 0U && dn < 11) {
+            digits[dn++] = (char)('0' + (v % 10U));
+            v /= 10U;
+        }
+    }
+    while (*pfx && p + 1 < max_len) dst[p++] = *pfx++;
+    while (dn > 0 && p + 1 < max_len) dst[p++] = digits[--dn];
+    while (*sfx && p + 1 < max_len) dst[p++] = *sfx++;
+    dst[p] = '\0';
+}
+
+static HWND open_release_welcome(void) {
+    HWND w = Win32kCreateWindow("APEX OS V0.4.0 - WELCOME", 40, 40, 370, 170, WS_VISIBLE | WS_CAPTION);
+    Win32kSetWindowTextLines(w,
+                             "AMD64 DEVELOPER PREVIEW (V0.4.0)",
+                             "START -> DOC STUDIO (PE64) TO BEGIN",
+                             "SAMPLE: C:\\APEX\\M27DOC.MD | *DEMO APP");
+    return w;
+}
+
+static HWND open_release_status(void) {
+    HWND w = Win32kCreateWindow("SYSTEM STATUS - V0.4.0", 430, 60, 330, 170, WS_VISIBLE | WS_CAPTION);
+    char rt_line[64];
+    if (!Fat32IsMounted()) {
+        build_prefixed(rt_line, sizeof(rt_line), "RUNTIME : ", "DISK NOT MOUNTED (SEE LOG)");
+    } else if (g_RuntimeMissingCount == 0U) {
+        build_prefixed(rt_line, sizeof(rt_line), "RUNTIME : ", "10/10 REQUIRED FILES OK");
+    } else {
+        fmt_missing_line(rt_line, sizeof(rt_line), g_RuntimeMissingCount);
+    }
+    Win32kSetWindowTextLines(w,
+                             "SESSION : SINGLE-USER LIVE (NO AUTH)",
+                             Fat32IsMounted() ? "STORAGE : FAT32 WORKING DISK MOUNTED"
+                                              : "STORAGE : FAT32 DISK NOT MOUNTED",
+                             rt_line);
+    return w;
 }
 
 static HWND open_file_explorer(void) {
@@ -262,18 +329,20 @@ void ShellRunInteractiveDesktop(void) {
     Ps2FlushMouseQueue();
     Ps2ResetMousePosition(400, 300);
 
-    /* First-time boot launches the Graphical Installer & User Account Setup Wizard */
-    if (!OobeIsCompleted()) {
-        OobeRunGraphicalSetup();
+    /* In release mode (apex_mode=release), enter the desktop directly without
+     * running the prototype OOBE setup wizard or prototype logon dialog. */
+    if (!g_ShellReleaseMode) {
+        if (!OobeIsCompleted()) {
+            OobeRunGraphicalSetup();
+        }
+        if (!run_winlogon_screen()) {
+            HalDisplayString("[WINLOGON] Logon cancelled.\n");
+            return;
+        }
     }
 
-    if (!run_winlogon_screen()) {
-        HalDisplayString("[WINLOGON] Logon cancelled.\n");
-        return;
-    }
-
-    HWND w_exp = open_file_explorer();
-    HWND w_tsk = open_task_manager();
+    HWND w_exp = g_ShellReleaseMode ? open_release_welcome() : open_file_explorer();
+    HWND w_tsk = g_ShellReleaseMode ? open_release_status()  : open_task_manager();
     HWND w_scm = 0;
 
     Ps2FlushKeyQueue();
@@ -293,6 +362,13 @@ void ShellRunInteractiveDesktop(void) {
     BOOLEAN running  = TRUE;
     BOOLEAN all_clean = TRUE;
 
+    if (g_ShellReleaseMode) {
+        HalDisplayString("[SHELL] RELEASE_DESKTOP_READY ver=" APEX_VERSION_STRING " wnd=");
+        HalPrintDec(Win32kGetActiveWindowCount());
+        HalDisplayString(" missing=");
+        HalPrintDec(g_RuntimeMissingCount);
+        HalDisplayString("\n");
+    }
     HalDisplayString("[SHELL] READY wnd=");
     HalPrintDec(Win32kGetActiveWindowCount());
     HalDisplayString("\n");
@@ -308,7 +384,7 @@ void ShellRunInteractiveDesktop(void) {
                 if (k == 27 || vk == 0x1BU) { running = FALSE; break; }
                 if (k == 't' || k == 'T') { ThemeCycleNext(); dirty = TRUE; }
                 if (k == 'w' || k == 'W') { WallpaperCycleNext(); dirty = TRUE; }
-                if (k == 'a' || k == 'A') { AppRunFossSuiteHub(); dirty = TRUE; }
+                if (!g_ShellReleaseMode && (k == 'a' || k == 'A')) { AppRunFossSuiteHub(); dirty = TRUE; }
             } else if (kind == 1U) {
                 LONG mx = 0, my = 0;
                 UCHAR btn = 0, chg = 0;
@@ -346,8 +422,17 @@ void ShellRunInteractiveDesktop(void) {
                             dirty   = FALSE;
                             break;
                         } else if (item == 6) {
-                            if (!dispatch_external_from_shell("\\APEX\\NOAPP.EXE", TRUE, w_exp)) {
-                                all_clean = FALSE;
+                            if (g_ShellReleaseMode) {
+                                HalDisplayString("[SHELL] ABOUT_OPEN ver=" APEX_VERSION_STRING "\n");
+                                AppRunSettingsTab(4);
+                                Ps2FlushKeyQueue();
+                                Ps2FlushMouseQueue();
+                                Win32kCompositeDesktop();
+                                HalDisplayString("[SHELL] ABOUT_CLOSED\n");
+                            } else {
+                                if (!dispatch_external_from_shell("\\APEX\\NOAPP.EXE", TRUE, w_exp)) {
+                                    all_clean = FALSE;
+                                }
                             }
                             prev_mx = in->MouseX;
                             prev_my = in->MouseY;

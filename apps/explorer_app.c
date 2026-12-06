@@ -16,7 +16,7 @@ typedef struct _EXPLORER_ITEM {
 
 static const EXPLORER_ITEM g_RootFiles[] = {
     { "APEX",       "Directory",  "<DIR>",   ApexIconFolder,   "System directory containing kernel, hives, and Ring 3 apps." },
-    { "README.TXT", "Text File",  "1.2 KiB", ApexIconEditor,   "Welcome to Project Monolith: Apex.\nClean-room dual-arch NT OS." },
+    { "README.TXT", "Text File",  "1.2 KiB", ApexIconEditor,   "Apex OS v0.4.0 (AMD64 Developer Preview).\nDemo viewer: static sample listing." },
     { "SYSTEM.HIV", "Hive File",  "1.1 KiB", ApexIconRegedit,  "Binary APXH v1 Registry Hive (5 keys, 14 values)." },
     { "FONTS.PAK",  "Font Pack",  "23 KiB",  ApexIconPaint,    "FOSS DejaVu Sans / Bold / Mono 8-bit anti-aliased glyph pack." },
     { "ICONS.PAK",  "Icon Pack",  "46 KiB",  ApexIconPaint,    "FOSS GNOME Adwaita 24x24 + 16x16 ARGB icon pack." }

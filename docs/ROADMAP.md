@@ -1,6 +1,6 @@
 # Apex OS Roadmap (`v0.3.0` – `v0.4.0` & Post-`v0.4.0` Outlook)
 
-This roadmap records verified milestones through **Milestone 28 (`v0.3.5-m28`, [CI Run #87](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47623642065/job/146000082684))**, tracks the release-candidate completion of **Milestone 29 (`v0.4.0-rc1` -> `v0.4.0`)**, and outlines post-`v0.4.0` direction including optional 32-bit PE32 compatibility on AMD64.
+This roadmap records verified milestones through **Milestone 29 (`v0.4.0-rc1`, commit `1a9725d`, [CI Run #91](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47635646610))**, tracks active **Milestone 30 (`v0.4.0` Release Polish, Presentation, Packaging & Closeout)**, and defines planned post-`v0.4.0` work starting with **Milestone 31 (CI Tier Restructuring)** and optional 32-bit PE32 compatibility on AMD64.
 
 > **Phase Goal (`v0.3.0` – `v0.4.0`):** Boot AMD64, launch an external Ring 3 application from the desktop, interact with multiple windows, process data through child utilities, save the result, reopen it after reboot, harden negative paths & lifecycle cleanup, formally deprecate & separately archive the standalone i386 kernel, and preserve PE32 infrastructure for future work.
 
@@ -44,7 +44,8 @@ This roadmap records verified milestones through **Milestone 28 (`v0.3.5-m28`, [
 | **M26** | `v0.3.3` | Bitmap-backed GUI rendering & pure Ring 3 controls | **Verified ([Run #79](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47577476149/job/145853999553))** |
 | **M27** | `v0.3.4` | Third-party utility compatibility (`md4c`, `zlib`, `xxd`) | **Verified ([Run #84](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47594243951/job/145907414005))** |
 | **M28** | `v0.3.5` | Desktop-launched external app workflow + Option 2 CI transition | **Verified ([Run #87](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47623642065/job/146000082684))** |
-| **M29** | **`v0.4.0`** | AMD64 release hardening (`EXTM29`+`EXTM29L`), formal i386 deprecation & archival preservation fork export, refreshed 4-bucket shared-code audit, finalized CI transition policy, PE32-on-AMD64 compatibility plan, & release sign-off | **RC1 implemented (`v0.4.0-rc1`); tag waits for green RC1 CI + live archive repo** |
+| **M29** | `v0.4.0-rc1` | AMD64 release hardening (`EXTM29`+`EXTM29L`), formal i386 deprecation & archival preservation fork export, refreshed 4-bucket shared-code audit, finalized CI transition policy, PE32-on-AMD64 compatibility plan | **Verified ([Run #91](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47635646610), `1a9725d`, `28/2/0`)** |
+| **M30** | **`v0.4.0`** | Release polish, honest branding & zero-delay splash, non-destructive interactive release boot (`apex_mode=release`/`diag`), OOBE/logon bypass, downloadable VM bundle & safe launchers, 4-boot exact-media qualification, docs suite, and guarded prerelease publish | **Candidate implemented (`0.4.0`, untagged); awaits CI Run #92 + `M30-T03` + `M30-T12` + `M30-T14`** |
 
 ### Milestone 29 (`v0.4.0`) Deliverables
 
@@ -58,6 +59,7 @@ This roadmap records verified milestones through **Milestone 28 (`v0.3.5-m28`, [
 
 ## Post-`v0.4.0` Candidate Tracks (Deferred / Not in `v0.4.0`)
 
+- **Milestone 31 — CI Tier Restructuring *(planned, NOT started in `v0.4.0`)*:** Separate fast per-PR build/unit/smoke checks from full multi-boot QMP/oracle release qualification jobs, parallelize independent QEMU suites, and evaluate post-`v0.4.0` Option 3 `make ARCH=i386` retirement criteria (`docs/CI_POLICY.md` §5) while keeping PE32 and `-m32` host validation mandatory.
 - **PE32-on-AMD64 Compatibility Stages W1–W4** (`docs/PE32_ON_AMD64_COMPATIBILITY_PLAN.md`): Stage W1 minimal external `EXTHELLO32.EXE` via `KGDT64_R3_CMCODE` + `int 0x2E` + `MM_USER_PROBE_ADDRESS32` + adapted `base/ntos/mm/pe.c`.
 - **Optional Bucket B1 Standalone i386 Cleanup PR:** Only after `v0.4.0` criteria in `docs/CI_POLICY.md` §5 are met, keeping PE32 and `-m32` host validation mandatory.
 - **Platform Growth:** SMP/APIC & TLB shootdown, AHCI/NVMe DMA storage, FAT32 long filenames (LFN), multiple drive letters, live TCP/IP workloads, named sync/pipes, overlapped I/O, and Ring 3 `.pdata`/`.xdata` SEH unwinding.

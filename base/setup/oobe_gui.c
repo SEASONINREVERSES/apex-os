@@ -6,11 +6,12 @@
 #include "apex_eventlog.h"
 #include "apex_oobe.h"
 
+/* Retained prototype setup profile (not used for persistent authentication). */
 static APEX_USER_PROFILE g_UserProfile = {
     .SetupCompleted = FALSE,
-    .ComputerName   = "APEX-SRV01",
-    .Username       = "ADMIN",
-    .Password       = "APEX2003"
+    .ComputerName   = "APEX-VM",
+    .Username       = "LOCAL",
+    .Password       = ""
 };
 
 const APEX_USER_PROFILE *OobeGetUserProfile(void) {
@@ -54,14 +55,14 @@ static void draw_wizard_chrome(int active_step, PCSTR heading, PCSTR subheading)
     EngFillGradientH(wx + 2, wy + 2, ww - 4, 4, th->TitleActiveLeft, th->AccentColor);
 
     EngDrawApexLogo(wx + sb_w / 2, wy + 68, 2, 0xFF1E293BU, th->AccentColor);
-    EngDrawText(wx + 34, wy + 114, "APEX // MONOLITH", 0xFFFFFFFFU, 0);
-    EngDrawText(wx + 42, wy + 132, "FIRST-TIME SETUP", 0xFF94A3B8U, 0);
+    EngDrawText(wx + 42, wy + 114, "APEX OS V0.4.0", 0xFFFFFFFFU, 0);
+    EngDrawText(wx + 28, wy + 132, "SETUP (PROTOTYPE)", 0xFF94A3B8U, 0);
 
     static const char *steps[4] = {
         "1. WELCOME",
         "2. VISUAL THEME",
-        "3. INSTALL OS",
-        "4. USER ACCOUNT"
+        "3. SIMULATED COPY",
+        "4. DEMO PROFILE"
     };
     for (int i = 0; i < 4; ++i) {
         LONG sy = wy + 180 + i * 44;
@@ -121,11 +122,11 @@ static BOOLEAN step_welcome(void) {
     for (;;) {
         if (dirty || in->MouseX != prev_mx || in->MouseY != prev_my) {
             const APEX_THEME *th = ThemeGetActive();
-            draw_wizard_chrome(0, "WELCOME TO APEX // MONOLITH OS", "ENTERPRISE SERVER WORKSTATION SETUP");
+            draw_wizard_chrome(0, "APEX OS V0.4.0 SETUP (PROTOTYPE)", "SIMULATED WIZARD - NO DISK INSTALL");
 
             LONG x = 294, y = 152;
-            EngDrawText(x, y,      "THIS WIZARD CONFIGURES YOUR SYSTEM", th->ClientText, 0);
-            EngDrawText(x, y + 20, "FOR FIRST-TIME GRAPHICAL BOOT.",      th->ClientText, 0);
+            EngDrawText(x, y,      "RETAINED SETUP PROTOTYPE (NOT AN",    th->ClientText, 0);
+            EngDrawText(x, y + 20, "INSTALLER). PRESS ESC TO SKIP.",       th->ClientText, 0);
 #ifdef __x86_64__
             EngDrawText(x, y + 58, "ARCHITECTURE : AMD64 X86-64 LONG MODE", th->AccentColor, 0);
 #else
@@ -234,7 +235,7 @@ static BOOLEAN step_install_progress(void) {
 
     const APEX_THEME *th = ThemeGetActive();
     for (int s = 0; s < 5; ++s) {
-        draw_wizard_chrome(2, "INSTALLING APEX // MONOLITH", "CONFIGURING SYSTEM FILES AND SERVICES");
+        draw_wizard_chrome(2, "SIMULATED INSTALL (PROTOTYPE)", "NO FILES ARE INSTALLED OR MODIFIED");
         LONG x = 294, y = 164;
         EngDrawText(x, y, "TARGET : \\DEVICE\\HARDDISK0\\PARTITION1", th->ClientText, 0);
         EngDrawText(x, y + 24, tasks[s], th->AccentColor, 0);
@@ -256,13 +257,13 @@ static BOOLEAN step_user_account(void) {
 
     for (;;) {
         const APEX_THEME *th = ThemeGetActive();
-        draw_wizard_chrome(3, "CREATE YOUR USER ACCOUNT", "TAB: SWITCH FIELD  |  ENTER: FINISH");
+        draw_wizard_chrome(3, "SESSION LABEL (PROTOTYPE ONLY)", "NOT PERSISTED  |  NO PASSWORD AUTH");
 
         LONG x = 294, y = 148;
         static const char *labels[3] = {
-            "COMPUTER NAME:",
-            "ADMINISTRATOR USERNAME:",
-            "ACCOUNT PASSWORD (MASKED):"
+            "SESSION HOST LABEL (IN-MEMORY):",
+            "SESSION USER LABEL (IN-MEMORY):",
+            "UNUSED (NO AUTH IN V0.4.0):"
         };
         char *fields[3] = {
             g_UserProfile.ComputerName,

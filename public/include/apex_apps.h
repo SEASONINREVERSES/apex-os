@@ -5,6 +5,7 @@
 
 /* Phase 14C: Control Panel / Settings, File Explorer & Core Productivity Suite */
 void AppRunSettingsControlPanel(void);
+void AppRunSettingsTab(int initial_tab);
 void AppRunFileExplorer(void);
 void AppRunNotepad(PCSTR initial_title, PCSTR initial_text);
 void AppRunCalculator(void);

@@ -331,7 +331,7 @@ static void draw_start_menu(LONG ty, const APEX_THEME *th) {
     EngDrawRect(mx, my, mw, mh, th->WindowBorderDark);
     EngFillGradientV(mx + 2, my + 2, 24, mh - 4, th->TitleActiveLeft, th->TitleActiveRight);
 
-    static const char *items[8] = {
+    static const char *reg_items[8] = {
         "File Explorer",
         "Control Panel",
         "Notepad",
@@ -341,6 +341,17 @@ static void draw_start_menu(LONG ty, const APEX_THEME *th) {
         "Probe Missing App",
         "Exit to Serial"
     };
+    static const char *rel_items[8] = {
+        "Explorer (Demo)",
+        "Control Panel",
+        "Notepad (Demo)",
+        "Calc (Demo)",
+        "Regedit (Demo)",
+        "Doc Studio (PE64)",
+        "About v0.4.0",
+        "Exit to Serial"
+    };
+    const char *const *items = ShellIsReleaseMode() ? rel_items : reg_items;
     static const APEX_ICON_ID item_icons[8] = {
         ApexIconFolder,
         ApexIconSystem,
@@ -348,7 +359,7 @@ static void draw_start_menu(LONG ty, const APEX_THEME *th) {
         ApexIconPaint,
         ApexIconComputer,
         ApexIconEditor,
-        ApexIconSystem,
+        ApexIconInfo,
         ApexIconPower
     };
     for (int i = 0; i < 8; ++i) {
@@ -377,7 +388,7 @@ void Win32kCompositeDesktop(void) {
     EngDrawApexLogo(sw - 64, 52, 1, th->WindowFrameBg, th->AccentColor);
 
     /* Phase 14B: Desktop Shortcut Icons (FOSS Adwaita 24x24 ARGB + DejaVu Sans) */
-    static const struct { PCSTR label; APEX_ICON_ID icon; } kShortcuts[8] = {
+    static const struct { PCSTR label; APEX_ICON_ID icon; } kShortcutsReg[8] = {
         { "My Computer",  ApexIconComputer   },
         { "Explorer",     ApexIconFolder     },
         { "Web Browser",  ApexIconBrowser    },
@@ -387,13 +398,24 @@ void Win32kCompositeDesktop(void) {
         { "Paint",        ApexIconPaint      },
         { "Games",        ApexIconGames      }
     };
+    static const struct { PCSTR label; APEX_ICON_ID icon; } kShortcutsRel[8] = {
+        { "Settings",     ApexIconComputer   },
+        { "Explorer*",    ApexIconFolder     },
+        { "Viewer*",      ApexIconBrowser    },
+        { "Audio*",       ApexIconMedia      },
+        { "Notepad*",     ApexIconEditor     },
+        { "Calc*",        ApexIconCalculator },
+        { "Paint*",       ApexIconPaint      },
+        { "Games*",       ApexIconGames      }
+    };
+    BOOLEAN is_rel = ShellIsReleaseMode();
     for (int i = 0; i < 8; ++i) {
         LONG col = i / 4;
         LONG row = i % 4;
         LONG ix  = 22 + col * 92;
         LONG iy  = 20 + row * 72;
-        EngDrawIcon24(ix + 18, iy, kShortcuts[i].icon);
-        EngDrawTextFont(ix, iy + 28, kShortcuts[i].label, ApexFontUiRegular, th->TitleText);
+        EngDrawIcon24(ix + 18, iy, is_rel ? kShortcutsRel[i].icon : kShortcutsReg[i].icon);
+        EngDrawTextFont(ix, iy + 28, is_rel ? kShortcutsRel[i].label : kShortcutsReg[i].label, ApexFontUiRegular, th->TitleText);
     }
 
     /* 2. Sort & Render Windows with Drop Shadows and Gradient Title Bars */
@@ -466,7 +488,9 @@ void Win32kCompositeDesktop(void) {
     }
 
     EngDrawRect(sw - 150, ty + 5, 144, 20, th->WindowBorderLight);
-    EngDrawText(sw - 142, ty + 11, th->Name, th->TaskbarText, 0);
+    EngDrawText(sw - 142, ty + 11,
+                ShellIsReleaseMode() ? "APEX OS v0.4.0" : th->Name,
+                th->TaskbarText, 0);
 
     if (g_StartMenuOpen) {
         draw_start_menu(ty, th);

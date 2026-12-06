@@ -35,37 +35,37 @@ static void wait_app_close(HWND w) {
 }
 
 void AppRunSystemMonitor(void) {
-    HWND w = Win32kCreateWindow("APEX SYSTEM MONITOR (QT5 + SSE2)", 110, 90, 560, 210, WS_VISIBLE | WS_CAPTION);
+    HWND w = Win32kCreateWindow("APEX SYSTEM INFO (DEMO)", 110, 90, 560, 210, WS_VISIBLE | WS_CAPTION);
     Win32kSetWindowTextLines(w,
-                             "CPU: Ring 3 SSE/SSE2 ACTIVE (MXCSR=0x1F80) | FXSAVE ON",
-                             "RUNTIME: Qt 5.15 LTS (\\APEX\\QT5) + Selective Wine LGPL-2.1",
-                             "WIN32 SUBSYS: NTDLL/K32(UTF8)/U32/GDI32/ADVAPI32/WS2_32");
+                             "APEX OS v0.4.0 - AMD64 Developer Preview (MIT)",
+                             "PE32+ DLLS: KERNEL32, MSVCRT, USER32, GDI32 (331 exports)",
+                             "NOTE: Qt5 and Wine runtimes are NOT bundled in v0.4.0");
     wait_app_close(w);
     Win32kDestroyWindow(w);
 }
 
 void AppRunArchiveInspector(void) {
-    HWND w = Win32kCreateWindow("APEX ARCHIVE & ASSET INSPECTOR", 130, 110, 540, 200, WS_VISIBLE | WS_CAPTION);
+    HWND w = Win32kCreateWindow("APEX ASSET INSPECTOR (DEMO)", 130, 110, 540, 200, WS_VISIBLE | WS_CAPTION);
     Win32kSetWindowTextLines(w,
-                             "\\APEX\\APPS\\FONTS.PAK : DejaVu Sans/Bold/Mono (23 KB)",
-                             "\\APEX\\APPS\\ICONS.PAK : 14 GNOME Adwaita Icons (46 KB)",
-                             "\\APEX\\QT5\\*.DLL     : QT5CORE/GUI/WIDG/NET/QWINDOWS");
+                             "FONTS.PAK : DejaVu Sans/Bold/Mono glyph pack",
+                             "ICONS.PAK : GNOME Adwaita 16x16 / 24x24 ARGB icons",
+                             "UTILS     : MD2HTML.EXE, MINIGZIP.EXE, XXD.EXE");
     wait_app_close(w);
     Win32kDestroyWindow(w);
 }
 
 void AppRunDocumentReader(void) {
-    HWND w = Win32kCreateWindow("APEX DOCUMENT & LICENSE READER", 140, 120, 540, 200, WS_VISIBLE | WS_CAPTION);
+    HWND w = Win32kCreateWindow("APEX LICENSE SUMMARY (DEMO)", 140, 120, 540, 200, WS_VISIBLE | WS_CAPTION);
     Win32kSetWindowTextLines(w,
-                             "APEX OS 0.2 — Clean-Room Dual-Arch (i386 + amd64)",
-                             "FOSS SUITE: 13 Preinstalled Apps | DejaVu + Adwaita",
-                             "LICENSES: Apex Clean-Room | Wine LGPL-2.1 | Qt 5.15 LGPL-3");
+                             "APEX OS v0.4.0 - AMD64 Developer Preview (MIT)",
+                             "UTILITIES: md4c (MIT), zlib (Zlib), xxd (Vim)",
+                             "ASSETS   : DejaVu Fonts, GNOME Adwaita Icons");
     wait_app_close(w);
     Win32kDestroyWindow(w);
 }
 
 void AppRunFossSuiteHub(void) {
-    HWND w = Win32kCreateWindow("APEX FOSS APP SUITE & QT5 RUNTIME HUB", 90, 70, 620, 240, WS_VISIBLE | WS_CAPTION);
+    HWND w = Win32kCreateWindow("APEX BUILT-IN DEMO HUB (INTERNAL)", 90, 70, 620, 240, WS_VISIBLE | WS_CAPTION);
     Win32kSetWindowTextLines(w,
                              "[1] System Monitor  [2] Archive Inspector  [3] Doc Reader",
                              "[4] Browser  [5] Media Player  [6] Paint  [7] Games Suite",

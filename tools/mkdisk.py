@@ -46,7 +46,8 @@ def build_disk(native_exe: bytes, system_hiv: bytes, out_path: Path,
                cmd_exe: bytes | None = None, gui_exe: bytes | None = None,
                stage_dir: Path | None = None,
                fonts_pak: bytes | None = None, icons_pak: bytes | None = None,
-               extra_files: list[tuple[str, bytes]] | None = None) -> None:
+               extra_files: list[tuple[str, bytes]] | None = None,
+               readme_bytes_override: bytes | None = None) -> None:
     img = bytearray(TOTAL_SECTORS * SECTOR_SIZE)
 
     struct.pack_into("<B3sB3sII", img, 446, 0x80, b"\x00\x00\x00", 0x0C, b"\x00\x00\x00", PART_START_LBA, PART_SECTORS)
@@ -113,10 +114,13 @@ def build_disk(native_exe: bytes, system_hiv: bytes, out_path: Path,
 
     native_cluster = write_cluster_data(native_exe)
     hive_cluster = write_cluster_data(system_hiv)
-    readme_bytes = (
-        b"Project Monolith: Apex OS (Phase 16: Qt 5.15 Runtime + FOSS Suite)\r\n"
-        b"Preinstalled: \\APEX\\QT5\\ (Qt 5.15 ABI Pack) & \\APEX\\APPS\\ (FOSS Suite).\r\n"
-    )
+    if readme_bytes_override is not None:
+        readme_bytes = readme_bytes_override
+    else:
+        readme_bytes = (
+            b"Project Monolith: Apex OS (Phase 16: Qt 5.15 Runtime + FOSS Suite)\r\n"
+            b"Preinstalled: \\APEX\\QT5\\ (Qt 5.15 ABI Pack) & \\APEX\\APPS\\ (FOSS Suite).\r\n"
+        )
     readme_cluster = write_cluster_data(readme_bytes)
 
     root_off = cluster_offset(2)
@@ -207,6 +211,7 @@ def main() -> None:
     stage_dir = None
     fonts_pak = None
     icons_pak = None
+    readme_override = None
     extra_files: list[tuple[str, bytes]] = []
     positional = []
     i = 0
@@ -219,6 +224,9 @@ def main() -> None:
             i += 2
         elif args[i] == "--icons-pak" and i + 1 < len(args):
             icons_pak = Path(args[i + 1]).read_bytes()
+            i += 2
+        elif args[i] == "--readme-file" and i + 1 < len(args):
+            readme_override = Path(args[i + 1]).read_bytes()
             i += 2
         elif args[i] == "--extra" and i + 1 < len(args):
             ename, epath = args[i + 1].split("=", 1)
@@ -244,6 +252,7 @@ def main() -> None:
         fonts_pak=fonts_pak,
         icons_pak=icons_pak,
         extra_files=extra_files,
+        readme_bytes_override=readme_override,
     )
 
 

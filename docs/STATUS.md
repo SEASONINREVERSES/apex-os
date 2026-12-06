@@ -1,6 +1,14 @@
-# Apex OS Component Maturity Matrix (`v0.4.0-rc1`)
+# Apex OS Component Maturity Matrix (`v0.4.0` Candidate)
 
-This document summarizes the verified build, host-test, and QEMU guest-runtime status of **Apex OS** as of **`v0.4.0-rc1` (Milestone 29 Release Candidate 1)**.
+This document summarizes the build, host-test, and QEMU guest-runtime status of **Apex OS** as of **Milestone 30 (`v0.4.0` AMD64 Developer Preview candidate)**.
+
+## Implemented vs. Verified vs. Published Boundary
+
+| Stage | Current State |
+| :--- | :--- |
+| **Implemented (in source tree)** | M1–M29 engineering core **plus** M30 interactive release boot (`apex_mode=release`), diagnostic serial mode (`apex_mode=diag`), honest release branding & zero-delay static splash, OOBE/logon bypass in release mode, VM bundle builder (`tools/build_release_bundle.py`), safe host launchers (`launch-apex-os.sh` + `launch-apex-os.bat`), 4-boot exact-media qualification (`tools/run_m30_qualification.py`), log verifier (`verify_qemu_log.sh --m30`), guarded publisher (`tools/publish_v040_release.sh`), and M30 documentation suite. |
+| **Verified (live GitHub Actions CI)** | M1–M29 verified green at **`v0.4.0-rc1` (`1a9725d`, [CI Run #91](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47635646610) — `28` passed, `2` skipped, `0` failed)**. M30 candidate offline checks passed locally (`ARCH=amd64` link `RELEASE`+`RELAY=1`, `10/10` `-m32` shared compiles, `9/9` bundle self-test, `6/6` qual self-test, `10/10` M30 log mutations); **live CI Run #92 exact-media qualification is PENDING push**. |
+| **Published (tagged GitHub prerelease)** | **Not yet published.** Tag `v0.4.0` has not been created. Blocked on CI Run #92 (`M30-T02`, `T04–T11`), external archival `SEASONINREVERSES/apex-os-i386` verification (`M30-T03`), and human walkthrough (`M30-T12`). |
 
 > **CI Evidence & Verification Boundary:**
 > - **M28 (`v0.3.5-m28`, commit `4421aa4` — latest verified CI baseline):** [CI Run #87](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47623642065/job/146000082684) verified green (**`26` passed, `2` skipped** manual-dispatch i386 steps, **`0` failed**; job `3m 5s`, workflow `3m 8s`; `[CHECK_PE64_IMPORTS] PASS (13 image(s), 583 imports resolved cleanly)`; `[M28_QMP_SELF_TEST] PASS (10/10 negative PPM & oracle mutations rejected)`; `[M28_QMP:boot1] PASS (start_delta=48706, edit_delta=229, restored_px=479736, cursor_delta=44, err_delta=1354)`; `[M28_QMP:boot2] PASS (edit_delta=229, restored_px=479736, cursor_delta=44)`; `[M28_FSCK] PASS (77 files, 450/3828 clusters, 13.20 MiB free)`; `[M28_ORACLE] PASS: 5/5 desktop-saved C:\M28 artifacts verified (DOC.HTM=4915B:62410B5E, DOC.GZ=2086B:8964B03E os=10/3-diff=1B, HDR.HEX=204B:E08EA347, NOTE.TXT=19B exact, STATE.TXT crc=D4556656)`; `[HARNESS_SELF_TEST_M28] PASS (10/10)`; `[SHELL_RETURN] ... win=0 brush=0 dc=0 bmp=0 rgn=0 files=0 finds=0 pipes=0 procs=0 sync=0 pg_delta=0 wnd_cnt=2->2 clean=1`; `[SHELL_LAUNCH_ERR] path=\APEX\NOAPP.EXE status=0x00000000C0000034 leaks=0`; `6` uploaded artifacts: `m20` `74.8 KB`, `m21` `116 KB`, `m23` `180 KB`, `m26` `177 KB`, `m28` `438 KB`, `qemu-guest-logs` `7.8 KB`).
@@ -11,7 +19,8 @@ This document summarizes the verified build, host-test, and QEMU guest-runtime s
 > - **M23 (`v0.3.0-m23`, commit `f64f32d`):** [CI Run #71](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47539760515/job/145735136798) verified green (`19/1/0`, `3m 13s`).
 > - **M22 (`v0.2.39-m22`, commit `f1b8414`):** [CI Run #70](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47535333407) succeeded.
 > - **M1–M21 (`v0.2.38c`, commit `42b154e`, deprecated frozen i386 baseline):** [CI Run #69](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47526285424/job/145693444952) verified green (`17/17` steps in `2m 57s`).
-> - **M29 (`v0.4.0-rc1`, current working tree):** Release-hardening code, `EXTM29.EXE` + `EXTM29L.EXE`, `tools/run_m29_hardening.py`, `tools/export_i386_preservation_repo.sh`, `verify_qemu_log.sh --m29`, refreshed audit, and PE32 compatibility plan authored and locally verified; **live MinGW-w64 PE linking, dual-boot QEMU M29 run, `fsck.fat -n` M29 oracle, and standalone archival preservation repo publication pending push before final `v0.4.0` tag**.
+> - **M29 (`v0.4.0-rc1`, commit `1a9725d` — latest verified CI baseline):** [CI Run #91](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47635646610) ([job](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47635646610/job/146038055725)) verified green (**`28` passed, `2` skipped**, **`0` failed**; job `3m 35s`, workflow `3m 40s`; `[CHECK_PE64_IMPORTS] PASS (15 image(s), 648 imports resolved cleanly)`; `[M29_PASS] sentinel=64:978576E4 missing=6 utils=6 pipes=4 bounds=24 leak_rc=7 fault_rc=C0000005 cycles=5/5 leaks=0`; `[M29_PERSIST] PASS sentinel=64:978576E4 temps_absent=7/7 leaks=0`; `[M29_FSCK] PASS (75 files, 457/3828 clusters)`; `[M29_HARNESS_SELF_TEST] PASS (6/6)`; `[HARNESS_SELF_TEST_M29] PASS (10/10)`; `7` uploaded artifacts including `m29-release-hardening-artifacts` `7.66 KB`).
+> - **M30 (`0.4.0` candidate, current working tree):** Implemented and offline self-tested; **live CI Run #92, standalone archival `apex-os-i386` verification (`M30-T03`), manual walkthrough (`M30-T12`), and prerelease tag/upload (`M30-T14`) pending**.
 
 ## Four-Tier Support Policy Summary
 

@@ -130,6 +130,10 @@ void     ScmDumpServices(void);
 void     ShellRegisterExternalLauncher(APEX_SHELL_LAUNCH_FN fn);
 NTSTATUS ShellLaunchExternalApp(PCSTR path, NTSTATUS *out_exit, BOOLEAN *out_clean);
 BOOLEAN  ShellGetLastExitClean(void);
+void     ShellSetReleaseMode(BOOLEAN release_mode);
+BOOLEAN  ShellIsReleaseMode(void);
+void     ShellSetRuntimeMissingCount(ULONG missing_count);
+ULONG    ShellGetRuntimeMissingCount(void);
 void     ShellRunInteractiveDesktop(void);
 
 #endif /* APEX_WIN32K_H */

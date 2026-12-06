@@ -1,58 +1,81 @@
-# Apex OS `v0.4.0` Release Notes *(RC1 Draft — `v0.4.0-rc1`)*
+# Apex OS `v0.4.0` — AMD64 Developer Preview *(Release Candidate — Untagged)*
 
-> **Release Candidate Status:** This working tree is **`v0.4.0-rc1`**. In accordance with Milestone 29 sign-off rules, the final **`v0.4.0`** annotated Git tag will **not** be created until:
-> 1. The `v0.4.0-rc1` GitHub Actions CI run passes all required checks (AMD64 M1–M29, host 64-bit ASan+UBSan, `-m32` shared/PE32 tests, and `make ARCH=i386` build-only smoke), and
-> 2. The standalone archival i386 preservation repository (`SEASONINREVERSES/apex-os-i386`, rooted at `i386-freeze-v0.2.38c` / `42b154e`) is published and verified, and both the RC1 CI evidence and live preservation URL are recorded below.
+> **Qualification Status:** `VERSION` is set to `0.4.0` on this Milestone 30 candidate commit so the CI-built VM bundle carries final version strings and hashes (*qualify what ships*). **The `v0.4.0` Git tag and GitHub prerelease have NOT been created yet.** Publication via `tools/publish_v040_release.sh` is gated on:
+> 1. Passing CI qualification run on this candidate commit (`M30-T02`, `M30-T04–T11`).
+> 2. Independent verification of the separate archival i386 preservation repository (`SEASONINREVERSES/apex-os-i386`, tag `i386-freeze-v0.2.38c` → `42b154ea93884e05ad7ede6e60aeb91dc2568467`) (`M30-T03`).
+> 3. Manual new-user walkthrough following `QUICKSTART.md` (`M30-T12`).
 
 ## Release Record
 
 | Field | Value |
 | :--- | :--- |
-| Target release | `v0.4.0` (current working tree: `0.4.0-rc1`) |
-| Development phase completed | Milestones **M23–M29** (`v0.3.0`–`v0.4.0`) |
-| Sole actively developed kernel | **AMD64 (`x86_64`)** (`ARCH ?= amd64`) |
-| Latest verified pre-RC CI baseline (M28) | Commit `4421aa4` — [CI Run #87](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47623642065/job/146000082684) (`26` passed, `2` skipped, `0` failed; `3m 5s` job / `3m 8s` workflow) |
-| RC1 CI acceptance run (`v0.4.0-rc1`) | *Pending push — to be recorded before tagging `v0.4.0`* |
-| RC1 commit SHA | *Pending push — to be recorded before tagging `v0.4.0`* |
+| Product & version | **Apex OS `v0.4.0`** |
+| Release type | **AMD64 Developer Preview** (GitHub **prerelease**) |
+| License | MIT (see `LICENSE`, `THIRD_PARTY_LICENSES.md`, `NOTICES.txt`) |
+| Sole actively developed kernel | **AMD64 (`x86-64`)** (`ARCH ?= amd64`) |
+| Starting M29 engineering baseline | Tag `v0.4.0-rc1`, commit `1a9725d` — [CI Run #91](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47635646610) (`28` passed, `2` skipped, `0` failed; `3m 35s` job / `3m 40s` workflow) |
+| Final qualified candidate commit SHA | `PENDING` *(record after CI qualification)* |
+| Final CI qualification run URL | `PENDING` *(record after CI Run #92)* |
 | Deprecated i386 frozen baseline | Tag `i386-freeze-v0.2.38c`, commit `42b154ea93884e05ad7ede6e60aeb91dc2568467` ([CI Run #69](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47526285424/job/145693444952), `17/17`, `2m 57s`) |
-| Standalone i386 preservation repository | Target `SEASONINREVERSES/apex-os-i386` *(archival; export via `tools/export_i386_preservation_repo.sh --push`; live URL to be recorded before tagging `v0.4.0`)* |
+| Archival i386 preservation repository | `PENDING` *(target: `https://github.com/SEASONINREVERSES/apex-os-i386`, verified via `publish_v040_release.sh --verify-archive-only`)* |
+| Qualified host environment | Linux `x86_64` with QEMU (`qemu-system-x86_64`, `-machine pc -cpu qemu64 -m 256M -vga std`) |
+| Windows launcher (`launch-apex-os.bat`) | Included for convenience — **untested on a Windows host in automated CI** |
 
-## Highlights of `v0.3.0` – `v0.4.0` (M23–M29)
+## Downloadable Assets & SHA-256 Checksums
 
-- **Integrated AMD64 Desktop Application Workflow (M28, verified Run #87):** Boot AMD64, log on through OOBE/Winlogon, launch **APEX DOC STUDIO** (`\APEX\EXTM28.EXE`) from the `Start` menu via PS/2 clicks, interact with pure Ring 3 controls (`STATIC`/`LISTBOX`/`EDIT`/`BUTTON`) and top-down 32-bpp DIB previews, chain three unmodified pinned upstream C utilities (`MD2HTML.EXE` `md4c v0.6.0`, `MINIGZIP.EXE` `zlib v1.3.2`, `XXD.EXE` `vim v9.1.1616`) over blocking `stdin`/`stdout`/`stderr` pipes `> 2,048 B`, save `5` strict-8.3 files under `C:\M28\*` (`DOC.HTM`, `DOC.GZ`, `HDR.HEX`, `NOTE.TXT`, `STATE.TXT`), recover cleanly from missing files/apps, reopen and verify CRC-32 parity after cold reboot, and restore the `800x600` desktop bit-exact with `0` leaked resources (`12` QMP PPMs, `fsck.fat -n` `77 files, 450/3828 clusters`, `5/5` host `gcc` oracle parity).
-- **Negative-Path & Lifecycle Hardening (M29, `v0.4.0-rc1`):**
-  - Standardized user-pointer validation across `9` `KERNEL32.DLL` path wrappers (`base/subsys/kernel32_pe64.c`) and kernel syscalls (`base/ntos/ke/amd64/arch64.c`): `NULL` / `""` -> `ERROR_INVALID_PARAMETER (87)`; non-NULL unmapped / kernel-text / direct-map VAs -> `ERROR_NOACCESS (998)` via `APEX_TRY` + `ProbeForRead`/`ProbeForWrite`.
-  - Added dual-boot hardening suite `\APEX\EXTM29.EXE` + `\APEX\EXTM29L.EXE` driven by `tools/run_m29_hardening.py` covering missing files/executables (`6/6`), malformed/invalid inputs across all `3` upstream utilities (`6/6`), pipe EOF / `ERROR_BROKEN_PIPE (109)` / closed-handle / zero-byte I/O (`4/4`), `24` invalid handle / pointer / W^X / unsupported (`50`) boundary checks, child exit with open resources (`exit=7`, `0` leaks), faulting child containment (`0xC0000005`, parent & sentinel intact, `0` leaks), `5x` full launch/operation/teardown cycles, cold-boot persistence, `fsck.fat -n`, and host sentinel oracle (`64 B`, CRC-32 `0x978576E4`, `7/7` temp files absent).
-  - Expanded negative mutation self-tests to **`155/155`** (`146/146` automatic on every `main` push/PR + `9/9` i386 manual dispatch).
-  - **Zero new DLL exports** (`331` unique unchanged across `KERNEL32` `108`, `MSVCRT` `159`, `USER32` `42`, `GDI32` `22` stateless 2-section PE). **Zero source patches** to pinned upstream utilities.
-- **Formal i386 Kernel Deprecation & Archival Preservation (M29):**
-  - Designated the standalone i386 kernel as **deprecated** in `SEASONINREVERSES/apex-os`; AMD64 is the sole actively developed kernel target.
-  - Added `tools/export_i386_preservation_repo.sh` using `git bundle` strict ancestry export rooted at `i386-freeze-v0.2.38c` (`42b154e`), ensuring zero post-freeze commits from `main` leak into the **archival** preservation repository while keeping `i386-freeze-v0.2.38c` and `i386-frozen` intact in the main repository.
-  - Clearly documented that later i386-related commits on `main` (M22–M29) are **not** included in the frozen `42b154e` baseline.
-- **Refreshed 4-Bucket Shared-Code Audit (`docs/I386_SHARED_CODE_AUDIT.md`):**
-  - Classified all kernel sources, headers, guards (`oobe_gui.c:129`), `29` `apps/ext_compat/` files, and `49` `tools/` entries with **zero i386 source deletions** in `v0.4.0`.
-  - Explicitly retained `public/include/apex_pe.h`, `base/ntos/mm/pe.c`, `tools/host_pe32test.c`, `tools/mkpe32.py`, and `-m32` `host_ldrtest`/`host_ldrfuzz`.
-- **Finalized CI Transition (`docs/CI_POLICY.md`):**
-  - Retained Option 2 build-only `make ARCH=i386` through `v0.4.0`, kept PE32 & `-m32` host tests required independently of the i386 kernel, kept automatic `qemu-system-i386` retired to manual `workflow_dispatch`, and published 5 explicit post-`v0.4.0` criteria for dropping `make ARCH=i386`.
-- **Future 32-Bit Compatibility Subsystem Plan (`docs/PE32_ON_AMD64_COMPATIBILITY_PLAN.md`):**
-  - Published design & feasibility assessment for running 32-bit x86 PE32 user-mode binaries on the AMD64 kernel (including the `g_Gdt64[7]` / `IA32_STAR` `sysretl` conflict, `int 0x2E` trap gate, `MM_USER_PROBE_ADDRESS32 = 0x7FFF0000`, `base/ntos/mm/pe.c` reuse adapter, security boundaries, and staged acceptance gates). **Working PE32 execution is not included in `v0.4.0`.**
+| Asset | Role | SHA-256 |
+| :--- | :--- | :--- |
+| `apex-os-v0.4.0-amd64.tar.gz` | Primary Linux/POSIX VM bundle | `PENDING (from qualified CI artifact)` |
+| `apex-os-v0.4.0-amd64.zip` | ZIP archive with identical bytes + `+x` launcher bit | `PENDING (from qualified CI artifact)` |
+| `apex-os-v0.4.0-amd64.iso` | Standalone GRUB2 boot ISO (`release`/`diag`/`test` entries) | `PENDING (from qualified CI artifact)` |
+| `apex-os-v0.4.0-disk-template.img` | Pristine 16 MiB MBR+FAT32 runtime disk template | `PENDING (from qualified CI artifact)` |
+| `apex-os-v0.4.0-SHA256SUMS.txt` | Top-level `sha256sum -c` manifest | `PENDING (from qualified CI artifact)` |
 
-## Four-Tier Support Matrix (`v0.4.0`)
+## What Is Included in `v0.4.0`
 
-1. **Supported and tested:** AMD64 Long Mode kernel (`48` sources), `331`-export PE32+ DLL subset (`KERNEL32`/`MSVCRT`/`USER32`/`GDI32`), desktop-launched **APEX DOC STUDIO** (`EXTM28.EXE`), unmodified upstream `XXD.EXE` / `MINIGZIP.EXE` / `MD2HTML.EXE`, M1–M29 regression & hardening suites (`15` audited MinGW-w64 images), `fsck.fat -n` / `mcopy` / host `gcc` oracles, QMP PPM P6 checks, and host 64-bit ASan+UBSan + `-m32` shared/PE32 tests.
-2. **Deprecated and preserved separately:** Standalone i386 (`x86-32`) kernel — preserved at tag `i386-freeze-v0.2.38c` (`42b154e`, Run #69) and exported to the separate **archival** repository (`SEASONINREVERSES/apex-os-i386`). No new features or parity; `make ARCH=i386` retained only as build-only smoke through `v0.4.0`.
-3. **Planned, not currently supported:** 32-bit x86 PE32 user-mode applications executing on the AMD64 kernel (`docs/PE32_ON_AMD64_COMPATIBILITY_PLAN.md`).
-4. **Outside this milestone:** 32-bit kernel-mode drivers (`.sys`), broad arbitrary Windows binary compatibility, `ucrtbase.dll`, Wine/Qt runtimes, SMP/APIC, AHCI/NVMe DMA, live TCP/IP workloads, FAT32 LFN, drive letters beyond `C:`, named sync objects/pipes, overlapped I/O, TLS callbacks, and Ring 3 `.pdata`/`.xdata` SEH unwinding.
+### 1. Non-Destructive Interactive Release Boot (M30)
+- **GRUB2 3-entry boot menu** (`timeout=3`, console + serial `115200 8N1`):
+  - **Default (`r`):** `apex_mode=release` — mounts ATA/FAT32 + `\APEX\SYSTEM.HIV`, verifies all 10 required runtime files read-only, shows a zero-delay static splash card, and boots directly to the interactive desktop with **zero setup wizard, zero password prompt, and zero destructive regression writes**.
+  - **Diagnostic (`d`):** `apex_mode=diag` — non-destructive serial shell (`apex64-krnl>`) with `version`, `release-check`, `ls`, `mem`, `disk`, `gui-release`, and `shutdown`.
+  - **Regression (`t`):** `apex_mode=test` — retains the full internal M1–M29 regression boot path.
+- **Headless fallback:** Booting without BGA graphics (`-vga none`) skips the splash/desktop cleanly (`[RELEASE64] VIDEO_FALLBACK=headless`) and enters `apex64-krnl>`.
+- **Diagnosable missing files:** Boot checks 10 required runtime files under `\APEX\` and reports any missing path via `[RELEASE64] MISSING path=...`.
 
-## Known Limitations & Reconciled Notes
+### 2. Honest Presentation & Branding (M30)
+- Consistent **Apex OS `v0.4.0` — AMD64 Developer Preview** identity across GRUB, serial banner, zero-delay static splash, taskbar badge (`APEX OS v0.4.0`), Welcome/System Status windows, and **APEX → About v0.4.0**.
+- Removed obsolete `MONOLITH`, `Enterprise Server Edition Build 5200`, `Dual-Arch`, fake `Qt 5.15`/`Wine`, and fake `RTL8139 DMA` claims from release-facing surfaces.
+- Prototype OOBE setup wizard (`base/setup/oobe_gui.c`) and Winlogon dialog are bypassed in release mode, cleared of hardcoded default password `"APEX2003"`, disabled in Control Panel's Session tab during release boot, and explicitly labeled as retained prototypes.
 
-- Immutable tag `i386-freeze-v0.2.38c` (`42b154e`) preserves its historical `Auberon-OS v0.2.33` boot banner verbatim.
-- Uniprocessor scheduling only; ATA PIO storage with strict 8.3 filenames (`<= 8` subdir depth, `256 KiB` single-file write cap).
-- Historical M11 limitations in `docs/EXTERNAL_COMPATIBILITY_TARGET.md` have been reconciled against `v0.4.0-rc1`.
+### 3. Featured Application & Bundled Unmodified Utilities (M27–M28)
+- **APEX DOC STUDIO** (`\APEX\EXTM28.EXE`) launched from **APEX → Doc Studio (PE64)**: reusable Ring 3 controls, 32-bpp DIB preview swatches, blocking anonymous stdin/stdout/stderr pipes, FAT32 save to `C:\M28\*`, cold-boot reopen with IEEE CRC-32 manifest checks, and clean resource teardown.
+- Three **unmodified, pinned upstream C utilities** (zero source patches):
+  - `MD2HTML.EXE` — `mity/md4c` `v0.6.0` (MIT)
+  - `MINIGZIP.EXE` — `madler/zlib` `v1.3.2` (zlib)
+  - `XXD.EXE` — `vim/vim` `v9.1.1616` (Vim)
+- Clean-room PE32+ DLL suite: **`331` unique exports** (`KERNEL32.DLL` `108`, `MSVCRT.DLL` `159`, `USER32.DLL` `42`, `GDI32.DLL` `22` strictly 2 PE sections `.text` + `.edata`, zero `KeUserModeCallback`).
 
-## Final `v0.4.0` Tagging Checklist
+### 4. Release Hardening Baseline (M29 — Verified Green in Run #91)
+- Commit `1a9725d` ([Run #91](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47635646610)) passed `28` steps (`2` skipped manual i386 dispatch, `0` failed) including `EXTM29.EXE` + `EXTM29L.EXE` negative-path and lifecycle hardening (`missing=6/6`, `utils=6/6`, `pipes=4/4` with `ERROR_BROKEN_PIPE=109`, `bounds=24` with standardized `87` vs `998`, `leak_rc=7`, `fault_rc=0xC0000005`, `cycles=5/5`, cold-boot sentinel `64 B` CRC-32 `978576E4` with `7/7` temps absent, `fsck.fat -n` `75 files, 457/3828 clusters`, `0` leaked resources).
 
-- [ ] Push `v0.4.0-rc1` commit to `main` and confirm green GitHub Actions CI across all required checks (including new M29 dual-boot hardening step).
-- [ ] Run `bash tools/export_i386_preservation_repo.sh --push --target SEASONINREVERSES/apex-os-i386`, verify tag `i386-freeze-v0.2.38c` points to `42b154e` with zero post-freeze commits, and mark the repo archived (read-only) on GitHub.
-- [ ] Update `VERSION` to `0.4.0`, record exact RC1 CI SHA/URL and live preservation repo URL in `docs/RELEASE_NOTES_v0.4.0.md`, `docs/I386_FREEZE_BASELINE.md`, `docs/STATUS.md`, `docs/CI_POLICY.md`, and `README.md`.
-- [ ] Create and push annotated Git tag `v0.4.0` only after the above checks pass.
+### 5. Safe VM Packaging & Launchers (M30)
+- `launch-apex-os.sh` (tested on Linux `x86_64` including **paths with spaces**) copies the pristine `apex-os-v0.4.0-disk-template.img` to a separate writable `apex-os-work.img`, prints its exact path, refuses to write to the pristine template, never silently overwrites an existing working disk, and requires both `--reset-disk --force` to discard saved data.
+- `MANIFEST.json` records full provenance, tool versions, hashes, and the exact diff between the pristine release disk template and the internal regression disk (`apex_disk64.img`).
+
+### 6. Standalone i386 Deprecation & Retained PE32 Infrastructure
+- Standalone i386 (`x86-32`) is formally deprecated; frozen at `i386-freeze-v0.2.38c` (`42b154e`, Run #69). Later commits on `main` are **not** included in the frozen baseline.
+- **Zero i386 source files were deleted in `v0.4.0`.** `make ARCH=i386` build-only smoke and independent `-m32` host/PE32 tests remain required in CI through `v0.4.0`.
+
+## Known Limitations & Non-Goals (`v0.4.0`)
+
+- **VM-only developer preview:** Not an installer; not qualified for bare-metal hardware.
+- **Single-user live session:** No persistent user accounts or password authentication. Theme/wallpaper picks apply to the current boot session only.
+- **Built-in `(Demo)` / `*` apps:** Static/in-memory kernel demos (Explorer, offline HTML viewer, audio demo, Notepad, Calculator, Paint, Games).
+- **No live internet networking:** Software loopback NDIS stub only.
+- **Strict 8.3 FAT32 filenames:** Long filenames (LFN) and multiple drive letters beyond `C:` are not implemented.
+- **No 32-bit PE32 execution on AMD64:** Planned post-`v0.4.0` (`docs/PE32_ON_AMD64_COMPATIBILITY_PLAN.md`).
+- **No Qt 5 or Wine runtimes bundled.**
+- **CI tier restructuring deferred to Milestone 31.**
+
+## Quick Start
+
+See `QUICKSTART.md` inside the extracted bundle (or [`docs/QUICKSTART.md`](QUICKSTART.md)) and [`docs/TROUBLESHOOTING.md`](TROUBLESHOOTING.md). Full qualification matrix: [`docs/RELEASE_CHECKLIST_v0.4.0.md`](RELEASE_CHECKLIST_v0.4.0.md).

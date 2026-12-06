@@ -1940,6 +1940,257 @@ SYN_M29_B2
     return 0
 }
 
+
+verify_m30_log() {
+    local b1="${1:-}"
+    local b2="${2:-}"
+    local b3="${3:-}"
+    local b4="${4:-}"
+    if [ -z "${b1}" ] || [ ! -f "${b1}" ] || [ -z "${b2}" ] || [ ! -f "${b2}" ] || \
+       [ -z "${b3}" ] || [ ! -f "${b3}" ] || [ -z "${b4}" ] || [ ! -f "${b4}" ]; then
+        echo "[VERIFY_QEMU_M30] FAIL: usage: --m30 <boot1_rel.log> <boot2_reopen.log> <boot3_missing.log> <boot4_diag.log>" >&2
+        return 1
+    fi
+
+    local c1 c2 c3 c4
+    c1="$(tr -d '\r' < "${b1}")"
+    c2="$(tr -d '\r' < "${b2}")"
+    c3="$(tr -d '\r' < "${b3}")"
+    c4="$(tr -d '\r' < "${b4}")"
+
+    # Boot 1: default release boot, About v0.4.0, DOC STUDIO run & save, clean exit
+    local req_b1=(
+        '[RELEASE64] BOOT_MODE=release version=0.4.0'
+        '[RELEASE64] RUNTIME_CHECK ok=10/10 missing=0'
+        '[SHELL] RELEASE_DESKTOP_READY ver=0.4.0 wnd=2 missing=0'
+        '[SHELL] ABOUT_OPEN ver=0.4.0'
+        '[SHELL] ABOUT_CLOSED'
+        '[EXTM28_READY]'
+        '[EXTM28_RUN]'
+        '[EXTM28_SAVE] dir=C:\M28 files=5'
+        '[SHELL] DESKTOP_RESTORED app=EXTM28.EXE clean=1'
+        '[SHELL] EXIT clean=1'
+        'Apex OS v0.4.0 (AMD64 Developer Preview) mode=release'
+        '[CI64] Guest completion signal: PASS (isa-debug-exit=33)'
+    )
+    local m
+    for m in "${req_b1[@]}"; do
+        if ! printf '%s\n' "${c1}" | grep -Fq -- "${m}"; then
+            echo "[VERIFY_QEMU_M30] FAIL: boot1 missing marker: ${m}" >&2
+            return 1
+        fi
+    done
+
+    # Boot 2: cold reboot release boot, DOC STUDIO reopen persisted C:\M28 files
+    local req_b2=(
+        '[RELEASE64] BOOT_MODE=release version=0.4.0'
+        '[RELEASE64] RUNTIME_CHECK ok=10/10 missing=0'
+        '[SHELL] RELEASE_DESKTOP_READY ver=0.4.0 wnd=2 missing=0'
+        '[EXTM28_REOPEN] files=5'
+        '[SHELL] DESKTOP_RESTORED app=EXTM28.EXE clean=1'
+        '[SHELL] EXIT clean=1'
+        '[CI64] Guest completion signal: PASS (isa-debug-exit=33)'
+    )
+    for m in "${req_b2[@]}"; do
+        if ! printf '%s\n' "${c2}" | grep -Fq -- "${m}"; then
+            echo "[VERIFY_QEMU_M30] FAIL: boot2 missing marker: ${m}" >&2
+            return 1
+        fi
+    done
+
+    # Boot 3: missing required runtime file & headless fallback
+    local req_b3=(
+        '[RELEASE64] BOOT_MODE=release version=0.4.0'
+        '[RELEASE64] MISSING path=\APEX\EXTM28.EXE'
+        '[RELEASE64] RUNTIME_CHECK ok=9/10 missing=1'
+        '[RELEASE64] VIDEO_FALLBACK=headless'
+        '[RELEASE64] SERIAL_FALLBACK_READY'
+        '[CI64] Guest completion signal: FAIL (isa-debug-exit=35)'
+    )
+    for m in "${req_b3[@]}"; do
+        if ! printf '%s\n' "${c3}" | grep -Fq -- "${m}"; then
+            echo "[VERIFY_QEMU_M30] FAIL: boot3 missing marker: ${m}" >&2
+            return 1
+        fi
+    done
+
+    # Boot 4: diagnostic serial shell via GRUB hotkey 'd' (apex_mode=diag)
+    local req_b4=(
+        '[RELEASE64] BOOT_MODE=diag version=0.4.0'
+        '[RELEASE64] RUNTIME_CHECK ok=10/10 missing=0'
+        '[RELEASE64] DIAGNOSTIC_SHELL_READY version=0.4.0'
+        'Apex OS v0.4.0 (AMD64 Developer Preview) mode=diag'
+        '[CI64] Guest completion signal: PASS (isa-debug-exit=33)'
+    )
+    for m in "${req_b4[@]}"; do
+        if ! printf '%s\n' "${c4}" | grep -Fq -- "${m}"; then
+            echo "[VERIFY_QEMU_M30] FAIL: boot4 missing marker: ${m}" >&2
+            return 1
+        fi
+    done
+
+    # Forbidden prototype setup / logon / destructive regression / crash markers across ALL 4 boots
+    local bad_markers=(
+        '[OOBE] WELCOME_READY'
+        '[SHELL] LOGON_READY'
+        '[EXTM18_64]'
+        '[EXTM25_64]'
+        '[EXTM27_64]'
+        '[EXTM29_64]'
+        '[SEC64] Security'
+        '[EXTM28_FAIL]'
+        'BUGCHECK'
+        'DOUBLE FAULT'
+        'TRIPLE FAULT'
+        'KERNEL PANIC'
+    )
+    local label content
+    for label in b1 b2 b3 b4; do
+        case "${label}" in
+            b1) content="${c1}" ;;
+            b2) content="${c2}" ;;
+            b3) content="${c3}" ;;
+            b4) content="${c4}" ;;
+        esac
+        for m in "${bad_markers[@]}"; do
+            if printf '%s\n' "${content}" | grep -Fq -- "${m}"; then
+                echo "[VERIFY_QEMU_M30] FAIL: ${label} contains forbidden marker: ${m}" >&2
+                return 1
+            fi
+        done
+    done
+    return 0
+}
+
+run_m30_self_test() {
+    local b1_in="${1:-}"
+    local b2_in="${2:-}"
+    local b3_in="${3:-}"
+    local b4_in="${4:-}"
+    local tmpdir
+    tmpdir="$(mktemp -d)"
+    trap 'rm -rf "${tmpdir}"' RETURN
+
+    local g1="${tmpdir}/g1.log"
+    local g2="${tmpdir}/g2.log"
+    local g3="${tmpdir}/g3.log"
+    local g4="${tmpdir}/g4.log"
+    if [ -n "${b1_in}" ] && [ -f "${b1_in}" ] && [ -n "${b2_in}" ] && [ -f "${b2_in}" ] && \
+       [ -n "${b3_in}" ] && [ -f "${b3_in}" ] && [ -n "${b4_in}" ] && [ -f "${b4_in}" ]; then
+        cp "${b1_in}" "${g1}"
+        cp "${b2_in}" "${g2}"
+        cp "${b3_in}" "${g3}"
+        cp "${b4_in}" "${g4}"
+    else
+        cat > "${g1}" << 'SYN_M30_B1'
+[RELEASE64] BOOT_MODE=release version=0.4.0
+[RELEASE64] RUNTIME_CHECK ok=10/10 missing=0
+[SHELL] RELEASE_DESKTOP_READY ver=0.4.0 wnd=2 missing=0
+[SHELL] ABOUT_OPEN ver=0.4.0
+[SHELL] ABOUT_CLOSED
+[EXTM28_READY] hwnd=OK controls=9 dib=2
+[EXTM28_RUN] preset=1
+[EXTM28_SAVE] dir=C:\M28 files=5 note_len=8
+[SHELL] DESKTOP_RESTORED app=EXTM28.EXE clean=1
+[SHELL] EXIT clean=1
+Apex OS v0.4.0 (AMD64 Developer Preview) mode=release
+[CI64] Guest completion signal: PASS (isa-debug-exit=33)
+SYN_M30_B1
+        cat > "${g2}" << 'SYN_M30_B2'
+[RELEASE64] BOOT_MODE=release version=0.4.0
+[RELEASE64] RUNTIME_CHECK ok=10/10 missing=0
+[SHELL] RELEASE_DESKTOP_READY ver=0.4.0 wnd=2 missing=0
+[EXTM28_REOPEN] files=5 preset=1
+[SHELL] DESKTOP_RESTORED app=EXTM28.EXE clean=1
+[SHELL] EXIT clean=1
+[CI64] Guest completion signal: PASS (isa-debug-exit=33)
+SYN_M30_B2
+        cat > "${g3}" << 'SYN_M30_B3'
+[RELEASE64] BOOT_MODE=release version=0.4.0
+[RELEASE64] MISSING path=\APEX\EXTM28.EXE
+[RELEASE64] RUNTIME_CHECK ok=9/10 missing=1
+[RELEASE64] VIDEO_FALLBACK=headless
+[RELEASE64] SERIAL_FALLBACK_READY
+[CI64] Guest completion signal: FAIL (isa-debug-exit=35)
+SYN_M30_B3
+        cat > "${g4}" << 'SYN_M30_B4'
+[RELEASE64] BOOT_MODE=diag version=0.4.0
+[RELEASE64] RUNTIME_CHECK ok=10/10 missing=0
+[RELEASE64] DIAGNOSTIC_SHELL_READY version=0.4.0
+Apex OS v0.4.0 (AMD64 Developer Preview) mode=diag
+[CI64] Guest completion signal: PASS (isa-debug-exit=33)
+SYN_M30_B4
+    fi
+
+    if ! verify_m30_log "${g1}" "${g2}" "${g3}" "${g4}"; then
+        echo "[HARNESS_SELF_TEST_M30] FAIL: baseline M30 logs rejected" >&2
+        return 1
+    fi
+
+    # 1. Missing BOOT_MODE=release
+    grep -Fv 'BOOT_MODE=release' "${g1}" > "${tmpdir}/t1.log"
+    if verify_m30_log "${tmpdir}/t1.log" "${g2}" "${g3}" "${g4}" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M30] FAIL: m1 not rejected" >&2; return 1
+    fi
+
+    # 2. OOBE leaked into release boot 1
+    printf '%s\n' '[OOBE] WELCOME_READY' | cat "${g1}" - > "${tmpdir}/t2.log"
+    if verify_m30_log "${tmpdir}/t2.log" "${g2}" "${g3}" "${g4}" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M30] FAIL: m2 not rejected" >&2; return 1
+    fi
+
+    # 3. Winlogon leaked into release boot 1
+    printf '%s\n' '[SHELL] LOGON_READY' | cat "${g1}" - > "${tmpdir}/t3.log"
+    if verify_m30_log "${tmpdir}/t3.log" "${g2}" "${g3}" "${g4}" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M30] FAIL: m3 not rejected" >&2; return 1
+    fi
+
+    # 4. Destructive M25 test leaked into release boot 1
+    printf '%s\n' '[EXTM25_64] PASS' | cat "${g1}" - > "${tmpdir}/t4.log"
+    if verify_m30_log "${tmpdir}/t4.log" "${g2}" "${g3}" "${g4}" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M30] FAIL: m4 not rejected" >&2; return 1
+    fi
+
+    # 5. Missing About v0.4.0 version surface
+    grep -Fv 'ABOUT_OPEN' "${g1}" > "${tmpdir}/t5.log"
+    if verify_m30_log "${tmpdir}/t5.log" "${g2}" "${g3}" "${g4}" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M30] FAIL: m5 not rejected" >&2; return 1
+    fi
+
+    # 6. Dirty desktop restore (clean=0)
+    sed 's/clean=1/clean=0/' "${g1}" > "${tmpdir}/t6.log"
+    if verify_m30_log "${tmpdir}/t6.log" "${g2}" "${g3}" "${g4}" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M30] FAIL: m6 not rejected" >&2; return 1
+    fi
+
+    # 7. Boot 2 missing [EXTM28_REOPEN]
+    grep -Fv '[EXTM28_REOPEN]' "${g2}" > "${tmpdir}/t7.log"
+    if verify_m30_log "${g1}" "${tmpdir}/t7.log" "${g3}" "${g4}" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M30] FAIL: m7 not rejected" >&2; return 1
+    fi
+
+    # 8. Boot 3 failed to report missing EXTM28.EXE
+    grep -Fv 'MISSING path=' "${g3}" > "${tmpdir}/t8.log"
+    if verify_m30_log "${g1}" "${g2}" "${tmpdir}/t8.log" "${g4}" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M30] FAIL: m8 not rejected" >&2; return 1
+    fi
+
+    # 9. Boot 3 missing headless fallback marker
+    grep -Fv 'VIDEO_FALLBACK=headless' "${g3}" > "${tmpdir}/t9.log"
+    if verify_m30_log "${g1}" "${g2}" "${tmpdir}/t9.log" "${g4}" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M30] FAIL: m9 not rejected" >&2; return 1
+    fi
+
+    # 10. Boot 4 missing diag mode marker
+    grep -Fv 'BOOT_MODE=diag' "${g4}" > "${tmpdir}/t10.log"
+    if verify_m30_log "${g1}" "${g2}" "${g3}" "${tmpdir}/t10.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M30] FAIL: m10 not rejected" >&2; return 1
+    fi
+
+    echo "[HARNESS_SELF_TEST_M30] PASS (10/10 negative M30 release log mutations rejected)"
+    return 0
+}
+
 case "${1:-}" in
     --self-test)
         run_self_test "${2:-}"
@@ -2025,8 +2276,15 @@ case "${1:-}" in
     --m29-self-test)
         run_m29_self_test "${2:-}" "${3:-}"
         ;;
+    --m30)
+        verify_m30_log "${2:-}" "${3:-}" "${4:-}" "${5:-}"
+        echo "[VERIFY_QEMU_M30] PASS: all required Milestone 30 release qualification markers verified"
+        ;;
+    --m30-self-test)
+        run_m30_self_test "${2:-}" "${3:-}" "${4:-}" "${5:-}"
+        ;;
     "")
-        echo "Usage: $0 [--self-test|--i386|--i386-self-test|--i386-pae-no-nx|--i386-no-pae|--m20|--m20-self-test|--m21|--m21-self-test|--m23|--m23-self-test|--m24|--m24-self-test|--m25|--m25-self-test|--m26|--m26-self-test|--m27|--m27-self-test|--m28|--m28-self-test|--m29|--m29-self-test] <qemu_serial.log>" >&2
+        echo "Usage: $0 [--self-test|--i386|--i386-self-test|--i386-pae-no-nx|--i386-no-pae|--m20|--m20-self-test|--m21|--m21-self-test|--m23|--m23-self-test|--m24|--m24-self-test|--m25|--m25-self-test|--m26|--m26-self-test|--m27|--m27-self-test|--m28|--m28-self-test|--m29|--m29-self-test|--m30|--m30-self-test] <qemu_serial.log>" >&2
         exit 2
         ;;
     *)

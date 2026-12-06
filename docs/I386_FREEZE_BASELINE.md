@@ -2,7 +2,7 @@
 
 The **standalone i386 (`x86-32`) kernel is officially deprecated** in the main **Apex OS** repository as of **Milestone 29 (`v0.4.0`)**. **AMD64 (`x86_64`)** is the sole actively developed kernel target.
 
-The verified frozen i386 baseline is preserved both inside this repository (`i386-freeze-v0.2.38c` / branch `i386-frozen`) and via a dedicated **archival** standalone preservation repository exported strictly from commit `42b154ea93884e05ad7ede6e60aeb91dc2568467` (`42b154e`). **Zero i386 source files were deleted in `v0.4.0-rc1`.**
+The verified frozen i386 baseline is preserved both inside this repository (`i386-freeze-v0.2.38c` / branch `i386-frozen`) and via a dedicated **archival** standalone preservation repository exported strictly from commit `42b154ea93884e05ad7ede6e60aeb91dc2568467` (`42b154e`). **Zero i386 source files were deleted in `v0.4.0`.** (`M30-D02` / `M30-T03`: external publication and independent clone/fetch verification of `SEASONINREVERSES/apex-os-i386` remains a required release gate before creating the `v0.4.0` Git tag.)
 
 ## 1. Designated Preservation References & Maintenance Status
 
@@ -19,6 +19,7 @@ The verified frozen i386 baseline is preserved both inside this repository (`i38
 | Authoritative CI evidence | [GitHub Actions Run #69](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47526285424/job/145693444952) (`17/17` steps succeeded in `2m 57s`) |
 | Clean-checkout verifier | `bash tools/verify_i386_freeze.sh [i386-freeze-v0.2.38c]` |
 | Archival repo export tool | `bash tools/export_i386_preservation_repo.sh [--dry-run | --push]` |
+| Independent `M30-T03` gate verifier | `bash tools/publish_v040_release.sh --verify-archive-only` *(hard gate before tagging `v0.4.0`)* |
 
 ## 2. Relationship Between Frozen Baseline (`42b154e`) and Later Changes on `main`
 

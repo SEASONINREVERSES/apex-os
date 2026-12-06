@@ -61,7 +61,7 @@ typedef struct _APEX_AUDIO_TRACK {
 
 static const APEX_AUDIO_TRACK g_Tracks[3] = {
     {
-        "Apex Monolith Theme", "Apex Synth Engine",
+        "Apex Preview Theme", "PC Speaker Demo",
         { 262, 330, 392, 523, 392, 330, 294, 349, 440, 587, 440, 349, 330, 392, 494, 659 }
     },
     {

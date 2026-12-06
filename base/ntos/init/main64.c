@@ -29,12 +29,142 @@ extern void     Ke64YieldToNextThread(void);
 extern void     Ke64DumpThreads(void);
 extern uint64_t Mm64CreateAddressSpace(void);
 
+typedef enum _APEX_BOOT_MODE64 {
+    APEX_BOOT_TEST    = 0,
+    APEX_BOOT_RELEASE = 1,
+    APEX_BOOT_DIAG    = 2
+} APEX_BOOT_MODE64;
+
+static APEX_BOOT_MODE64 g_BootMode64 = APEX_BOOT_TEST;
+static char             g_BootCmdline64[256];
+static ULONG            g_ReleaseMissingCount64 = 0U;
+
 static int str_eq(const char *a, const char *b) {
     while (*a && *b) {
         if (*a != *b) return 0;
         a++; b++;
     }
     return (*a == '\0' && *b == '\0');
+}
+
+static BOOLEAN cmdline_has_token(const char *cmd, const char *tok) {
+    if (!cmd || !tok || !tok[0]) return FALSE;
+    size_t tlen = 0;
+    while (tok[tlen]) tlen++;
+    const char *p = cmd;
+    while (*p) {
+        while (*p == ' ' || *p == '\t') p++;
+        if (!*p) break;
+        const char *start = p;
+        while (*p && *p != ' ' && *p != '\t') p++;
+        size_t len = (size_t)(p - start);
+        if (len == tlen) {
+            BOOLEAN match = TRUE;
+            for (size_t i = 0; i < tlen; ++i) {
+                if (start[i] != tok[i]) { match = FALSE; break; }
+            }
+            if (match) return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+static void parse_multiboot_cmdline64(uint64_t multiboot_magic, uint64_t mbi_phys) {
+    g_BootCmdline64[0] = '\0';
+    g_BootMode64 = APEX_BOOT_TEST;
+    if (multiboot_magic != 0x2BADB002ULL) return;
+    if (mbi_phys < 0x1000ULL || mbi_phys > 0x3FFF0000ULL) return;
+
+    const volatile uint32_t *mbi = (const volatile uint32_t *)(uintptr_t)(0xFFFF800000000000ULL + mbi_phys);
+    uint32_t flags = mbi[0];
+    if ((flags & (1U << 2)) == 0U) return;
+
+    uint32_t cmd_phys = mbi[4]; /* Multiboot v1 cmdline field at offset +16 */
+    if (cmd_phys < 0x1000U || cmd_phys > 0x3FFF0000U) return;
+
+    const volatile char *src = (const volatile char *)(uintptr_t)(0xFFFF800000000000ULL + (uint64_t)cmd_phys);
+    size_t n = 0;
+    while (n + 1 < sizeof(g_BootCmdline64)) {
+        char c = src[n];
+        if (c == '\0') break;
+        g_BootCmdline64[n++] = c;
+    }
+    g_BootCmdline64[n] = '\0';
+
+    if (cmdline_has_token(g_BootCmdline64, "apex_mode=release")) {
+        g_BootMode64 = APEX_BOOT_RELEASE;
+    } else if (cmdline_has_token(g_BootCmdline64, "apex_mode=diag")) {
+        g_BootMode64 = APEX_BOOT_DIAG;
+    } else {
+        g_BootMode64 = APEX_BOOT_TEST;
+    }
+}
+
+static PCSTR boot_mode_name64(APEX_BOOT_MODE64 m) {
+    if (m == APEX_BOOT_RELEASE) return "release";
+    if (m == APEX_BOOT_DIAG)    return "diag";
+    return "test";
+}
+
+static ULONG verify_release_runtime_files64(void) {
+    static const PCSTR kReq[10] = {
+        "\\APEX\\SYSTEM.HIV",
+        "\\APEX\\KERNEL32.DLL",
+        "\\APEX\\MSVCRT.DLL",
+        "\\APEX\\USER32.DLL",
+        "\\APEX\\GDI32.DLL",
+        "\\APEX\\EXTM28.EXE",
+        "\\APEX\\MD2HTML.EXE",
+        "\\APEX\\MINIGZIP.EXE",
+        "\\APEX\\XXD.EXE",
+        "\\APEX\\M27DOC.MD"
+    };
+    if (!Fat32IsMounted()) {
+        Hal64Puts("[RELEASE64] MISSING disk=FAT32_NOT_MOUNTED\n");
+        Hal64Puts("[RELEASE64] RUNTIME_CHECK ok=0/10 missing=10\n");
+        g_ReleaseMissingCount64 = 10U;
+        ShellSetRuntimeMissingCount(10U);
+        return 10U;
+    }
+    ULONG ok = 0U;
+    ULONG missing = 0U;
+    for (ULONG i = 0U; i < 10U; ++i) {
+        uint8_t *buf = NULL;
+        SIZE_T   sz  = 0U;
+        if (NT_SUCCESS(Fat32ReadWholeFile(kReq[i], &buf, &sz)) && buf && sz > 0U) {
+            ExFreePoolWithTag(buf, FAT_POOL_TAG);
+            ok++;
+        } else {
+            if (buf) ExFreePoolWithTag(buf, FAT_POOL_TAG);
+            Hal64Puts("[RELEASE64] MISSING path=");
+            Hal64Puts(kReq[i]);
+            Hal64Puts("\n");
+            missing++;
+        }
+    }
+    Hal64Puts("[RELEASE64] RUNTIME_CHECK ok=");
+    Hal64PrintDec(ok);
+    Hal64Puts("/10 missing=");
+    Hal64PrintDec(missing);
+    Hal64Puts("\n");
+    g_ReleaseMissingCount64 = missing;
+    ShellSetRuntimeMissingCount(missing);
+    return missing;
+}
+
+static void mount_hive_readonly64(void) {
+    uint8_t *hiv_buf = NULL;
+    SIZE_T   hiv_sz  = 0U;
+    if (NT_SUCCESS(Fat32ReadWholeFile("\\APEX\\SYSTEM.HIV", &hiv_buf, &hiv_sz))) {
+        if (NT_SUCCESS(CmLoadHiveFromBuffer(hiv_buf, hiv_sz))) {
+            Hal64Puts("[CM64] Mounted \\APEX\\SYSTEM.HIV from FAT32 disk.\n");
+        } else {
+            Hal64Puts("[RELEASE64] WARN: failed to parse \\APEX\\SYSTEM.HIV\n");
+        }
+        ExFreePoolWithTag(hiv_buf, FAT_POOL_TAG);
+    } else {
+        Hal64Puts("[RELEASE64] MISSING path=\\APEX\\SYSTEM.HIV\n");
+    }
 }
 
 static NTSTATUS launch_disk_pe64_ex(PCSTR path, NTSTATUS *out_exit) {
@@ -1363,9 +1493,22 @@ static void run_prompt64(void) {
         if (len == 0) continue;
         if (str_eq(line, "help")) {
             Hal64Puts("Commands:\n");
-            Hal64Puts("  Apps   : cmd, guiapp, gui (OOBE+Desktop), oobe, splash, theme\n");
-            Hal64Puts("  Core   : mem, kpcr, threads, ob, lpc, scm, win32k, setup, shutdown, reboot\n");
+            Hal64Puts("  Apps   : cmd, guiapp, gui-release, gui (regression), splash, theme\n");
+            Hal64Puts("  Info   : version, release-check, oobe (prototype), setup (dry-run)\n");
+            Hal64Puts("  Core   : mem, kpcr, threads, ob, lpc, scm, win32k, shutdown, reboot\n");
             Hal64Puts("  Server : io, disk, ls, reg, sec-test, tjf-test, net, ping, eventlog, sessions\n");
+        } else if (str_eq(line, "version")) {
+            Hal64Puts("Apex OS v" APEX_VERSION_STRING " (" APEX_PREVIEW_LABEL ") mode=");
+            Hal64Puts(boot_mode_name64(g_BootMode64));
+            Hal64Puts("\n");
+        } else if (str_eq(line, "release-check")) {
+            (void)verify_release_runtime_files64();
+        } else if (str_eq(line, "gui-release")) {
+            ShellSetReleaseMode(TRUE);
+            ShellRunInteractiveDesktop();
+            if (!ShellGetLastExitClean()) {
+                g_BootAllTestsPass64 = FALSE;
+            }
         } else if (str_eq(line, "cmd")) {
             launch_disk_pe64("\\APEX\\CMD.EXE");
         } else if (str_eq(line, "guiapp")) {
@@ -1615,6 +1758,7 @@ static void run_prompt64(void) {
         } else if (str_eq(line, "win32hello")) {
             launch_disk_pe64("\\APEX\\WIN32HEL.EXE");
         } else if (str_eq(line, "gui")) {
+            ShellSetReleaseMode(FALSE);
             ShellRunInteractiveDesktop();
             if (!ShellGetLastExitClean()) {
                 g_BootAllTestsPass64 = FALSE;
@@ -1698,14 +1842,19 @@ static void run_prompt64(void) {
 }
 
 void KiSystemStartup64(uint64_t multiboot_magic, uint64_t mbi_phys, uint64_t kernel_stack_top) {
-    (void)mbi_phys;
+    parse_multiboot_cmdline64(multiboot_magic, mbi_phys);
     Hal64InitSerial();
     Hal64Puts("\n============================================================\n");
-    Hal64Puts("  Apex OS v0.4.0-rc1 (amd64 Graphical Server)\n");
-    Hal64Puts("  64-bit Long Mode | BGA 800x600x32 | Ring 3 CMD & GUIAPP\n");
+    Hal64Puts("  Apex OS v" APEX_VERSION_STRING " (" APEX_PREVIEW_LABEL ")\n");
+    Hal64Puts("  64-bit Long Mode | BGA 800x600x32 | Writable FAT32\n");
     Hal64Puts("============================================================\n");
     if (multiboot_magic == 0x2BADB002ULL) {
         Hal64Puts("[BOOT64] Multiboot v1 -> 4-level PML4 Long Mode verified.\n");
+    }
+    if (g_BootMode64 != APEX_BOOT_TEST) {
+        Hal64Puts("[RELEASE64] BOOT_MODE=");
+        Hal64Puts(boot_mode_name64(g_BootMode64));
+        Hal64Puts(" version=" APEX_VERSION_STRING "\n");
     }
 
     KiInitializeArch64(kernel_stack_top);
@@ -1737,16 +1886,31 @@ void KiSystemStartup64(uint64_t multiboot_magic, uint64_t mbi_phys, uint64_t ker
 
     Ke64YieldToNextThread();
 
-    if (NT_SUCCESS(AtaDriverEntry()) && NT_SUCCESS(Fat32DriverEntry())) {
-        mount_hive_and_exec_disk64();
+    BOOLEAN disk_ok = (NT_SUCCESS(AtaDriverEntry()) && NT_SUCCESS(Fat32DriverEntry()));
+    if (g_BootMode64 == APEX_BOOT_TEST) {
+        if (disk_ok) {
+            mount_hive_and_exec_disk64();
+        } else {
+            NTSTATUS exit_st = STATUS_UNSUCCESSFUL;
+            Ps64RunNativePeImage(g_NativePe64Image, sizeof(g_NativePe64Image), "native_hello64.exe", &exit_st);
+        }
     } else {
-        NTSTATUS exit_st = STATUS_UNSUCCESSFUL;
-        Ps64RunNativePeImage(g_NativePe64Image, sizeof(g_NativePe64Image), "native_hello64.exe", &exit_st);
+        /* Non-destructive boot: mount hive and verify required runtime files read-only. */
+        if (disk_ok) {
+            mount_hive_readonly64();
+        } else {
+            Hal64Puts("[RELEASE64] WARN: ATA/FAT32 disk not mounted; attach the v0.4.0 working disk image.\n");
+        }
+        ULONG miss_cnt = verify_release_runtime_files64();
+        g_BootAllTestsPass64 = (BOOLEAN)(disk_ok && miss_cnt == 0U);
+        Hal64InitPicAndPit(200U);
     }
 
-    /* Phase 8: BGA 800x600x32 Video Miniport, PS/2 Input, win32k.sys & SCM on amd64 */
+    /* BGA 800x600x32 Video Miniport, PS/2 Input, win32k.sys & SCM on amd64 */
     if (NT_SUCCESS(VideoMiniportInitialize(800U, 600U))) {
         Hal64Puts("[VIDEO64] BGA 800x600x32 linear framebuffer mapped at 0xFFFF900000000000.\n");
+    } else if (g_BootMode64 == APEX_BOOT_RELEASE) {
+        Hal64Puts("[RELEASE64] VIDEO_FALLBACK=headless (boot with -vga std for desktop)\n");
     }
     Ps2InitializeInput(800U, 600U);
     Win32kInitialize();
@@ -1755,6 +1919,28 @@ void KiSystemStartup64(uint64_t multiboot_magic, uint64_t mbi_phys, uint64_t ker
     ScmInitializeServices();
     ShellRegisterExternalLauncher(shell_launch_external_pe64);
 
+    if (g_BootMode64 == APEX_BOOT_RELEASE) {
+        ShellSetReleaseMode(TRUE);
+        if (VideoGetModeInfo()->HardwareBacked) {
+            Win32kShowSplashScreen();
+            Win32kCompositeDesktop();
+            ShellRunInteractiveDesktop();
+            if (!ShellGetLastExitClean()) {
+                g_BootAllTestsPass64 = FALSE;
+            }
+        }
+        Hal64Puts("[RELEASE64] SERIAL_FALLBACK_READY\n");
+        run_prompt64();
+    } else if (g_BootMode64 == APEX_BOOT_DIAG) {
+        ShellSetReleaseMode(TRUE);
+        if (VideoGetModeInfo()->HardwareBacked) {
+            Win32kShowSplashScreen();
+        }
+        Hal64Puts("[RELEASE64] DIAGNOSTIC_SHELL_READY version=" APEX_VERSION_STRING "\n");
+        run_prompt64();
+    }
+
+    ShellSetReleaseMode(FALSE);
     if (VideoGetModeInfo()->HardwareBacked) {
         Win32kShowSplashScreen();
         Win32kCompositeDesktop();
