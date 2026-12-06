@@ -32,10 +32,12 @@ static void wait_app_close(HWND w) {
             prev_mx = cur_mx;
             prev_my = cur_my;
         }
-        if (in->KeyPending) {
-            char k = in->LastKeyAscii;
-            in->KeyPending = FALSE;
-            if (k == 27 || k == 'q' || k == 'Q' || k == '\r' || k == '\n') break;
+        {
+            char k = 0;
+            BOOLEAN want_close = FALSE;
+            if (Ps2PopLegacyAppKey(&k, &want_close)) {
+                if (want_close || k == 27 || k == 'q' || k == 'Q' || k == '\r' || k == '\n') break;
+            }
         }
         if ((in->MouseButtons & 1U) && !(prev_btn & 1U)) {
             int reg = HIT_NONE;
@@ -54,9 +56,9 @@ static void wait_app_close(HWND w) {
 void AppRunSystemMonitor(void) {
     HWND w = Win32kCreateWindow("APEX SYSTEM INFO (DEMO)", 110, 90, 560, 210, WS_VISIBLE | WS_CAPTION);
     Win32kSetWindowTextLines(w,
-                             "APEX OS v0.4.0 - AMD64 Developer Preview (MIT)",
+                             "APEX OS v" APEX_VERSION_STRING " - AMD64 Developer Preview (MIT)",
                              "PE32+ DLLS: KERNEL32, MSVCRT, USER32, GDI32 (331 exports)",
-                             "NOTE: Qt5 and Wine runtimes are NOT bundled in v0.4.0");
+                             "NOTE: Qt5 and Wine runtimes are NOT bundled in v" APEX_VERSION_STRING);
     wait_app_close(w);
     Win32kDestroyWindow(w);
 }
@@ -74,7 +76,7 @@ void AppRunArchiveInspector(void) {
 void AppRunDocumentReader(void) {
     HWND w = Win32kCreateWindow("APEX LICENSE SUMMARY (DEMO)", 140, 120, 540, 200, WS_VISIBLE | WS_CAPTION);
     Win32kSetWindowTextLines(w,
-                             "APEX OS v0.4.0 - AMD64 Developer Preview (MIT)",
+                             "APEX OS v" APEX_VERSION_STRING " - AMD64 Developer Preview (MIT)",
                              "UTILITIES: md4c (MIT), zlib (Zlib), xxd (Vim)",
                              "ASSETS   : DejaVu Fonts, GNOME Adwaita Icons");
     wait_app_close(w);
@@ -107,10 +109,10 @@ void AppRunFossSuiteHub(void) {
             prev_mx = cur_mx;
             prev_my = cur_my;
         }
-        if (in->KeyPending) {
-            char k = in->LastKeyAscii;
-            in->KeyPending = FALSE;
-            if (k == 27 || k == 'q' || k == 'Q') break;
+        char k = 0;
+        BOOLEAN want_close = FALSE;
+        if (Ps2PopLegacyAppKey(&k, &want_close)) {
+            if (want_close || k == 27 || k == 'q' || k == 'Q') break;
             if (k == '1') { AppRunSystemMonitor(); dirty = TRUE; }
             else if (k == '2') { AppRunArchiveInspector(); dirty = TRUE; }
             else if (k == '3') { AppRunDocumentReader(); dirty = TRUE; }

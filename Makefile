@@ -324,6 +324,7 @@ C_SRCS := \
     apps/media_player_app.c \
     apps/games_app.c \
     apps/foss_suite_app.c \
+    apps/clock_app.c \
     net/ndis/ndis.c \
     net/tcpip/tcpip.c \
     termsrv/session.c \
@@ -648,6 +649,7 @@ C_SRCS := \
     apps/media_player_app.c \
     apps/games_app.c \
     apps/foss_suite_app.c \
+    apps/clock_app.c \
     net/ndis/ndis.c \
     net/tcpip/tcpip.c \
     com/com_abi.c \

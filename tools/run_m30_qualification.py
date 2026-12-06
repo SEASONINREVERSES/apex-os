@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """
-Apex OS v0.4.0 (AMD64 Developer Preview) — Exact-Media Qualification Harness (Milestone 30 / M30-D09).
+Apex OS v0.4.1 (AMD64 Developer Preview) — Exact-Media Qualification Harness (Milestone 30 / M30-D09).
 
 Tests the EXACT packaged user-facing VM bundle extracted as a user would
 into a directory whose path contains spaces:
   - M30-T10: SHA256SUMS + MANIFEST.json + .tar.gz / .zip parity + pristine template invariance
   - M30-T09: Launcher safety guards (space paths, separate work disk, no silent overwrite, --reset-disk requires --force, samefile refused, missing binary/media refused)
   - M30-T04 / T07 / T08: Default GRUB release boot (apex_mode=release) with ZERO QMP boot intervention,
-    no OOBE, no Winlogon, no password prompt, no destructive regression workloads, visible v0.4.0 identity
-  - M30-T11: APEX DOC STUDIO pipeline (GFM+ZLIB+XXD, tag 'v040ok'), Save C:\\M28, About v0.4.0 check,
+    no OOBE, no Winlogon, no password prompt, no destructive regression workloads, visible v0.4.1 identity
+  - M30-T11: APEX DOC STUDIO pipeline (GFM+ZLIB+XXD, tag 'v041ok'), Save C:\\M28, About v0.4.1 check,
     cold reboot & Reopen Saved verification + rootless fsck.fat -n + host mcopy/CRC-32/zlib oracle
   - M30-T05: Missing required runtime file (\\APEX\\EXTM28.EXE deleted on throwaway scratch copy)
     diagnosed cleanly via [RELEASE64] MISSING without crash, plus headless fallback check
@@ -50,7 +50,7 @@ from build_release_bundle import (  # noqa: E402
     verify_checksums_file,
 )
 
-M30_TAG = "v040ok"
+M30_TAG = "v041ok"
 M30_EXPECTED_NOTE = f"preset=1 tag={M30_TAG}\n".encode("ascii")
 M30_EXPECTED_HTM_LEN = 4915
 M30_EXPECTED_HTM_CRC = "62410B5E"
@@ -59,7 +59,19 @@ M30_EXPECTED_GZ_CRC = "8964B03E"
 M30_EXPECTED_HEX_LEN = 204
 M30_EXPECTED_HEX_CRC = "E08EA347"
 
-PT_MENU_ABOUT = (120, 523)  # Item 6 in release Start menu ("About v0.4.0")
+PT_MENU_ABOUT = (120, 523)  # Item 6 in release Start menu ("About v0.4.1")
+PT_DESKTOP_EMPTY = (400, 340)  # Clear desktop area for right-click context menu
+PT_CTX_CLOCK = (460, 381)      # Item 1 in context menu ("Clock & Date")
+
+
+def send_key_combo(qmp: m28.QmpClient, qcodes: list[str], delay: float = 0.04) -> None:
+    """Send a synchronized multi-key chord via QEMU input-send-event."""
+    for qc in qcodes:
+        qmp.execute("input-send-event", {"events": [m28.build_key_event(qc, True)]})
+        time.sleep(delay)
+    for qc in reversed(qcodes):
+        qmp.execute("input-send-event", {"events": [m28.build_key_event(qc, False)]})
+        time.sleep(delay)
 
 FORBIDDEN_RELEASE_MARKERS = [
     "[OOBE] WELCOME_READY",
@@ -77,13 +89,13 @@ FORBIDDEN_RELEASE_MARKERS = [
 
 
 def check_release_log_invariants(log_text: str, boot_label: str, expect_desktop: bool = True) -> None:
-    if "[RELEASE64] BOOT_MODE=release version=0.4.0" not in log_text:
-        raise AssertionError(f"{boot_label}: missing [RELEASE64] BOOT_MODE=release version=0.4.0")
+    if "[RELEASE64] BOOT_MODE=release version=0.4.1" not in log_text:
+        raise AssertionError(f"{boot_label}: missing [RELEASE64] BOOT_MODE=release version=0.4.1")
     if expect_desktop:
         if "[RELEASE64] RUNTIME_CHECK ok=10/10 missing=0" not in log_text:
             raise AssertionError(f"{boot_label}: missing [RELEASE64] RUNTIME_CHECK ok=10/10 missing=0")
-        if "[SHELL] RELEASE_DESKTOP_READY ver=0.4.0 wnd=2 missing=0" not in log_text:
-            raise AssertionError(f"{boot_label}: missing [SHELL] RELEASE_DESKTOP_READY ver=0.4.0 wnd=2 missing=0")
+        if "[SHELL] RELEASE_DESKTOP_READY ver=0.4.1 wnd=2 missing=0" not in log_text:
+            raise AssertionError(f"{boot_label}: missing [SHELL] RELEASE_DESKTOP_READY ver=0.4.1 wnd=2 missing=0")
     for bad in FORBIDDEN_RELEASE_MARKERS:
         if bad in log_text:
             raise AssertionError(f"{boot_label}: forbidden marker present in release boot: {bad!r}")
@@ -262,7 +274,7 @@ def run_headless_serial_boot(
             t_menu = min(deadline, time.monotonic() + 20.0)
             while time.monotonic() < t_menu:
                 txt = get_text()
-                if "Diagnostic Serial Shell" in txt or "GNU GRUB" in txt or "Apex OS v0.4.0" in txt:
+                if "Diagnostic Serial Shell" in txt or "GNU GRUB" in txt or "Apex OS v0.4.1" in txt:
                     time.sleep(0.15)
                     proc.stdin.write(grub_hotkey.encode("ascii"))
                     proc.stdin.flush()
@@ -327,9 +339,9 @@ def run_self_test() -> int:
     # Build synthetic saved-file oracle fixture using dummy data check + real check
     good_log = (
         "[BOOT64] Multiboot v1 -> 4-level PML4 Long Mode verified.\n"
-        "[RELEASE64] BOOT_MODE=release version=0.4.0\n"
+        "[RELEASE64] BOOT_MODE=release version=0.4.1\n"
         "[RELEASE64] RUNTIME_CHECK ok=10/10 missing=0\n"
-        "[SHELL] RELEASE_DESKTOP_READY ver=0.4.0 wnd=2 missing=0\n"
+        "[SHELL] RELEASE_DESKTOP_READY ver=0.4.1 wnd=2 missing=0\n"
         "[SHELL] READY wnd=2\n"
     )
     check_release_log_invariants(good_log, "st_good")
@@ -397,7 +409,7 @@ def run_live(args: argparse.Namespace) -> int:
         raise RuntimeError(f"Bundle tarball not found: {bundle_tar}")
 
     report: dict = {
-        "version": "0.4.0",
+        "version": "0.4.1",
         "bundle_tar": bundle_tar.name,
         "bundle_tar_sha256": sha256_file(bundle_tar),
         "checks": {},
@@ -406,7 +418,7 @@ def run_live(args: argparse.Namespace) -> int:
     with tempfile.TemporaryDirectory(prefix="apex_m30_qual_") as td:
         tdp = Path(td)
         # Extract into a path containing SPACES, exactly testing M30-T09
-        extract_root = tdp / "Apex OS v0.4.0 User Download"
+        extract_root = tdp / "Apex OS v0.4.1 User Download"
         extract_root.mkdir()
         with tarfile.open(bundle_tar, "r:gz") as tf:
             tf.extractall(extract_root)
@@ -417,7 +429,7 @@ def run_live(args: argparse.Namespace) -> int:
         # 1. M30-T10 checksum & manifest verification (+ .zip parity if supplied)
         n_sums = verify_checksums_file(bundle_dir / "SHA256SUMS", bundle_dir)
         manifest = json.loads((bundle_dir / "MANIFEST.json").read_text(encoding="utf-8"))
-        assert manifest["version"] == "0.4.0", f"Unexpected manifest version: {manifest['version']}"
+        assert manifest["version"] == "0.4.1", f"Unexpected manifest version: {manifest['version']}"
         zip_checked = False
         if args.bundle_zip:
             zp = Path(args.bundle_zip).resolve()
@@ -444,7 +456,7 @@ def run_live(args: argparse.Namespace) -> int:
         work_disk = Path(l_info["work_disk"])
         report["checks"]["M30-T09_launcher"] = {"status": "pass", **l_info}
 
-        # 3. Boot 1 — Default interactive release boot (NO QMP boot intervention!) + About v0.4.0 + DOC STUDIO save
+        # 3. Boot 1 — Default interactive release boot (NO QMP boot intervention!) + About v0.4.1 + DOC STUDIO save
         log_b1 = out_dir / "qemu_m30_boot1_release.log"
         b1 = m28.QemuSession(args.qemu, str(iso_path), str(work_disk), str(log_b1), args.timeout, "m30_b1")
         b1_failed = True
@@ -452,9 +464,9 @@ def run_live(args: argparse.Namespace) -> int:
             b1.start()
             assert b1.qmp is not None
             # Wait passively past 3s GRUB timeout — zero QMP intervention during boot!
-            b1.wait_for("[RELEASE64] BOOT_MODE=release version=0.4.0", timeout=35.0)
+            b1.wait_for("[RELEASE64] BOOT_MODE=release version=0.4.1", timeout=35.0)
             b1.wait_for("[RELEASE64] RUNTIME_CHECK ok=10/10 missing=0", timeout=25.0)
-            b1.wait_for("[SHELL] RELEASE_DESKTOP_READY ver=0.4.0 wnd=2 missing=0", timeout=30.0)
+            b1.wait_for("[SHELL] RELEASE_DESKTOP_READY ver=0.4.1 wnd=2 missing=0", timeout=30.0)
             b1.wait_for("[SHELL] READY wnd=2", timeout=15.0)
 
             mouse = m28.MouseDriver(b1.qmp, m28.ORIGIN_X, m28.ORIGIN_Y)
@@ -462,7 +474,7 @@ def run_live(args: argparse.Namespace) -> int:
             f0 = b1.qmp.screendump(str(out_dir / "m30_b1_desktop.ppm"))
             _, _, px0 = m28.parse_ppm_p6(f0)
 
-            # Open Start menu -> About v0.4.0 (verifies M30-D05 / D07 version surface)
+            # Open Start menu -> About v0.4.1 (verifies M30-D05 / D07 version surface)
             mouse.click(*m28.PT_START_BTN)
             b1.wait_for("[SHELL] START_MENU open=1", timeout=15.0)
             time.sleep(0.05)
@@ -470,7 +482,7 @@ def run_live(args: argparse.Namespace) -> int:
             _, sm_delta = m28.validate_start_menu(f1, px0)
 
             mouse.click(*PT_MENU_ABOUT)
-            b1.wait_for("[SHELL] ABOUT_OPEN ver=0.4.0", timeout=15.0)
+            b1.wait_for("[SHELL] ABOUT_OPEN ver=0.4.1", timeout=15.0)
             time.sleep(0.08)
             b1.qmp.screendump(str(out_dir / "m30_b1_about.ppm"))
             b1.qmp.tap_key("esc")
@@ -511,6 +523,38 @@ def run_live(args: argparse.Namespace) -> int:
             b1.wait_for("[SHELL] DESKTOP_RESTORED app=EXTM28.EXE clean=1", timeout=20.0)
             time.sleep(0.06)
 
+            # M30.1 (v0.4.1): Desktop right-click context menu -> Clock & Date -> Alt+F4
+            mouse.click(*PT_DESKTOP_EMPTY, button="right")
+            b1.wait_for("[SHELL] CTX_MENU open=1 x=400 y=340", timeout=15.0)
+            time.sleep(0.05)
+            b1.qmp.screendump(str(out_dir / "m30_b1_ctxmenu.ppm"))
+            mouse.click(*PT_CTX_CLOCK, button="left")
+            b1.wait_for("[SHELL] CTX_MENU item=1", timeout=15.0)
+            b1.wait_for("[SHELL] CLOCK_OPEN", timeout=15.0)
+            time.sleep(0.08)
+            b1.qmp.screendump(str(out_dir / "m30_b1_clock.ppm"))
+            send_key_combo(b1.qmp, ["alt", "f4"])
+            b1.wait_for("[SHELL] CLOCK_CLOSED", timeout=15.0)
+            time.sleep(0.06)
+
+            # M30.1 (v0.4.1): System key combos (Alt+Tab, Win / Ctrl+Esc, Ctrl+Alt+Del -> Esc)
+            send_key_combo(b1.qmp, ["alt", "tab"])
+            b1.wait_for("[SHELL] ALT_TAB hwnd=", timeout=15.0)
+            time.sleep(0.04)
+            b1.qmp.tap_key("meta_l", delay=0.04)
+            b1.wait_for("[SHELL] START_MENU open=1", timeout=15.0)
+            time.sleep(0.04)
+            send_key_combo(b1.qmp, ["ctrl", "esc"])
+            b1.wait_for("[SHELL] START_MENU open=0", timeout=15.0)
+            time.sleep(0.04)
+            send_key_combo(b1.qmp, ["ctrl", "alt", "delete"])
+            b1.wait_for("[SHELL] CAD_MENU_OPEN", timeout=15.0)
+            time.sleep(0.08)
+            b1.qmp.screendump(str(out_dir / "m30_b1_cad.ppm"))
+            b1.qmp.tap_key("esc", delay=0.04)
+            b1.wait_for("[SHELL] CAD_MENU_CLOSED action=0", timeout=15.0)
+            time.sleep(0.06)
+
             mouse.click(*m28.PT_START_BTN)
             b1.wait_for("[SHELL] START_MENU open=1", timeout=15.0)
             mouse.click(*m28.PT_MENU_EXIT)
@@ -518,7 +562,7 @@ def run_live(args: argparse.Namespace) -> int:
             b1.wait_for("[RELEASE64] SERIAL_FALLBACK_READY", timeout=15.0)
             b1.wait_for("apex64-krnl>", timeout=15.0)
             b1.send_serial("version\n")
-            b1.wait_for("Apex OS v0.4.0 (AMD64 Developer Preview) mode=release", timeout=10.0)
+            b1.wait_for("Apex OS v0.4.1 (AMD64 Developer Preview) mode=release", timeout=10.0)
             b1.send_serial("ci-exit\n")
             b1_failed = False
         finally:
@@ -537,9 +581,9 @@ def run_live(args: argparse.Namespace) -> int:
         try:
             b2.start()
             assert b2.qmp is not None
-            b2.wait_for("[RELEASE64] BOOT_MODE=release version=0.4.0", timeout=35.0)
+            b2.wait_for("[RELEASE64] BOOT_MODE=release version=0.4.1", timeout=35.0)
             b2.wait_for("[RELEASE64] RUNTIME_CHECK ok=10/10 missing=0", timeout=25.0)
-            b2.wait_for("[SHELL] RELEASE_DESKTOP_READY ver=0.4.0 wnd=2 missing=0", timeout=30.0)
+            b2.wait_for("[SHELL] RELEASE_DESKTOP_READY ver=0.4.1 wnd=2 missing=0", timeout=30.0)
             b2.wait_for("[SHELL] READY wnd=2", timeout=15.0)
 
             mouse2 = m28.MouseDriver(b2.qmp, m28.ORIGIN_X, m28.ORIGIN_Y)
@@ -620,15 +664,16 @@ def run_live(args: argparse.Namespace) -> int:
         rc4, b4_text = run_headless_serial_boot(
             args.qemu, iso_path, diag_disk, log_b4, args.timeout,
             grub_hotkey="d",
-            commands_after_prompt=["version", "release-check", "ci-exit"],
+            commands_after_prompt=["version", "clock", "release-check", "ci-exit"],
         )
         if rc4 != 33:
             raise AssertionError(f"M30 Boot 4 (diag mode) expected ci-exit 33, got {rc4}")
         for req_d in (
-            "[RELEASE64] BOOT_MODE=diag version=0.4.0",
+            "[RELEASE64] BOOT_MODE=diag version=0.4.1",
             "[RELEASE64] RUNTIME_CHECK ok=10/10 missing=0",
-            "[RELEASE64] DIAGNOSTIC_SHELL_READY version=0.4.0",
-            "Apex OS v0.4.0 (AMD64 Developer Preview) mode=diag",
+            "[RELEASE64] DIAGNOSTIC_SHELL_READY version=0.4.1",
+            "Apex OS v0.4.1 (AMD64 Developer Preview) mode=diag",
+            "[CLOCK] ",
         ):
             if req_d not in b4_text:
                 raise AssertionError(f"M30 Boot 4 missing expected diagnostic marker: {req_d!r}")
@@ -654,9 +699,9 @@ def run_live(args: argparse.Namespace) -> int:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Qualify exact packaged Apex OS v0.4.0 VM release bundle.")
-    ap.add_argument("--bundle-tar", help="Path to apex-os-v0.4.0-amd64.tar.gz")
-    ap.add_argument("--bundle-zip", help="Optional path to apex-os-v0.4.0-amd64.zip for parity verification")
+    ap = argparse.ArgumentParser(description="Qualify exact packaged Apex OS v0.4.1 VM release bundle.")
+    ap.add_argument("--bundle-tar", help="Path to apex-os-v0.4.1-amd64.tar.gz")
+    ap.add_argument("--bundle-zip", help="Optional path to apex-os-v0.4.1-amd64.zip for parity verification")
     ap.add_argument("--out-dir", default="build/amd64/m30-qual", help="Directory for logs, PPMs, and JSON report")
     ap.add_argument("--qemu", default="qemu-system-x86_64", help="QEMU binary")
     ap.add_argument("--timeout", type=float, default=120.0, help="Per-boot timeout in seconds")

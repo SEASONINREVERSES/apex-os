@@ -53,7 +53,7 @@ void AppRunSettingsTab(int initial_tab) {
             /* Titlebar */
             EngFillGradientH(wx + 2, wy + 2, ww - 4, 24, th->TitleActiveLeft, th->TitleActiveRight);
             EngDrawIcon16(wx + 8, wy + 6, ApexIconSystem);
-            EngDrawTextFont(wx + 28, wy + 8, "Apex OS v0.4.0 - Control Panel", ApexFontUiBold, th->TitleText);
+            EngDrawTextFont(wx + 28, wy + 8, "Apex OS v" APEX_VERSION_STRING " - Control Panel", ApexFontUiBold, th->TitleText);
 
             /* Close button */
             LONG cx = wx + ww - 24, cy = wy + 5;
@@ -128,7 +128,7 @@ void AppRunSettingsTab(int initial_tab) {
                 EngDrawTextFont(px + 140, py + 100, prof->ComputerName, ApexFontUiRegular, th->ClientText);
                 if (is_rel) {
                     EngDrawTextFont(px + 16, py + 144, "Persistent accounts and password authentication", ApexFontUiRegular, th->ClientText);
-                    EngDrawTextFont(px + 16, py + 164, "are not implemented in v0.4.0.", ApexFontUiRegular, th->ClientText);
+                    EngDrawTextFont(px + 16, py + 164, "are not implemented in v" APEX_VERSION_STRING ".", ApexFontUiRegular, th->ClientText);
                     EngDrawTextFont(px + 16, py + 194, "Prototype setup wizard is disabled in release mode.", ApexFontUiRegular, th->ClientText);
                     EngDrawTextFont(px + 16, py + 214, "No OS installer is included; save work to FAT32.", ApexFontUiRegular, th->ClientText);
                 } else {
@@ -146,7 +146,7 @@ void AppRunSettingsTab(int initial_tab) {
                 EngDrawTextFont(px + 24, py + 162, "bga_vbe.sys  [RUNNING]  Start=1 (800x600)", ApexFontMono, th->ClientText);
                 EngDrawTextFont(px + 24, py + 182, "win32k.sys   [RUNNING]  Start=1 (GUI/GDI)", ApexFontMono, th->ClientText);
             } else {
-                EngDrawTextFont(px + 16, py + 14, "Apex OS v0.4.0 - AMD64 Developer Preview", ApexFontUiBold, th->ClientText);
+                EngDrawTextFont(px + 16, py + 14, "Apex OS v" APEX_VERSION_STRING " - AMD64 Developer Preview", ApexFontUiBold, th->ClientText);
                 EngDrawApexLogo(px + 370, py + 46, 1, th->WindowFrameBg, th->AccentColor);
                 EngDrawTextFont(px + 16, py + 48, "Version      : " APEX_VERSION_STRING " (" APEX_PREVIEW_LABEL ")", ApexFontUiRegular, th->ClientText);
                 EngDrawTextFont(px + 16, py + 72, "Architecture : AMD64 (x86-64); i386 frozen at v0.2.38c", ApexFontUiRegular, th->ClientText);
@@ -175,14 +175,17 @@ void AppRunSettingsTab(int initial_tab) {
             prev_my = cur_my;
         }
 
+        if (Ps2HasSecureAttention()) { running = FALSE; break; }
         ULONG kind = 0U;
         while ((kind = Ps2PeekNextInputKind()) != 0U) {
             if (kind == 2U) {
                 ULONG vk = 0, sc = 0;
                 char k = 0;
-                if (!Ps2PopKeyEvent(&vk, &sc, &k)) break;
+                UCHAR mods = 0;
+                if (!Ps2PopKeyEventEx(&vk, &sc, &k, &mods)) break;
                 (void)sc;
-                if (k == 27 || vk == 0x1BU) { running = FALSE; break; }
+                if ((k == 27 || vk == 0x1BU) && (mods & PS2_MOD_CTRL) == 0U) { running = FALSE; break; }
+                if (vk == 0x73U && (mods & PS2_MOD_ALT) != 0U) { running = FALSE; break; }
                 if (k >= '1' && k <= '5') { active_tab = (int)(k - '1'); dirty = TRUE; }
             } else if (kind == 1U) {
                 LONG mx = 0, my = 0;

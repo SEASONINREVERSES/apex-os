@@ -32,7 +32,7 @@ void Win32kShowSplashScreen(void) {
     EngDrawApexLogo(w / 2, h / 2 - 72, 3, 0xFF1E293BU, th->AccentColor);
 
     /* 4. Honest static release identity (no simulated progress bar) */
-    EngDrawText(w / 2 - 64,  h / 2 - 4,  "APEX OS V0.4.0",          0xFFFFFFFFU, 0);
+    EngDrawText(w / 2 - 64,  h / 2 - 4,  "APEX OS V" APEX_VERSION_STRING,          0xFFFFFFFFU, 0);
 #ifdef __x86_64__
     EngDrawText(w / 2 - 104, h / 2 + 18, "AMD64 DEVELOPER PREVIEW", 0xFF94A3B8U, 0);
 #else

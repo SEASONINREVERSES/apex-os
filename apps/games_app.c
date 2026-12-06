@@ -173,10 +173,10 @@ static void run_minesweeper(void) {
             prev_my = cur_my;
         }
 
-        if (in->KeyPending) {
-            char k = in->LastKeyAscii;
-            in->KeyPending = FALSE;
-            if (k == 27) break;
+        {
+            char k = 0;
+            BOOLEAN want_close = FALSE;
+            if (Ps2PopLegacyAppKey(&k, &want_close) && (want_close || k == 27)) break;
         }
 
         BOOLEAN lclick = ((in->MouseButtons & 1U) != 0) && ((prev_btn & 1U) == 0);
@@ -321,10 +321,10 @@ static void run_snake(void) {
             prev_my = cur_my;
         }
 
-        if (in->KeyPending) {
-            char k = in->LastKeyAscii;
-            in->KeyPending = FALSE;
-            if (k == 27) break;
+        char k = 0;
+        BOOLEAN want_close = FALSE;
+        if (Ps2PopLegacyAppKey(&k, &want_close)) {
+            if (want_close || k == 27) break;
             if ((k == 'w' || k == 'W') && dy != 1)  { dx = 0; dy = -1; }
             if ((k == 's' || k == 'S') && dy != -1) { dx = 0; dy = 1; }
             if ((k == 'a' || k == 'A') && dx != 1)  { dx = -1; dy = 0; }
@@ -447,10 +447,10 @@ static void run_tictactoe(void) {
             prev_my = cur_my;
         }
 
-        if (in->KeyPending) {
-            char k = in->LastKeyAscii;
-            in->KeyPending = FALSE;
-            if (k == 27) break;
+        {
+            char k = 0;
+            BOOLEAN want_close = FALSE;
+            if (Ps2PopLegacyAppKey(&k, &want_close) && (want_close || k == 27)) break;
         }
         BOOLEAN lclick = ((in->MouseButtons & 1U) != 0) && ((prev_btn & 1U) == 0);
         if (lclick) {
@@ -548,10 +548,10 @@ void AppRunGamesHub(void) {
             prev_my = cur_my;
         }
 
-        if (in->KeyPending) {
-            char k = in->LastKeyAscii;
-            in->KeyPending = FALSE;
-            if (k == 27) break;
+        char k = 0;
+        BOOLEAN want_close = FALSE;
+        if (Ps2PopLegacyAppKey(&k, &want_close)) {
+            if (want_close || k == 27) break;
             if (k == '1') { run_minesweeper(); dirty = TRUE; }
             if (k == '2') { run_snake(); dirty = TRUE; }
             if (k == '3') { run_tictactoe(); dirty = TRUE; }

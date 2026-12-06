@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """
-Apex OS v0.4.0 (AMD64 Developer Preview) — VM Release Bundle Builder (Milestone 30 / M30-D06).
+Apex OS v0.4.1 (AMD64 Developer Preview) — VM Release Bundle Builder (Milestone 30 / M30-D06).
 
 Produces a complete, self-contained, checksum-verified VM release bundle:
-  - apex-os-v0.4.0-amd64.iso            (GRUB2 3-entry boot ISO; default apex_mode=release)
-  - apex-os-v0.4.0-disk-template.img    (pristine 16 MiB MBR+FAT32 release runtime disk)
+  - apex-os-v0.4.1-amd64.iso            (GRUB2 3-entry boot ISO; default apex_mode=release)
+  - apex-os-v0.4.1-disk-template.img    (pristine 16 MiB MBR+FAT32 release runtime disk)
   - launch-apex-os.sh                   (tested Linux/POSIX QEMU launcher; spaces-in-paths safe)
   - launch-apex-os.bat                  (Windows convenience launcher; untested on Windows in CI)
   - QUICKSTART.md                       (end-user verify/extract/launch/DOC STUDIO guide)
@@ -15,9 +15,9 @@ Produces a complete, self-contained, checksum-verified VM release bundle:
   - SHA256SUMS                          (sha256sum -c compatible manifest)
 
 And packages the exact qualified directory into:
-  - apex-os-v0.4.0-amd64.tar.gz
-  - apex-os-v0.4.0-amd64.zip            (stdlib zipfile; preserves +x mode bits)
-  - apex-os-v0.4.0-SHA256SUMS.txt       (top-level asset & archive checksums)
+  - apex-os-v0.4.1-amd64.tar.gz
+  - apex-os-v0.4.1-amd64.zip            (stdlib zipfile; preserves +x mode bits)
+  - apex-os-v0.4.1-SHA256SUMS.txt       (top-level asset & archive checksums)
 
 Supports --self-test without requiring grub-mkrescue or qemu-system-x86_64.
 """
@@ -38,7 +38,7 @@ import tempfile
 import zipfile
 from pathlib import Path
 
-VERSION = "0.4.0"
+VERSION = "0.4.1"
 BUNDLE_NAME = f"apex-os-v{VERSION}-amd64"
 ISO_NAME = f"{BUNDLE_NAME}.iso"
 DISK_NAME = f"apex-os-v{VERSION}-disk-template.img"
@@ -69,7 +69,7 @@ SOFTWARE.
 """
 
 NOTICES_TEXT = """\
-Apex OS v0.4.0 (AMD64 Developer Preview) — Third-Party Attribution Notices
+Apex OS v0.4.1 (AMD64 Developer Preview) — Third-Party Attribution Notices
 =========================================================================
 
 Apex OS itself is licensed under the MIT License (see LICENSE).
@@ -99,11 +99,11 @@ commit pins, and source SHA-256 digests are recorded in THIRD_PARTY_LICENSES.md.
 5. GNOME Adwaita Icons (compiled 16x16 and 24x24 ARGB icon pack)
    License  : LGPL-3.0 or CC BY-SA 3.0 (GNOME Project)
 
-Note: Qt 5 and Wine runtimes are NOT included in Apex OS v0.4.0.
+Note: Qt 5 and Wine runtimes are NOT included in Apex OS v0.4.1.
 """
 
 DISK_README_BYTES = (
-    b"Apex OS v0.4.0 (AMD64 Developer Preview)\r\n"
+    b"Apex OS v0.4.1 (AMD64 Developer Preview)\r\n"
     b"Clean-room MIT NT-inspired 64-bit operating system.\r\n"
     b"\r\n"
     b"Featured application: \\APEX\\EXTM28.EXE (APEX DOC STUDIO)\r\n"
@@ -122,17 +122,17 @@ terminal_output console serial
 set timeout=3
 set default=0
 
-menuentry "Apex OS v0.4.0 (AMD64 Developer Preview)" --hotkey=r {
+menuentry "Apex OS v0.4.1 (AMD64 Developer Preview)" --hotkey=r {
     multiboot /boot/apex_krnl64.elf apex_mode=release
     boot
 }
 
-menuentry "Apex OS v0.4.0 (Diagnostic Serial Shell)" --hotkey=d {
+menuentry "Apex OS v0.4.1 (Diagnostic Serial Shell)" --hotkey=d {
     multiboot /boot/apex_krnl64.elf apex_mode=diag
     boot
 }
 
-menuentry "Apex OS v0.4.0 (Internal Regression Mode)" --hotkey=t {
+menuentry "Apex OS v0.4.1 (Internal Regression Mode)" --hotkey=t {
     multiboot /boot/apex_krnl64.elf apex_mode=test
     boot
 }
@@ -140,7 +140,7 @@ menuentry "Apex OS v0.4.0 (Internal Regression Mode)" --hotkey=t {
 
 LAUNCHER_SH = """\
 #!/usr/bin/env bash
-# Apex OS v0.4.0 (AMD64 Developer Preview) — Tested QEMU Launcher (Linux / POSIX)
+# Apex OS v0.4.1 (AMD64 Developer Preview) — Tested QEMU Launcher (Linux / POSIX)
 #
 # Safety guarantees:
 #   - Safe with directory and file paths containing spaces.
@@ -151,11 +151,11 @@ LAUNCHER_SH = """\
 unset BASH_ENV
 set -euo pipefail
 
-VERSION="0.4.0"
+VERSION="0.4.1"
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 
-ISO_PATH="${SCRIPT_DIR}/apex-os-v0.4.0-amd64.iso"
-TEMPLATE_DISK="${SCRIPT_DIR}/apex-os-v0.4.0-disk-template.img"
+ISO_PATH="${SCRIPT_DIR}/apex-os-v0.4.1-amd64.iso"
+TEMPLATE_DISK="${SCRIPT_DIR}/apex-os-v0.4.1-disk-template.img"
 WORK_DISK="${SCRIPT_DIR}/apex-os-work.img"
 QEMU_BIN="${APEX_QEMU_BIN:-qemu-system-x86_64}"
 MEMORY="256M"
@@ -174,7 +174,7 @@ usage() {
     cat << 'USAGE_EOF'
 Usage: ./launch-apex-os.sh [OPTIONS]
 
-Launch Apex OS v0.4.0 (AMD64 Developer Preview) in QEMU using a separate
+Launch Apex OS v0.4.1 (AMD64 Developer Preview) in QEMU using a separate
 writable copy of the pristine FAT32 disk template.
 
 Options:
@@ -387,7 +387,7 @@ exec "${CMD[@]}"
 
 LAUNCHER_BAT = """\
 @echo off
-REM Apex OS v0.4.0 (AMD64 Developer Preview) — Windows QEMU Launcher
+REM Apex OS v0.4.1 (AMD64 Developer Preview) — Windows QEMU Launcher
 REM NOTE: Provided for convenience. Untested on a Windows host in automated CI;
 REM       Linux x86_64 (launch-apex-os.sh) is the CI-qualified host environment.
 setlocal EnableExtensions
@@ -395,8 +395,8 @@ setlocal EnableExtensions
 set "SCRIPT_DIR=%~dp0"
 if "%SCRIPT_DIR:~-1%"=="\\" set "SCRIPT_DIR=%SCRIPT_DIR:~0,-1%"
 
-set "ISO_PATH=%SCRIPT_DIR%\\apex-os-v0.4.0-amd64.iso"
-set "TEMPLATE_DISK=%SCRIPT_DIR%\\apex-os-v0.4.0-disk-template.img"
+set "ISO_PATH=%SCRIPT_DIR%\\apex-os-v0.4.1-amd64.iso"
+set "TEMPLATE_DISK=%SCRIPT_DIR%\\apex-os-v0.4.1-disk-template.img"
 set "WORK_DISK=%SCRIPT_DIR%\\apex-os-work.img"
 set "MEMORY=256M"
 set "QEMU_BIN=qemu-system-x86_64"
@@ -482,7 +482,7 @@ endlocal
 """
 
 QUICKSTART_MD = """\
-# Apex OS v0.4.0 — Quick Start (AMD64 Developer Preview)
+# Apex OS v0.4.1 — Quick Start (AMD64 Developer Preview)
 
 **Release type:** Developer preview (VM image only — no bare-metal installer).  
 **Tested host environment:** Linux `x86_64` with QEMU (`qemu-system-x86_64`). A Windows `.bat` launcher is included for convenience but is not tested on a Windows host in CI.
@@ -506,17 +506,17 @@ Install `qemu-system-x86_64` (for example `sudo apt install qemu-system-x86` on 
 ```
 
 What the launcher does:
-- Copies `apex-os-v0.4.0-disk-template.img` to a separate writable `apex-os-work.img` on first launch and prints its exact path.
-- Never modifies `apex-os-v0.4.0-disk-template.img`.
+- Copies `apex-os-v0.4.1-disk-template.img` to a separate writable `apex-os-work.img` on first launch and prints its exact path.
+- Never modifies `apex-os-v0.4.1-disk-template.img`.
 - Reuses your existing `apex-os-work.img` on subsequent boots so saved work persists.
 - Handles directory paths containing spaces.
 - To reset your working disk intentionally, run `./launch-apex-os.sh --reset-disk --force`.
 
-At the 3-second GRUB menu, leave the default selection alone (`Apex OS v0.4.0 (AMD64 Developer Preview)`). It boots directly to the graphical desktop — no setup wizard, no password prompt, and no automatic regression test writes.
+At the 3-second GRUB menu, leave the default selection alone (`Apex OS v0.4.1 (AMD64 Developer Preview)`). It boots directly to the graphical desktop — no setup wizard, no password prompt, and no automatic regression test writes.
 
 ## 3. Try the featured application (**APEX DOC STUDIO**)
 
-1. Wait for the desktop (`APEX OS v0.4.0` in the bottom-right taskbar badge).
+1. Wait for the desktop (`APEX v0.4.1` badge and clickable `HH:MM` UTC clock chip in the bottom-right taskbar).
 2. Click **APEX** (bottom-left Start button).
 3. Click **Doc Studio (PE64)** to launch `\\APEX\\EXTM28.EXE`.
 4. Select the second preset row (`GFM+ZLIB+XXD`), click the tag box, and type a short note (for example `hello`).
@@ -526,7 +526,7 @@ At the 3-second GRUB menu, leave the default selection alone (`Apex OS v0.4.0 (A
    - `XXD.EXE` (`vim v9.1.1616`, Vim) formats a 48-byte hex header preview (`204 B`).
 6. Click **Save C:\\M28** to persist `DOC.HTM`, `DOC.GZ`, `HDR.HEX`, `NOTE.TXT`, and `STATE.TXT` to your writable FAT32 working disk.
 7. Close DOC STUDIO with its `[X]` button.
-8. Check the version surface anytime via **APEX → About v0.4.0**.
+8. Check the version surface anytime via **APEX → About v0.4.1**.
 
 ## 4. Restart and verify persistence
 
@@ -538,7 +538,8 @@ At the 3-second GRUB menu, leave the default selection alone (`Apex OS v0.4.0 (A
 
 ## 5. Diagnostic serial shell & troubleshooting
 
-- **Diagnostic boot:** Press `d` at the 3-second GRUB menu (`apex_mode=diag`) to reach `apex64-krnl>` without launching the desktop. Useful commands: `version`, `release-check`, `ls`, `mem`, `disk`, `gui-release`, `shutdown`.
+- **Desktop shortcuts & menus (v0.4.1):** Right-click the desktop (or press `Menu` / `Shift+F10`) for the 6-item context menu (`Doc Studio`, `Clock & Date`, `Control Panel`, `Next Wallpaper`, `Toggle Grid`, `Refresh Desktop`). Click the taskbar `HH:MM` UTC chip for the analog/digital CMOS RTC Clock & stopwatch. Key combos: `Win` or `Ctrl+Esc` (toggle Start menu), `Alt+Tab` (cycle desktop shell windows; modal built-in and PE64 apps still block until closed), `Alt+F4` (close active window or send `WM_CLOSE` to PE64 apps), `Ctrl+Alt+Del` (security dialog with System Info, Clock, Exit to Serial, ACPI Reboot/Shutdown; sends `WM_CLOSE` if a PE64 app is focused).
+- **Diagnostic boot:** Press `d` at the 3-second GRUB menu (`apex_mode=diag`) to reach `apex64-krnl>` without launching the desktop. Useful commands: `version`, `clock`, `release-check`, `ls`, `mem`, `disk`, `gui-release`, `shutdown`.
 - **Headless host:** Run `./launch-apex-os.sh --headless` to boot straight to the serial console fallback.
 - **Missing files on disk:** Boot checks 10 required runtime files under `\\APEX\\` and logs `[RELEASE64] MISSING path=...` on COM1 if any are missing. Reset your working disk with `--reset-disk --force` (discards saved files).
 - **Demo built-ins:** Desktop shortcuts marked with `*` and Start menu items labeled `(Demo)` are simple in-kernel demo apps; networking uses a software loopback stub without live internet access.
@@ -928,7 +929,7 @@ def build_bundle(
             "fsck_fat_status": fsck_status,
             "required_runtime_files_checked_at_boot": 10,
             "entries": disk_entries_built,
-            "readme_diff_from_regression": "Release disk writes honest v0.4.0 README.TXT; regression disk keeps legacy README.TXT layout.",
+            "readme_diff_from_regression": "Release disk writes honest v0.4.1 README.TXT; regression disk keeps legacy README.TXT layout.",
             "omitted_regression_only_files": omitted_from_release,
             "release_only_files": release_only,
         },
@@ -995,7 +996,7 @@ def run_self_test(repo_root: Path) -> int:
         assert n_top == 4, f"Expected 4 top-level checksums, got {n_top}"
 
         # 2. Extract .tar.gz into a directory whose path contains spaces
-        space_tar_dir = tdp / "Apex OS Test Dir v0.4.0 (tar)"
+        space_tar_dir = tdp / "Apex OS Test Dir v0.4.1 (tar)"
         space_tar_dir.mkdir()
         with tarfile.open(info["tar_gz"], "r:gz") as tf:
             tf.extractall(space_tar_dir)
@@ -1004,7 +1005,7 @@ def run_self_test(repo_root: Path) -> int:
         assert n_inner == 9, f"Expected 9 inner checksums, got {n_inner}"
 
         # 3. Extract .zip into a directory with spaces and verify exact byte parity + +x bit
-        space_zip_dir = tdp / "Apex OS Test Dir v0.4.0 (zip)"
+        space_zip_dir = tdp / "Apex OS Test Dir v0.4.1 (zip)"
         space_zip_dir.mkdir()
         with zipfile.ZipFile(info["zip"], "r") as zf:
             sh_info = zf.getinfo(f"{BUNDLE_NAME}/launch-apex-os.sh")
@@ -1089,10 +1090,10 @@ def run_self_test(repo_root: Path) -> int:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Build Apex OS v0.4.0 VM release bundle.")
+    ap = argparse.ArgumentParser(description="Build Apex OS v0.4.1 VM release bundle.")
     ap.add_argument("--repo-root", default=".", help="Path to apex-os repository root")
     ap.add_argument("--build-dir", default="build/amd64", help="Path to built AMD64 artifacts")
-    ap.add_argument("--out-dir", default="build/amd64/release-v0.4.0", help="Output directory for release bundle")
+    ap.add_argument("--out-dir", default="build/amd64/release-v0.4.1", help="Output directory for release bundle")
     ap.add_argument("--no-require-fsck", action="store_true", help="Allow skipping fsck.fat if unavailable")
     ap.add_argument("--self-test", action="store_true", help="Run offline bundle & launcher self-test")
     args = ap.parse_args()

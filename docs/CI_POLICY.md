@@ -5,7 +5,8 @@ This policy governs `.github/workflows/ci.yml` for the **Milestone 29 / `v0.4.0`
 - **Latest verified CI baseline:** **`v0.3.5-m28`** (commit `4421aa4`, [Run #87](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47623642065/job/146000082684) — **`26` passed, `2` skipped** (`qemu-system-i386` Step 10 + freeze-tag Step 25, both gated on `workflow_dispatch`), **`0` failed**; job `3m 5s`, workflow `3m 8s`, `6` uploaded artifacts: `m20` `74.8 KB`, `m21` `116 KB`, `m23` `180 KB`, `m26` `177 KB`, `m28` `438 KB`, `qemu-guest-logs` `7.8 KB`).
 - **Prior verified baselines:** `v0.3.4-m27` (`eaffab9`, [Run #84](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47594243951/job/145907414005), `25/1/0`, `3m 53s` wf / `3m 49s` job), `v0.3.3-m26` (`37fbf62`, [Run #79](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47577476149/job/145853999553), `23/1/0`, `3m 50s` wf / `3m 47s` job), `v0.3.2-m25` (`2c5e846`, [Run #75](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47555551138/job/145784847620#step:41:1), `21/1/0`, `2m 58s`), `v0.3.1-m24` (`dd49763`, [Run #72](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47546778262/job/145757052359), `20/1/0`, `3m 15s`), `v0.3.0-m23` (`f64f32d`, [Run #71](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47539760515/job/145735136798), `19/1/0`, `3m 13s`), `v0.2.39-m22` (`f1b8414`, [Run #70](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47535333407)), and frozen i386 baseline `v0.2.38c` (`42b154e`, [Run #69](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47526285424/job/145693444952), `17/17` steps, `2m 57s`).
 - **Verified M29 RC1 CI run (`v0.4.0-rc1`, commit `1a9725d`):** [Run #91](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47635646610) ([job](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47635646610/job/146038055725)) — **`28` passed, `2` skipped, `0` failed** (`3m 35s` job / `3m 40s` workflow, `7` artifacts).
-- **M30 candidate CI run (`v0.4.0` untagged):** Pending push. Adds exact-media bundle build (`tools/build_release_bundle.py`) and 4-boot qualification (`tools/run_m30_qualification.py` + `verify_qemu_log.sh --m30`), uploading `m30-release-bundle` and `m30-qualification-artifacts`. **Note:** Wholesale CI tier restructuring is deferred to **Milestone 31** and has **not** been performed in `v0.4.0`.
+- **Verified M30 `v0.4.0` CI runs:** [Run #92](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47649768873) (`ebf019b`, `31/2/0`, `3m 46s` job) and [Run #93](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47656629110) (`26a8cb7`, `31/2/0`, `3m 47s` job / `3m 51s` wf, `9` artifacts incl. `11.5 MB` `m30-release-bundle`).
+- **M30.1 (`v0.4.1` untagged — planned roadmap deviation):** Pending push. Extends Boot 1 QMP qualification with right-click context menu → Clock app → `Alt+F4`, `Alt+Tab`, `Win`/`Ctrl+Esc`, `Ctrl+Alt+Del` → `Esc`, and Boot 4 `clock` serial command, plus `12/12` M30/M30.1 log mutations. Wholesale CI tier restructuring remains deferred to **Milestone 31**.
 
 ## 1. M29 / `v0.4.0` Policy Matrix (Matches `.github/workflows/ci.yml`)
 
@@ -67,11 +68,11 @@ This policy governs `.github/workflows/ci.yml` for the **Milestone 29 / `v0.4.0`
 | **M29 sentinel & temp-cleanup oracle verifier** | `tools/run_m29_hardening.py --self-test` | **Yes** | **`6/6`** |
 | **M30 VM bundle, space-path & launcher safety verifier** | `tools/build_release_bundle.py --self-test` | **Yes** | **`9/9`** |
 | **M30 exact-media qualification oracle verifier** | `tools/run_m30_qualification.py --self-test` | **Yes** | **`6/6`** |
-| **M30 release/missing/diag 4-boot log verifier** | `tools/verify_qemu_log.sh --m30-self-test` | **Yes** | **`10/10`** |
+| **M30/M30.1 release/missing/diag 4-boot log verifier** | `tools/verify_qemu_log.sh --m30-self-test` | **Yes** | **`12/12`** |
 | i386 PAE+NX log verifier | `tools/verify_qemu_log.sh --i386-self-test` | Manual `workflow_dispatch` / freeze script | `4/4` |
 | i386 CPU fallback log verifier | `tools/verify_qemu_log.sh --i386-fallbacks-self-test` | Manual `workflow_dispatch` / freeze script | `5/5` |
-| **Subtotal automatic on every `main` push/PR** | | | **`171/171`** |
-| **Total negative mutations / self-tests in repository** | | | **`180/180`** |
+| **Subtotal automatic on every `main` push/PR** | | | **`173/173`** |
+| **Total negative mutations / self-tests in repository** | | | **`182/182`** |
 
 ## 4. Historical M28 Reassessment Record (`qemu-system-i386` Retirement)
 

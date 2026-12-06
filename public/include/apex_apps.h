@@ -25,4 +25,20 @@ void AppRunArchiveInspector(void);
 void AppRunDocumentReader(void);
 void AppRunFossSuiteHub(void);
 
+/* Milestone 30.1 (v0.4.1): CMOS RTC Clock & Ctrl+Alt+Del Security Dialog */
+typedef struct _APEX_RTC_TIME {
+    USHORT  Year;
+    UCHAR   Month;
+    UCHAR   Day;
+    UCHAR   Weekday; /* 0=Sun .. 6=Sat */
+    UCHAR   Hour;
+    UCHAR   Minute;
+    UCHAR   Second;
+    BOOLEAN Valid;
+} APEX_RTC_TIME;
+
+void HalReadRtcTime(APEX_RTC_TIME *out);
+void AppRunClockApp(void);
+int  AppRunSecurityDialog(void);
+
 #endif /* APEX_APPS_H */

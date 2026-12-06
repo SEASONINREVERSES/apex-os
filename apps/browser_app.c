@@ -36,7 +36,7 @@ static PCSTR get_page_html(PCSTR url) {
     if (str_eq(url, "apex://docs")) {
         return
             "<h1>Apex Technical Documentation</h1>"
-            "<p>Apex OS v0.4.0 is a clean-room AMD64 Developer Preview (MIT).</p>"
+            "<p>Apex OS v" APEX_VERSION_STRING " is a clean-room AMD64 Developer Preview (MIT).</p>"
             "<h2>Core Subsystems</h2>"
             "<li>Kernel: 4-level PML4 AMD64 (i386 frozen at v0.2.38c)</li>"
             "<li>Storage: FAT32 + TJF ($MFT USA fixups + ARIES WAL)</li>"
@@ -58,7 +58,7 @@ static PCSTR get_page_html(PCSTR url) {
     if (str_eq(url, "apex://about")) {
         return
             "<h1>About Apex Web Browser</h1>"
-            "<p>Built-in offline HTML demo viewer for Apex OS v0.4.0.</p>"
+            "<p>Built-in offline HTML demo viewer for Apex OS v" APEX_VERSION_STRING ".</p>"
             "<li>Supports h1, h2, p, li, pre, and clickable hyperlinks</li>"
             "<li>Rendered with FOSS DejaVu Sans, Bold, and Mono fonts</li>"
             "<a href=\"apex://home\">[Return to Start Page]</a>";
@@ -66,7 +66,7 @@ static PCSTR get_page_html(PCSTR url) {
     /* Default: apex://home */
     return
         "<h1>Welcome to Apex Web Browser</h1>"
-        "<p>Offline built-in hypertext demo viewer for Apex OS v0.4.0.</p>"
+        "<p>Offline built-in hypertext demo viewer for Apex OS v" APEX_VERSION_STRING ".</p>"
         "<h2>Quick Bookmarks</h2>"
         "<a href=\"apex://docs\">[Apex Architecture & Subsystem Docs]</a>"
         "<a href=\"apex://network\">[Network Stack & Gateway HTTP Probe]</a>"
@@ -245,10 +245,10 @@ void AppRunWebBrowser(void) {
             prev_my = cur_my;
         }
 
-        if (in->KeyPending) {
-            char k = in->LastKeyAscii;
-            in->KeyPending = FALSE;
-            if (k == 27) break;
+        {
+            char k = 0;
+            BOOLEAN want_close = FALSE;
+            if (Ps2PopLegacyAppKey(&k, &want_close) && (want_close || k == 27)) break;
         }
 
         BOOLEAN ldown = (in->MouseButtons & 1U) != 0;

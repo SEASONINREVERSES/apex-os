@@ -1928,7 +1928,8 @@ static BOOLEAN gui64_drain_ps2_input_locked(uint32_t pidx) {
             if (g_GuiMsgQ64[pidx].Count >= APEX64_GUI_MSG_CAP) break;
             ULONG vk = 0, sc = 0;
             char ch = 0;
-            if (!Ps2PopKeyEvent(&vk, &sc, &ch)) break;
+            UCHAR mods = 0;
+            if (!Ps2PopKeyEventEx(&vk, &sc, &ch, &mods)) break;
             (void)ch;
             HWND target = g_GuiFocusHwnd64[pidx];
             if (target != 0 && !gui64_find_wnd(pidx, target)) {
@@ -1936,11 +1937,25 @@ static BOOLEAN gui64_drain_ps2_input_locked(uint32_t pidx) {
                 g_GuiFocusHwnd64[pidx] = 0;
             }
             if (target != 0) {
-                uint64_t lp = ((uint64_t)(sc & 0xFFU) << 16) | 1ULL;
-                gui64_push_msg(pidx, target, WM_KEYDOWN, (uint64_t)vk, lp);
+                if (vk == 0x73U && (mods & PS2_MOD_ALT) != 0U) {
+                    gui64_push_msg(pidx, target, WM_CLOSE, 0ULL, 0ULL);
+                } else {
+                    uint64_t lp = ((uint64_t)(sc & 0xFFU) << 16) | 1ULL;
+                    gui64_push_msg(pidx, target, WM_KEYDOWN, (uint64_t)vk, lp);
+                }
             }
         } else {
             break;
+        }
+    }
+    if (Ps2ConsumeSecureAttention()) {
+        HWND target = g_GuiFocusHwnd64[pidx];
+        if (target != 0 && !gui64_find_wnd(pidx, target)) {
+            target = 0;
+            g_GuiFocusHwnd64[pidx] = 0;
+        }
+        if (target != 0 && g_GuiMsgQ64[pidx].Count < APEX64_GUI_MSG_CAP) {
+            gui64_push_msg(pidx, target, WM_CLOSE, 0ULL, 0ULL);
         }
     }
     return need_recomp;

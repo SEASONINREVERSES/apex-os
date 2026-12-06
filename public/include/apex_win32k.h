@@ -63,12 +63,19 @@ NTSTATUS         VideoMiniportInitialize(ULONG width, ULONG height);
 PVIDEO_MODE_INFO VideoGetModeInfo(void);
 
 /* PS/2 Keyboard & Mouse Input Driver */
+#define PS2_MOD_SHIFT  0x01U
+#define PS2_MOD_CTRL   0x02U
+#define PS2_MOD_ALT    0x04U
+#define PS2_MOD_SUPER  0x08U
+#define PS2_MOD_CAPS   0x10U
+
 typedef struct _INPUT_STATE {
     LONG    MouseX;
     LONG    MouseY;
     UCHAR   MouseButtons;
     char    LastKeyAscii;
     BOOLEAN KeyPending;
+    UCHAR   Modifiers;
 } INPUT_STATE, *PINPUT_STATE;
 
 void         Ps2InitializeInput(ULONG screen_w, ULONG screen_h);
@@ -76,6 +83,11 @@ void         Ps2HandleKeyboardIrq(void);
 void         Ps2HandleMouseIrq(void);
 PINPUT_STATE Ps2GetInputState(void);
 BOOLEAN      Ps2PopKeyEvent(ULONG *out_vk, ULONG *out_scancode, char *out_ascii);
+BOOLEAN      Ps2PopKeyEventEx(ULONG *out_vk, ULONG *out_scancode, char *out_ascii, UCHAR *out_mods);
+UCHAR        Ps2GetModifiers(void);
+BOOLEAN      Ps2HasSecureAttention(void);
+BOOLEAN      Ps2ConsumeSecureAttention(void);
+BOOLEAN      Ps2PopLegacyAppKey(char *out_ascii, BOOLEAN *out_close);
 void         Ps2FlushKeyQueue(void);
 BOOLEAN      Ps2PopMouseEvent(LONG *out_x, LONG *out_y, UCHAR *out_buttons, UCHAR *out_changed);
 ULONG        Ps2PeekNextInputKind(void);
@@ -95,8 +107,12 @@ void     Win32kSetWindowTextLines(HWND hwnd, PCSTR l1, PCSTR l2, PCSTR l3);
 void     Win32kMoveWindow(HWND hwnd, LONG new_x, LONG new_y);
 void     Win32kBringToFront(HWND hwnd);
 HWND     Win32kHitTest(LONG mx, LONG my, int *out_region, LONG *out_rel_x, LONG *out_rel_y);
+HWND     Win32kCycleActiveWindow(void);
 void     Win32kSetStartMenuOpen(BOOLEAN open);
 BOOLEAN  Win32kIsStartMenuOpen(void);
+void     Win32kSetContextMenu(BOOLEAN open, LONG x, LONG y);
+BOOLEAN  Win32kIsContextMenuOpen(void);
+BOOLEAN  Win32kGetContextMenuRect(LONG *out_x, LONG *out_y, LONG *out_w, LONG *out_h);
 void     Win32kPostMessage(HWND hwnd, ULONG msg, ULONG wparam, ULONG lparam);
 BOOLEAN  Win32kPeekMessage(PMSG out_msg);
 void     Win32kCompositeDesktop(void);

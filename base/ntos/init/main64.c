@@ -18,6 +18,7 @@
 #include "apex_win32k.h"
 #include "apex_theme.h"
 #include "apex_oobe.h"
+#include "apex_apps.h"
 #include "arch/amd64/apex_arch64.h"
 #include "native_pe64_image.h"
 #include "preempt64_test_image.h"
@@ -1494,13 +1495,47 @@ static void run_prompt64(void) {
         if (str_eq(line, "help")) {
             Hal64Puts("Commands:\n");
             Hal64Puts("  Apps   : cmd, guiapp, gui-release, gui (regression), splash, theme\n");
-            Hal64Puts("  Info   : version, release-check, oobe (prototype), setup (dry-run)\n");
+            Hal64Puts("  Info   : version, clock, release-check, oobe (prototype), setup (dry-run)\n");
             Hal64Puts("  Core   : mem, kpcr, threads, ob, lpc, scm, win32k, shutdown, reboot\n");
             Hal64Puts("  Server : io, disk, ls, reg, sec-test, tjf-test, net, ping, eventlog, sessions\n");
         } else if (str_eq(line, "version")) {
             Hal64Puts("Apex OS v" APEX_VERSION_STRING " (" APEX_PREVIEW_LABEL ") mode=");
             Hal64Puts(boot_mode_name64(g_BootMode64));
             Hal64Puts("\n");
+        } else if (str_eq(line, "clock")) {
+            static const char *kDays[7] = { "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat" };
+            APEX_RTC_TIME rtc;
+            HalReadRtcTime(&rtc);
+            if (rtc.Valid) {
+                char buf[36];
+                buf[0]  = (char)('0' + ((rtc.Year / 1000U) % 10U));
+                buf[1]  = (char)('0' + ((rtc.Year / 100U)  % 10U));
+                buf[2]  = (char)('0' + ((rtc.Year / 10U)   % 10U));
+                buf[3]  = (char)('0' + (rtc.Year % 10U));
+                buf[4]  = '-';
+                buf[5]  = (char)('0' + (rtc.Month / 10U));
+                buf[6]  = (char)('0' + (rtc.Month % 10U));
+                buf[7]  = '-';
+                buf[8]  = (char)('0' + (rtc.Day / 10U));
+                buf[9]  = (char)('0' + (rtc.Day % 10U));
+                buf[10] = ' ';
+                buf[11] = (char)('0' + (rtc.Hour / 10U));
+                buf[12] = (char)('0' + (rtc.Hour % 10U));
+                buf[13] = ':';
+                buf[14] = (char)('0' + (rtc.Minute / 10U));
+                buf[15] = (char)('0' + (rtc.Minute % 10U));
+                buf[16] = ':';
+                buf[17] = (char)('0' + (rtc.Second / 10U));
+                buf[18] = (char)('0' + (rtc.Second % 10U));
+                buf[19] = '\0';
+                Hal64Puts("[CLOCK] ");
+                Hal64Puts(buf);
+                Hal64Puts(" UTC (");
+                Hal64Puts(kDays[rtc.Weekday % 7U]);
+                Hal64Puts(")\n");
+            } else {
+                Hal64Puts("[CLOCK] RTC read unavailable\n");
+            }
         } else if (str_eq(line, "release-check")) {
             (void)verify_release_runtime_files64();
         } else if (str_eq(line, "gui-release")) {
@@ -1899,7 +1934,7 @@ void KiSystemStartup64(uint64_t multiboot_magic, uint64_t mbi_phys, uint64_t ker
         if (disk_ok) {
             mount_hive_readonly64();
         } else {
-            Hal64Puts("[RELEASE64] WARN: ATA/FAT32 disk not mounted; attach the v0.4.0 working disk image.\n");
+            Hal64Puts("[RELEASE64] WARN: ATA/FAT32 disk not mounted; attach the v" APEX_VERSION_STRING " working disk image.\n");
         }
         ULONG miss_cnt = verify_release_runtime_files64();
         g_BootAllTestsPass64 = (BOOLEAN)(disk_ok && miss_cnt == 0U);

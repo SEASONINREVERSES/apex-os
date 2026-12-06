@@ -10,6 +10,7 @@
 #include "apex_wallpaper.h"
 #include "apex_apps.h"
 #include "apex_eventlog.h"
+#include "apex_tjf.h"
 
 #ifndef STATUS_NOT_SUPPORTED
 #define STATUS_NOT_SUPPORTED ((NTSTATUS)0xC00000BBL)
@@ -230,16 +231,16 @@ static void fmt_missing_line(char *dst, SIZE_T max_len, ULONG missing) {
 }
 
 static HWND open_release_welcome(void) {
-    HWND w = Win32kCreateWindow("APEX OS V0.4.0 - WELCOME", 40, 40, 370, 170, WS_VISIBLE | WS_CAPTION);
+    HWND w = Win32kCreateWindow("APEX OS V" APEX_VERSION_STRING " - WELCOME", 40, 40, 370, 170, WS_VISIBLE | WS_CAPTION);
     Win32kSetWindowTextLines(w,
-                             "AMD64 DEVELOPER PREVIEW (V0.4.0)",
+                             "AMD64 DEVELOPER PREVIEW (V" APEX_VERSION_STRING ")",
                              "START -> DOC STUDIO (PE64) TO BEGIN",
-                             "SAMPLE: C:\\APEX\\M27DOC.MD | *DEMO APP");
+                             "RIGHT-CLICK DESKTOP | WIN / ALT+TAB / CAD");
     return w;
 }
 
 static HWND open_release_status(void) {
-    HWND w = Win32kCreateWindow("SYSTEM STATUS - V0.4.0", 430, 60, 330, 170, WS_VISIBLE | WS_CAPTION);
+    HWND w = Win32kCreateWindow("SYSTEM STATUS - V" APEX_VERSION_STRING, 430, 60, 330, 170, WS_VISIBLE | WS_CAPTION);
     char rt_line[64];
     if (!Fat32IsMounted()) {
         build_prefixed(rt_line, sizeof(rt_line), "RUNTIME : ", "DISK NOT MOUNTED (SEE LOG)");
@@ -357,18 +358,28 @@ void ShellRunInteractiveDesktop(void) {
     Ps2FlushMouseQueue();
     Ps2ResetMousePosition(400, 300);
     Win32kSetStartMenuOpen(FALSE);
+    Win32kSetContextMenu(FALSE, 0, 0);
+    (void)Ps2ConsumeSecureAttention();
     Win32kCompositeDesktop();
 
     PINPUT_STATE in  = Ps2GetInputState();
     HWND  drag_hwnd  = 0;
     LONG  drag_off_x = 0;
     LONG  drag_off_y = 0;
+    LONG  sw         = (LONG)vm->Width;
     LONG  ty         = (LONG)vm->Height - 30;
     LONG  prev_mx    = in->MouseX;
     LONG  prev_my    = in->MouseY;
     BOOLEAN dirty    = FALSE;
     BOOLEAN running  = TRUE;
     BOOLEAN all_clean = TRUE;
+    int last_rtc_min = -1;
+    ULONGLONG last_rtc_tick = KeQuerySystemTicks();
+    if (g_ShellReleaseMode) {
+        APEX_RTC_TIME init_rtc;
+        HalReadRtcTime(&init_rtc);
+        if (init_rtc.Valid) last_rtc_min = (int)init_rtc.Minute;
+    }
 
     if (g_ShellReleaseMode) {
         HalDisplayString("[SHELL] RELEASE_DESKTOP_READY ver=" APEX_VERSION_STRING " wnd=");
@@ -382,27 +393,237 @@ void ShellRunInteractiveDesktop(void) {
     HalDisplayString("\n");
 
     while (running) {
+        if (Ps2ConsumeSecureAttention()) {
+            Win32kSetStartMenuOpen(FALSE);
+            Win32kSetContextMenu(FALSE, 0, 0);
+            Win32kCompositeDesktop();
+            int cad_act = AppRunSecurityDialog();
+            Ps2FlushKeyQueue();
+            Ps2FlushMouseQueue();
+            Win32kCompositeDesktop();
+            prev_mx = in->MouseX;
+            prev_my = in->MouseY;
+            dirty   = FALSE;
+            HalDisplayString("[SHELL] CAD_MENU_CLOSED action=");
+            HalPrintDec((ULONG)cad_act);
+            HalDisplayString("\n");
+            if (cad_act == 1) {
+                HalDisplayString("[SHELL] ABOUT_OPEN ver=" APEX_VERSION_STRING "\n");
+                AppRunSettingsTab(4);
+                Ps2FlushKeyQueue();
+                Ps2FlushMouseQueue();
+                Win32kCompositeDesktop();
+                HalDisplayString("[SHELL] ABOUT_CLOSED\n");
+            } else if (cad_act == 2) {
+                AppRunClockApp();
+                Ps2FlushKeyQueue();
+                Ps2FlushMouseQueue();
+                Win32kCompositeDesktop();
+                HalDisplayString("[SHELL] CLOCK_CLOSED\n");
+            } else if (cad_act == 3) {
+                running = FALSE;
+                break;
+            } else if (cad_act == 4) {
+                HalDisplayString("[SHELL] ACPI_REBOOT\n");
+                AcpiRebootSystem();
+            } else if (cad_act == 5) {
+                HalDisplayString("[SHELL] ACPI_SHUTDOWN\n");
+                AcpiShutdownSystem();
+            }
+            prev_mx = in->MouseX;
+            prev_my = in->MouseY;
+            continue;
+        }
+
+        if (g_ShellReleaseMode) {
+            ULONGLONG now_t = KeQuerySystemTicks();
+#ifdef __x86_64__
+            ULONGLONG poll_iv = 200ULL;
+#else
+            ULONGLONG poll_iv = 100ULL;
+#endif
+            if (now_t - last_rtc_tick >= poll_iv) {
+                last_rtc_tick = now_t;
+                APEX_RTC_TIME cur_rtc;
+                HalReadRtcTime(&cur_rtc);
+                if (cur_rtc.Valid && (int)cur_rtc.Minute != last_rtc_min) {
+                    last_rtc_min = (int)cur_rtc.Minute;
+                    dirty = TRUE;
+                }
+            }
+        }
+
         ULONG kind = 0U;
         while ((kind = Ps2PeekNextInputKind()) != 0U) {
+            if (Ps2HasSecureAttention()) break;
             if (kind == 2U) {
                 ULONG vk = 0, sc = 0;
                 char k = 0;
-                if (!Ps2PopKeyEvent(&vk, &sc, &k)) break;
+                UCHAR mods = 0;
+                if (!Ps2PopKeyEventEx(&vk, &sc, &k, &mods)) break;
                 (void)sc;
-                if (k == 27 || vk == 0x1BU) { running = FALSE; break; }
-                if (k == 't' || k == 'T') { ThemeCycleNext(); dirty = TRUE; }
-                if (k == 'w' || k == 'W') { WallpaperCycleNext(); dirty = TRUE; }
-                if (!g_ShellReleaseMode && (k == 'a' || k == 'A')) { AppRunFossSuiteHub(); dirty = TRUE; }
+                if (vk == 0x5BU || (vk == 0x1BU && (mods & PS2_MOD_CTRL) != 0U)) {
+                    /* Win / Super key or Ctrl+Esc toggles Start menu */
+                    if (Win32kIsContextMenuOpen()) {
+                        Win32kSetContextMenu(FALSE, 0, 0);
+                    }
+                    BOOLEAN next_open = !Win32kIsStartMenuOpen();
+                    Win32kSetStartMenuOpen(next_open);
+                    Win32kCompositeDesktop();
+                    prev_mx = in->MouseX;
+                    prev_my = in->MouseY;
+                    dirty   = FALSE;
+                    HalDisplayString(next_open ? "[SHELL] START_MENU open=1\n" : "[SHELL] START_MENU open=0\n");
+                } else if (vk == 0x5DU || (vk == 0x79U && (mods & PS2_MOD_SHIFT) != 0U)) {
+                    /* Menu (Apps) key or Shift+F10 opens desktop context menu at cursor */
+                    Win32kSetStartMenuOpen(FALSE);
+                    Win32kSetContextMenu(TRUE, in->MouseX, in->MouseY);
+                    LONG cmx = 0, cmy = 0;
+                    Win32kGetContextMenuRect(&cmx, &cmy, NULL, NULL);
+                    Win32kCompositeDesktop();
+                    prev_mx = in->MouseX;
+                    prev_my = in->MouseY;
+                    dirty   = FALSE;
+                    HalDisplayString("[SHELL] CTX_MENU open=1 x=");
+                    HalPrintDec((ULONG)cmx);
+                    HalDisplayString(" y=");
+                    HalPrintDec((ULONG)cmy);
+                    HalDisplayString("\n");
+                } else if (vk == 0x09U && (mods & PS2_MOD_ALT) != 0U) {
+                    /* Alt+Tab cycles active desktop shell windows */
+                    Win32kSetStartMenuOpen(FALSE);
+                    Win32kSetContextMenu(FALSE, 0, 0);
+                    HWND nw = Win32kCycleActiveWindow();
+                    Win32kCompositeDesktop();
+                    prev_mx = in->MouseX;
+                    prev_my = in->MouseY;
+                    dirty   = FALSE;
+                    HalDisplayString("[SHELL] ALT_TAB hwnd=");
+                    HalPrintDec((ULONG)nw);
+                    HalDisplayString("\n");
+                } else if (vk == 0x73U && (mods & PS2_MOD_ALT) != 0U) {
+                    /* Alt+F4 closes the active (or topmost) desktop shell window */
+                    Win32kSetStartMenuOpen(FALSE);
+                    Win32kSetContextMenu(FALSE, 0, 0);
+                    HWND tw = Win32kGetActiveWindow();
+                    if (tw == 0) tw = Win32kGetTopmostWindow();
+                    if (tw != 0) {
+                        Win32kDestroyWindow(tw);
+                        if (tw == w_exp) w_exp = 0;
+                        if (tw == w_tsk) w_tsk = 0;
+                        if (tw == w_scm) w_scm = 0;
+                    }
+                    Win32kCompositeDesktop();
+                    prev_mx = in->MouseX;
+                    prev_my = in->MouseY;
+                    dirty   = FALSE;
+                    HalDisplayString("[SHELL] ALT_F4 hwnd=");
+                    HalPrintDec((ULONG)tw);
+                    HalDisplayString("\n");
+                } else if (k == 27 || vk == 0x1BU) {
+                    if (Win32kIsContextMenuOpen()) {
+                        Win32kSetContextMenu(FALSE, 0, 0);
+                        Win32kCompositeDesktop();
+                        prev_mx = in->MouseX;
+                        prev_my = in->MouseY;
+                        dirty   = FALSE;
+                        HalDisplayString("[SHELL] CTX_MENU open=0\n");
+                    } else if (Win32kIsStartMenuOpen()) {
+                        Win32kSetStartMenuOpen(FALSE);
+                        Win32kCompositeDesktop();
+                        prev_mx = in->MouseX;
+                        prev_my = in->MouseY;
+                        dirty   = FALSE;
+                        HalDisplayString("[SHELL] START_MENU open=0\n");
+                    } else {
+                        running = FALSE;
+                        break;
+                    }
+                } else if ((mods & (PS2_MOD_CTRL | PS2_MOD_ALT)) == 0U) {
+                    if (k == 't' || k == 'T') { ThemeCycleNext(); dirty = TRUE; }
+                    if (k == 'w' || k == 'W') { WallpaperCycleNext(); dirty = TRUE; }
+                    if (!g_ShellReleaseMode && (k == 'a' || k == 'A')) { AppRunFossSuiteHub(); dirty = TRUE; }
+                }
             } else if (kind == 1U) {
                 LONG mx = 0, my = 0;
                 UCHAR btn = 0, chg = 0;
                 if (!Ps2PopMouseEvent(&mx, &my, &btn, &chg)) break;
 
                 BOOLEAN l_press = ((chg & 1U) != 0U) && ((btn & 1U) != 0U);
+                BOOLEAN r_press = ((chg & 2U) != 0U) && ((btn & 2U) != 0U);
                 BOOLEAN l_down  = ((btn & 1U) != 0U);
 
-                if (l_press) {
+                if (r_press && my < ty) {
+                    drag_hwnd = 0;
+                    Win32kSetStartMenuOpen(FALSE);
+                    Win32kSetContextMenu(TRUE, mx, my);
+                    LONG cmx = 0, cmy = 0;
+                    Win32kGetContextMenuRect(&cmx, &cmy, NULL, NULL);
+                    Win32kCompositeDesktop();
+                    prev_mx = in->MouseX;
+                    prev_my = in->MouseY;
+                    dirty   = FALSE;
+                    HalDisplayString("[SHELL] CTX_MENU open=1 x=");
+                    HalPrintDec((ULONG)cmx);
+                    HalDisplayString(" y=");
+                    HalPrintDec((ULONG)cmy);
+                    HalDisplayString("\n");
+                } else if (l_press) {
                     dirty = TRUE;
+                    BOOLEAN ctx_handled = FALSE;
+                    if (Win32kIsContextMenuOpen()) {
+                        LONG cmx = 0, cmy = 0, cmw = 0, cmh = 0;
+                        Win32kGetContextMenuRect(&cmx, &cmy, &cmw, &cmh);
+                        if (mx >= cmx && mx < cmx + cmw && my >= cmy && my < cmy + cmh) {
+                            LONG rel_y = my - (cmy + 6);
+                            int citem = (rel_y >= 0) ? (int)(rel_y / 25) : -1;
+                            Win32kSetContextMenu(FALSE, 0, 0);
+                            if (citem >= 0 && citem < 6) {
+                                HalDisplayString("[SHELL] CTX_MENU item=");
+                                HalPrintDec((ULONG)citem);
+                                HalDisplayString("\n");
+                                if (citem == 0) {
+                                    if (!dispatch_external_from_shell("\\APEX\\EXTM28.EXE", FALSE, w_exp)) {
+                                        all_clean = FALSE;
+                                    }
+                                    prev_mx = in->MouseX;
+                                    prev_my = in->MouseY;
+                                    dirty   = FALSE;
+                                } else if (citem == 1) {
+                                    Win32kCompositeDesktop();
+                                    AppRunClockApp();
+                                    Ps2FlushKeyQueue();
+                                    Ps2FlushMouseQueue();
+                                    Win32kCompositeDesktop();
+                                    prev_mx = in->MouseX;
+                                    prev_my = in->MouseY;
+                                    dirty   = FALSE;
+                                    HalDisplayString("[SHELL] CLOCK_CLOSED\n");
+                                } else if (citem == 2) {
+                                    Win32kCompositeDesktop();
+                                    AppRunSettingsControlPanel();
+                                    Ps2FlushKeyQueue();
+                                    Ps2FlushMouseQueue();
+                                    dirty = TRUE;
+                                } else if (citem == 3) {
+                                    WallpaperCycleNext();
+                                    dirty = TRUE;
+                                } else if (citem == 4) {
+                                    WallpaperSetGridEnabled(WallpaperIsGridEnabled() ? FALSE : TRUE);
+                                    dirty = TRUE;
+                                } else if (citem == 5) {
+                                    dirty = TRUE;
+                                }
+                            }
+                            ctx_handled = TRUE;
+                        } else {
+                            Win32kSetContextMenu(FALSE, 0, 0);
+                            HalDisplayString("[SHELL] CTX_MENU open=0\n");
+                        }
+                    }
+                    if (ctx_handled) {
+                        break;
+                    }
                     if (mx >= 4 && mx <= 80 && my >= ty + 5) {
                         BOOLEAN next_open = !Win32kIsStartMenuOpen();
                         Win32kSetStartMenuOpen(next_open);
@@ -411,6 +632,19 @@ void ShellRunInteractiveDesktop(void) {
                         prev_my = in->MouseY;
                         dirty   = FALSE;
                         HalDisplayString(next_open ? "[SHELL] START_MENU open=1\n" : "[SHELL] START_MENU open=0\n");
+                    } else if (g_ShellReleaseMode && mx >= sw - 62 && mx <= sw - 6 &&
+                               my >= ty + 5 && my <= ty + 25) {
+                        Win32kSetStartMenuOpen(FALSE);
+                        Win32kCompositeDesktop();
+                        AppRunClockApp();
+                        Ps2FlushKeyQueue();
+                        Ps2FlushMouseQueue();
+                        Win32kCompositeDesktop();
+                        prev_mx = in->MouseX;
+                        prev_my = in->MouseY;
+                        dirty   = FALSE;
+                        HalDisplayString("[SHELL] CLOCK_CLOSED\n");
+                        break;
                     } else if (Win32kIsStartMenuOpen() && mx >= 4 && mx <= 214 &&
                                my >= ty - 234 && my < ty) {
                         LONG rel_y = my - (ty - 226);
@@ -519,6 +753,7 @@ void ShellRunInteractiveDesktop(void) {
     }
 
     Win32kSetStartMenuOpen(FALSE);
+    Win32kSetContextMenu(FALSE, 0, 0);
     if (w_exp) Win32kDestroyWindow(w_exp);
     if (w_tsk) Win32kDestroyWindow(w_tsk);
     if (w_scm) Win32kDestroyWindow(w_scm);

@@ -9,12 +9,23 @@
 #define PS2_KEY_Q_CAP   32U
 #define PS2_MOUSE_Q_CAP 64U
 
+#define RAW_MOD_LSHIFT  0x0001U
+#define RAW_MOD_RSHIFT  0x0002U
+#define RAW_MOD_LCTRL   0x0004U
+#define RAW_MOD_RCTRL   0x0008U
+#define RAW_MOD_LALT    0x0010U
+#define RAW_MOD_RALT    0x0020U
+#define RAW_MOD_LSUPER  0x0040U
+#define RAW_MOD_RSUPER  0x0080U
+#define RAW_MOD_CAPSHLD 0x0100U
+
 typedef struct _PS2_KEY_EVT {
     ULONG Vk;
     ULONG Scancode;
     ULONG Seq;
     char  Ascii;
-    char  Pad[3];
+    UCHAR Modifiers;
+    char  Pad[2];
 } PS2_KEY_EVT;
 
 typedef struct _PS2_MOUSE_EVT {
@@ -31,6 +42,10 @@ static LONG               g_ScreenW = 800;
 static LONG               g_ScreenH = 600;
 static uint8_t            g_MouseCycle = 0;
 static BOOLEAN            g_KeyExtPrefix = FALSE;
+static uint16_t           g_ModRaw = 0;
+static UCHAR              g_Modifiers = 0;
+static BOOLEAN            g_CapsLock = FALSE;
+static volatile BOOLEAN   g_SecureAttentionPending = FALSE;
 static uint8_t            g_MousePacket[3];
 static volatile ULONG     g_KeyHead = 0;
 static volatile ULONG     g_KeyTail = 0;
@@ -52,6 +67,32 @@ static inline void ps2_irq_restore(uintptr_t flags) {
     __asm__ __volatile__ ("push %0\n\tpopf" :: "r"(flags) : "memory", "cc");
 }
 
+static void ps2_recompute_modifiers(void) {
+    UCHAR m = 0U;
+    if ((g_ModRaw & (RAW_MOD_LSHIFT | RAW_MOD_RSHIFT)) != 0U) m |= PS2_MOD_SHIFT;
+    if ((g_ModRaw & (RAW_MOD_LCTRL  | RAW_MOD_RCTRL))  != 0U) m |= PS2_MOD_CTRL;
+    if ((g_ModRaw & (RAW_MOD_LALT   | RAW_MOD_RALT))   != 0U) m |= PS2_MOD_ALT;
+    if ((g_ModRaw & (RAW_MOD_LSUPER | RAW_MOD_RSUPER)) != 0U) m |= PS2_MOD_SUPER;
+    if (g_CapsLock)                                           m |= PS2_MOD_CAPS;
+    g_Modifiers = m;
+    g_Input.Modifiers = m;
+}
+
+static void ps2_enqueue_key(ULONG vk, ULONG scancode, char ascii, UCHAR mods) {
+    if (vk == 0U || g_KeyCount >= PS2_KEY_Q_CAP) return;
+    ULONG t = g_KeyTail;
+    g_InputSeq = g_InputSeq + 1U;
+    g_KeyQueue[t].Vk        = vk;
+    g_KeyQueue[t].Scancode  = scancode;
+    g_KeyQueue[t].Seq       = g_InputSeq;
+    g_KeyQueue[t].Ascii     = ascii;
+    g_KeyQueue[t].Modifiers = mods;
+    g_KeyQueue[t].Pad[0]    = 0;
+    g_KeyQueue[t].Pad[1]    = 0;
+    g_KeyTail  = (t + 1U) % PS2_KEY_Q_CAP;
+    g_KeyCount = g_KeyCount + 1U;
+}
+
 static const char g_ScancodeTable[128] = {
     0,  27, '1','2','3','4','5','6','7','8','9','0','-','=', '\b',
     '\t','q','w','e','r','t','y','u','i','o','p','[',']','\n', 0,
@@ -59,15 +100,25 @@ static const char g_ScancodeTable[128] = {
     'z','x','c','v','b','n','m',',','.','/', 0, '*', 0, ' '
 };
 
-static ULONG scancode_to_vk(uint8_t sc, char ascii) {
+static const char g_ScancodeShiftTable[128] = {
+    0,  27, '!','@','#','$','%','^','&','*','(',')','_','+', '\b',
+    '\t','Q','W','E','R','T','Y','U','I','O','P','{','}','\n', 0,
+    'A','S','D','F','G','H','J','K','L',':','"','~', 0, '|',
+    'Z','X','C','V','B','N','M','<','>','?', 0, '*', 0, ' '
+};
+
+static ULONG scancode_to_vk(uint8_t sc, char base_ascii) {
     if (sc == 0x01U) return 0x1BU; /* VK_ESCAPE */
     if (sc == 0x1CU) return 0x0DU; /* VK_RETURN */
     if (sc == 0x0EU) return 0x08U; /* VK_BACK */
     if (sc == 0x0FU) return 0x09U; /* VK_TAB */
     if (sc == 0x39U) return 0x20U; /* VK_SPACE */
-    if (ascii >= 'a' && ascii <= 'z') return (ULONG)(ascii - ('a' - 'A'));
-    if (ascii >= '0' && ascii <= '9') return (ULONG)ascii;
-    return (ULONG)(uint8_t)ascii;
+    if (sc >= 0x3BU && sc <= 0x44U) return 0x70U + (ULONG)(sc - 0x3BU); /* VK_F1..VK_F10 */
+    if (sc == 0x57U) return 0x7AU; /* VK_F11 */
+    if (sc == 0x58U) return 0x7BU; /* VK_F12 */
+    if (base_ascii >= 'a' && base_ascii <= 'z') return (ULONG)(base_ascii - ('a' - 'A'));
+    if (base_ascii >= '0' && base_ascii <= '9') return (ULONG)base_ascii;
+    return (ULONG)(uint8_t)base_ascii;
 }
 
 static void ps2_wait_write(void) {
@@ -127,13 +178,18 @@ void Ps2ResetMousePosition(LONG x, LONG y) {
 void Ps2InitializeInput(ULONG screen_w, ULONG screen_h) {
     g_ScreenW = (LONG)screen_w;
     g_ScreenH = (LONG)screen_h;
-    g_Input.MouseX       = g_ScreenW / 2;
-    g_Input.MouseY       = g_ScreenH / 2;
-    g_Input.MouseButtons = 0;
-    g_Input.LastKeyAscii = 0;
-    g_Input.KeyPending   = FALSE;
-    g_MouseCycle         = 0;
-    g_InputSeq           = 0;
+    g_Input.MouseX           = g_ScreenW / 2;
+    g_Input.MouseY           = g_ScreenH / 2;
+    g_Input.MouseButtons     = 0;
+    g_Input.LastKeyAscii     = 0;
+    g_Input.KeyPending       = FALSE;
+    g_Input.Modifiers        = 0;
+    g_ModRaw                 = 0;
+    g_Modifiers              = 0;
+    g_CapsLock               = FALSE;
+    g_SecureAttentionPending = FALSE;
+    g_MouseCycle             = 0;
+    g_InputSeq               = 0;
     Ps2FlushKeyQueue();
     Ps2FlushMouseQueue();
 
@@ -180,17 +236,51 @@ void Ps2HandleKeyboardIrq(void) {
         uint8_t st = HalInByte(PS2_STATUS_PORT);
         if ((st & 0x01U) == 0U) break;
         if ((st & 0x20U) != 0U) break; /* Auxiliary mouse byte */
-        uint8_t sc = HalInByte(PS2_DATA_PORT);
-        if (sc == 0xE0U) {
+        uint8_t raw = HalInByte(PS2_DATA_PORT);
+        if (raw == 0xE0U) {
             g_KeyExtPrefix = TRUE;
+            continue;
+        }
+        if (raw == 0xE1U) {
             continue;
         }
         BOOLEAN ext = g_KeyExtPrefix;
         g_KeyExtPrefix = FALSE;
-        if ((sc & 0x80U) != 0U) {
-            continue;
-        }
+        BOOLEAN released = ((raw & 0x80U) != 0U);
+        uint8_t sc = (uint8_t)(raw & 0x7FU);
+
         if (ext) {
+            if (sc == 0x1DU) { /* Right Ctrl */
+                if (released) g_ModRaw &= (uint16_t)~RAW_MOD_RCTRL;
+                else          g_ModRaw |= RAW_MOD_RCTRL;
+                ps2_recompute_modifiers();
+                continue;
+            }
+            if (sc == 0x38U) { /* Right Alt (AltGr) */
+                if (released) g_ModRaw &= (uint16_t)~RAW_MOD_RALT;
+                else          g_ModRaw |= RAW_MOD_RALT;
+                ps2_recompute_modifiers();
+                continue;
+            }
+            if (sc == 0x5BU || sc == 0x5CU) { /* Left / Right Super (Win) */
+                uint16_t bit = (sc == 0x5BU) ? RAW_MOD_LSUPER : RAW_MOD_RSUPER;
+                BOOLEAN was_down = ((g_ModRaw & bit) != 0U);
+                if (released) g_ModRaw &= (uint16_t)~bit;
+                else          g_ModRaw |= bit;
+                ps2_recompute_modifiers();
+                if (!released && !was_down) {
+                    ps2_enqueue_key(0x5BU, (ULONG)sc | 0x100U, 0, g_Modifiers);
+                }
+                continue;
+            }
+            if (released) {
+                continue;
+            }
+            if (sc == 0x53U &&
+                (g_Modifiers & (PS2_MOD_CTRL | PS2_MOD_ALT)) == (PS2_MOD_CTRL | PS2_MOD_ALT)) {
+                g_SecureAttentionPending = TRUE;
+                continue;
+            }
             ULONG vk = 0U;
             switch (sc) {
                 case 0x48U: vk = 0x26U; break; /* VK_UP */
@@ -202,45 +292,92 @@ void Ps2HandleKeyboardIrq(void) {
                 case 0x49U: vk = 0x21U; break; /* VK_PRIOR (PageUp) */
                 case 0x51U: vk = 0x22U; break; /* VK_NEXT  (PageDown) */
                 case 0x53U: vk = 0x2EU; break; /* VK_DELETE */
+                case 0x5DU: vk = 0x5DU; break; /* VK_APPS (Context Menu key) */
                 case 0x1CU: vk = 0x0DU; break; /* Numpad Enter */
                 default:    vk = 0U;    break;
             }
-            if (vk != 0U && g_KeyCount < PS2_KEY_Q_CAP) {
-                ULONG t = g_KeyTail;
-                g_InputSeq = g_InputSeq + 1U;
-                g_KeyQueue[t].Vk       = vk;
-                g_KeyQueue[t].Scancode = (ULONG)sc | 0x100U;
-                g_KeyQueue[t].Seq      = g_InputSeq;
-                g_KeyQueue[t].Ascii    = (vk == 0x0DU) ? '\r' : 0;
-                g_KeyTail  = (t + 1U) % PS2_KEY_Q_CAP;
-                g_KeyCount = g_KeyCount + 1U;
+            if (vk != 0U) {
+                char ext_ch = (vk == 0x0DU && (g_Modifiers & (PS2_MOD_CTRL | PS2_MOD_ALT)) == 0U) ? '\r' : 0;
+                ps2_enqueue_key(vk, (ULONG)sc | 0x100U, ext_ch, g_Modifiers);
             }
             continue;
         }
-        if (sc < 128U) {
-            char ch = g_ScancodeTable[sc];
-            ULONG vk = scancode_to_vk(sc, ch);
-            if (ch != 0) {
-                g_Input.LastKeyAscii = ch;
-                g_Input.KeyPending   = TRUE;
+
+        /* Non-extended modifier make/break handling */
+        if (sc == 0x2AU) { /* Left Shift */
+            if (released) g_ModRaw &= (uint16_t)~RAW_MOD_LSHIFT;
+            else          g_ModRaw |= RAW_MOD_LSHIFT;
+            ps2_recompute_modifiers();
+            continue;
+        }
+        if (sc == 0x36U) { /* Right Shift */
+            if (released) g_ModRaw &= (uint16_t)~RAW_MOD_RSHIFT;
+            else          g_ModRaw |= RAW_MOD_RSHIFT;
+            ps2_recompute_modifiers();
+            continue;
+        }
+        if (sc == 0x1DU) { /* Left Ctrl */
+            if (released) g_ModRaw &= (uint16_t)~RAW_MOD_LCTRL;
+            else          g_ModRaw |= RAW_MOD_LCTRL;
+            ps2_recompute_modifiers();
+            continue;
+        }
+        if (sc == 0x38U) { /* Left Alt */
+            if (released) g_ModRaw &= (uint16_t)~RAW_MOD_LALT;
+            else          g_ModRaw |= RAW_MOD_LALT;
+            ps2_recompute_modifiers();
+            continue;
+        }
+        if (sc == 0x3AU) { /* Caps Lock */
+            if (released) {
+                g_ModRaw &= (uint16_t)~RAW_MOD_CAPSHLD;
+            } else if ((g_ModRaw & RAW_MOD_CAPSHLD) == 0U) {
+                g_ModRaw |= RAW_MOD_CAPSHLD;
+                g_CapsLock = g_CapsLock ? FALSE : TRUE;
             }
-            if (vk != 0 && g_KeyCount < PS2_KEY_Q_CAP) {
-                ULONG t = g_KeyTail;
-                g_InputSeq = g_InputSeq + 1U;
-                g_KeyQueue[t].Vk       = vk;
-                g_KeyQueue[t].Scancode = (ULONG)sc;
-                g_KeyQueue[t].Seq      = g_InputSeq;
-                g_KeyQueue[t].Ascii    = (sc == 0x1CU) ? '\r' : ch;
-                g_KeyTail  = (t + 1U) % PS2_KEY_Q_CAP;
-                g_KeyCount = g_KeyCount + 1U;
+            ps2_recompute_modifiers();
+            continue;
+        }
+        if (released) {
+            continue;
+        }
+
+        /* Numpad Del (0x53) with Ctrl+Alt also latches secure attention */
+        if (sc == 0x53U &&
+            (g_Modifiers & (PS2_MOD_CTRL | PS2_MOD_ALT)) == (PS2_MOD_CTRL | PS2_MOD_ALT)) {
+            g_SecureAttentionPending = TRUE;
+            continue;
+        }
+
+        char base = g_ScancodeTable[sc];
+        ULONG vk = scancode_to_vk(sc, base);
+        char ch = base;
+        BOOLEAN shift = ((g_Modifiers & PS2_MOD_SHIFT) != 0U);
+        BOOLEAN caps  = ((g_Modifiers & PS2_MOD_CAPS)  != 0U);
+        if (base >= 'a' && base <= 'z') {
+            if (shift != caps) {
+                ch = (char)(base - ('a' - 'A'));
             }
+        } else if (shift && g_ScancodeShiftTable[sc] != 0) {
+            ch = g_ScancodeShiftTable[sc];
+        }
+        if ((g_Modifiers & (PS2_MOD_CTRL | PS2_MOD_ALT)) != 0U) {
+            ch = 0;
+        }
+        if (ch != 0) {
+            g_Input.LastKeyAscii = ch;
+            g_Input.KeyPending   = TRUE;
+        }
+        if (vk != 0U) {
+            char q_ascii = (sc == 0x1CU && ch != 0) ? '\r' : ch;
+            ps2_enqueue_key(vk, (ULONG)sc, q_ascii, g_Modifiers);
         }
     }
 }
 
-BOOLEAN Ps2PopKeyEvent(ULONG *out_vk, ULONG *out_scancode, char *out_ascii) {
+BOOLEAN Ps2PopKeyEventEx(ULONG *out_vk, ULONG *out_scancode, char *out_ascii, UCHAR *out_mods) {
     uintptr_t flags = ps2_irq_save();
-    if (g_KeyCount == 0) {
+    if (g_KeyCount == 0U) {
         ps2_irq_restore(flags);
         return FALSE;
     }
@@ -248,10 +385,76 @@ BOOLEAN Ps2PopKeyEvent(ULONG *out_vk, ULONG *out_scancode, char *out_ascii) {
     if (out_vk)       *out_vk       = g_KeyQueue[h].Vk;
     if (out_scancode) *out_scancode = g_KeyQueue[h].Scancode;
     if (out_ascii)    *out_ascii    = g_KeyQueue[h].Ascii;
+    if (out_mods)     *out_mods     = g_KeyQueue[h].Modifiers;
     g_KeyHead  = (h + 1U) % PS2_KEY_Q_CAP;
     g_KeyCount = g_KeyCount - 1U;
     ps2_irq_restore(flags);
     return TRUE;
+}
+
+BOOLEAN Ps2PopKeyEvent(ULONG *out_vk, ULONG *out_scancode, char *out_ascii) {
+    return Ps2PopKeyEventEx(out_vk, out_scancode, out_ascii, NULL);
+}
+
+UCHAR Ps2GetModifiers(void) {
+    uintptr_t flags = ps2_irq_save();
+    UCHAR m = g_Modifiers;
+    ps2_irq_restore(flags);
+    return m;
+}
+
+BOOLEAN Ps2HasSecureAttention(void) {
+    uintptr_t flags = ps2_irq_save();
+    BOOLEAN p = g_SecureAttentionPending;
+    ps2_irq_restore(flags);
+    return p;
+}
+
+BOOLEAN Ps2ConsumeSecureAttention(void) {
+    uintptr_t flags = ps2_irq_save();
+    BOOLEAN p = g_SecureAttentionPending;
+    g_SecureAttentionPending = FALSE;
+    ps2_irq_restore(flags);
+    return p;
+}
+
+BOOLEAN Ps2PopLegacyAppKey(char *out_ascii, BOOLEAN *out_close) {
+    if (out_ascii) *out_ascii = 0;
+    if (out_close) *out_close = FALSE;
+    if (Ps2HasSecureAttention()) {
+        if (out_close) *out_close = TRUE;
+        return TRUE;
+    }
+    ULONG vk = 0, sc = 0;
+    char ch = 0;
+    UCHAR mods = 0;
+    while (Ps2PopKeyEventEx(&vk, &sc, &ch, &mods)) {
+        (void)sc;
+        g_Input.KeyPending = FALSE;
+        if (vk == 0x73U && (mods & PS2_MOD_ALT) != 0U) {
+            if (out_close) *out_close = TRUE;
+            return TRUE;
+        }
+        if ((vk == 0x1BU && (mods & PS2_MOD_CTRL) == 0U) || ch == 27) {
+            if (out_ascii) *out_ascii = 27;
+            if (out_close) *out_close = TRUE;
+            return TRUE;
+        }
+        if (ch != 0) {
+            if (out_ascii) *out_ascii = ch;
+            return TRUE;
+        }
+    }
+    if (g_Input.KeyPending) {
+        uintptr_t flags = ps2_irq_save();
+        char lk = g_Input.LastKeyAscii;
+        g_Input.KeyPending = FALSE;
+        ps2_irq_restore(flags);
+        if (lk == 27 && out_close) *out_close = TRUE;
+        if (out_ascii) *out_ascii = lk;
+        return (lk != 0);
+    }
+    return FALSE;
 }
 
 static void ps2_push_mouse_event(LONG x, LONG y, UCHAR buttons, UCHAR changed) {

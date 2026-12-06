@@ -9,11 +9,12 @@ Navigation guide for all project documentation in `docs/` and the repository roo
 - [`TROUBLESHOOTING.md`](TROUBLESHOOTING.md) — QEMU setup fixes, missing-file diagnostics, and known `v0.4.0` limitations.
 
 ## Release Management & Status
-- [`RELEASE_NOTES_v0.4.0.md`](RELEASE_NOTES_v0.4.0.md) — Official `v0.4.0` developer preview release notes (candidate until tagged).
+- [`RELEASE_NOTES_v0.4.1.md`](RELEASE_NOTES_v0.4.1.md) — `v0.4.1` (M30.1 planned deviation) interactive desktop polish release notes (candidate until tagged).
+- [`RELEASE_NOTES_v0.4.0.md`](RELEASE_NOTES_v0.4.0.md) — `v0.4.0` developer preview release notes (CI-qualified at `26a8cb7`, Run #93).
 - [`RELEASE_CHECKLIST_v0.4.0.md`](RELEASE_CHECKLIST_v0.4.0.md) — Milestone 30 qualification matrix (`M30-T01`–`M30-T14`) and release blockers.
 - [`RELEASE_PROCESS.md`](RELEASE_PROCESS.md) — Reproducible bundle build, qualification gates, tagging, and prerelease parity policy.
 - [`STATUS.md`](STATUS.md) — Current project status distinguishing implemented, verified, and published work.
-- [`ROADMAP.md`](ROADMAP.md) — Phase history (M1–M29), M30 release closeout, planned M31 CI restructuring, and future milestones.
+- [`ROADMAP.md`](ROADMAP.md) — Phase history (M1–M30), M30.1 (`v0.4.1`) planned deviation, planned M31 CI restructuring, and future milestones.
 - [`../CHANGELOG.md`](../CHANGELOG.md) — Chronological milestone changelog.
 - [`../THIRD_PARTY_LICENSES.md`](../THIRD_PARTY_LICENSES.md) — Pinned upstream source commits, SHA-256 digests, and full third-party license texts.
 

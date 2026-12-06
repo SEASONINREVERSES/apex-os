@@ -55,7 +55,7 @@ static void draw_wizard_chrome(int active_step, PCSTR heading, PCSTR subheading)
     EngFillGradientH(wx + 2, wy + 2, ww - 4, 4, th->TitleActiveLeft, th->AccentColor);
 
     EngDrawApexLogo(wx + sb_w / 2, wy + 68, 2, 0xFF1E293BU, th->AccentColor);
-    EngDrawText(wx + 42, wy + 114, "APEX OS V0.4.0", 0xFFFFFFFFU, 0);
+    EngDrawText(wx + 42, wy + 114, "APEX OS V" APEX_VERSION_STRING, 0xFFFFFFFFU, 0);
     EngDrawText(wx + 28, wy + 132, "SETUP (PROTOTYPE)", 0xFF94A3B8U, 0);
 
     static const char *steps[4] = {
@@ -122,7 +122,7 @@ static BOOLEAN step_welcome(void) {
     for (;;) {
         if (dirty || in->MouseX != prev_mx || in->MouseY != prev_my) {
             const APEX_THEME *th = ThemeGetActive();
-            draw_wizard_chrome(0, "APEX OS V0.4.0 SETUP (PROTOTYPE)", "SIMULATED WIZARD - NO DISK INSTALL");
+            draw_wizard_chrome(0, "APEX OS V" APEX_VERSION_STRING " SETUP (PROTOTYPE)", "SIMULATED WIZARD - NO DISK INSTALL");
 
             LONG x = 294, y = 152;
             EngDrawText(x, y,      "RETAINED SETUP PROTOTYPE (NOT AN",    th->ClientText, 0);
@@ -263,7 +263,7 @@ static BOOLEAN step_user_account(void) {
         static const char *labels[3] = {
             "SESSION HOST LABEL (IN-MEMORY):",
             "SESSION USER LABEL (IN-MEMORY):",
-            "UNUSED (NO AUTH IN V0.4.0):"
+            "UNUSED (NO AUTH IN V" APEX_VERSION_STRING "):"
         };
         char *fields[3] = {
             g_UserProfile.ComputerName,

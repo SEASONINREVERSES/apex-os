@@ -7,6 +7,7 @@
 #include "apex_font.h"
 #include "apex_icon.h"
 #include "apex_wallpaper.h"
+#include "apex_apps.h"
 
 #define MAX_WINDOWS        16U
 #define MSG_QUEUE_CAPACITY 32U
@@ -26,7 +27,12 @@ typedef struct _WND_OBJECT {
 static WND_OBJECT g_Windows[MAX_WINDOWS];
 static HWND       g_ActiveHwnd     = 0;
 static ULONG      g_NextZOrder     = 1;
+#define CTX_MENU_W         176
+#define CTX_MENU_H         164
 static BOOLEAN    g_StartMenuOpen  = FALSE;
+static BOOLEAN    g_CtxMenuOpen    = FALSE;
+static LONG       g_CtxMenuX       = 0;
+static LONG       g_CtxMenuY       = 0;
 static MSG        g_PostedQueue[MSG_QUEUE_CAPACITY];
 static ULONG      g_MsgHead = 0, g_MsgTail = 0, g_MsgCount = 0;
 static ULONG      g_GdiDrawOps = 0;
@@ -287,14 +293,75 @@ void Win32kDestroyWindow(HWND hwnd) {
     for (ULONG i = 0; i < MAX_WINDOWS; ++i) {
         if (g_Windows[i].InUse && g_Windows[i].Handle == hwnd) {
             g_Windows[i].InUse = FALSE;
-            if (g_ActiveHwnd == hwnd) g_ActiveHwnd = 0;
+            if (g_ActiveHwnd == hwnd) {
+                HWND next_top = 0;
+                ULONG best_z = 0;
+                for (ULONG j = 0; j < MAX_WINDOWS; ++j) {
+                    if (g_Windows[j].InUse && g_Windows[j].ZOrder >= best_z) {
+                        best_z = g_Windows[j].ZOrder;
+                        next_top = g_Windows[j].Handle;
+                    }
+                }
+                g_ActiveHwnd = next_top;
+            }
             return;
         }
     }
 }
 
+HWND Win32kCycleActiveWindow(void) {
+    ULONG best_idx = MAX_WINDOWS;
+    ULONG min_z = 0xFFFFFFFFU;
+    ULONG count = 0;
+    for (ULONG i = 0; i < MAX_WINDOWS; ++i) {
+        if (!g_Windows[i].InUse) continue;
+        count++;
+        if (g_Windows[i].ZOrder < min_z) {
+            min_z = g_Windows[i].ZOrder;
+            best_idx = i;
+        }
+    }
+    if (count == 0U || best_idx >= MAX_WINDOWS) {
+        return 0;
+    }
+    HWND target = g_Windows[best_idx].Handle;
+    Win32kBringToFront(target);
+    return target;
+}
+
 void Win32kSetStartMenuOpen(BOOLEAN open) { g_StartMenuOpen = open; }
 BOOLEAN Win32kIsStartMenuOpen(void)       { return g_StartMenuOpen; }
+
+void Win32kSetContextMenu(BOOLEAN open, LONG x, LONG y) {
+    if (!open) {
+        g_CtxMenuOpen = FALSE;
+        return;
+    }
+    PVIDEO_MODE_INFO vm = VideoGetModeInfo();
+    LONG sw = (vm && vm->Width > 0U) ? (LONG)vm->Width : 800;
+    LONG sh = (vm && vm->Height > 30U) ? (LONG)vm->Height : 600;
+    LONG ty = sh - 30;
+    if (x + CTX_MENU_W > sw - 2) x = sw - CTX_MENU_W - 2;
+    if (y + CTX_MENU_H > ty - 2) y = ty - CTX_MENU_H - 2;
+    if (x < 2) x = 2;
+    if (y < 2) y = 2;
+    g_CtxMenuX = x;
+    g_CtxMenuY = y;
+    g_CtxMenuOpen = TRUE;
+}
+
+BOOLEAN Win32kIsContextMenuOpen(void) {
+    return g_CtxMenuOpen;
+}
+
+BOOLEAN Win32kGetContextMenuRect(LONG *out_x, LONG *out_y, LONG *out_w, LONG *out_h) {
+    if (!g_CtxMenuOpen) return FALSE;
+    if (out_x) *out_x = g_CtxMenuX;
+    if (out_y) *out_y = g_CtxMenuY;
+    if (out_w) *out_w = CTX_MENU_W;
+    if (out_h) *out_h = CTX_MENU_H;
+    return TRUE;
+}
 
 void Win32kPostMessage(HWND hwnd, ULONG msg, ULONG wparam, ULONG lparam) {
     if (g_MsgCount >= MSG_QUEUE_CAPACITY) return;
@@ -351,7 +418,7 @@ static void draw_start_menu(LONG ty, const APEX_THEME *th) {
         "Calc (Demo)",
         "Regedit (Demo)",
         "Doc Studio (PE64)",
-        "About v0.4.0",
+        "About v" APEX_VERSION_STRING,
         "Exit to Serial"
     };
     const char *const *items = ShellIsReleaseMode() ? rel_items : reg_items;
@@ -371,6 +438,42 @@ static void draw_start_menu(LONG ty, const APEX_THEME *th) {
         EngDrawRect(mx + 30, iy, mw - 36, 22, th->WindowBorderLight);
         EngDrawIcon16(mx + 34, iy + 3, item_icons[i]);
         EngDrawTextFont(mx + 54, iy + 5, items[i], ApexFontUiRegular, th->ButtonText);
+    }
+}
+
+static void draw_context_menu(const APEX_THEME *th) {
+    LONG mx = g_CtxMenuX;
+    LONG my = g_CtxMenuY;
+    LONG mw = CTX_MENU_W;
+    LONG mh = CTX_MENU_H;
+    EngFillRect(mx + 4, my + 4, mw, mh, th->WindowShadow);
+    EngFillRect(mx, my, mw, mh, th->WindowFrameBg);
+    EngDrawRect(mx, my, mw, mh, th->WindowBorderDark);
+    EngFillRect(mx + 1, my + 1, mw - 2, 1, th->WindowBorderLight);
+    EngFillRect(mx + 1, my + 1, 1, mh - 2, th->WindowBorderLight);
+
+    static const char *ctx_items[6] = {
+        "Doc Studio (PE64)",
+        "Clock & Date",
+        "Control Panel",
+        "Next Wallpaper",
+        "Toggle Grid",
+        "Refresh Desktop"
+    };
+    static const APEX_ICON_ID ctx_icons[6] = {
+        ApexIconEditor,
+        ApexIconSystem,
+        ApexIconComputer,
+        ApexIconPaint,
+        ApexIconFolder,
+        ApexIconInfo
+    };
+    for (int i = 0; i < 6; ++i) {
+        LONG iy = my + 6 + i * 25;
+        EngFillRect(mx + 6, iy, mw - 12, 21, th->ButtonBg);
+        EngDrawRect(mx + 6, iy, mw - 12, 21, th->WindowBorderLight);
+        EngDrawIcon16(mx + 10, iy + 2, ctx_icons[i]);
+        EngDrawTextFont(mx + 30, iy + 4, ctx_items[i], ApexFontUiRegular, th->ButtonText);
     }
 }
 
@@ -534,8 +637,9 @@ void Win32kCompositeDesktop(void) {
     EngDrawIcon16(8, ty + 7, ApexIconComputer);
     EngDrawTextFont(28, ty + 8, "APEX", ApexFontUiBold, th->TitleText);
 
+    LONG tab_limit = is_rel ? (sw - 174) : (sw - 160);
     LONG tab_x = 88;
-    for (ULONG i = 0; i < MAX_WINDOWS && tab_x + 120 < sw - 160; ++i) {
+    for (ULONG i = 0; i < MAX_WINDOWS && tab_x + 120 < tab_limit; ++i) {
         if (!g_Windows[i].InUse) continue;
         BOOLEAN act = (g_Windows[i].Handle == g_ActiveHwnd);
         EngFillRect(tab_x, ty + 5, 120, 20, act ? th->ClientBg : th->ButtonBg);
@@ -546,13 +650,38 @@ void Win32kCompositeDesktop(void) {
         tab_x += 126;
     }
 
-    EngDrawRect(sw - 150, ty + 5, 144, 20, th->WindowBorderLight);
-    EngDrawText(sw - 142, ty + 11,
-                ShellIsReleaseMode() ? "APEX OS v0.4.0" : th->Name,
-                th->TaskbarText, 0);
+    if (is_rel) {
+        /* Release mode taskbar: compact version badge + clickable HH:MM UTC clock chip */
+        EngDrawRect(sw - 170, ty + 5, 104, 20, th->WindowBorderLight);
+        EngDrawText(sw - 162, ty + 11, "APEX v" APEX_VERSION_STRING, th->TaskbarText, 0);
+
+        APEX_RTC_TIME rtc;
+        HalReadRtcTime(&rtc);
+        char clk[6];
+        if (rtc.Valid) {
+            clk[0] = (char)('0' + (rtc.Hour / 10U));
+            clk[1] = (char)('0' + (rtc.Hour % 10U));
+            clk[2] = ':';
+            clk[3] = (char)('0' + (rtc.Minute / 10U));
+            clk[4] = (char)('0' + (rtc.Minute % 10U));
+        } else {
+            clk[0] = '-'; clk[1] = '-'; clk[2] = ':'; clk[3] = '-'; clk[4] = '-';
+        }
+        clk[5] = '\0';
+        EngFillRect(sw - 62, ty + 5, 56, 20, th->ButtonBg);
+        EngDrawRect(sw - 62, ty + 5, 56, 20, th->AccentColor);
+        EngDrawText(sw - 50, ty + 11, clk, th->ButtonText, 0);
+    } else {
+        /* Regression mode taskbar kept pixel-identical for M20-M28 screenshot baselines */
+        EngDrawRect(sw - 150, ty + 5, 144, 20, th->WindowBorderLight);
+        EngDrawText(sw - 142, ty + 11, th->Name, th->TaskbarText, 0);
+    }
 
     if (g_StartMenuOpen) {
         draw_start_menu(ty, th);
+    }
+    if (g_CtxMenuOpen) {
+        draw_context_menu(th);
     }
 
     PINPUT_STATE in = Ps2GetInputState();

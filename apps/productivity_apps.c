@@ -116,10 +116,10 @@ void AppRunNotepad(PCSTR initial_title, PCSTR initial_text) {
             prev_my = cur_my;
         }
 
-        if (in->KeyPending) {
-            char k = in->LastKeyAscii;
-            in->KeyPending = FALSE;
-            if (k == 27) break;
+        char k = 0;
+        BOOLEAN want_close = FALSE;
+        if (Ps2PopLegacyAppKey(&k, &want_close)) {
+            if (want_close || k == 27) break;
             if (k == '\b') {
                 if (cur_col > 0) {
                     lines[cur_line][--cur_col] = '\0';
@@ -234,10 +234,9 @@ void AppRunCalculator(void) {
         }
 
         char press = 0;
-        if (in->KeyPending) {
-            press = in->LastKeyAscii;
-            in->KeyPending = FALSE;
-            if (press == 27) break;
+        BOOLEAN want_close = FALSE;
+        if (Ps2PopLegacyAppKey(&press, &want_close)) {
+            if (want_close || press == 27) break;
             if (press == '\r' || press == '\n') press = '=';
             if (press == 'c') press = 'C';
         }
@@ -365,10 +364,10 @@ void AppRunRegedit(void) {
             prev_my = cur_my;
         }
 
-        if (in->KeyPending) {
-            char k = in->LastKeyAscii;
-            in->KeyPending = FALSE;
-            if (k == 27) break;
+        {
+            char k = 0;
+            BOOLEAN want_close = FALSE;
+            if (Ps2PopLegacyAppKey(&k, &want_close) && (want_close || k == 27)) break;
         }
         BOOLEAN ldown = (in->MouseButtons & 1U) != 0;
         BOOLEAN prev_ldown = (prev_btn & 1U) != 0;
@@ -467,10 +466,10 @@ void AppRunPaint(void) {
             prev_my = cur_my;
         }
 
-        if (in->KeyPending) {
-            char k = in->LastKeyAscii;
-            in->KeyPending = FALSE;
-            if (k == 27) break;
+        {
+            char k = 0;
+            BOOLEAN want_close = FALSE;
+            if (Ps2PopLegacyAppKey(&k, &want_close) && (want_close || k == 27)) break;
         }
 
         BOOLEAN ldown = (in->MouseButtons & 1U) != 0;

@@ -677,28 +677,29 @@ jobs:
             build/amd64/qemu_m29_boot1_serial.log
             build/amd64/qemu_m29_boot2_serial.log
 
-      - name: Build & qualify Milestone 30 v0.4.0 VM release bundle
+      - name: Build & qualify Milestone 30.1 v0.4.1 VM release bundle
         run: |
           set -euo pipefail
           bash -n tools/publish_v040_release.sh
+          bash -n tools/publish_v041_release.sh
           python3 -B tools/build_release_bundle.py --self-test
-          python3 -B tools/build_release_bundle.py --repo-root . --build-dir build/amd64 --out-dir build/amd64/release-v0.4.0
+          python3 -B tools/build_release_bundle.py --repo-root . --build-dir build/amd64 --out-dir build/amd64/release-v0.4.1
           python3 -B tools/run_m30_qualification.py --self-test
-          python3 -B tools/run_m30_qualification.py --bundle-tar build/amd64/release-v0.4.0/apex-os-v0.4.0-amd64.tar.gz --bundle-zip build/amd64/release-v0.4.0/apex-os-v0.4.0-amd64.zip --out-dir build/amd64/m30-qual --timeout 120
+          python3 -B tools/run_m30_qualification.py --bundle-tar build/amd64/release-v0.4.1/apex-os-v0.4.1-amd64.tar.gz --bundle-zip build/amd64/release-v0.4.1/apex-os-v0.4.1-amd64.zip --out-dir build/amd64/m30-qual --timeout 120
           bash tools/verify_qemu_log.sh --m30 build/amd64/m30-qual/qemu_m30_boot1_release.log build/amd64/m30-qual/qemu_m30_boot2_reopen.log build/amd64/m30-qual/qemu_m30_boot3_missing.log build/amd64/m30-qual/qemu_m30_boot4_diag.log
           bash tools/verify_qemu_log.sh --m30-self-test build/amd64/m30-qual/qemu_m30_boot1_release.log build/amd64/m30-qual/qemu_m30_boot2_reopen.log build/amd64/m30-qual/qemu_m30_boot3_missing.log build/amd64/m30-qual/qemu_m30_boot4_diag.log
 
-      - name: Upload Milestone 30 v0.4.0 VM release bundle
+      - name: Upload Milestone 30.1 v0.4.1 VM release bundle
         uses: actions/upload-artifact@v4
         with:
           name: m30-release-bundle
           if-no-files-found: error
           path: |
-            build/amd64/release-v0.4.0/apex-os-v0.4.0-amd64.tar.gz
-            build/amd64/release-v0.4.0/apex-os-v0.4.0-amd64.zip
-            build/amd64/release-v0.4.0/apex-os-v0.4.0-amd64.iso
-            build/amd64/release-v0.4.0/apex-os-v0.4.0-disk-template.img
-            build/amd64/release-v0.4.0/apex-os-v0.4.0-SHA256SUMS.txt
+            build/amd64/release-v0.4.1/apex-os-v0.4.1-amd64.tar.gz
+            build/amd64/release-v0.4.1/apex-os-v0.4.1-amd64.zip
+            build/amd64/release-v0.4.1/apex-os-v0.4.1-amd64.iso
+            build/amd64/release-v0.4.1/apex-os-v0.4.1-disk-template.img
+            build/amd64/release-v0.4.1/apex-os-v0.4.1-SHA256SUMS.txt
 
       - name: Upload Milestone 30 qualification logs & screenshots
         if: always()
@@ -732,13 +733,13 @@ jobs:
       - name: Publish coverage summary
         run: |
           cat << 'SUMMARY_EOF' >> "$GITHUB_STEP_SUMMARY"
-          ## Apex OS CI Summary (`v0.4.0` Candidate -- AMD64 Developer Preview)
+          ## Apex OS CI Summary (`v0.4.1` Candidate -- Milestone 30.1 Interactive Desktop Polish)
           
-          - **Sole active kernel target (`ARCH=amd64`):** `RELEASE` + `RELAY=1` kernels, `331` unique PE32+ DLL exports (`KERNEL32.DLL` `108`, `MSVCRT.DLL` `159`, `USER32.DLL` `42`, `GDI32.DLL` `22` strictly 2 PE sections `.text` + `.edata`, zero `KeUserModeCallback`), `116` `.spec` stubs, **`15` PE32+ images** (`648` imports resolved cleanly by `tools/check_pe64_imports.py`).
+          - **Sole active kernel target (`ARCH=amd64`):** `RELEASE` + `RELAY=1` kernels (`49` sources: `45` C + `4` ASM), `331` unique PE32+ DLL exports (`KERNEL32.DLL` `108`, `MSVCRT.DLL` `159`, `USER32.DLL` `42`, `GDI32.DLL` `22` strictly 2 PE sections `.text` + `.edata`, zero `KeUserModeCallback`), `116` `.spec` stubs, **`15` PE32+ images** (`648` imports resolved cleanly by `tools/check_pe64_imports.py`).
           - **Pinned unmodified upstream C utilities (`3`, zero source patches):** `XXD.EXE` (`vim/vim` `v9.1.1616`), `MINIGZIP.EXE` (`madler/zlib` `v1.3.2`), `MD2HTML.EXE` (`mity/md4c` `v0.6.0`).
-          - **M29 starting baseline (`v0.4.0-rc1`, `1a9725d`, Run #91):** Verified green (`28` passed, `2` skipped, `0` failed; `3m 35s` job / `3m 40s` workflow; `fsck.fat -n` `75 files, 457/3828 clusters`; sentinel `64 B:978576E4`, `7/7` temps absent, `0` leaks; `7` artifacts).
-          - **M30 VM release bundle & 4-boot exact-media qualification:** Built with `tools/build_release_bundle.py` (`m30-release-bundle`: `.tar.gz`, `.zip`, standalone `.iso`, pristine `16 MiB` FAT32 template, `apex-os-v0.4.0-SHA256SUMS.txt`). Qualified in a path with spaces by `tools/run_m30_qualification.py` (Boot 1 default release boot w/ zero QMP boot intervention + `About v0.4.0` + **APEX DOC STUDIO** save `v040ok`, Boot 2 cold-reboot reopen + `fsck.fat -n`/CRC-32/gunzip oracle, Boot 3 missing `EXTM28.EXE` headless fallback `rc=35`, Boot 4 GRUB `d` diagnostic zero-write boot `rc=33`; pristine template SHA-256 unchanged; `m30-qualification-artifacts`).
-          - **Deprecated standalone i386 policy (Option 2 retained through `v0.4.0`; M31 CI tiering planned):** `make ARCH=i386` and `-m32` host/PE32 tests (`host_pe32test`, `host_ldrtest`/`host_ldrfuzz` `20,000` ops) remain active on every push/PR; `qemu-system-i386` 3-boot runtime stays manual `workflow_dispatch` only (`verify_i386_freeze_tag=true`). Frozen baseline: `i386-freeze-v0.2.38c` (`42b154e`, Run #69). Archival exporter: `tools/export_i386_preservation_repo.sh`. Zero i386 source deletions.
-          - **Negative mutation self-tests:** **`180/180` total** (**`171/171` automatic** on every `main` push/PR + `9/9` manual i386 dispatch).
+          - **Preceding qualified `v0.4.0` baseline (`26a8cb7`, Run #93):** Verified green (`31` passed, `2` skipped, `0` failed; `3m 47s` job / `3m 51s` workflow; M30 step `25s`; `9` artifacts incl. `11.5 MB` `m30-release-bundle`). Independent `M30-T03` archival verification of `SEASONINREVERSES/apex-os-i386` tag `i386-freeze-v0.2.38c` -> `42b154ea93884e05ad7ede6e60aeb91dc2568467` passed.
+          - **M30.1 (`v0.4.1`, planned roadmap deviation before M31) VM release bundle & 4-boot qualification:** Built with `tools/build_release_bundle.py` (`m30-release-bundle`: `apex-os-v0.4.1-amd64.{tar.gz,zip,iso}`, pristine `16 MiB` FAT32 template, `apex-os-v0.4.1-SHA256SUMS.txt`). Boot 1 verifies default release boot, `About v0.4.1`, **APEX DOC STUDIO** save `v041ok`, right-click desktop context menu, live MC146818 CMOS RTC Clock app, `Alt+F4`, `Alt+Tab`, `Win`/`Ctrl+Esc`, and `Ctrl+Alt+Del` -> `Esc`; Boot 2 cold-reboot reopen + `fsck.fat -n`/CRC-32/gunzip oracle; Boot 3 missing `EXTM28.EXE` headless `rc=35`; Boot 4 GRUB `d` diagnostic `clock` command & zero-write `rc=33` (`m30-qualification-artifacts`).
+          - **Deprecated standalone i386 policy (Option 2 retained through `v0.4.x`; M31 CI tiering next):** `make ARCH=i386` and `-m32` host/PE32 tests (`host_pe32test`, `host_ldrtest`/`host_ldrfuzz` `20,000` ops) remain active on every push/PR; `qemu-system-i386` 3-boot runtime stays manual `workflow_dispatch` only (`verify_i386_freeze_tag=true`). Frozen baseline: `i386-freeze-v0.2.38c` (`42b154e`, Run #69). Zero i386 source deletions.
+          - **Negative mutation self-tests:** **`182/182` total** (**`173/173` automatic** on every `main` push/PR + `9/9` manual i386 dispatch).
           SUMMARY_EOF
 

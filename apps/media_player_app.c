@@ -179,10 +179,10 @@ void AppRunMediaPlayer(void) {
             prev_my = cur_my;
         }
 
-        if (in->KeyPending) {
-            char k = in->LastKeyAscii;
-            in->KeyPending = FALSE;
-            if (k == 27) break;
+        char k = 0;
+        BOOLEAN want_close = FALSE;
+        if (Ps2PopLegacyAppKey(&k, &want_close)) {
+            if (want_close || k == 27) break;
             if (k == ' ') { playing = !playing; dirty = TRUE; }
             if (k == 'm' || k == 'M') { muted = !muted; dirty = TRUE; }
         }

@@ -16,7 +16,7 @@ typedef struct _EXPLORER_ITEM {
 
 static const EXPLORER_ITEM g_RootFiles[] = {
     { "APEX",       "Directory",  "<DIR>",   ApexIconFolder,   "System directory containing kernel, hives, and Ring 3 apps." },
-    { "README.TXT", "Text File",  "1.2 KiB", ApexIconEditor,   "Apex OS v0.4.0 (AMD64 Developer Preview).\nDemo viewer: static sample listing." },
+    { "README.TXT", "Text File",  "1.2 KiB", ApexIconEditor,   "Apex OS v" APEX_VERSION_STRING " (AMD64 Developer Preview).\nDemo viewer: static sample listing." },
     { "SYSTEM.HIV", "Hive File",  "1.1 KiB", ApexIconRegedit,  "Binary APXH v1 Registry Hive (5 keys, 14 values)." },
     { "FONTS.PAK",  "Font Pack",  "23 KiB",  ApexIconPaint,    "FOSS DejaVu Sans / Bold / Mono 8-bit anti-aliased glyph pack." },
     { "ICONS.PAK",  "Icon Pack",  "46 KiB",  ApexIconPaint,    "FOSS GNOME Adwaita 24x24 + 16x16 ARGB icon pack." }
@@ -146,10 +146,10 @@ void AppRunFileExplorer(void) {
             prev_my = cur_my;
         }
 
-        if (in->KeyPending) {
-            char k = in->LastKeyAscii;
-            in->KeyPending = FALSE;
-            if (k == 27) break;
+        {
+            char k = 0;
+            BOOLEAN want_close = FALSE;
+            if (Ps2PopLegacyAppKey(&k, &want_close) && (want_close || k == 27)) break;
         }
 
         BOOLEAN ldown = (in->MouseButtons & 1U) != 0;

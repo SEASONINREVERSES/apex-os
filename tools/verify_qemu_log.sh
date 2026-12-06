@@ -1958,19 +1958,25 @@ verify_m30_log() {
     c3="$(tr -d '\r' < "${b3}")"
     c4="$(tr -d '\r' < "${b4}")"
 
-    # Boot 1: default release boot, About v0.4.0, DOC STUDIO run & save, clean exit
+    # Boot 1: default release boot, About v0.4.1, DOC STUDIO run & save, M30.1 context menu/clock/combos, clean exit
     local req_b1=(
-        '[RELEASE64] BOOT_MODE=release version=0.4.0'
+        '[RELEASE64] BOOT_MODE=release version=0.4.1'
         '[RELEASE64] RUNTIME_CHECK ok=10/10 missing=0'
-        '[SHELL] RELEASE_DESKTOP_READY ver=0.4.0 wnd=2 missing=0'
-        '[SHELL] ABOUT_OPEN ver=0.4.0'
+        '[SHELL] RELEASE_DESKTOP_READY ver=0.4.1 wnd=2 missing=0'
+        '[SHELL] ABOUT_OPEN ver=0.4.1'
         '[SHELL] ABOUT_CLOSED'
         '[EXTM28_READY]'
         '[EXTM28_RUN]'
         '[EXTM28_SAVE] dir=C:\M28 files=5'
         '[SHELL] DESKTOP_RESTORED app=EXTM28.EXE clean=1'
+        '[SHELL] CTX_MENU open=1'
+        '[SHELL] CLOCK_OPEN'
+        '[SHELL] CLOCK_CLOSED'
+        '[SHELL] ALT_TAB hwnd='
+        '[SHELL] CAD_MENU_OPEN'
+        '[SHELL] CAD_MENU_CLOSED action=0'
         '[SHELL] EXIT clean=1'
-        'Apex OS v0.4.0 (AMD64 Developer Preview) mode=release'
+        'Apex OS v0.4.1 (AMD64 Developer Preview) mode=release'
         '[CI64] Guest completion signal: PASS (isa-debug-exit=33)'
     )
     local m
@@ -1983,9 +1989,9 @@ verify_m30_log() {
 
     # Boot 2: cold reboot release boot, DOC STUDIO reopen persisted C:\M28 files
     local req_b2=(
-        '[RELEASE64] BOOT_MODE=release version=0.4.0'
+        '[RELEASE64] BOOT_MODE=release version=0.4.1'
         '[RELEASE64] RUNTIME_CHECK ok=10/10 missing=0'
-        '[SHELL] RELEASE_DESKTOP_READY ver=0.4.0 wnd=2 missing=0'
+        '[SHELL] RELEASE_DESKTOP_READY ver=0.4.1 wnd=2 missing=0'
         '[EXTM28_REOPEN] files=5'
         '[SHELL] DESKTOP_RESTORED app=EXTM28.EXE clean=1'
         '[SHELL] EXIT clean=1'
@@ -2000,7 +2006,7 @@ verify_m30_log() {
 
     # Boot 3: missing required runtime file & headless fallback
     local req_b3=(
-        '[RELEASE64] BOOT_MODE=release version=0.4.0'
+        '[RELEASE64] BOOT_MODE=release version=0.4.1'
         '[RELEASE64] MISSING path=\APEX\EXTM28.EXE'
         '[RELEASE64] RUNTIME_CHECK ok=9/10 missing=1'
         '[RELEASE64] VIDEO_FALLBACK=headless'
@@ -2016,10 +2022,11 @@ verify_m30_log() {
 
     # Boot 4: diagnostic serial shell via GRUB hotkey 'd' (apex_mode=diag)
     local req_b4=(
-        '[RELEASE64] BOOT_MODE=diag version=0.4.0'
+        '[RELEASE64] BOOT_MODE=diag version=0.4.1'
         '[RELEASE64] RUNTIME_CHECK ok=10/10 missing=0'
-        '[RELEASE64] DIAGNOSTIC_SHELL_READY version=0.4.0'
-        'Apex OS v0.4.0 (AMD64 Developer Preview) mode=diag'
+        '[RELEASE64] DIAGNOSTIC_SHELL_READY version=0.4.1'
+        'Apex OS v0.4.1 (AMD64 Developer Preview) mode=diag'
+        '[CLOCK] '
         '[CI64] Guest completion signal: PASS (isa-debug-exit=33)'
     )
     for m in "${req_b4[@]}"; do
@@ -2083,30 +2090,37 @@ run_m30_self_test() {
         cp "${b4_in}" "${g4}"
     else
         cat > "${g1}" << 'SYN_M30_B1'
-[RELEASE64] BOOT_MODE=release version=0.4.0
+[RELEASE64] BOOT_MODE=release version=0.4.1
 [RELEASE64] RUNTIME_CHECK ok=10/10 missing=0
-[SHELL] RELEASE_DESKTOP_READY ver=0.4.0 wnd=2 missing=0
-[SHELL] ABOUT_OPEN ver=0.4.0
+[SHELL] RELEASE_DESKTOP_READY ver=0.4.1 wnd=2 missing=0
+[SHELL] ABOUT_OPEN ver=0.4.1
 [SHELL] ABOUT_CLOSED
 [EXTM28_READY] hwnd=OK controls=9 dib=2
 [EXTM28_RUN] preset=1
 [EXTM28_SAVE] dir=C:\M28 files=5 note_len=8
 [SHELL] DESKTOP_RESTORED app=EXTM28.EXE clean=1
+[SHELL] CTX_MENU open=1 x=400 y=340
+[SHELL] CTX_MENU item=1
+[SHELL] CLOCK_OPEN
+[SHELL] CLOCK_CLOSED
+[SHELL] ALT_TAB hwnd=1
+[SHELL] CAD_MENU_OPEN
+[SHELL] CAD_MENU_CLOSED action=0
 [SHELL] EXIT clean=1
-Apex OS v0.4.0 (AMD64 Developer Preview) mode=release
+Apex OS v0.4.1 (AMD64 Developer Preview) mode=release
 [CI64] Guest completion signal: PASS (isa-debug-exit=33)
 SYN_M30_B1
         cat > "${g2}" << 'SYN_M30_B2'
-[RELEASE64] BOOT_MODE=release version=0.4.0
+[RELEASE64] BOOT_MODE=release version=0.4.1
 [RELEASE64] RUNTIME_CHECK ok=10/10 missing=0
-[SHELL] RELEASE_DESKTOP_READY ver=0.4.0 wnd=2 missing=0
+[SHELL] RELEASE_DESKTOP_READY ver=0.4.1 wnd=2 missing=0
 [EXTM28_REOPEN] files=5 preset=1
 [SHELL] DESKTOP_RESTORED app=EXTM28.EXE clean=1
 [SHELL] EXIT clean=1
 [CI64] Guest completion signal: PASS (isa-debug-exit=33)
 SYN_M30_B2
         cat > "${g3}" << 'SYN_M30_B3'
-[RELEASE64] BOOT_MODE=release version=0.4.0
+[RELEASE64] BOOT_MODE=release version=0.4.1
 [RELEASE64] MISSING path=\APEX\EXTM28.EXE
 [RELEASE64] RUNTIME_CHECK ok=9/10 missing=1
 [RELEASE64] VIDEO_FALLBACK=headless
@@ -2114,10 +2128,11 @@ SYN_M30_B2
 [CI64] Guest completion signal: FAIL (isa-debug-exit=35)
 SYN_M30_B3
         cat > "${g4}" << 'SYN_M30_B4'
-[RELEASE64] BOOT_MODE=diag version=0.4.0
+[RELEASE64] BOOT_MODE=diag version=0.4.1
 [RELEASE64] RUNTIME_CHECK ok=10/10 missing=0
-[RELEASE64] DIAGNOSTIC_SHELL_READY version=0.4.0
-Apex OS v0.4.0 (AMD64 Developer Preview) mode=diag
+[RELEASE64] DIAGNOSTIC_SHELL_READY version=0.4.1
+Apex OS v0.4.1 (AMD64 Developer Preview) mode=diag
+[CLOCK] 2026-12-06 12:00:00 UTC (Sun)
 [CI64] Guest completion signal: PASS (isa-debug-exit=33)
 SYN_M30_B4
     fi
@@ -2151,7 +2166,7 @@ SYN_M30_B4
         echo "[HARNESS_SELF_TEST_M30] FAIL: m4 not rejected" >&2; return 1
     fi
 
-    # 5. Missing About v0.4.0 version surface
+    # 5. Missing About v0.4.1 version surface
     grep -Fv 'ABOUT_OPEN' "${g1}" > "${tmpdir}/t5.log"
     if verify_m30_log "${tmpdir}/t5.log" "${g2}" "${g3}" "${g4}" 2>/dev/null; then
         echo "[HARNESS_SELF_TEST_M30] FAIL: m5 not rejected" >&2; return 1
@@ -2187,7 +2202,19 @@ SYN_M30_B4
         echo "[HARNESS_SELF_TEST_M30] FAIL: m10 not rejected" >&2; return 1
     fi
 
-    echo "[HARNESS_SELF_TEST_M30] PASS (10/10 negative M30 release log mutations rejected)"
+    # 11. Boot 1 missing M30.1 Clock app marker
+    grep -Fv '[SHELL] CLOCK_OPEN' "${g1}" > "${tmpdir}/t11.log"
+    if verify_m30_log "${tmpdir}/t11.log" "${g2}" "${g3}" "${g4}" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M30] FAIL: m11 not rejected" >&2; return 1
+    fi
+
+    # 12. Boot 1 missing M30.1 Ctrl+Alt+Del dialog marker
+    grep -Fv '[SHELL] CAD_MENU_OPEN' "${g1}" > "${tmpdir}/t12.log"
+    if verify_m30_log "${tmpdir}/t12.log" "${g2}" "${g3}" "${g4}" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M30] FAIL: m12 not rejected" >&2; return 1
+    fi
+
+    echo "[HARNESS_SELF_TEST_M30] PASS (12/12 negative M30/M30.1 release log mutations rejected)"
     return 0
 }
 

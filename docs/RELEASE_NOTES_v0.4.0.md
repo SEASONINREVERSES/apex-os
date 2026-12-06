@@ -14,10 +14,10 @@
 | License | MIT (see `LICENSE`, `THIRD_PARTY_LICENSES.md`, `NOTICES.txt`) |
 | Sole actively developed kernel | **AMD64 (`x86-64`)** (`ARCH ?= amd64`) |
 | Starting M29 engineering baseline | Tag `v0.4.0-rc1`, commit `1a9725d` — [CI Run #91](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47635646610) (`28` passed, `2` skipped, `0` failed; `3m 35s` job / `3m 40s` workflow) |
-| Final qualified candidate commit SHA | `PENDING` *(record after CI qualification)* |
-| Final CI qualification run URL | `PENDING` *(record after CI Run #92)* |
+| Final qualified candidate commit SHA | `26a8cb7` *(initial M30 candidate `ebf019b` qualified in [Run #92](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47649768873); `26a8cb7` adds double-buffered GUI & PS/2 IRQ locking fix)* |
+| Final CI qualification run URL | [CI Run #93](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47656629110) / [job](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47656629110/job/146104446313) (`31` passed, `2` skipped, `0` failed; `3m 47s` job / `3m 51s` workflow; `9` artifacts) |
 | Deprecated i386 frozen baseline | Tag `i386-freeze-v0.2.38c`, commit `42b154ea93884e05ad7ede6e60aeb91dc2568467` ([CI Run #69](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47526285424/job/145693444952), `17/17`, `2m 57s`) |
-| Archival i386 preservation repository | `PENDING` *(target: `https://github.com/SEASONINREVERSES/apex-os-i386`, verified via `publish_v040_release.sh --verify-archive-only`)* |
+| Archival i386 preservation repository | [`https://github.com/SEASONINREVERSES/apex-os-i386`](https://github.com/SEASONINREVERSES/apex-os-i386) (**`M30-T03 PASS`**, tag object `1f68fac86c64626eccdaf3713d798e5bfa44205f` → `42b154ea93884e05ad7ede6e60aeb91dc2568467`, `68` ancestry commits) |
 | Qualified host environment | Linux `x86_64` with QEMU (`qemu-system-x86_64`, `-machine pc -cpu qemu64 -m 256M -vga std`) |
 | Windows launcher (`launch-apex-os.bat`) | Included for convenience — **untested on a Windows host in automated CI** |
 
@@ -25,11 +25,11 @@
 
 | Asset | Role | SHA-256 |
 | :--- | :--- | :--- |
-| `apex-os-v0.4.0-amd64.tar.gz` | Primary Linux/POSIX VM bundle | `PENDING (from qualified CI artifact)` |
-| `apex-os-v0.4.0-amd64.zip` | ZIP archive with identical bytes + `+x` launcher bit | `PENDING (from qualified CI artifact)` |
-| `apex-os-v0.4.0-amd64.iso` | Standalone GRUB2 boot ISO (`release`/`diag`/`test` entries) | `PENDING (from qualified CI artifact)` |
-| `apex-os-v0.4.0-disk-template.img` | Pristine 16 MiB MBR+FAT32 runtime disk template | `PENDING (from qualified CI artifact)` |
-| `apex-os-v0.4.0-SHA256SUMS.txt` | Top-level `sha256sum -c` manifest | `PENDING (from qualified CI artifact)` |
+| `apex-os-v0.4.0-amd64.tar.gz` | Primary Linux/POSIX VM bundle | `2ab7bc5e9cd904c5c1a247c95ad1632d5282c9123d7d558396558c3e40f9cc3e` |
+| `apex-os-v0.4.0-amd64.zip` | ZIP archive with identical bytes + `+x` launcher bit | `b6f7a994d88a2e318794eae77a39f41c01090c64e7ff6840037bd1664a1df3dc` |
+| `apex-os-v0.4.0-amd64.iso` | Standalone GRUB2 boot ISO (`release`/`diag`/`test` entries) | `e88050247538c7f7307af009586545f7429c0ff013d08a528a3f1cb6fbc40377` |
+| `apex-os-v0.4.0-disk-template.img` | Pristine 16 MiB MBR+FAT32 runtime disk template | `f9296f71887d68ababa981192c0fae8f6adfc0a6428929660dedef9dc29ddc1f` |
+| `apex-os-v0.4.0-SHA256SUMS.txt` | Top-level `sha256sum -c` manifest | Included in `m30-release-bundle` ([Run #93](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47656629110)) |
 
 ## What Is Included in `v0.4.0`
 
