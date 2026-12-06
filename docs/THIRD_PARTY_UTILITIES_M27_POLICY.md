@@ -39,13 +39,14 @@ In accordance with roadmap Execution Rule #4, only runtime capacities and export
 - **`base/subsys/msvcrt_pe64.c`:**
   - Bump lazily allocated per-process `CRT_HEAP_ARENA_SZ` from `256 KiB` to `2,048 KiB` (`2 MiB`, well within `SYSCALL64_ALLOC_VM_EX`'s `16 MiB` cap and automatically reclaimed on process CR3 teardown) because `zlib` DEFLATE state (`~260 KiB` at level 6) exceeds `256 KiB`.
   - Guard `_read()` on disk fds `>= 3` against `CRT_STATUS_END_OF_FILE` (`return 0` rather than `-1`).
-  - Add **`+6` exercised standard C/MSVCRT exports** (`152 -> 158` `MSVCRT.DLL` exports; **`330` unique PE32+ exports total** across `KERNEL32`/`MSVCRT`/`USER32`/`GDI32`):
+  - Add **`+7` exercised standard C/MSVCRT exports** (`152 -> 159` `MSVCRT.DLL` exports; **`331` unique PE32+ exports total** across `KERNEL32`/`MSVCRT`/`USER32`/`GDI32`):
     1. `bsearch` — binary search with explicit `__attribute__((ms_abi))` comparator callback pointer (Win64 ABI; prevents System V register mismatch). Exercised by `md4c/src/entity.c` and `md4c/src/md4c.c`.
-    2. `clock` — returns Win64 LLP64 `int32_t` (`clock_t`) milliseconds (`CLOCKS_PER_SEC = 1000`) from `SYSCALL64_QUERY_SYSTEM_TIME` (`200 Hz` PIT ticks × `5`). Exercised by `md4c/md2html/md2html.c`.
-    3. `_unlink` — deletes a file via `remove(path)`. Exercised by `zlib/test/minigzip.c`.
-    4. `unlink` — alias for `_unlink`. Exercised by `zlib/test/minigzip.c`.
-    5. `wcstombs` — UTF-16 (`uint16_t`) to UTF-8 conversion supporting `dst == NULL` length queries and rejecting invalid/unpaired surrogates (`(size_t)-1`, `errno = EILSEQ = 42`). Referenced by `zlib/gzlib.c` (`gzopen_w`).
-    6. `_wopen` — converts bounded UTF-16 path (`<= 255` UTF-8 bytes) and delegates to `crt_open_impl()`. Referenced by `zlib/gzlib.c` (`gzopen_w`).
+    2. `qsort` — non-recursive, `O(n log n)` worst-case heapsort (`O(1)` stack, zero heap allocation, 64-byte chunked swap for arbitrary element sizes) with explicit `__attribute__((ms_abi))` comparator callback pointer. Exercised by `md4c/src/md4c.c`.
+    3. `clock` — returns Win64 LLP64 `int32_t` (`clock_t`) milliseconds (`CLOCKS_PER_SEC = 1000`) from `SYSCALL64_QUERY_SYSTEM_TIME` (`200 Hz` PIT ticks × `5`). Exercised by `md4c/md2html/md2html.c`.
+    4. `_unlink` — deletes a file via `remove(path)`. Exercised by `zlib/test/minigzip.c`.
+    5. `unlink` — alias for `_unlink`. Exercised by `zlib/test/minigzip.c`.
+    6. `wcstombs` — UTF-16 (`uint16_t`) to UTF-8 conversion supporting `dst == NULL` length queries and rejecting invalid/unpaired surrogates (`(size_t)-1`, `errno = EILSEQ = 42`). Referenced by `zlib/gzlib.c` (`gzopen_w`).
+    7. `_wopen` — converts bounded UTF-16 path (`<= 255` UTF-8 bytes) and delegates to `crt_open_impl()`. Referenced by `zlib/gzlib.c` (`gzopen_w`).
   - Zero changes to `GDI32.DLL` (`22` stateless exports, 2 PE sections), `USER32.DLL` (`42` exports, zero `KeUserModeCallback`), or `KERNEL32.DLL` (`108` exports).
 
 ---
@@ -59,6 +60,7 @@ In accordance with roadmap Execution Rule #4, only runtime capacities and export
 | **`MD2HTML.EXE` unknown CLI flag (`--no-such-flag`)** | Emits error/usage message to `stderr`, writes zero HTML output file, exits **non-zero**. |
 | **`MD2HTML.EXE` missing input file (`\M27\NOFILE.MD`)** | Emits `Cannot open` diagnostic to `stderr`, leaves no stray output file, exits **non-zero**. |
 | **`bsearch` edge cases (`nmemb == 0`, `size == 0`, `NULL` pointers, not-found)** | Returns `NULL` without dereferencing invalid pointers or invoking comparator. |
+| **`qsort` edge cases (`nmemb < 2`, `size == 0`, `NULL` pointers, adversarial/sorted input)** | Returns immediately without dereferencing or invoking comparator; non-recursive heapsort guarantees `O(n log n)` time and `O(1)` stack without `malloc`. |
 | **`wcstombs` invalid UTF-16 / lone surrogate / `dst == NULL` / truncation** | `dst == NULL` returns exact required byte count without NUL; lone surrogate returns `(size_t)-1` with `errno = EILSEQ (42)`; buffer boundary stops cleanly without splitting a multi-byte UTF-8 sequence or writing past `n`. |
 | **`_wopen` `NULL`/empty/overlong (`> 255 B`) or invalid surrogate path** | Returns `-1` with `errno = EINVAL (22)` / `ENAMETOOLONG (38)` / `EILSEQ (42)` without invoking syscall. |
 | **Pipe payload > `2,048 B` kernel pipe capacity** | Parent `EXTM27.EXE` feeds `stdin` on a dedicated `CreateThread` worker and closes `hStdinWr` at EOF while draining `stdout` and `stderr` pipes concurrently — zero pipe deadlock, 8-bit binary clean for all `256` byte values (`0x00..0xFF`). |

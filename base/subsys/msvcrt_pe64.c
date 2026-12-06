@@ -1985,6 +1985,56 @@ void *bsearch(const void *key, const void *base, size_t nmemb, size_t size, CRT_
     return NULL;
 }
 
+static void crt_swap_bytes(uint8_t *a, uint8_t *b, size_t size) {
+    if (a == b) return;
+    uint8_t tmp[64];
+    size_t off = 0U;
+    while (off < size) {
+        size_t chunk = size - off;
+        if (chunk > sizeof(tmp)) chunk = sizeof(tmp);
+        for (size_t i = 0U; i < chunk; ++i) tmp[i] = a[off + i];
+        for (size_t i = 0U; i < chunk; ++i) a[off + i] = b[off + i];
+        for (size_t i = 0U; i < chunk; ++i) b[off + i] = tmp[i];
+        off += chunk;
+    }
+}
+
+static void crt_sift_down(uint8_t *arr, size_t start, size_t end, size_t size, CRT_CMP_FN compar) {
+    size_t root = start;
+    while (end > 0U && root <= ((end - 1U) >> 1)) {
+        size_t child = (root << 1) + 1U;
+        size_t swap_idx = root;
+        if (compar(arr + swap_idx * size, arr + child * size) < 0) {
+            swap_idx = child;
+        }
+        if (child < end && compar(arr + swap_idx * size, arr + (child + 1U) * size) < 0) {
+            swap_idx = child + 1U;
+        }
+        if (swap_idx == root) return;
+        crt_swap_bytes(arr + root * size, arr + swap_idx * size, size);
+        root = swap_idx;
+    }
+}
+
+__attribute__((ms_abi))
+void qsort(void *base, size_t nmemb, size_t size, CRT_CMP_FN compar) {
+    if (!base || !compar || nmemb < 2U || size == 0U) return;
+    uint8_t *arr = (uint8_t *)base;
+    size_t last = nmemb - 1U;
+    size_t start = (last - 1U) >> 1;
+    for (;;) {
+        crt_sift_down(arr, start, last, size, compar);
+        if (start == 0U) break;
+        start--;
+    }
+    size_t end = last;
+    while (end > 0U) {
+        crt_swap_bytes(arr, arr + end * size, size);
+        end--;
+        crt_sift_down(arr, 0U, end, size, compar);
+    }
+}
+
 __attribute__((ms_abi))
 int32_t clock(void) {
     uint64_t ticks = 0ULL;
