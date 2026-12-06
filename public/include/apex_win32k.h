@@ -124,8 +124,12 @@ void     EngDrawRect(LONG x, LONG y, LONG w, LONG h, uint32_t argb);
 void     EngDrawText(LONG x, LONG y, PCSTR text, uint32_t fg_argb, uint32_t bg_argb);
 
 /* Desktop Shell & Service Control Manager */
+typedef NTSTATUS (*APEX_SHELL_LAUNCH_FN)(PCSTR path, NTSTATUS *out_exit, BOOLEAN *out_clean);
 void     ScmInitializeServices(void);
 void     ScmDumpServices(void);
+void     ShellRegisterExternalLauncher(APEX_SHELL_LAUNCH_FN fn);
+NTSTATUS ShellLaunchExternalApp(PCSTR path, NTSTATUS *out_exit, BOOLEAN *out_clean);
+BOOLEAN  ShellGetLastExitClean(void);
 void     ShellRunInteractiveDesktop(void);
 
 #endif /* APEX_WIN32K_H */

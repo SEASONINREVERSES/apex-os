@@ -1521,6 +1521,242 @@ M27_PERSIST_EOF
     return 0
 }
 
+verify_m28_log() {
+    local b1_log="${1:-}"
+    local b2_log="${2:-}"
+    if [ -z "${b1_log}" ] || [ ! -f "${b1_log}" ]; then
+        echo "[VERIFY_QEMU_M28] FAIL: Boot 1 log not found: ${b1_log}" >&2
+        return 1
+    fi
+    if [ -z "${b2_log}" ] || [ ! -f "${b2_log}" ]; then
+        echo "[VERIFY_QEMU_M28] FAIL: Boot 2 log not found: ${b2_log}" >&2
+        return 1
+    fi
+
+    local c1 c2
+    c1="$(tr -d '\r' < "${b1_log}")"
+    c2="$(tr -d '\r' < "${b2_log}")"
+
+    # Reject fatal/fail markers in either boot
+    for bad in '[EXTM28_FAIL]' 'BugCheck' 'KERNEL PANIC' 'clean=0' 'leaks=1'; do
+        if printf '%s\n' "${c1}" | grep -Fq "${bad}"; then
+            echo "[VERIFY_QEMU_M28] FAIL: forbidden marker '${bad}' in Boot 1 log" >&2
+            return 1
+        fi
+        if printf '%s\n' "${c2}" | grep -Fq "${bad}"; then
+            echo "[VERIFY_QEMU_M28] FAIL: forbidden marker '${bad}' in Boot 2 log" >&2
+            return 1
+        fi
+    done
+
+    # Required Boot 1 markers (desktop launch -> pipeline -> save -> neg -> restore -> missing app -> exit)
+    local req_b1=(
+        '[OOBE] WELCOME_READY'
+        '[SHELL] LOGON_READY'
+        '[SHELL] READY wnd=2'
+        '[SHELL] START_MENU open=1'
+        '[SHELL_LAUNCH] path=\APEX\EXTM28.EXE'
+        '[EXTM28_READY] hwnd=OK controls=9 dib=2'
+        '[EXTM28_PRESET] sel=1'
+        '[EXTM28_EDIT] len=5 text=m28ok'
+        '[EXTM28_RUN] preset=1 '
+        'rt=OK '
+        'tag=m28ok leaks=0'
+        '[EXTM28_SAVE] dir=C:\M28 files=5 note_len=19 state_crc='
+        '[EXTM28_NEG] rc=1 stderr_len='
+        '[EXTM28_EXIT] code=0 gdi_wins=0 gdi_brushes=0 gdi_dcs=0'
+        '[SHELL_RETURN] path=\APEX\EXTM28.EXE '
+        'win=0 brush=0 dc=0 bmp=0 rgn=0 files=0 finds=0 pipes=0 procs=0 sync=0 pg_delta=0 wnd_cnt=2->2 clean=1'
+        '[SHELL] DESKTOP_RESTORED app=EXTM28.EXE clean=1'
+        '[SHELL_LAUNCH_ERR] path=\APEX\NOAPP.EXE '
+        '[SHELL] DESKTOP_ERR_RECOVERED app=NOAPP.EXE leaks=0'
+        '[SHELL] EXIT clean=1'
+    )
+    local m
+    for m in "${req_b1[@]}"; do
+        if ! printf '%s\n' "${c1}" | grep -Fq "${m}"; then
+            echo "[VERIFY_QEMU_M28] FAIL: Boot 1 missing required marker: ${m}" >&2
+            return 1
+        fi
+    done
+
+    # Verify non-zero stderr_len on negative child utility test
+    local neg_len
+    neg_len="$(printf '%s\n' "${c1}" | sed -n 's/.*\[EXTM28_NEG\] rc=1 stderr_len=\([0-9][0-9]*\) leaks=0.*/\1/p' | head -n 1)"
+    if [ -z "${neg_len}" ] || [ "${neg_len}" -le 0 ]; then
+        echo "[VERIFY_QEMU_M28] FAIL: Boot 1 [EXTM28_NEG] invalid stderr_len='${neg_len}'" >&2
+        return 1
+    fi
+
+    # Required Boot 2 markers (cold boot -> desktop launch -> reopen -> close -> restore -> exit)
+    local req_b2=(
+        '[OOBE] WELCOME_READY'
+        '[SHELL] LOGON_READY'
+        '[SHELL] READY wnd=2'
+        '[SHELL] START_MENU open=1'
+        '[SHELL_LAUNCH] path=\APEX\EXTM28.EXE'
+        '[EXTM28_READY] hwnd=OK controls=9 dib=2'
+        '[EXTM28_REOPEN] files=5 preset=1 tag=m28ok '
+        '[EXTM28_EXIT] code=0 gdi_wins=0 gdi_brushes=0 gdi_dcs=0'
+        '[SHELL_RETURN] path=\APEX\EXTM28.EXE '
+        'win=0 brush=0 dc=0 bmp=0 rgn=0 files=0 finds=0 pipes=0 procs=0 sync=0 pg_delta=0 wnd_cnt=2->2 clean=1'
+        '[SHELL] DESKTOP_RESTORED app=EXTM28.EXE clean=1'
+        '[SHELL] EXIT clean=1'
+    )
+    for m in "${req_b2[@]}"; do
+        if ! printf '%s\n' "${c2}" | grep -Fq "${m}"; then
+            echo "[VERIFY_QEMU_M28] FAIL: Boot 2 missing required marker: ${m}" >&2
+            return 1
+        fi
+    done
+
+    # Cross-boot state_crc parity check
+    local crc_b1 crc_b2
+    crc_b1="$(printf '%s\n' "${c1}" | sed -n 's/.*\[EXTM28_SAVE\].*state_crc=\([0-9A-Fa-f]\{8\}\).*/\1/p' | head -n 1)"
+    crc_b2="$(printf '%s\n' "${c2}" | sed -n 's/.*\[EXTM28_REOPEN\].*state_crc=\([0-9A-Fa-f]\{8\}\).*/\1/p' | head -n 1)"
+    if [ -z "${crc_b1}" ] || [ -z "${crc_b2}" ] || [ "${crc_b1}" != "${crc_b2}" ]; then
+        echo "[VERIFY_QEMU_M28] FAIL: cross-boot state_crc mismatch (b1='${crc_b1}' b2='${crc_b2}')" >&2
+        return 1
+    fi
+
+    # Cross-boot htm/gz/xxd token parity check
+    local h1 g1 x1 h2 g2 x2
+    h1="$(printf '%s\n' "${c1}" | sed -n 's/.*\[EXTM28_RUN\].*htm=\([0-9][0-9]*:[0-9A-Fa-f]\{8\}\).*/\1/p' | head -n 1)"
+    g1="$(printf '%s\n' "${c1}" | sed -n 's/.*\[EXTM28_RUN\].*gz=\([0-9][0-9]*:[0-9A-Fa-f]\{8\}\).*/\1/p' | head -n 1)"
+    x1="$(printf '%s\n' "${c1}" | sed -n 's/.*\[EXTM28_RUN\].*xxd=\([0-9][0-9]*:[0-9A-Fa-f]\{8\}\).*/\1/p' | head -n 1)"
+    h2="$(printf '%s\n' "${c2}" | sed -n 's/.*\[EXTM28_REOPEN\].*htm=\([0-9][0-9]*:[0-9A-Fa-f]\{8\}\).*/\1/p' | head -n 1)"
+    g2="$(printf '%s\n' "${c2}" | sed -n 's/.*\[EXTM28_REOPEN\].*gz=\([0-9][0-9]*:[0-9A-Fa-f]\{8\}\).*/\1/p' | head -n 1)"
+    x2="$(printf '%s\n' "${c2}" | sed -n 's/.*\[EXTM28_REOPEN\].*xxd=\([0-9][0-9]*:[0-9A-Fa-f]\{8\}\).*/\1/p' | head -n 1)"
+    if [ -z "${h1}" ] || [ "${h1}" != "${h2}" ] || [ -z "${g1}" ] || [ "${g1}" != "${g2}" ] || [ -z "${x1}" ] || [ "${x1}" != "${x2}" ]; then
+        echo "[VERIFY_QEMU_M28] FAIL: cross-boot payload CRC mismatch (htm=${h1}/${h2} gz=${g1}/${g2} xxd=${x1}/${x2})" >&2
+        return 1
+    fi
+    return 0
+}
+
+run_m28_self_test() {
+    local b1_in="${1:-}"
+    local b2_in="${2:-}"
+    local tmpdir
+    tmpdir="$(mktemp -d)"
+    trap 'rm -rf "${tmpdir}"' RETURN
+
+    local good_b1="${tmpdir}/good_b1.log"
+    local good_b2="${tmpdir}/good_b2.log"
+    if [ -n "${b1_in}" ] && [ -f "${b1_in}" ] && [ -n "${b2_in}" ] && [ -f "${b2_in}" ]; then
+        cp "${b1_in}" "${good_b1}"
+        cp "${b2_in}" "${good_b2}"
+    else
+        cat > "${good_b1}" << 'SYN_B1'
+[OOBE] WELCOME_READY
+[SHELL] LOGON_READY
+[SHELL] READY wnd=2
+[SHELL] START_MENU open=1
+[SHELL_LAUNCH] path=\APEX\EXTM28.EXE
+[EXTM28_READY] hwnd=OK controls=9 dib=2
+[EXTM28_PRESET] sel=1
+[EXTM28_EDIT] len=5 text=m28ok
+[EXTM28_RUN] preset=1 htm=4915:62410B5E gz=2086:8964B03E rt=OK xxd=204:35DB2013 tag=m28ok leaks=0
+[EXTM28_SAVE] dir=C:\M28 files=5 note_len=19 state_crc=A1B2C3D4 leaks=0
+[EXTM28_NEG] rc=1 stderr_len=31 leaks=0
+[EXTM28_EXIT] code=0 gdi_wins=0 gdi_brushes=0 gdi_dcs=0
+[SHELL_RETURN] path=\APEX\EXTM28.EXE exit=0x0000000000000000 win=0 brush=0 dc=0 bmp=0 rgn=0 files=0 finds=0 pipes=0 procs=0 sync=0 pg_delta=0 wnd_cnt=2->2 clean=1
+[SHELL] DESKTOP_RESTORED app=EXTM28.EXE clean=1
+[SHELL] START_MENU open=1
+[SHELL_LAUNCH] path=\APEX\NOAPP.EXE
+[SHELL_LAUNCH_ERR] path=\APEX\NOAPP.EXE status=0x00000000C0000034 leaks=0
+[SHELL] DESKTOP_ERR_RECOVERED app=NOAPP.EXE leaks=0
+[SHELL] START_MENU open=1
+[SHELL] EXIT clean=1
+SYN_B1
+        cat > "${good_b2}" << 'SYN_B2'
+[OOBE] WELCOME_READY
+[SHELL] LOGON_READY
+[SHELL] READY wnd=2
+[SHELL] START_MENU open=1
+[SHELL_LAUNCH] path=\APEX\EXTM28.EXE
+[EXTM28_READY] hwnd=OK controls=9 dib=2
+[EXTM28_REOPEN] files=5 preset=1 tag=m28ok htm=4915:62410B5E gz=2086:8964B03E xxd=204:35DB2013 state_crc=A1B2C3D4 leaks=0
+[EXTM28_EXIT] code=0 gdi_wins=0 gdi_brushes=0 gdi_dcs=0
+[SHELL_RETURN] path=\APEX\EXTM28.EXE exit=0x0000000000000000 win=0 brush=0 dc=0 bmp=0 rgn=0 files=0 finds=0 pipes=0 procs=0 sync=0 pg_delta=0 wnd_cnt=2->2 clean=1
+[SHELL] DESKTOP_RESTORED app=EXTM28.EXE clean=1
+[SHELL] START_MENU open=1
+[SHELL] EXIT clean=1
+SYN_B2
+    fi
+
+    if ! verify_m28_log "${good_b1}" "${good_b2}"; then
+        echo "[HARNESS_SELF_TEST_M28] FAIL: baseline M28 logs rejected" >&2
+        return 1
+    fi
+
+    # 1. Missing desktop Start menu launch marker
+    grep -Fv '[SHELL_LAUNCH] path=\APEX\EXTM28.EXE' "${good_b1}" > "${tmpdir}/m1.log"
+    if verify_m28_log "${tmpdir}/m1.log" "${good_b2}" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M28] FAIL: missing SHELL_LAUNCH not rejected" >&2; return 1
+    fi
+
+    # 2. Forbidden [EXTM28_FAIL] marker injected
+    printf '%s\n' '[EXTM28_FAIL] where=injected' | cat "${good_b1}" - > "${tmpdir}/m2.log"
+    if verify_m28_log "${tmpdir}/m2.log" "${good_b2}" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M28] FAIL: EXTM28_FAIL not rejected" >&2; return 1
+    fi
+
+    # 3. Non-zero page leak on SHELL_RETURN
+    sed 's/pg_delta=0/pg_delta=1/' "${good_b1}" > "${tmpdir}/m3.log"
+    if verify_m28_log "${tmpdir}/m3.log" "${good_b2}" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M28] FAIL: pg_delta=1 not rejected" >&2; return 1
+    fi
+
+    # 4. Desktop window count lost (2->1 instead of 2->2)
+    sed 's/wnd_cnt=2->2/wnd_cnt=2->1/' "${good_b1}" > "${tmpdir}/m4.log"
+    if verify_m28_log "${tmpdir}/m4.log" "${good_b2}" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M28] FAIL: wnd_cnt drift not rejected" >&2; return 1
+    fi
+
+    # 5. Leaked GDI bitmap on return
+    sed 's/bmp=0/bmp=1/' "${good_b1}" > "${tmpdir}/m5.log"
+    if verify_m28_log "${tmpdir}/m5.log" "${good_b2}" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M28] FAIL: bmp=1 leak not rejected" >&2; return 1
+    fi
+
+    # 6. Missing negative child error recovery ([EXTM28_NEG])
+    grep -Fv '[EXTM28_NEG]' "${good_b1}" > "${tmpdir}/m6.log"
+    if verify_m28_log "${tmpdir}/m6.log" "${good_b2}" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M28] FAIL: missing EXTM28_NEG not rejected" >&2; return 1
+    fi
+
+    # 7. Zero stderr_len on negative child test
+    sed 's/stderr_len=[0-9][0-9]*/stderr_len=0/' "${good_b1}" > "${tmpdir}/m7.log"
+    if verify_m28_log "${tmpdir}/m7.log" "${good_b2}" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M28] FAIL: stderr_len=0 not rejected" >&2; return 1
+    fi
+
+    # 8. Missing negative desktop shell launch recovery (NOAPP.EXE)
+    grep -Fv '[SHELL] DESKTOP_ERR_RECOVERED' "${good_b1}" > "${tmpdir}/m8.log"
+    if verify_m28_log "${tmpdir}/m8.log" "${good_b2}" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M28] FAIL: missing NOAPP recovery not rejected" >&2; return 1
+    fi
+
+    # 9. Cross-boot state_crc mismatch
+    sed 's/state_crc=[0-9A-Fa-f]\{8\}/state_crc=00000000/' "${good_b2}" > "${tmpdir}/m9.log"
+    if grep -Fq 'state_crc=00000000' "${good_b1}"; then
+        sed 's/state_crc=[0-9A-Fa-f]\{8\}/state_crc=FFFFFFFF/' "${good_b2}" > "${tmpdir}/m9.log"
+    fi
+    if verify_m28_log "${good_b1}" "${tmpdir}/m9.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M28] FAIL: cross-boot state_crc mismatch not rejected" >&2; return 1
+    fi
+
+    # 10. Cross-boot gzip payload CRC mismatch on Boot 2 reopen
+    sed 's/gz=\([0-9][0-9]*\):[0-9A-Fa-f]\{8\}/gz=\1:DEADBEEF/' "${good_b2}" > "${tmpdir}/m10.log"
+    if verify_m28_log "${good_b1}" "${tmpdir}/m10.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M28] FAIL: cross-boot gz CRC mismatch not rejected" >&2; return 1
+    fi
+
+    echo "[HARNESS_SELF_TEST_M28] PASS (10/10 negative M28 log mutations rejected)"
+    return 0
+}
+
 case "${1:-}" in
     --self-test)
         run_self_test "${2:-}"
@@ -1592,8 +1828,15 @@ case "${1:-}" in
     --m27-self-test)
         run_m27_self_test "${2:-}" "${3:-}"
         ;;
+    --m28)
+        verify_m28_log "${2:-}" "${3:-}"
+        echo "[VERIFY_QEMU_M28] PASS: all required Milestone 28 desktop workflow markers verified"
+        ;;
+    --m28-self-test)
+        run_m28_self_test "${2:-}" "${3:-}"
+        ;;
     "")
-        echo "Usage: $0 [--self-test|--i386|--i386-self-test|--i386-pae-no-nx|--i386-no-pae|--m20|--m20-self-test|--m21|--m21-self-test|--m23|--m23-self-test|--m24|--m24-self-test|--m25|--m25-self-test|--m26|--m26-self-test|--m27|--m27-self-test] <qemu_serial.log>" >&2
+        echo "Usage: $0 [--self-test|--i386|--i386-self-test|--i386-pae-no-nx|--i386-no-pae|--m20|--m20-self-test|--m21|--m21-self-test|--m23|--m23-self-test|--m24|--m24-self-test|--m25|--m25-self-test|--m26|--m26-self-test|--m27|--m27-self-test|--m28|--m28-self-test] <qemu_serial.log>" >&2
         exit 2
         ;;
     *)

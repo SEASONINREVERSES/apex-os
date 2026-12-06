@@ -111,37 +111,61 @@ static void draw_mouse_overlay(void) {
 }
 
 static BOOLEAN step_welcome(void) {
+    Ps2FlushKeyQueue();
+    Ps2FlushMouseQueue();
     PINPUT_STATE in = Ps2GetInputState();
-    UCHAR prev_btn  = in->MouseButtons;
+    LONG prev_mx    = -1;
+    LONG prev_my    = -1;
+    BOOLEAN dirty   = TRUE;
+    BOOLEAN emitted = FALSE;
     for (;;) {
-        const APEX_THEME *th = ThemeGetActive();
-        draw_wizard_chrome(0, "WELCOME TO APEX // MONOLITH OS", "ENTERPRISE SERVER WORKSTATION SETUP");
+        if (dirty || in->MouseX != prev_mx || in->MouseY != prev_my) {
+            const APEX_THEME *th = ThemeGetActive();
+            draw_wizard_chrome(0, "WELCOME TO APEX // MONOLITH OS", "ENTERPRISE SERVER WORKSTATION SETUP");
 
-        LONG x = 294, y = 152;
-        EngDrawText(x, y,      "THIS WIZARD CONFIGURES YOUR SYSTEM", th->ClientText, 0);
-        EngDrawText(x, y + 20, "FOR FIRST-TIME GRAPHICAL BOOT.",      th->ClientText, 0);
+            LONG x = 294, y = 152;
+            EngDrawText(x, y,      "THIS WIZARD CONFIGURES YOUR SYSTEM", th->ClientText, 0);
+            EngDrawText(x, y + 20, "FOR FIRST-TIME GRAPHICAL BOOT.",      th->ClientText, 0);
 #ifdef __x86_64__
-        EngDrawText(x, y + 58, "ARCHITECTURE : AMD64 X86-64 LONG MODE", th->AccentColor, 0);
+            EngDrawText(x, y + 58, "ARCHITECTURE : AMD64 X86-64 LONG MODE", th->AccentColor, 0);
 #else
-        EngDrawText(x, y + 58, "ARCHITECTURE : I386 32-BIT PROTECTED",  th->AccentColor, 0);
+            EngDrawText(x, y + 58, "ARCHITECTURE : I386 32-BIT PROTECTED",  th->AccentColor, 0);
 #endif
-        EngDrawText(x, y + 78, "DISPLAY MODE : 800X600X32 BGA LFB",     th->ClientText, 0);
-        EngDrawText(x, y + 98, Fat32IsMounted() ? "STORAGE VOL  : FAT32 HARDDISK0 MOUNTED"
-                                                : "STORAGE VOL  : RAM BOOTSTRAP MODE",
-                    th->ClientText, 0);
-        EngDrawText(x, y + 148, "PRESS ENTER OR CLICK NEXT TO BEGIN.",  th->ClientText, 0);
-        draw_mouse_overlay();
+            EngDrawText(x, y + 78, "DISPLAY MODE : 800X600X32 BGA LFB",     th->ClientText, 0);
+            EngDrawText(x, y + 98, Fat32IsMounted() ? "STORAGE VOL  : FAT32 HARDDISK0 MOUNTED"
+                                                    : "STORAGE VOL  : RAM BOOTSTRAP MODE",
+                        th->ClientText, 0);
+            EngDrawText(x, y + 148, "PRESS ENTER OR CLICK NEXT TO BEGIN.",  th->ClientText, 0);
+            draw_mouse_overlay();
+            prev_mx = in->MouseX;
+            prev_my = in->MouseY;
+            dirty   = FALSE;
+            if (!emitted) {
+                HalDisplayString("[OOBE] WELCOME_READY\n");
+                emitted = TRUE;
+            }
+        }
 
-        if (in->KeyPending) {
-            char k = in->LastKeyAscii; in->KeyPending = FALSE;
-            if (k == '\r' || k == '\n' || k == ' ') return TRUE;
-            if (k == 27) return FALSE;
+        ULONG kind = 0U;
+        while ((kind = Ps2PeekNextInputKind()) != 0U) {
+            if (kind == 2U) {
+                ULONG vk = 0, sc = 0;
+                char k = 0;
+                if (!Ps2PopKeyEvent(&vk, &sc, &k)) break;
+                (void)sc;
+                if (k == '\r' || k == '\n' || k == ' ' || vk == 0x0DU || vk == 0x20U) return TRUE;
+                if (k == 27 || vk == 0x1BU) return FALSE;
+            } else if (kind == 1U) {
+                LONG mx = 0, my = 0;
+                UCHAR btn = 0, chg = 0;
+                if (!Ps2PopMouseEvent(&mx, &my, &btn, &chg)) break;
+                dirty = TRUE;
+                if ((chg & 1U) && (btn & 1U) && mx >= 590 && my >= 480) return TRUE;
+            } else {
+                break;
+            }
         }
-        if ((in->MouseButtons & 1U) && !(prev_btn & 1U)) {
-            if (in->MouseX >= 590 && in->MouseY >= 480) return TRUE;
-        }
-        prev_btn = in->MouseButtons;
-        __asm__ __volatile__ ("hlt");
+        __asm__ __volatile__ ("sti; hlt");
     }
 }
 

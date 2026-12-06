@@ -62,6 +62,73 @@ static void launch_disk_pe64(PCSTR path) {
     (void)launch_disk_pe64_ex(path, NULL);
 }
 
+static NTSTATUS shell_launch_external_pe64(PCSTR path, NTSTATUS *out_exit, BOOLEAN *out_clean) {
+    Hal64Puts("[SHELL_LAUNCH] path=");
+    Hal64Puts(path);
+    Hal64Puts("\n");
+
+    Ps2FlushKeyQueue();
+    Ps2FlushMouseQueue();
+
+    uint64_t pg_before = Mm64GetActivePages();
+    ULONG    wn_before = Win32kGetActiveWindowCount();
+    uint32_t f0 = 0U, p0 = 0U, pr0 = 0U;
+    Ps64QueryResourceCounts(&f0, &p0, &pr0);
+    uint32_t s0  = Ps64QueryActiveSyncCount();
+    uint32_t fn0 = Ps64QueryActiveFindCount();
+
+    NTSTATUS ex_st = STATUS_UNSUCCESSFUL;
+    NTSTATUS run_st = launch_disk_pe64_ex(path, &ex_st);
+
+    uint64_t pg_after = Mm64GetActivePages();
+    ULONG    wn_after = Win32kGetActiveWindowCount();
+    uint32_t f1 = 0U, p1 = 0U, pr1 = 0U;
+    Ps64QueryResourceCounts(&f1, &p1, &pr1);
+    uint32_t s1  = Ps64QueryActiveSyncCount();
+    uint32_t fn1 = Ps64QueryActiveFindCount();
+
+    uint64_t pg_delta = (pg_after >= pg_before) ? (pg_after - pg_before) : (pg_before - pg_after);
+    BOOLEAN base_clean = (pg_after == pg_before && wn_after == wn_before &&
+                          f1 == f0 && p1 == p0 && pr1 == pr0 && s1 == s0 && fn1 == fn0);
+
+    if (!NT_SUCCESS(run_st)) {
+        if (out_exit)  *out_exit  = run_st;
+        if (out_clean) *out_clean = base_clean;
+        Hal64Puts("[SHELL_LAUNCH_ERR] path=");
+        Hal64Puts(path);
+        Hal64Puts(" status=");
+        Hal64PrintHex((uint64_t)(uint32_t)run_st);
+        Hal64Puts(base_clean ? " leaks=0\n" : " leaks=1\n");
+        return run_st;
+    }
+
+    uint32_t lk_w = 0U, lk_b = 0U, lk_d = 0U, lk_bm = 0U, lk_rg = 0U;
+    Win32k64QueryLastProcessGdiLeaks(&lk_w, &lk_b, &lk_d, &lk_bm, &lk_rg);
+    BOOLEAN clean = (base_clean && ex_st == STATUS_SUCCESS &&
+                     lk_w == 0U && lk_b == 0U && lk_d == 0U && lk_bm == 0U && lk_rg == 0U);
+    if (out_exit)  *out_exit  = ex_st;
+    if (out_clean) *out_clean = clean;
+
+    Hal64Puts("[SHELL_RETURN] path=");
+    Hal64Puts(path);
+    Hal64Puts(" exit="); Hal64PrintHex((uint64_t)(uint32_t)ex_st);
+    Hal64Puts(" win="); Hal64PrintDec(lk_w);
+    Hal64Puts(" brush="); Hal64PrintDec(lk_b);
+    Hal64Puts(" dc="); Hal64PrintDec(lk_d);
+    Hal64Puts(" bmp="); Hal64PrintDec(lk_bm);
+    Hal64Puts(" rgn="); Hal64PrintDec(lk_rg);
+    Hal64Puts(" files="); Hal64PrintDec(f1 - f0);
+    Hal64Puts(" finds="); Hal64PrintDec(fn1 - fn0);
+    Hal64Puts(" pipes="); Hal64PrintDec(p1 - p0);
+    Hal64Puts(" procs="); Hal64PrintDec(pr1 - pr0);
+    Hal64Puts(" sync="); Hal64PrintDec(s1 - s0);
+    Hal64Puts(" pg_delta="); Hal64PrintDec(pg_delta);
+    Hal64Puts(" wnd_cnt="); Hal64PrintDec(wn_before);
+    Hal64Puts("->"); Hal64PrintDec(wn_after);
+    Hal64Puts(clean ? " clean=1\n" : " clean=0\n");
+    return run_st;
+}
+
 static void build_ring3_test_pe64(uint8_t buf[1024], const uint8_t *code, SIZE_T code_len) {
     for (SIZE_T i = 0; i < 1024U; ++i) buf[i] = 0;
     buf[0] = 'M'; buf[1] = 'Z';
@@ -1477,6 +1544,9 @@ static void run_prompt64(void) {
             launch_disk_pe64("\\APEX\\WIN32HEL.EXE");
         } else if (str_eq(line, "gui")) {
             ShellRunInteractiveDesktop();
+            if (!ShellGetLastExitClean()) {
+                g_BootAllTestsPass64 = FALSE;
+            }
         } else if (str_eq(line, "oobe")) {
             OobeRunGraphicalSetup();
         } else if (str_eq(line, "splash")) {
@@ -1559,7 +1629,7 @@ void KiSystemStartup64(uint64_t multiboot_magic, uint64_t mbi_phys, uint64_t ker
     (void)mbi_phys;
     Hal64InitSerial();
     Hal64Puts("\n============================================================\n");
-    Hal64Puts("  Apex OS v0.3.4 (amd64 Graphical Server)\n");
+    Hal64Puts("  Apex OS v0.3.5 (amd64 Graphical Server)\n");
     Hal64Puts("  64-bit Long Mode | BGA 800x600x32 | Ring 3 CMD & GUIAPP\n");
     Hal64Puts("============================================================\n");
     if (multiboot_magic == 0x2BADB002ULL) {
@@ -1611,6 +1681,7 @@ void KiSystemStartup64(uint64_t multiboot_magic, uint64_t mbi_phys, uint64_t ker
     Win32SubsysInitialize();
     CompatNetRegInitialize();
     ScmInitializeServices();
+    ShellRegisterExternalLauncher(shell_launch_external_pe64);
 
     if (VideoGetModeInfo()->HardwareBacked) {
         Win32kShowSplashScreen();

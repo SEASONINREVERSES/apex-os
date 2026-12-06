@@ -10,6 +10,10 @@
 #include "apex_apps.h"
 #include "apex_eventlog.h"
 
+#ifndef STATUS_NOT_SUPPORTED
+#define STATUS_NOT_SUPPORTED ((NTSTATUS)0xC00000BBL)
+#endif
+
 typedef struct _SCM_SERVICE_RECORD {
     PCSTR Name;
     PCSTR RegistryKey;
@@ -25,11 +29,49 @@ static SCM_SERVICE_RECORD g_Services[] = {
     { "csrss",   "\\Registry\\Machine\\System\\CurrentControlSet\\Services\\csrss",   2, "RUNNING" }
 };
 
+static APEX_SHELL_LAUNCH_FN g_ExternalLauncher = NULL;
+static BOOLEAN              g_LastShellExitClean = TRUE;
+
+void ShellRegisterExternalLauncher(APEX_SHELL_LAUNCH_FN fn) {
+    g_ExternalLauncher = fn;
+}
+
+BOOLEAN ShellGetLastExitClean(void) {
+    return g_LastShellExitClean;
+}
+
+NTSTATUS ShellLaunchExternalApp(PCSTR path, NTSTATUS *out_exit, BOOLEAN *out_clean) {
+    if (out_exit)  *out_exit  = STATUS_UNSUCCESSFUL;
+    if (out_clean) *out_clean = FALSE;
+    if (!path || path[0] == '\0') {
+        HalDisplayString("[SHELL_LAUNCH_ERR] path=(empty) status=0xC000000D leaks=0\n");
+        if (out_clean) *out_clean = TRUE;
+        return STATUS_INVALID_PARAMETER;
+    }
+    if (!g_ExternalLauncher) {
+        HalDisplayString("[SHELL_LAUNCH_ERR] path=");
+        HalDisplayString(path);
+        HalDisplayString(" status=0xC00000BB leaks=0\n");
+        if (out_clean) *out_clean = TRUE;
+        return STATUS_NOT_SUPPORTED;
+    }
+    return g_ExternalLauncher(path, out_exit, out_clean);
+}
+
 static void build_prefixed(char *dst, SIZE_T max_len, PCSTR prefix, PCSTR val) {
     SIZE_T p = 0;
     while (*prefix && p + 1 < max_len) dst[p++] = *prefix++;
     while (*val    && p + 1 < max_len) dst[p++] = *val++;
     dst[p] = '\0';
+}
+
+static PCSTR path_basename(PCSTR path) {
+    PCSTR last = path;
+    if (!path) return "";
+    for (PCSTR p = path; *p; ++p) {
+        if (*p == '\\' || *p == '/') last = p + 1;
+    }
+    return last;
 }
 
 void ScmInitializeServices(void) {
@@ -73,28 +115,63 @@ static BOOLEAN run_winlogon_screen(void) {
     HWND wlog = Win32kCreateWindow("APEX // MONOLITH LOGON", 200, 170, 400, 175, WS_VISIBLE | WS_CAPTION);
     Win32kSetWindowTextLines(wlog, user_line, host_line, "PRESS ENTER OR CLICK TO SIGN IN");
 
+    Ps2FlushKeyQueue();
+    Ps2FlushMouseQueue();
     PINPUT_STATE in   = Ps2GetInputState();
-    UCHAR prev_btn    = in->MouseButtons;
+    LONG prev_mx      = in->MouseX;
+    LONG prev_my      = in->MouseY;
     BOOLEAN logged_in = FALSE;
+    BOOLEAN done      = FALSE;
+    BOOLEAN dirty     = TRUE;
 
-    for (;;) {
-        Win32kCompositeDesktop();
+    Win32kCompositeDesktop();
+    dirty = FALSE;
+    HalDisplayString("[SHELL] LOGON_READY\n");
 
-        if (in->KeyPending) {
-            char k = in->LastKeyAscii;
-            in->KeyPending = FALSE;
-            if (k == '\n' || k == '\r' || k == ' ') { logged_in = TRUE; break; }
-            if (k == 27) { logged_in = FALSE; break; }
-        }
-        if ((in->MouseButtons & 1U) && !(prev_btn & 1U)) {
-            int reg = HIT_NONE;
-            if (Win32kHitTest(in->MouseX, in->MouseY, &reg, NULL, NULL) == wlog) {
-                logged_in = (reg != HIT_CLOSE_BTN);
+    while (!done) {
+        ULONG kind = 0U;
+        while ((kind = Ps2PeekNextInputKind()) != 0U) {
+            if (kind == 1U) {
+                LONG mx = 0, my = 0;
+                UCHAR btn = 0, chg = 0;
+                if (!Ps2PopMouseEvent(&mx, &my, &btn, &chg)) break;
+                dirty = TRUE;
+                if ((chg & 1U) && (btn & 1U)) {
+                    int reg = HIT_NONE;
+                    if (Win32kHitTest(mx, my, &reg, NULL, NULL) == wlog) {
+                        logged_in = (reg != HIT_CLOSE_BTN);
+                        done = TRUE;
+                        break;
+                    }
+                }
+            } else if (kind == 2U) {
+                ULONG vk = 0, sc = 0;
+                char k = 0;
+                if (!Ps2PopKeyEvent(&vk, &sc, &k)) break;
+                (void)sc;
+                if (k == '\n' || k == '\r' || k == ' ' || vk == 0x0DU || vk == 0x20U) {
+                    logged_in = TRUE;
+                    done = TRUE;
+                    break;
+                }
+                if (k == 27 || vk == 0x1BU) {
+                    logged_in = FALSE;
+                    done = TRUE;
+                    break;
+                }
+            } else {
                 break;
             }
         }
-        prev_btn = in->MouseButtons;
-        __asm__ __volatile__ ("hlt");
+        if (done) break;
+
+        if (dirty || in->MouseX != prev_mx || in->MouseY != prev_my) {
+            Win32kCompositeDesktop();
+            prev_mx = in->MouseX;
+            prev_my = in->MouseY;
+            dirty   = FALSE;
+        }
+        __asm__ __volatile__ ("sti; hlt");
     }
 
     Win32kDestroyWindow(wlog);
@@ -134,12 +211,56 @@ static HWND __attribute__((unused)) open_services_console(void) {
     return w;
 }
 
+static BOOLEAN dispatch_external_from_shell(PCSTR path, BOOLEAN expect_missing, HWND w_status) {
+    HWND saved_active = Win32kGetActiveWindow();
+    Win32kCompositeDesktop();
+
+    NTSTATUS exit_st = STATUS_UNSUCCESSFUL;
+    BOOLEAN  clean   = FALSE;
+    NTSTATUS lst     = ShellLaunchExternalApp(path, &exit_st, &clean);
+
+    __asm__ __volatile__ ("sti" ::: "memory");
+    Ps2FlushKeyQueue();
+    Ps2FlushMouseQueue();
+
+    if (expect_missing) {
+        BOOLEAN ok = (!NT_SUCCESS(lst) && clean);
+        if (w_status != 0) {
+            char err_line[64];
+            build_prefixed(err_line, sizeof(err_line), "ERR: ", path);
+            Win32kSetWindowTextLines(w_status,
+                                     "NATIVE.EXE   CMD.EXE   GUIAPP.EXE",
+                                     "SYSTEM.HIV   README.TXT",
+                                     err_line);
+        }
+        if (saved_active != 0) Win32kSetActiveWindow(saved_active);
+        Win32kCompositeDesktop();
+        HalDisplayString("[SHELL] DESKTOP_ERR_RECOVERED app=");
+        HalDisplayString(path_basename(path));
+        HalDisplayString(ok ? " leaks=0\n" : " leaks=1\n");
+        return ok;
+    }
+
+    BOOLEAN ok = (NT_SUCCESS(lst) && exit_st == STATUS_SUCCESS && clean);
+    if (saved_active != 0) Win32kSetActiveWindow(saved_active);
+    Win32kCompositeDesktop();
+    HalDisplayString("[SHELL] DESKTOP_RESTORED app=");
+    HalDisplayString(path_basename(path));
+    HalDisplayString(ok ? " clean=1\n" : " clean=0\n");
+    return ok;
+}
+
 void ShellRunInteractiveDesktop(void) {
+    g_LastShellExitClean = TRUE;
     PVIDEO_MODE_INFO vm = VideoGetModeInfo();
     if (!vm->HardwareBacked || !vm->Framebuffer) {
         HalDisplayString("[SHELL] No BGA hardware framebuffer active (boot with -vga std for GUI).\n");
         return;
     }
+
+    Ps2FlushKeyQueue();
+    Ps2FlushMouseQueue();
+    Ps2ResetMousePosition(400, 300);
 
     /* First-time boot launches the Graphical Installer & User Account Setup Wizard */
     if (!OobeIsCompleted()) {
@@ -155,99 +276,149 @@ void ShellRunInteractiveDesktop(void) {
     HWND w_tsk = open_task_manager();
     HWND w_scm = 0;
 
+    Ps2FlushKeyQueue();
+    Ps2FlushMouseQueue();
+    Ps2ResetMousePosition(400, 300);
+    Win32kSetStartMenuOpen(FALSE);
+    Win32kCompositeDesktop();
+
     PINPUT_STATE in  = Ps2GetInputState();
-    UCHAR prev_btn   = 0;
     HWND  drag_hwnd  = 0;
     LONG  drag_off_x = 0;
     LONG  drag_off_y = 0;
     LONG  ty         = (LONG)vm->Height - 30;
-    LONG  prev_mx    = -1;
-    LONG  prev_my    = -1;
-    BOOLEAN dirty    = TRUE;
+    LONG  prev_mx    = in->MouseX;
+    LONG  prev_my    = in->MouseY;
+    BOOLEAN dirty    = FALSE;
+    BOOLEAN running  = TRUE;
+    BOOLEAN all_clean = TRUE;
 
-    for (;;) {
-        if (dirty || in->MouseX != prev_mx || in->MouseY != prev_my || in->MouseButtons != prev_btn || in->KeyPending) {
+    HalDisplayString("[SHELL] READY wnd=");
+    HalPrintDec(Win32kGetActiveWindowCount());
+    HalDisplayString("\n");
+
+    while (running) {
+        ULONG kind = 0U;
+        while ((kind = Ps2PeekNextInputKind()) != 0U) {
+            if (kind == 2U) {
+                ULONG vk = 0, sc = 0;
+                char k = 0;
+                if (!Ps2PopKeyEvent(&vk, &sc, &k)) break;
+                (void)sc;
+                if (k == 27 || vk == 0x1BU) { running = FALSE; break; }
+                if (k == 't' || k == 'T') { ThemeCycleNext(); dirty = TRUE; }
+                if (k == 'w' || k == 'W') { WallpaperCycleNext(); dirty = TRUE; }
+                if (k == 'a' || k == 'A') { AppRunFossSuiteHub(); dirty = TRUE; }
+            } else if (kind == 1U) {
+                LONG mx = 0, my = 0;
+                UCHAR btn = 0, chg = 0;
+                if (!Ps2PopMouseEvent(&mx, &my, &btn, &chg)) break;
+                dirty = TRUE;
+
+                BOOLEAN l_press = ((chg & 1U) != 0U) && ((btn & 1U) != 0U);
+                BOOLEAN l_down  = ((btn & 1U) != 0U);
+
+                if (l_press) {
+                    if (mx >= 4 && mx <= 80 && my >= ty + 5) {
+                        BOOLEAN next_open = !Win32kIsStartMenuOpen();
+                        Win32kSetStartMenuOpen(next_open);
+                        Win32kCompositeDesktop();
+                        prev_mx = in->MouseX;
+                        prev_my = in->MouseY;
+                        dirty   = FALSE;
+                        HalDisplayString(next_open ? "[SHELL] START_MENU open=1\n" : "[SHELL] START_MENU open=0\n");
+                    } else if (Win32kIsStartMenuOpen() && mx >= 4 && mx <= 214 &&
+                               my >= ty - 234 && my < ty) {
+                        LONG rel_y = my - (ty - 226);
+                        int item = (rel_y >= 0) ? (int)(rel_y / 28) : -1;
+                        Win32kSetStartMenuOpen(FALSE);
+                        if (item == 0)      AppRunFileExplorer();
+                        else if (item == 1) AppRunSettingsControlPanel();
+                        else if (item == 2) AppRunNotepad("Notepad - Untitled.txt", "Welcome to Apex Notepad.\n");
+                        else if (item == 3) AppRunCalculator();
+                        else if (item == 4) AppRunRegedit();
+                        else if (item == 5) {
+                            if (!dispatch_external_from_shell("\\APEX\\EXTM28.EXE", FALSE, w_exp)) {
+                                all_clean = FALSE;
+                            }
+                            prev_mx = in->MouseX;
+                            prev_my = in->MouseY;
+                            dirty   = FALSE;
+                            break;
+                        } else if (item == 6) {
+                            if (!dispatch_external_from_shell("\\APEX\\NOAPP.EXE", TRUE, w_exp)) {
+                                all_clean = FALSE;
+                            }
+                            prev_mx = in->MouseX;
+                            prev_my = in->MouseY;
+                            dirty   = FALSE;
+                            break;
+                        } else if (item == 7) {
+                            running = FALSE;
+                            break;
+                        }
+                    } else {
+                        Win32kSetStartMenuOpen(FALSE);
+                        int reg = HIT_NONE;
+                        LONG rx = 0, ry = 0;
+                        HWND hit = Win32kHitTest(mx, my, &reg, &rx, &ry);
+                        if (hit != 0) {
+                            Win32kBringToFront(hit);
+                            if (reg == HIT_CLOSE_BTN) {
+                                Win32kDestroyWindow(hit);
+                                if (hit == w_exp) w_exp = 0;
+                                if (hit == w_tsk) w_tsk = 0;
+                                if (hit == w_scm) w_scm = 0;
+                            } else if (reg == HIT_TITLEBAR) {
+                                drag_hwnd  = hit;
+                                drag_off_x = rx;
+                                drag_off_y = ry;
+                            }
+                        } else {
+                            /* Desktop shortcut icon click dispatch */
+                            for (int s = 0; s < 8; ++s) {
+                                LONG ix = 22 + (s / 4) * 92;
+                                LONG iy = 20 + (s % 4) * 72;
+                                if (mx >= ix && mx < ix + 78 &&
+                                    my >= iy && my < iy + 52) {
+                                    if (s == 0)      AppRunSettingsControlPanel();
+                                    else if (s == 1) AppRunFileExplorer();
+                                    else if (s == 2) AppRunWebBrowser();
+                                    else if (s == 3) AppRunMediaPlayer();
+                                    else if (s == 4) AppRunNotepad("Notepad - Untitled.txt", "");
+                                    else if (s == 5) AppRunCalculator();
+                                    else if (s == 6) AppRunPaint();
+                                    else if (s == 7) AppRunGamesHub();
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                } else if (l_down && drag_hwnd != 0) {
+                    Win32kMoveWindow(drag_hwnd, mx - drag_off_x, my - drag_off_y);
+                } else if (!l_down) {
+                    drag_hwnd = 0;
+                }
+            } else {
+                break;
+            }
+        }
+        if (!running) break;
+
+        if (dirty || in->MouseX != prev_mx || in->MouseY != prev_my) {
             Win32kCompositeDesktop();
             prev_mx = in->MouseX;
             prev_my = in->MouseY;
             dirty   = FALSE;
         }
-
-        if (in->KeyPending) {
-            char k = in->LastKeyAscii;
-            in->KeyPending = FALSE;
-            if (k == 27) break;
-            if (k == 't' || k == 'T') { ThemeCycleNext(); dirty = TRUE; }
-            if (k == 'w' || k == 'W') { WallpaperCycleNext(); dirty = TRUE; }
-            if (k == 'a' || k == 'A') { AppRunFossSuiteHub(); dirty = TRUE; }
-        }
-
-        BOOLEAN ldown = (in->MouseButtons & 1U) != 0;
-        BOOLEAN prev_ldown = (prev_btn & 1U) != 0;
-
-        if (ldown && !prev_ldown) {
-            dirty = TRUE;
-            if (in->MouseX >= 4 && in->MouseX <= 80 && in->MouseY >= ty + 5) {
-                Win32kSetStartMenuOpen(!Win32kIsStartMenuOpen());
-            } else if (Win32kIsStartMenuOpen() && in->MouseX >= 4 && in->MouseX <= 214 &&
-                       in->MouseY >= ty - 178 && in->MouseY < ty) {
-                int item = (int)((in->MouseY - (ty - 170)) / 28);
-                Win32kSetStartMenuOpen(FALSE);
-                if (item == 0)      AppRunFileExplorer();
-                else if (item == 1) AppRunSettingsControlPanel();
-                else if (item == 2) AppRunNotepad("Notepad - Untitled.txt", "Welcome to Apex Notepad.\n");
-                else if (item == 3) AppRunCalculator();
-                else if (item == 4) AppRunRegedit();
-                else if (item == 5) break;
-            } else {
-                Win32kSetStartMenuOpen(FALSE);
-                int reg = HIT_NONE;
-                LONG rx = 0, ry = 0;
-                HWND hit = Win32kHitTest(in->MouseX, in->MouseY, &reg, &rx, &ry);
-                if (hit != 0) {
-                    Win32kBringToFront(hit);
-                    if (reg == HIT_CLOSE_BTN) {
-                        Win32kDestroyWindow(hit);
-                        if (hit == w_exp) w_exp = 0;
-                        if (hit == w_tsk) w_tsk = 0;
-                        if (hit == w_scm) w_scm = 0;
-                    } else if (reg == HIT_TITLEBAR) {
-                        drag_hwnd  = hit;
-                        drag_off_x = rx;
-                        drag_off_y = ry;
-                    }
-                } else {
-                    /* Desktop shortcut icon click dispatch */
-                    for (int s = 0; s < 8; ++s) {
-                        LONG ix = 22 + (s / 4) * 92;
-                        LONG iy = 20 + (s % 4) * 72;
-                        if (in->MouseX >= ix && in->MouseX < ix + 78 &&
-                            in->MouseY >= iy && in->MouseY < iy + 52) {
-                            if (s == 0)      AppRunSettingsControlPanel();
-                            else if (s == 1) AppRunFileExplorer();
-                            else if (s == 2) AppRunWebBrowser();
-                            else if (s == 3) AppRunMediaPlayer();
-                            else if (s == 4) AppRunNotepad("Notepad - Untitled.txt", "");
-                            else if (s == 5) AppRunCalculator();
-                            else if (s == 6) AppRunPaint();
-                            else if (s == 7) AppRunGamesHub();
-                            break;
-                        }
-                    }
-                }
-            }
-        } else if (ldown && drag_hwnd != 0) {
-            Win32kMoveWindow(drag_hwnd, in->MouseX - drag_off_x, in->MouseY - drag_off_y);
-        } else if (!ldown) {
-            drag_hwnd = 0;
-        }
-
-        prev_btn = in->MouseButtons;
-        __asm__ __volatile__ ("hlt");
+        __asm__ __volatile__ ("sti; hlt");
     }
 
     Win32kSetStartMenuOpen(FALSE);
     if (w_exp) Win32kDestroyWindow(w_exp);
     if (w_tsk) Win32kDestroyWindow(w_tsk);
     if (w_scm) Win32kDestroyWindow(w_scm);
+    Win32kCompositeDesktop();
+    g_LastShellExitClean = all_clean;
+    HalDisplayString(all_clean ? "[SHELL] EXIT clean=1\n" : "[SHELL] EXIT clean=0\n");
 }

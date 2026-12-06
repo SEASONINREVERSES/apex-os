@@ -325,29 +325,33 @@ static void draw_cursor(LONG mx, LONG my, uint32_t accent) {
 }
 
 static void draw_start_menu(LONG ty, const APEX_THEME *th) {
-    LONG mx = 4, mw = 210, mh = 178, my = ty - mh;
+    LONG mx = 4, mw = 210, mh = 234, my = ty - mh;
     EngFillRect(mx + 4, my + 4, mw, mh, th->WindowShadow);
     EngFillRect(mx, my, mw, mh, th->WindowFrameBg);
     EngDrawRect(mx, my, mw, mh, th->WindowBorderDark);
     EngFillGradientV(mx + 2, my + 2, 24, mh - 4, th->TitleActiveLeft, th->TitleActiveRight);
 
-    static const char *items[6] = {
+    static const char *items[8] = {
         "File Explorer",
         "Control Panel",
         "Notepad",
         "Calculator",
         "Regedit",
+        "Doc Studio (PE64)",
+        "Probe Missing App",
         "Exit to Serial"
     };
-    static const APEX_ICON_ID item_icons[6] = {
+    static const APEX_ICON_ID item_icons[8] = {
         ApexIconFolder,
         ApexIconSystem,
         ApexIconRegedit,
         ApexIconPaint,
         ApexIconComputer,
+        ApexIconEditor,
+        ApexIconSystem,
         ApexIconPower
     };
-    for (int i = 0; i < 6; ++i) {
+    for (int i = 0; i < 8; ++i) {
         LONG iy = my + 8 + i * 28;
         EngFillRect(mx + 30, iy, mw - 36, 22, th->ButtonBg);
         EngDrawRect(mx + 30, iy, mw - 36, 22, th->WindowBorderLight);

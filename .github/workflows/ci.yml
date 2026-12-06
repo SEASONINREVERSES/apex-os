@@ -132,6 +132,7 @@ jobs:
           grep -Fq '[EXTCKSUM] file=\APEX\M13FIX.TXT bytes=64 crc32=0xF1DB3B08 short_read=1 eof=1 missing_err=2 PASS' qemu_serial.log
           grep -Fq '[EXTM13_64] External CRT-linked EXTCKSUM.EXE PASS (0 leaked pages)' qemu_serial.log
       - name: Build Multiboot ISO and run QEMU i386 boot & protection-policy verification
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.verify_i386_freeze_tag == true }}
         run: |
           mkdir -p iso_ci32/boot/grub
           cp build/apex_krnl.elf iso_ci32/boot/apex_krnl.elf
@@ -560,6 +561,69 @@ jobs:
           tr -d '\r' < "$M27_B1" | grep -E '\[M27_|\[EXTM27'
           tr -d '\r' < "$M27_B2" | grep -E '\[EXTM27'
 
+      - name: Run Milestone 28 desktop external app workflow verification
+        run: |
+          set -euo pipefail
+          test -f build/amd64/EXTM28.EXE
+          test -f build/amd64/MD2HTML.EXE
+          test -f build/amd64/MINIGZIP.EXE
+          test -f build/amd64/XXD.EXE
+          M28_ISO=""
+          for cand in build/amd64/apex_os64.iso build/amd64/*.iso build/*amd64*.iso; do
+            if [ -f "$cand" ]; then
+              M28_ISO="$cand"
+              break
+            fi
+          done
+          if [ -z "$M28_ISO" ]; then
+            M28_ISO="$(find build -maxdepth 3 -type f -name '*amd64*.iso' 2>/dev/null | head -n 1 || true)"
+          fi
+          if [ -z "$M28_ISO" ]; then
+            test -f build/amd64/apex_krnl64.elf
+            mkdir -p build/amd64/m28_isodir/boot/grub
+            cp build/amd64/apex_krnl64.elf build/amd64/m28_isodir/boot/apex_krnl64.elf
+            cat << 'GRUB_EOF' > build/amd64/m28_isodir/boot/grub/grub.cfg
+          set timeout=0
+          set default=0
+          menuentry "Apex OS M28" {
+              multiboot /boot/apex_krnl64.elf
+              boot
+          }
+          GRUB_EOF
+            M28_ISO="build/amd64/apex_m28_amd64.iso"
+            grub-mkrescue -o "$M28_ISO" build/amd64/m28_isodir >/dev/null 2>&1
+          fi
+          test -f build/amd64/apex_disk64.img
+          echo "[M28_CI] Using ISO: $M28_ISO"
+          python3 -B tools/run_m28_qmp.py --self-test
+          python3 -B tools/run_m28_qmp.py --iso "$M28_ISO" --disk build/amd64/apex_disk64.img --repo-root . --log-b1 build/amd64/qemu_m28_boot1_serial.log --log-b2 build/amd64/qemu_m28_boot2_serial.log --out-dir build/amd64 --timeout 120
+          bash tools/verify_qemu_log.sh --m28 build/amd64/qemu_m28_boot1_serial.log build/amd64/qemu_m28_boot2_serial.log
+          bash tools/verify_qemu_log.sh --m28-self-test build/amd64/qemu_m28_boot1_serial.log build/amd64/qemu_m28_boot2_serial.log
+          tr -d '\r' < build/amd64/qemu_m28_boot1_serial.log | grep -E '\[SHELL|\[EXTM28'
+          tr -d '\r' < build/amd64/qemu_m28_boot2_serial.log | grep -E '\[SHELL|\[EXTM28'
+
+      - name: Upload Milestone 28 desktop external app workflow logs and screendumps
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: m28-desktop-workflow-artifacts
+          if-no-files-found: ignore
+          path: |
+            build/amd64/qemu_m28_boot1_serial.log
+            build/amd64/qemu_m28_boot2_serial.log
+            build/amd64/m28_b1_frame0_desktop.ppm
+            build/amd64/m28_b1_frame1_startmenu.ppm
+            build/amd64/m28_b1_frame2_app_idle.ppm
+            build/amd64/m28_b1_frame3_processed.ppm
+            build/amd64/m28_b1_frame4_saved.ppm
+            build/amd64/m28_b1_frame5_error.ppm
+            build/amd64/m28_b1_frame6_restored.ppm
+            build/amd64/m28_b1_frame6b_missing_err.ppm
+            build/amd64/m28_b2_frame0_desktop.ppm
+            build/amd64/m28_b2_frame0b_app_idle.ppm
+            build/amd64/m28_b2_frame1_reopened.ppm
+            build/amd64/m28_b2_frame2_restored.ppm
+
       - name: Upload QEMU serial boot log
         if: always()
         uses: actions/upload-artifact@v4
@@ -583,14 +647,14 @@ jobs:
 
       - name: Publish coverage summary
         run: |
-          cat << 'SUMMARY_EOF' | tee -a "$GITHUB_STEP_SUMMARY"
-          ### Apex OS CI Coverage Breakdown (v0.3.4-m27 — AMD64-First)
-          - **Support Policy:** **AMD64** primary (`ARCH ?= amd64`); **i386** frozen at tag `i386-freeze-v0.2.38c` (`42b154e`, Run #69). Prior verified runs: M22 (`v0.2.39-m22`, `f1b8414`, Run #70), M23 (`v0.3.0-m23`, `f64f32d`, Run #71), M24 (`v0.3.1-m24`, `dd49763`, Run #72 — `20/1/0`, `3m 15s`), M25 (`v0.3.2-m25`, `2c5e846`, Run #75 — `21/1/0`, `2m 58s`), and M26 (`v0.3.3-m26`, `37fbf62`, Run #79 — `23` passed, `1` skipped optional freeze check, `0` failed, `3m 50s`, Step 18 `6s`). Temporary i386 smoke checks active on `main` (`docs/CI_POLICY.md`, reassessment checkpoint at M28 `v0.3.5`).
-          - **Host-Parser Coverage:** `make host-check` + 64-bit ASan+UBSan & `-m32` `host_ldrtest`, `host_ldrfuzz` (`20,000` ops), `host_pe32test` (raw `PeLoadImage`).
-          - **PE32+ DLL Exports (`331` unique):** `KERNEL32.DLL` (`108`), `MSVCRT.DLL` (`159`, +7 exercised exports in M27: `bsearch`, `qsort`, `clock`, `_unlink`, `unlink`, `wcstombs`, `_wopen`; `2 MiB` heap arena), `USER32.DLL` (`42`), `GDI32.DLL` (`22`, stateless 2 PE sections `.text` + `.edata`); plus `116` declarative `.spec` stubs.
-          - **Pinned Unmodified Upstream Utilities (`3` total, zero source edits):** `XXD.EXE` (`vim/vim` `v9.1.1616`), `MINIGZIP.EXE` (`madler/zlib` `v1.3.2`, fixes CVE-2026-27171), and `MD2HTML.EXE` (`mity/md4c` `v0.6.0`).
-          - **AMD64 Release Gates (Required):** `RELAY=1` & release builds (`check_pe64_imports.py` incl. `EXTM20`-`EXTM27`, `XXD`, `MINIGZIP`, `MD2HTML`), M1-M19 boot/security/W^X/NX/`XXD.EXE` oracle/`EXTCKSUM`/`EXTM17`-`EXTM19` (`18/18` log self-test), M20 GUI QMP (`6/6` PPM + `5/5` log self-test), **3x repeated fresh-disk hardened M21 integrated workflow** (`8/8` PPM + `8/8` log self-test), **M23 interactive dual-window PS/2 routing** (`EXTM23.EXE`, 7 PPM frames, `8/8` PPM + `7/7` log self-test), **M24 blocking sync & full stdin/stdout/stderr redirection** (`8/8` log self-test), **M25 full-volume strict-8.3 FAT32 namespace & file operations** (`10/10` log self-test), **M26 bitmap-backed GUI & reusable pure Ring 3 controls** (`EXTM26.EXE`, zero `KeUserModeCallback`, 7 PPM frames, `8/8` PPM + `8/8` log self-test), and **M27 third-party utilities & native host `gcc` byte-for-byte reference oracles** (`EXTM27.EXE`, `11/11` `mcopy` artifacts, Boot 2 persistence, `10/10` log + `6/6` oracle self-test).
-          - **i386 Temporary Smoke (Required while active):** `make ARCH=i386` + `qemu-system-i386` PAE+NX (`4/4` self-test), PAE-no-NX fallback, and no-PAE halt (`5/5` fallback self-test).
-          - **Negative Self-Test Total:** `119/119` synthetic log, PPM, and oracle mutations rejected.
+          cat << 'SUMMARY_EOF' >> "$GITHUB_STEP_SUMMARY"
+          ## Apex OS CI Summary (`v0.3.5-m28`)
+          
+          - **Primary target (`ARCH=amd64`):** `RELEASE` + `RELAY=1` kernels, `331` unique PE32+ DLL exports (`KERNEL32.DLL` `108`, `MSVCRT.DLL` `159`, `USER32.DLL` `42`, `GDI32.DLL` `22` strictly 2 PE sections `.text` + `.edata`), `116` `.spec` stubs, `13` images audited by `tools/check_pe64_imports.py`.
+          - **Pinned unmodified upstream C utilities (`3`, zero source patches):** `XXD.EXE` (`vim/vim` `v9.1.1616`), `MINIGZIP.EXE` (`madler/zlib` `v1.3.2`), `MD2HTML.EXE` (`mity/md4c` `v0.6.0`).
+          - **M27 baseline (`v0.3.4-m27`, `eaffab9`, Run #84):** `11/11` guest FAT32 artifacts matched native host `gcc` oracles byte-for-byte (`manifest_crc=3C6CE326`, `fsck.fat 4.2` `70 files, 433/3828 clusters`, `0` leaks).
+          - **M28 desktop-launched external workflow (`EXTM28.EXE`):** Launched from desktop Start menu via PS/2 mouse clicks, pure Ring 3 controls + 2 top-down 32-bpp DIBs, `MD2HTML -> MINIGZIP -> MINIGZIP -d -> XXD` blocking pipe chain (`> 2,048 B`), `5` strict-8.3 files persisted in `C:\M28\*`, in-app & shell negative recovery (`\M28\MISSING.MD`, `\APEX\NOAPP.EXE`), cold-boot **Boot 2** reopen & pure Ring 3 `Close`, `12` QMP PPM screendumps (`m28-desktop-workflow-artifacts`), `fsck.fat -n`, and native host `gcc` oracle parity.
+          - **i386 CI policy (Option 2 -- build-only smoke on `main`):** `make ARCH=i386` (`5s`) and `-m32` host tests (`host_ldrtest`/`host_ldrfuzz` `20,000` ops + `host_pe32test`) remain active on every push/PR; `qemu-system-i386` 3-boot runtime (`56s`) is manual `workflow_dispatch` only (`verify_i386_freeze_tag=true`). Frozen boot baseline: `i386-freeze-v0.2.38c` (`42b154e`, Run #69). Zero i386 source deletions.
+          - **Negative mutation self-tests:** `139/139` total (`130/130` automatic on every `main` push/PR + `9/9` i386 on manual `workflow_dispatch`).
           SUMMARY_EOF
 
