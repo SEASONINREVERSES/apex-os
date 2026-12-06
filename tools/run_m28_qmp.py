@@ -687,7 +687,7 @@ def verify_disk_and_host_oracles(disk_path: Path, repo_root: Path) -> None:
         )
         for out_bin, extra_defs in ((mgz_os10_bin, ["-DOS_CODE=10"]), (mgz_os3_bin, [])):
             subprocess.run(
-                ["gcc", "-O2", "-DNDEBUG", f"-I{zlib_dir}"]
+                ["gcc", "-O2", "-DNDEBUG", "-DHAVE_UNISTD_H", f"-I{zlib_dir}"]
                 + extra_defs
                 + [str(zlib_dir / s) for s in ZLIB_SRCS]
                 + ["-o", str(out_bin)],
