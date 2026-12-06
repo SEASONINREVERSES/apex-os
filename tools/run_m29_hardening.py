@@ -25,6 +25,7 @@ import zlib
 from pathlib import Path
 
 PART_OFFSET = 1048576  # 2048 * 512 bytes (1 MiB MBR partition 1)
+PROMPT_BYTES = b"apex64-krnl>"
 SENTINEL_BYTES = b"APEX-OS-V0.4.0-M29-SENTINEL-0123456789ABCDEF-DO-NOT-CORRUPT-END\n"
 SENTINEL_CRC = zlib.crc32(SENTINEL_BYTES) & 0xFFFFFFFF
 TEMP_NAMES = (
@@ -98,8 +99,11 @@ def run_serial_boot(
     deadline = time.monotonic() + timeout
     stage = 0  # 0=wait prompt, 1=wait done_marker, 2=wait exit
 
-    def read_until(needle: bytes, step_name: str) -> None:
-        while needle not in buf:
+    def read_until(needle: bytes, step_name: str, start: int = 0) -> int:
+        while True:
+            idx = buf.find(needle, start)
+            if idx != -1:
+                return idx
             rem = deadline - time.monotonic()
             if rem <= 0:
                 raise TimeoutError(f"[{label}] timed out waiting for {step_name} ({needle!r})")
@@ -107,8 +111,9 @@ def run_serial_boot(
                 chunk = os.read(fd, 65536)
                 if chunk:
                     buf.extend(chunk)
-                    if needle in buf:
-                        return
+                    idx = buf.find(needle, start)
+                    if idx != -1:
+                        return idx
                 raise RuntimeError(
                     f"[{label}] QEMU exited early (rc={proc.returncode}) waiting for {step_name}"
                 )
@@ -122,14 +127,15 @@ def run_serial_boot(
                     raise RuntimeError(f"[{label}] kernel bugcheck detected")
 
     try:
-        read_until(b"apex64>", "boot prompt")
+        p0 = read_until(PROMPT_BYTES, "boot prompt")
         stage = 1
         proc.stdin.write((command + "\n").encode("ascii"))
         proc.stdin.flush()
 
-        read_until(done_marker.encode("ascii"), done_marker)
+        marker_b = done_marker.encode("ascii")
+        m_pos = read_until(marker_b, done_marker, start=p0 + len(PROMPT_BYTES))
+        read_until(PROMPT_BYTES, "post-command prompt", start=m_pos + len(marker_b))
         stage = 2
-        time.sleep(0.05)
         proc.stdin.write(b"ci-exit\n")
         proc.stdin.flush()
 
@@ -154,6 +160,11 @@ def run_serial_boot(
         rc = proc.returncode
         if rc != 33:
             raise RuntimeError(f"[{label}] expected isa-debug-exit rc=33, got {rc} (stage={stage})")
+    except Exception:
+        tail = buf.decode("utf-8", errors="replace")[-4000:]
+        sys.stderr.write(f"\n--- [{label}] serial log tail ({len(buf)} B total) ---\n{tail}\n--- end ---\n")
+        sys.stderr.flush()
+        raise
     finally:
         if proc.poll() is None:
             proc.kill()
@@ -212,7 +223,7 @@ def verify_disk_oracle(disk_path: Path) -> None:
         present: set[str] = set()
         for ln in mdir.stdout.splitlines():
             s = ln.strip()
-            if s.startswith("::/M29/"):
+            if s.upper().startswith("::/M29/"):
                 present.add(s.split("/")[-1].upper())
         verify_absent_set(present)
         print(
@@ -275,6 +286,7 @@ def run_self_test() -> int:
 
     sample = build_qemu_cmd("qemu-system-x86_64", "a.iso", "a.img")
     assert "-vga" in sample and "std" in sample and "-no-reboot" in sample
+    assert PROMPT_BYTES == b"apex64-krnl>"
 
     print(
         f"[M29_HARNESS_SELF_TEST] PASS ({rejected}/6 negative oracle mutations rejected; "
