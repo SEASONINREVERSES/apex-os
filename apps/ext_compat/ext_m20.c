@@ -1,5 +1,5 @@
 /*
- * Apex OS — Milestone 20 External Ring 3 Win64 GUI Application (EXTM20.EXE)
+ * Auberon-OS — Milestone 20 External Ring 3 Win64 GUI Application (EXTM20.EXE)
  *
  * Compiled externally by x86_64-w64-mingw32-gcc with -Wl,--subsystem,windows
  * and real PE32+ imports from KERNEL32.DLL, USER32.DLL, and GDI32.DLL.
@@ -135,7 +135,7 @@ __declspec(dllimport) int32_t  __attribute__((ms_abi)) TextOutW(void *hdc, int32
 __declspec(dllimport) int32_t  __attribute__((ms_abi)) PatBlt(void *hdc, int32_t x, int32_t y, int32_t w, int32_t h, uint32_t rop);
 
 static const uint16_t kClassName[] = u"ApexM20GuiClass";
-static const uint16_t kWndTitle[]  = u"APEX M20 RING 3 GUI";
+static const uint16_t kWndTitle[]  = u"AUBERON M20 RING 3 GUI";
 static const uint16_t kText0[]     = u"M20 STATE 0: PRESS ENTER";
 static const uint16_t kText1[]     = u"M20 STATE 1: ENTER ACK - ESC TO CLOSE";
 

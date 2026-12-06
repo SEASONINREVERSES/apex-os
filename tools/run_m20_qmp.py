@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Apex OS — Milestone 20 Serial-Synced Headless QMP GUI Harness
+Auberon-OS — Milestone 20 Serial-Synced Headless QMP GUI Harness
 Pure Python stdlib (zero PIL / ImageMagick dependencies).
 
 Drives QEMU with:
@@ -458,7 +458,7 @@ def run_live(args: argparse.Namespace) -> int:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Apex OS Milestone 20 QMP GUI harness")
+    ap = argparse.ArgumentParser(description="Auberon-OS Milestone 20 QMP GUI harness")
     ap.add_argument("--self-test", action="store_true", help="Run pure-Python PPM P6 negative self-test")
     ap.add_argument("--iso", help="Path to amd64 Multiboot ISO")
     ap.add_argument("--disk", help="Path to writable copy of apex_disk64.img")
