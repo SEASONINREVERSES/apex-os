@@ -557,6 +557,7 @@ typedef struct _FEED_CTX {
     uint32_t       len;
     uint32_t       written;
     int32_t        err;
+    uint32_t       gle;
 } FEED_CTX;
 
 typedef struct _DRAIN_CTX {
@@ -575,6 +576,7 @@ static uint32_t __attribute__((ms_abi)) stdin_feeder_thread(void *arg) {
         uint32_t put = 0U;
         if (!WriteFile(ctx->hWr, ctx->data + off, chunk, &put, NULL) || put == 0U) {
             ctx->err = 1;
+            ctx->gle = GetLastError();
             break;
         }
         off += put;
@@ -624,10 +626,13 @@ typedef struct _RUN_RES {
     uint32_t err_len;
     uint32_t out_trunc;
     int32_t  feed_err;
+    uint32_t feed_written;
+    uint32_t feed_gle;
 } RUN_RES;
 
 static RUN_RES run_child_piped(const char *app, const char *cmdline,
                                const uint8_t *in_data, uint32_t in_len,
+                               int broken_stdin_ok,
                                uint8_t *out_buf, uint32_t out_cap,
                                uint8_t *err_buf, uint32_t err_cap) {
     RUN_RES res;
@@ -718,10 +723,12 @@ static RUN_RES run_child_piped(const char *app, const char *cmdline,
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
 
-    res.ok        = 1;
-    res.exit_code = code;
-    res.err_len   = ectx.len;
-    res.feed_err  = fctx.err;
+    res.ok           = 1;
+    res.exit_code    = code;
+    res.err_len      = ectx.len;
+    res.feed_written = fctx.written;
+    res.feed_gle     = fctx.gle;
+    res.feed_err     = (broken_stdin_ok && code == 0U) ? 0 : fctx.err;
     return res;
 }
 
@@ -780,7 +787,7 @@ static void do_run_pipeline(void) {
     }
 
     RUN_RES r_md = run_child_piped("\\APEX\\MD2HTML.EXE", "\\APEX\\MD2HTML.EXE --github",
-                                   g_DocBuf, doc_len, g_HtmBuf, MAX_PIPE_BUF, g_ErrBuf, MAX_ERR_BUF);
+                                   g_DocBuf, doc_len, 0, g_HtmBuf, MAX_PIPE_BUF, g_ErrBuf, MAX_ERR_BUF);
     if (!r_md.ok || r_md.exit_code != 0U || r_md.out_trunc || r_md.feed_err || r_md.out_len == 0U) {
         fail_state("md2html", r_md.exit_code);
         return;
@@ -789,7 +796,7 @@ static void do_run_pipeline(void) {
     g_HtmCrc = crc32_ieee(g_HtmBuf, g_HtmLen);
 
     RUN_RES r_gz = run_child_piped("\\APEX\\MINIGZIP.EXE", "\\APEX\\MINIGZIP.EXE -c -6",
-                                   g_HtmBuf, g_HtmLen, g_GzBuf, MAX_PIPE_BUF, g_ErrBuf, MAX_ERR_BUF);
+                                   g_HtmBuf, g_HtmLen, 0, g_GzBuf, MAX_PIPE_BUF, g_ErrBuf, MAX_ERR_BUF);
     if (!r_gz.ok || r_gz.exit_code != 0U || r_gz.out_trunc || r_gz.feed_err ||
         r_gz.out_len < 18U || g_GzBuf[0] != 0x1FU || g_GzBuf[1] != 0x8BU || g_GzBuf[9] != 0x0AU) {
         fail_state("minigzip_c", r_gz.exit_code);
@@ -799,7 +806,7 @@ static void do_run_pipeline(void) {
     g_GzCrc = crc32_ieee(g_GzBuf, g_GzLen);
 
     RUN_RES r_rt = run_child_piped("\\APEX\\MINIGZIP.EXE", "\\APEX\\MINIGZIP.EXE -d -c",
-                                   g_GzBuf, g_GzLen, g_RtBuf, MAX_PIPE_BUF, g_ErrBuf, MAX_ERR_BUF);
+                                   g_GzBuf, g_GzLen, 0, g_RtBuf, MAX_PIPE_BUF, g_ErrBuf, MAX_ERR_BUF);
     if (!r_rt.ok || r_rt.exit_code != 0U || r_rt.out_trunc || r_rt.feed_err || r_rt.out_len != g_HtmLen) {
         fail_state("minigzip_d", r_rt.exit_code);
         return;
@@ -811,10 +818,11 @@ static void do_run_pipeline(void) {
         }
     }
 
+    /* XXD.EXE -l 48 reads only the first 48 B of 4,915 B HTML and exits early (broken_stdin_ok=1, matching ext_m27.c) */
     RUN_RES r_xx = run_child_piped("\\APEX\\XXD.EXE", "\\APEX\\XXD.EXE -l 48",
-                                   g_RtBuf, g_HtmLen, g_HexBuf, MAX_HEX_BUF, g_ErrBuf, MAX_ERR_BUF);
-    if (!r_xx.ok || r_xx.exit_code != 0U || r_xx.out_trunc || r_xx.feed_err || r_xx.out_len == 0U) {
-        fail_state("xxd", r_xx.exit_code);
+                                   g_RtBuf, g_HtmLen, 1, g_HexBuf, MAX_HEX_BUF, g_ErrBuf, MAX_ERR_BUF);
+    if (!r_xx.ok || r_xx.exit_code != 0U || r_xx.out_trunc || r_xx.out_len != 204U || r_xx.feed_written < 48U) {
+        fail_state("xxd", r_xx.out_len);
         return;
     }
     g_HexLen = r_xx.out_len;
@@ -906,7 +914,7 @@ static void do_bad_input(void) {
     uint64_t fn0 = query_proc_info(APEX64_PROC_INFO_ACTIVE_FINDS);
 
     RUN_RES r = run_child_piped("\\APEX\\MD2HTML.EXE", "\\APEX\\MD2HTML.EXE \\M28\\MISSING.MD",
-                                NULL, 0U, g_RtBuf, MAX_PIPE_BUF, g_ErrBuf, MAX_ERR_BUF);
+                                NULL, 0U, 0, g_RtBuf, MAX_PIPE_BUF, g_ErrBuf, MAX_ERR_BUF);
     uint32_t leaks = count_live_leaks(f0, p0, pr0, s0, fn0);
     if (!r.ok || r.exit_code == 0U || r.err_len == 0U ||
         !str_contains(g_ErrBuf, r.err_len, "Cannot open") || leaks != 0U) {
