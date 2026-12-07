@@ -26,6 +26,10 @@ typedef struct __attribute__((packed)) _KTRAP_FRAME64 {
     uint64_t Rip, Cs, Rflags, Rsp, Ss;
 } KTRAP_FRAME64, *PKTRAP_FRAME64;
 
+_Static_assert(sizeof(KTRAP_FRAME64) == 176, "KTRAP_FRAME64 must be 176 bytes (22 qwords)");
+_Static_assert(offsetof(KTRAP_FRAME64, Rax) == 112, "KTRAP_FRAME64.Rax offset must match arch64_asm.S");
+_Static_assert(offsetof(KTRAP_FRAME64, Rip) == 136, "KTRAP_FRAME64.Rip offset must match arch64_asm.S");
+
 /* 64-bit KPCR anchored at IA32_KERNEL_GS_BASE (Ring 0 GS:[0x00]) */
 typedef struct _KPCR64 {
     uint64_t ExceptionList;       /* 0x00 */
@@ -227,6 +231,15 @@ uint64_t Ke64GetCurrentUserTid(void);
 #define SYSCALL64_WAIT_PROCESS       0x001CU
 #define SYSCALL64_QUERY_PROC_INFO    0x001DU
 #define SYSCALL64_SET_HANDLE_INFO    0x001EU
+#define SYSCALL64_SYNC_CREATE        0x001FU
+#define SYSCALL64_SYNC_OP            0x0020U
+#define SYSCALL64_WAIT_OBJECTS       0x0021U
+#define SYSCALL64_SLEEP              0x0022U
+#define SYSCALL64_SEEK_FILE          0x0023U
+#define SYSCALL64_FS_OP              0x0024U
+#define SYSCALL64_FIND_FIRST         0x0025U
+#define SYSCALL64_FIND_NEXT          0x0026U
+#define SYSCALL64_FIND_CLOSE         0x0027U
 
 /* Milestone 19: Dual-CR3 Child Processes & Anonymous Pipes */
 #define APEX64_PIPE_BUF_SIZE         2048U
@@ -240,7 +253,61 @@ uint64_t Ke64GetCurrentUserTid(void);
 #define APEX64_PROC_INFO_XCR3_SWITCH 2ULL
 #define APEX64_PROC_INFO_PIPE_BLK_WR 3ULL
 #define APEX64_PROC_INFO_PIPE_BLK_RD 4ULL
-#define APEX64_PROC_INFO_PIPE_BUFSZ  5ULL
+#define APEX64_PROC_INFO_PIPE_BUFSZ   5ULL
+#define APEX64_PROC_INFO_OPEN_FILES   6ULL
+#define APEX64_PROC_INFO_ACTIVE_PIPES 7ULL
+#define APEX64_PROC_INFO_ACTIVE_PROCS 8ULL
+#define APEX64_PROC_INFO_ACTIVE_SYNC  9ULL
+#define APEX64_PROC_INFO_BLOCK_SWITCH 10ULL
+#define APEX64_PROC_INFO_IDLE_HLT     11ULL
+#define APEX64_PROC_INFO_STD_FLAGS    12ULL
+#define APEX64_PROC_INFO_ACTIVE_FINDS 13ULL
+
+/* Milestone 24: Bounded Blocking Synchronization Primitives */
+#define APEX64_MAX_SYNC_OBJS          32U
+#define APEX64_SYNC_HANDLE_BASE       0x7000ULL
+#define APEX64_MAX_WAIT_HANDLES       8U
+#define APEX64_MAX_MUTEX_RECURSION    0x7FFFFFFFU
+#define APEX64_SYNC_TYPE_EVENT        1U
+#define APEX64_SYNC_TYPE_MUTEX        2U
+#define APEX64_SYNC_TYPE_SEMAPHORE    3U
+#define APEX64_SYNC_OP_EVENT_SET      1U
+#define APEX64_SYNC_OP_EVENT_RESET    2U
+#define APEX64_SYNC_OP_MUTEX_RELEASE  3U
+#define APEX64_SYNC_OP_SEM_RELEASE    4U
+#define APEX64_STD_FLAG_STDIN_PIPE    0x1ULL
+#define APEX64_STD_FLAG_STDOUT_PIPE   0x2ULL
+#define APEX64_STD_FLAG_STDERR_PIPE   0x4ULL
+#define STATUS_ABANDONED_WAIT_0       ((NTSTATUS)0x00000080L)
+#define STATUS_TIMEOUT                ((NTSTATUS)0x00000102L)
+#define STATUS_END_OF_FILE            ((NTSTATUS)0xC0000011L)
+#define STATUS_MUTANT_NOT_OWNED       ((NTSTATUS)0xC0000046L)
+#define STATUS_SEMAPHORE_LIMIT_EXCEEDED ((NTSTATUS)0xC0000047L)
+#define STATUS_MUTANT_LIMIT_EXCEEDED  ((NTSTATUS)0xC0000191L)
+#define STATUS_POSSIBLE_DEADLOCK      ((NTSTATUS)0xC0000194L)
+
+/* Milestone 25: Practical Filesystem Namespace & File Operations */
+#define APEX64_MAX_FIND_HANDLES       8U
+#define APEX64_MAX_FIND_ENTRIES       128U
+#define APEX64_FIND_HANDLE_BASE       0x7200ULL
+#define APEX64_FILE_OP_GET_SIZE       0x10ULL
+#define APEX64_FILE_OP_SET_EOF        0x11ULL
+#define APEX64_FILE_OP_FLUSH          0x12ULL
+#define APEX64_FS_OP_GET_ATTR         1ULL
+#define APEX64_FS_OP_CREATE_DIR       2ULL
+#define APEX64_FS_OP_REMOVE_DIR       3ULL
+#define APEX64_FS_OP_DELETE           4ULL
+#define APEX64_FS_OP_MOVE             5ULL
+#define APEX64_FS_OP_GET_CWD          6ULL
+#define APEX64_FS_OP_SET_CWD          7ULL
+#define APEX64_FS_OP_FULL_PATH        8ULL
+#define STATUS_OBJECT_NAME_EXISTS     ((NTSTATUS)0x40000000L)
+#define STATUS_NO_MORE_FILES          ((NTSTATUS)0x80000006L)
+#define STATUS_SHARING_VIOLATION      ((NTSTATUS)0xC0000043L)
+#define STATUS_FILE_IS_A_DIRECTORY    ((NTSTATUS)0xC00000BAL)
+#define STATUS_DIRECTORY_NOT_EMPTY    ((NTSTATUS)0xC0000101L)
+#define STATUS_NOT_A_DIRECTORY        ((NTSTATUS)0xC0000103L)
+#define STATUS_NEGATIVE_SEEK          ((NTSTATUS)0xC00000F2L)
 
 typedef struct _APEX64_CREATE_PROC_REQ {
     uint64_t AppNamePtr;
@@ -250,7 +317,14 @@ typedef struct _APEX64_CREATE_PROC_REQ {
     uint64_t StdInputHandle;
     uint64_t StdOutputHandle;
     uint64_t StdErrorHandle;
+    uint64_t CurrentDirPtr;
 } APEX64_CREATE_PROC_REQ;
+
+typedef struct _APEX64_FIND_INFO {
+    uint32_t Attributes;
+    uint32_t FileSize;
+    char     Name[16];
+} APEX64_FIND_INFO;
 
 typedef struct _APEX64_CREATE_PROC_OUT {
     uint64_t ProcessHandle;
@@ -277,10 +351,29 @@ typedef struct _APEX64_CREATE_PROC_OUT {
 #define SYSCALL64_GDI_SET_DC_STATE       0x1013U
 #define SYSCALL64_USER_WAIT_EVENT        0x1014U
 #define SYSCALL64_GDI_QUERY_STATS        0x1015U
+#define SYSCALL64_USER_FOCUS_OP          0x1016U
+#define SYSCALL64_GDI_CREATE_MEM_DC      0x1017U
+#define SYSCALL64_GDI_CREATE_BITMAP      0x1018U
+#define SYSCALL64_GDI_BITBLT             0x1019U
+#define SYSCALL64_GDI_CLIP_OP            0x101AU
+#define SYSCALL64_GDI_TEXT_EXTENT        0x101BU
+
+#define APEX64_FOCUS_OP_GET_FOCUS        0ULL
+#define APEX64_FOCUS_OP_SET_FOCUS        1ULL
+#define APEX64_FOCUS_OP_WND_FROM_POINT   2ULL
 
 #define APEX64_GDI_BRUSH_BASE            0x6000ULL
 #define APEX64_GDI_DC_BASE               0x6100ULL
+#define APEX64_GDI_BITMAP_BASE           0x6200ULL
+#define APEX64_GDI_RGN_BASE              0x6300ULL
 #define APEX64_GDI_STOCK_BASE            0x6F00ULL
+#define APEX64_GDI_DEFAULT_BITMAP        0x6F10ULL
+
+#define APEX64_BMP_FLAG_DIB              0x00000001U
+#define APEX64_CLIP_OP_CREATE_RECT_RGN   0ULL
+#define APEX64_CLIP_OP_SELECT_RGN        1ULL
+#define APEX64_CLIP_OP_INTERSECT_RECT    2ULL
+#define APEX64_CLIP_OP_GET_CLIP_BOX      3ULL
 #define APEX64_GDI_PROP_TEXT_COLOR       0ULL
 #define APEX64_GDI_PROP_BK_COLOR         1ULL
 #define APEX64_GDI_PROP_BK_MODE          2ULL
@@ -315,8 +408,33 @@ typedef struct _APEX64_GUI_STATS {
     uint32_t Reserved;
 } APEX64_GUI_STATS;
 
+typedef struct _APEX64_CREATE_BMP_REQ {
+    int32_t  Width;
+    int32_t  Height;
+    uint32_t Bpp;
+    uint32_t Flags;
+} APEX64_CREATE_BMP_REQ;
+
+typedef struct _APEX64_BITBLT_REQ {
+    uint64_t DstDc;
+    int32_t  DstX;
+    int32_t  DstY;
+    int32_t  W;
+    int32_t  H;
+    uint64_t SrcDc;
+    int32_t  SrcX;
+    int32_t  SrcY;
+    uint32_t Rop;
+    uint32_t Pad;
+} APEX64_BITBLT_REQ;
+
 void Win32k64QueryLastProcessLeaks(uint32_t *out_wins, uint32_t *out_brushes, uint32_t *out_dcs);
+void Win32k64QueryLastProcessGdiLeaks(uint32_t *out_wins, uint32_t *out_brushes, uint32_t *out_dcs,
+                                      uint32_t *out_bitmaps, uint32_t *out_rgns);
 void Win32k64ResetAllState(void);
+void Ps64QueryResourceCounts(uint32_t *out_files, uint32_t *out_pipes, uint32_t *out_procs);
+uint32_t Ps64QueryActiveSyncCount(void);
+uint32_t Ps64QueryActiveFindCount(void);
 
 BOOLEAN  Ps64RunPreemptiveTest64(const uint8_t *code_bin, SIZE_T code_size);
 

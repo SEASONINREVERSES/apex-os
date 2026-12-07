@@ -15,12 +15,21 @@
 #define WM_NULL                      0x0000U
 #define WM_CREATE                    0x0001U
 #define WM_DESTROY                   0x0002U
+#define WM_SETFOCUS                  0x0007U
+#define WM_KILLFOCUS                 0x0008U
 #define WM_PAINT                     0x000FU
+#define WM_CLOSE                     0x0010U
 #define WM_KEYDOWN                   0x0100U
 #define WM_TIMER                     0x0113U
 #define WM_MOUSEMOVE                 0x0200U
 #define WM_LBUTTONDOWN               0x0201U
 #define WM_LBUTTONUP                 0x0202U
+#define WM_RBUTTONDOWN               0x0204U
+#define WM_RBUTTONUP                 0x0205U
+
+#define MK_LBUTTON                   0x0001U
+#define MK_RBUTTON                   0x0002U
+#define MK_MBUTTON                   0x0010U
 
 /* Window Style Flags */
 #define WS_VISIBLE                   0x10000000U
@@ -54,12 +63,19 @@ NTSTATUS         VideoMiniportInitialize(ULONG width, ULONG height);
 PVIDEO_MODE_INFO VideoGetModeInfo(void);
 
 /* PS/2 Keyboard & Mouse Input Driver */
+#define PS2_MOD_SHIFT  0x01U
+#define PS2_MOD_CTRL   0x02U
+#define PS2_MOD_ALT    0x04U
+#define PS2_MOD_SUPER  0x08U
+#define PS2_MOD_CAPS   0x10U
+
 typedef struct _INPUT_STATE {
     LONG    MouseX;
     LONG    MouseY;
     UCHAR   MouseButtons;
     char    LastKeyAscii;
     BOOLEAN KeyPending;
+    UCHAR   Modifiers;
 } INPUT_STATE, *PINPUT_STATE;
 
 void         Ps2InitializeInput(ULONG screen_w, ULONG screen_h);
@@ -67,7 +83,16 @@ void         Ps2HandleKeyboardIrq(void);
 void         Ps2HandleMouseIrq(void);
 PINPUT_STATE Ps2GetInputState(void);
 BOOLEAN      Ps2PopKeyEvent(ULONG *out_vk, ULONG *out_scancode, char *out_ascii);
+BOOLEAN      Ps2PopKeyEventEx(ULONG *out_vk, ULONG *out_scancode, char *out_ascii, UCHAR *out_mods);
+UCHAR        Ps2GetModifiers(void);
+BOOLEAN      Ps2HasSecureAttention(void);
+BOOLEAN      Ps2ConsumeSecureAttention(void);
+BOOLEAN      Ps2PopLegacyAppKey(char *out_ascii, BOOLEAN *out_close);
 void         Ps2FlushKeyQueue(void);
+BOOLEAN      Ps2PopMouseEvent(LONG *out_x, LONG *out_y, UCHAR *out_buttons, UCHAR *out_changed);
+ULONG        Ps2PeekNextInputKind(void);
+void         Ps2FlushMouseQueue(void);
+void         Ps2ResetMousePosition(LONG x, LONG y);
 
 /* Kernel Graphics Engine & Interactive Window Manager (Phase 9) */
 #define HIT_NONE        0
@@ -82,24 +107,52 @@ void     Win32kSetWindowTextLines(HWND hwnd, PCSTR l1, PCSTR l2, PCSTR l3);
 void     Win32kMoveWindow(HWND hwnd, LONG new_x, LONG new_y);
 void     Win32kBringToFront(HWND hwnd);
 HWND     Win32kHitTest(LONG mx, LONG my, int *out_region, LONG *out_rel_x, LONG *out_rel_y);
+HWND     Win32kCycleActiveWindow(void);
 void     Win32kSetStartMenuOpen(BOOLEAN open);
 BOOLEAN  Win32kIsStartMenuOpen(void);
+void     Win32kSetContextMenu(BOOLEAN open, LONG x, LONG y);
+BOOLEAN  Win32kIsContextMenuOpen(void);
+BOOLEAN  Win32kGetContextMenuRect(LONG *out_x, LONG *out_y, LONG *out_w, LONG *out_h);
 void     Win32kPostMessage(HWND hwnd, ULONG msg, ULONG wparam, ULONG lparam);
 BOOLEAN  Win32kPeekMessage(PMSG out_msg);
 void     Win32kCompositeDesktop(void);
 void     Win32kDumpState(void);
 ULONG    Win32kGetActiveWindowCount(void);
 BOOLEAN  Win32kGetWindowClientRect(HWND hwnd, LONG *out_x, LONG *out_y, LONG *out_w, LONG *out_h);
+BOOLEAN  Win32kGetWindowOuterRect(HWND hwnd, LONG *out_x, LONG *out_y, LONG *out_w, LONG *out_h);
+ULONG    Win32kGetWindowZOrder(HWND hwnd);
+HWND     Win32kGetActiveWindow(void);
+void     Win32kSetActiveWindow(HWND hwnd);
+HWND     Win32kGetTopmostWindow(void);
+BOOLEAN  Win32kIsPointOccluded(HWND hwnd, LONG sx, LONG sy);
+void     Win32kFillRectClipped(HWND hwnd, LONG sx, LONG sy, LONG sw, LONG sh, uint32_t argb);
+void     Win32kDrawTextClipped(HWND hwnd, LONG sx, LONG sy, PCSTR text, uint32_t fg_argb, uint32_t bg_argb);
+void     Win32kDrawTextRectClipped(HWND hwnd, LONG clip_x0, LONG clip_y0, LONG clip_x1, LONG clip_y1,
+                                   LONG sx, LONG sy, PCSTR text, uint32_t fg_argb, uint32_t bg_argb);
+void     Win32kBlitBufferClipped(HWND hwnd, LONG dst_sx, LONG dst_sy, LONG w, LONG h,
+                                 const uint32_t *src_pixels, LONG src_w, LONG src_h,
+                                 BOOLEAN src_bottom_up, LONG src_x, LONG src_y, uint32_t rop);
 void     Win32kResetMessageQueue(void);
 
 /* Eng* 2D Software Rasterizer */
-void     EngFillRect(LONG x, LONG y, LONG w, LONG h, uint32_t argb);
-void     EngDrawRect(LONG x, LONG y, LONG w, LONG h, uint32_t argb);
-void     EngDrawText(LONG x, LONG y, PCSTR text, uint32_t fg_argb, uint32_t bg_argb);
+void      EngFillRect(LONG x, LONG y, LONG w, LONG h, uint32_t argb);
+void      EngDrawRect(LONG x, LONG y, LONG w, LONG h, uint32_t argb);
+void      EngDrawText(LONG x, LONG y, PCSTR text, uint32_t fg_argb, uint32_t bg_argb);
+uint32_t *EngBeginFrame(void);
+void      EngPresentFrame(uint32_t *saved_hw_fb);
+BOOLEAN   EngUpdateCursorOverlay(LONG prev_mx, LONG prev_my, LONG mx, LONG my, uint32_t accent);
 
 /* Desktop Shell & Service Control Manager */
+typedef NTSTATUS (*APEX_SHELL_LAUNCH_FN)(PCSTR path, NTSTATUS *out_exit, BOOLEAN *out_clean);
 void     ScmInitializeServices(void);
 void     ScmDumpServices(void);
+void     ShellRegisterExternalLauncher(APEX_SHELL_LAUNCH_FN fn);
+NTSTATUS ShellLaunchExternalApp(PCSTR path, NTSTATUS *out_exit, BOOLEAN *out_clean);
+BOOLEAN  ShellGetLastExitClean(void);
+void     ShellSetReleaseMode(BOOLEAN release_mode);
+BOOLEAN  ShellIsReleaseMode(void);
+void     ShellSetRuntimeMissingCount(ULONG missing_count);
+ULONG    ShellGetRuntimeMissingCount(void);
 void     ShellRunInteractiveDesktop(void);
 
 #endif /* APEX_WIN32K_H */
