@@ -254,24 +254,25 @@ int main(void) {
      * M40-T02: Externally created mkfs.exfat image mount & verify
      * -------------------------------------------------------------------- */
     if (has_mkfs) {
+        const size_t ext_bytes = 8U * 1024U * 1024U; /* 8 MiB satisfies exfatprogs 1 MiB boundary alignment */
         const char *ext_path = "build/host/m40_ext_mkfs.img";
         char cmd[512];
         snprintf(cmd, sizeof(cmd),
-                 "dd if=/dev/zero of=%s bs=1M count=2 status=none && mkfs.exfat -L EXT_EXFAT %s >/dev/null 2>&1",
+                 "dd if=/dev/zero of=%s bs=1M count=8 status=none && mkfs.exfat -L EXT_EXFAT %s >/dev/null",
                  ext_path, ext_path);
         int rc = system(cmd);
-        M40_CHECK(rc == 0, "M40-T02: mkfs.exfat created external 2 MiB image");
+        M40_CHECK(rc == 0, "M40-T02: mkfs.exfat created external 8 MiB image");
         if (rc == 0) {
             FILE *ef = fopen(ext_path, "rb");
             M40_CHECK(ef != NULL, "M40-T02: open mkfs.exfat image");
             if (ef) {
-                uint8_t *ebuf = (uint8_t *)malloc(img_bytes);
-                size_t rd = fread(ebuf, 1, img_bytes, ef);
+                uint8_t *ebuf = (uint8_t *)malloc(ext_bytes);
+                size_t rd = fread(ebuf, 1, ext_bytes, ef);
                 fclose(ef);
-                M40_CHECK(rd == img_bytes, "M40-T02: read full mkfs.exfat image");
+                M40_CHECK(rd == ext_bytes, "M40-T02: read full mkfs.exfat image");
                 MEM_DISK emd;
                 APEX_BLOCK_DEV ebdev;
-                init_mem_bdev(&ebdev, &emd, ebuf, img_bytes / 512U);
+                init_mem_bdev(&ebdev, &emd, ebuf, ext_bytes / 512U);
                 EXFAT_VOLUME evol;
                 M40_CHECK(NT_SUCCESS(ExfatMount(&evol, &ebdev, TRUE)) && evol.ReadOnly,
                           "M40-T02: Apex mounts external mkfs.exfat image read-only");
