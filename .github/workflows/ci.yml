@@ -876,6 +876,36 @@ jobs:
           bash tools/verify_qemu_log.sh --m38 "$M38_LOG"
           bash tools/verify_qemu_log.sh --m38-self-test "$M38_LOG"
 
+      - name: Verify M39 Qt Widgets qualification (ASan+UBSan + PE32+ + ext2 + QEMU log)
+        run: |
+          set -euo pipefail
+          bash tools/verify_qemu_log.sh --m39-self-test
+          mkdir -p build/host
+          gcc -O1 -g -Wall -Wextra -Werror -DAPEX_HOST_BUILD -Ipublic/include \
+            -fsanitize=address,undefined -fno-omit-frame-pointer \
+            tools/host_m39test.c lib/apex_compat/qt_widgets_m39.c lib/apex_compat/wine_dll_m38.c \
+            windows/core/gdi_surf.c windows/core/user_wm.c drivers/fs/ext2.c \
+            -o build/host/host_m39test_asan
+          if [ -f build/amd64/QWINDOWS.DLL ] && [ -f build/amd64/APEXQT.EXE ]; then
+            ./build/host/host_m39test_asan --check-pe build/amd64/QWINDOWS.DLL build/amd64/APEXQT.EXE
+          else
+            ./build/host/host_m39test_asan
+          fi
+          M39_LOG=""
+          for cand in build/amd64/qemu*.log build/qemu*.log qemu*.log; do
+            if [ -f "$cand" ] && grep -Fq "[M39_QT_PASS]" "$cand"; then
+              M39_LOG="$cand"
+              break
+            fi
+          done
+          if [ -z "$M39_LOG" ]; then
+            echo "[M39_CI] FAIL: no AMD64 QEMU serial log with [M39_QT_PASS] found" >&2
+            exit 1
+          fi
+          echo "[M39_CI] Verifying live QEMU log: $M39_LOG"
+          bash tools/verify_qemu_log.sh --m39 "$M39_LOG"
+          bash tools/verify_qemu_log.sh --m39-self-test "$M39_LOG"
+
       - name: Verify M31 reuse controls & manifest
         run: |
           set -euo pipefail
@@ -935,6 +965,6 @@ jobs:
           - **M31 ReactOS reuse controls:** Pinned upstream revision `9425bc517909906e8299c99653e2558c618a48bd` in `third_party/UPSTREAM_MANIFEST.json` (`5` active verified components, `12` M32-M39 candidates gated pending `tools/fetch_reactos_pin.sh` header audit, `0` imported). Validated by `tools/verify_m31_reuse_controls.py` (`8/8` negative self-tests + M29 sentinel `978576E4`).
           - **Pinned unmodified upstream C utilities (`3`, zero source patches):** `XXD.EXE` (`vim/vim` `v9.1.1616`), `MINIGZIP.EXE` (`madler/zlib` `v1.3.2`), `MD2HTML.EXE` (`mity/md4c` `v0.6.0`).
           - **Deprecated standalone i386 policy (Option 2 retained):** `make ARCH=i386` and `-m32` host/PE32 tests (`host_pe32test`, `host_ldrtest`/`host_ldrfuzz` `20,000` ops) remain active on every push/PR; `qemu-system-i386` 3-boot runtime stays manual `workflow_dispatch` only (`verify_i386_freeze_tag=true`). Frozen baseline: `i386-freeze-v0.2.38c` (`42b154e`, Run #69). Zero i386 source deletions.
-          - **Negative mutation self-tests:** **`232/232` total** (**`223/223` automatic** on every `main` push/PR + `9/9` manual i386 dispatch).
+          - **Negative mutation self-tests:** **`238/238` total** (**`229/229` automatic** on every `main` push/PR + `9/9` manual i386 dispatch).
           SUMMARY_EOF
 

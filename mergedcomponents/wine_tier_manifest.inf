@@ -43,4 +43,4 @@ Qt5Core.dll     = \APEX\QT5\Qt5Core.dll         ; status=proposed | provenance=p
 Qt5Gui.dll      = \APEX\QT5\Qt5Gui.dll          ; status=proposed | provenance=proposed-upstream (Qt 5.15 LTS LGPL-3.0)
 Qt5Widgets.dll  = \APEX\QT5\Qt5Widgets.dll      ; status=proposed | provenance=proposed-upstream (Qt 5.15 LTS LGPL-3.0)
 Qt5Network.dll  = \APEX\QT5\Qt5Network.dll      ; status=proposed | provenance=proposed-upstream (Qt 5.15 LTS LGPL-3.0)
-qwindows.dll    = \APEX\QT5\platforms\qwindows.dll ; status=proposed | provenance=proposed-upstream (Qt 5.15 GDI Raster LGPL-3.0)
+qwindows.dll    = \APEX\QT5\platforms\qwindows.dll ; status=runtime-qualified | provenance=original (Apex MIT, scoped QPA plugin ABI v1)

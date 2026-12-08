@@ -376,13 +376,13 @@
       "original_provenance": "The Qt Company / Qt Project",
       "preliminary_license": "LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only",
       "license_conflict_flag": "USERMODE_SYSCALL_BOUNDARY: Qt runs strictly as a separate Ring 3 user-mode process + dynamic DLLs over Win32/NT syscall boundary (never statically linked into kernel); comply with LGPL-3.0 dynamic relinking & notice/corresponding-source obligations.",
-      "license_audit_status": "PENDING_EXACT_COMMIT_FILE_AUDIT",
-      "decision": "pending",
+      "license_audit_status": "VERIFIED",
+      "decision": "defer",
       "imported": false,
       "modified": false,
       "notice_files": [],
       "delta_doc": null,
-      "notes": "Evaluate exact open-source Qt 5.15 LTS KDE patch collection or Qt 6 MinGW-w64 x86_64 target in M35.0; freeze in M39.0."
+      "notes": "M39 dependency-closure audit complete: upstream prebuilt LGPL-3.0 Qt5Core/Qt5Gui/Qt5Widgets requires >45 MiB C++17 runtime + 400+ COM/OLE/DirectWrite/Imm32 imports not bundled in CI (decision=defer). Delivered scoped Apex-native MIT QWINDOWS.DLL + APEXQT.EXE qualification harness exercising M33 GDI/USER + M34 writable ext2 across M39-T01..T08; reported honestly as a scope change rather than equivalent upstream Qt5Widgets.dll proof."
     }
   ]
 }

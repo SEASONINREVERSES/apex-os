@@ -1,4 +1,4 @@
-# Apex OS / Ape X Component Maturity Matrix (`v0.4.1` / `M31`–`M37` Verified + `M38` Wine DLL Integration)
+# Apex OS / Ape X Component Maturity Matrix (`v0.4.1` / `M31`–`M38` Verified + `M39` Qt Widgets Qualification)
 
 This document summarizes the build, host-test, and QEMU guest-runtime status of **Apex OS / Ape X** as of **Milestone 30.1 (`v0.4.1`, verified live in CI Run #94)** plus **Milestone 31** baseline, 3-tier CI, and ReactOS reuse-control housekeeping (`VERSION` held at **`0.4.1`** pending tag/bump confirmation).
 
@@ -11,6 +11,7 @@ This document summarizes the build, host-test, and QEMU guest-runtime status of 
 | **Published (tagged GitHub prerelease)** | **Neither `v0.4.0` nor `v0.4.1` is auto-tagged by patch scripts.** Publish `v0.4.0` from Run #93 (`26a8cb7`) via `tools/publish_v040_release.sh`, or `v0.4.1` from Run #94 (`8853b08`) via `tools/publish_v041_release.sh`. |
 
 > **Verified Live CI History:**
+> - **M38 (`15dea85`, `VERSION=0.4.1` — LATEST VERIFIED CI BASELINE):** [CI Job](https://github.com/SEASONINREVERSES/apex-os/actions/runs/48069569061/job/147488486108) — **`39` passed, `2` skipped, `0` failed** (`4m 28s` job / `4m 32s` wf; `Verify M38` `1s` PASS: `6/6` self-test, `57/57` `host_m38test` incl. live PE32+ `SHLWAPI.DLL` + `VERSION.DLL`, `[VERIFY_QEMU_M38] PASS`).
 > - **M37 (`7d0243e`, `VERSION=0.4.1` — LATEST VERIFIED CI BASELINE):** [CI Job](https://github.com/SEASONINREVERSES/apex-os/actions/runs/48065008241/job/147472635872) — **`38` passed, `2` skipped, `0` failed** (`4m 32s`; `Verify M37` `1s` PASS: `6/6` self-test, `41/41` `host_m37test`, `[VERIFY_QEMU_M37] PASS`).
 > - **M32 (`a65c425`, `VERSION=0.4.1` — LATEST VERIFIED CI BASELINE):** [CI Job](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47971123435/job/147157193198) — **`33` passed, `2` skipped, `0` failed** (`4m 15s` job / `4m 19s` wf; `Verify M32 driver foundation` `2s` PASS: `6/6` self-test, `68/68` ASan+UBSan `host_m32test`, `[VERIFY_QEMU_M32] PASS`).
 > - **M31 (`066c02f`, `VERSION=0.4.1`):** [CI Run #97](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47801748869/job/146569291859) — **`32` passed, `2` skipped, `0` failed** (`3m 55s`).

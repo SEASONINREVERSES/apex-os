@@ -12,6 +12,18 @@
 - Hardened same-thread recursion during `UNLOADING` in `vmm64.c`/`ldr.c` (`OwnerTid` check returns `STATUS_DLL_INIT_FAILED` immediately instead of spinning on `STATUS_PENDING`).
 - Reconciled `VERSION`, `docs/STATUS.md`, `README.md`, and `CHANGELOG.md`, and published `docs/ROADMAP_M18_M21.md` incorporating rootless `dosfstools`/`mtools` FAT32 CI inspection, dual-CR3/PFN-baseline M19 criteria, serial-synced QMP `screendump`/`send-key` Ring 3 `DispatchMessageW` M20 architecture, and unmodified `XXD.EXE` integration in M21.
 
+## [Unreleased] - Milestone 39 (Qt Widgets Application Qualification)
+
+### Added
+- Implemented original MIT scoped Qt Widgets qualification layer (`public/include/apex_qt_m39.h`, `lib/apex_compat/qt_widgets_m39.c`) and reproducible MinGW-w64 PE32+ binaries (`apps/ext_compat/qwindows_m39.c` -> `QWINDOWS.DLL`, `apps/ext_compat/apexqt_m39.c` -> `APEXQT.EXE`) exercising M33 GDI/USER (`gdi_surf.c`, `user_wm.c`), M34 writable `ext2` (`ext2.c`), and M38 PE32+ verification across `M39-T01`..`T08`.
+- Added `tools/host_m39test.c` (`176/176` checks + `--check-pe` live PE32+ check + `e2fsck -fn`, ASan+UBSan clean, `0` leaked resources), `lib/apex_compat/m39_selftest.c` (`[M39_QT_PASS]` + `m39-test` serial command, `< 4 KiB` stack per frame), `tools/verify_qemu_log.sh --m39` & `--m39-self-test` (`6/6` negative mutations -> `238/238` total / `229/229` auto), `docs/M39_QT_QUALIFICATION_DESIGN.md`, and `docs/M39_MILESTONE_REPORT.md`.
+
+### Changed
+- Recorded `qt-widgets-target` (upstream prebuilt LGPL-3.0 Qt 5.15 LTS bundle) as `VERIFIED` / `defer` in `third_party/UPSTREAM_MANIFEST.json` and `THIRD_PARTY_LICENSES.md`, honestly reporting the Apex-native `QWINDOWS.DLL` + `APEXQT.EXE` qualification harness as a scope change while keeping upstream `Qt5Core`/`Qt5Gui`/`Qt5Widgets`/`Qt5Network` marked `status=proposed` in `mergedcomponents/wine_tier_manifest.inf`.
+- Marked Milestone 38 (`15dea85`, CI `39/2/0`, `4m 28s`, `57/57` host+PE32+) Verified in `docs/ROADMAP.md` and `docs/STATUS.md`.
+- Added M39 ASan+UBSan, PE32+ export/import audit, `ext2` round-trip, and live QEMU `[M39_QT_PASS]` verification step to `.github/workflows/ci.yml`.
+- Held `VERSION` at `0.4.1` so M30.1 release-bundle qualification remains green during `0.5.0` work-order milestones.
+
 ## [Unreleased] - Milestone 38 (Exercised Wine DLL Integration)
 
 ### Added

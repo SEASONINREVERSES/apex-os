@@ -19,6 +19,8 @@ Navigation guide for all project documentation in `docs/`, `third_party/`, and t
 - [`M37_MILESTONE_REPORT.md`](M37_MILESTONE_REPORT.md) — Formal M37 milestone report & `M37-T01`–`T10` verification matrix.
 - [`M38_WINE_DLL_DESIGN.md`](M38_WINE_DLL_DESIGN.md) — M38 Wine DLL integration (`shlwapi.dll`, `version.dll`) behavior contracts, qualification state machine & provenance audit.
 - [`M38_MILESTONE_REPORT.md`](M38_MILESTONE_REPORT.md) — Formal M38 milestone report & `M38-T01`–`T10` verification matrix.
+- [`M39_QT_QUALIFICATION_DESIGN.md`](M39_QT_QUALIFICATION_DESIGN.md) — M39 Qt Widgets & `QWINDOWS.DLL` qualification design, honest scope report & upstream Qt 5.15 audit.
+- [`M39_MILESTONE_REPORT.md`](M39_MILESTONE_REPORT.md) — Formal M39 milestone report & `M39-T01`–`T08` verification matrix.
 - [`M33_GDI_USER_DESIGN.md`](M33_GDI_USER_DESIGN.md) — M33 7-row GDI/USER & software display contract & ReactOS audit (`ros-win32ss-gdi`, `ros-freetype`).
 - [`M33_MILESTONE_REPORT.md`](M33_MILESTONE_REPORT.md) — Formal M33 milestone report & `M33-T01`–`T12` verification matrix.
 - [`M32_DRIVER_FOUNDATION_DESIGN.md`](M32_DRIVER_FOUNDATION_DESIGN.md) — M32 7-row shared-interface contract (9 driver areas) & 8-step ReactOS audit (`ros-null-drv`, `ros-remlock`, `ros-beep-drv`).
