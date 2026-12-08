@@ -9,6 +9,8 @@ Navigation guide for all project documentation in `docs/`, `third_party/`, and t
 - [`TROUBLESHOOTING.md`](TROUBLESHOOTING.md) — QEMU setup fixes, missing-file diagnostics, and known `v0.4.x` limitations.
 
 ## `0.5.0` Work Order & Milestone 31 (Baseline, CI Tiers & Reuse Controls)
+- [`M34_STORAGE_EXT2_DESIGN.md`](M34_STORAGE_EXT2_DESIGN.md) — M34 7-row storage/ext2 contract (`> 4 GiB` files) & ReactOS `ros-ext2fs` audit.
+- [`M34_MILESTONE_REPORT.md`](M34_MILESTONE_REPORT.md) — Formal M34 milestone report & `M34-T01`–`T11` verification matrix.
 - [`M33_GDI_USER_DESIGN.md`](M33_GDI_USER_DESIGN.md) — M33 7-row GDI/USER & software display contract & ReactOS audit (`ros-win32ss-gdi`, `ros-freetype`).
 - [`M33_MILESTONE_REPORT.md`](M33_MILESTONE_REPORT.md) — Formal M33 milestone report & `M33-T01`–`T12` verification matrix.
 - [`M32_DRIVER_FOUNDATION_DESIGN.md`](M32_DRIVER_FOUNDATION_DESIGN.md) — M32 7-row shared-interface contract (9 driver areas) & 8-step ReactOS audit (`ros-null-drv`, `ros-remlock`, `ros-beep-drv`).
@@ -31,7 +33,7 @@ Navigation guide for all project documentation in `docs/`, `third_party/`, and t
 - [`../THIRD_PARTY_LICENSES.md`](../THIRD_PARTY_LICENSES.md) — Pinned upstream source commits, SHA-256 digests, and full third-party license texts.
 
 ## CI, i386 Preservation & Future PE32 Compatibility
-- [`CI_POLICY.md`](CI_POLICY.md) — 3-tier CI architecture (`ci.yml`, `nightly.yml`, `release-candidate.yml`), `M31-T03` test registry, `202/202` negative self-tests, and Option 2/3 i386 criteria.
+- [`CI_POLICY.md`](CI_POLICY.md) — 3-tier CI architecture (`ci.yml`, `nightly.yml`, `release-candidate.yml`), `M31-T03` test registry, `208/208` negative self-tests, and Option 2/3 i386 criteria.
 - [`I386_FREEZE_BASELINE.md`](I386_FREEZE_BASELINE.md) — Frozen standalone i386 baseline (`i386-freeze-v0.2.38c`, `42b154e`), preservation export, and manual reproduction.
 - [`I386_SHARED_CODE_AUDIT.md`](I386_SHARED_CODE_AUDIT.md) — Refreshed classification of i386-only, shared, host-test, and PE32-reusable source files.
 - [`PE32_ON_AMD64_COMPATIBILITY_PLAN.md`](PE32_ON_AMD64_COMPATIBILITY_PLAN.md) — Post-`v0.4.x` engineering plan for future 32-bit Windows PE32 compatibility on AMD64.

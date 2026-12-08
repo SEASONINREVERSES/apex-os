@@ -23,8 +23,8 @@ This roadmap records verified milestones through **Milestone 30.1 (`v0.4.1`, Int
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **M31** | `0.4.2` *(held at `0.4.1`)* | Verified baseline, 3-tier CI workflows, ReactOS reuse controls, 9-area infra inventory, qualification profiles | Fast gate | `M31-T01`–`T06` | **Verified** (`066c02f`, [CI Run #97](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47801748869/job/146569291859), `32/2/0`) |
 | **M32** | `0.4.3` *(held at `0.4.1`)* | Shared NT-oriented driver foundation (9 areas) + unmodified ReactOS `null.c` proof port | Fast gate + nightly | `M32-T01`–`T26` | **Verified** (`a65c425`, [CI Job](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47971123435/job/147157193198), `33/2/0`, `4m 15s`) |
-| **M33** | `0.4.4` *(held at `0.4.1`)* | GDI/USER and software display stack | Fast gate + nightly | `M33-T01`–`T12` | **In progress** *(offline `70/70` host/ASan/UBSan/ELF PASS; live CI pending push)* |
-| **M34** | `0.4.5` | Storage integration and writable `ext2` (`> 4 GiB` file) | Nightly (+ fast gate) | `M34-T01`–`T11` | Planned |
+| **M33** | `0.4.4` *(held at `0.4.1`)* | GDI/USER and software display stack | Fast gate + nightly | `M33-T01`–`T12` | **Completed** ([CI Job](https://github.com/SEASONINREVERSES/apex-os/actions/runs/48020320580/job/147319498370)) |
+| **M34** | `0.4.5` *(held at `0.4.1`)* | Storage integration and writable `ext2` (`> 4 GiB` file) | Nightly (+ fast gate) | `M34-T01`–`T11` | **In progress** *(offline `56/56` host/ASan/UBSan + `e2fsck -fn` + ELF PASS; live CI pending push)* |
 | **M35** | `0.4.6` | Runtime, loader, configuration contracts | Fast gate + nightly | `M35-T01`–`T10` | Planned |
 | **M36** | `0.4.7` | Network driver path and application sockets | Nightly (+ fast gate) | `M36-T01`–`T10` | Planned |
 | **M37** | `0.4.8` | Basic full-duplex audio | Nightly (+ fast gate) | `M37-T01`–`T10` | Planned |

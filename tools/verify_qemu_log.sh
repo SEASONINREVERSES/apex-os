@@ -2397,6 +2397,77 @@ M33_EOF
     return 0
 }
 
+verify_m34_log() {
+    local log_file="$1"
+    if [ ! -f "${log_file}" ]; then
+        echo "[VERIFY_QEMU_M34] FAIL: log file not found: ${log_file}" >&2
+        return 1
+    fi
+    local bad
+    for bad in '[M34_EXT2_FAIL]' 'BugCheck' 'KERNEL PANIC' 'leaks=1'; do
+        if grep -Fq "${bad}" "${log_file}"; then
+            echo "[VERIFY_QEMU_M34] FAIL: forbidden marker '${bad}' in log" >&2
+            return 1
+        fi
+    done
+    local m
+    for m in \
+        '[M34] Running storage & writable ext2 (>4GiB) self-test...' \
+        '[M34_EXT2_PASS] fmt=OK mount=OK dir=OK rw=OK large4g=OK trunc=OK persist=OK fault=OK leaks=0'
+    do
+        if ! grep -Fq "${m}" "${log_file}"; then
+            echo "[VERIFY_QEMU_M34] FAIL: missing required marker: ${m}" >&2
+            return 1
+        fi
+    done
+    return 0
+}
+
+run_m34_self_test() {
+    local base_log="${1:-}"
+    local tmpdir
+    tmpdir="$(mktemp -d)"
+    trap 'rm -rf "${tmpdir}"' RETURN
+    local good_log="${base_log}"
+    if [ -z "${good_log}" ] || [ ! -f "${good_log}" ]; then
+        good_log="${tmpdir}/good_m34.log"
+        cat > "${good_log}" << 'M34_EOF'
+[M34] Running storage & writable ext2 (>4GiB) self-test...
+[M34_EXT2_PASS] fmt=OK mount=OK dir=OK rw=OK large4g=OK trunc=OK persist=OK fault=OK leaks=0
+M34_EOF
+    fi
+    if ! verify_m34_log "${good_log}"; then
+        echo "[HARNESS_SELF_TEST_M34] FAIL: valid baseline M34 log rejected" >&2
+        return 1
+    fi
+    grep -Fv '[M34_EXT2_PASS]' "${good_log}" > "${tmpdir}/m1.log"
+    if verify_m34_log "${tmpdir}/m1.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M34] FAIL: missing [M34_EXT2_PASS] not rejected" >&2; return 1
+    fi
+    sed 's/large4g=OK/large4g=FAIL/' "${good_log}" > "${tmpdir}/m2.log"
+    if verify_m34_log "${tmpdir}/m2.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M34] FAIL: large4g=FAIL not rejected" >&2; return 1
+    fi
+    sed 's/persist=OK/persist=FAIL/' "${good_log}" > "${tmpdir}/m3.log"
+    if verify_m34_log "${tmpdir}/m3.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M34] FAIL: persist=FAIL not rejected" >&2; return 1
+    fi
+    sed 's/fault=OK/fault=FAIL/' "${good_log}" > "${tmpdir}/m4.log"
+    if verify_m34_log "${tmpdir}/m4.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M34] FAIL: fault=FAIL not rejected" >&2; return 1
+    fi
+    sed 's/leaks=0/leaks=1/' "${good_log}" > "${tmpdir}/m5.log"
+    if verify_m34_log "${tmpdir}/m5.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M34] FAIL: leaks=1 not rejected" >&2; return 1
+    fi
+    { cat "${good_log}"; echo "[M34_EXT2_FAIL] injected ext2 failure"; } > "${tmpdir}/m6.log"
+    if verify_m34_log "${tmpdir}/m6.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M34] FAIL: [M34_EXT2_FAIL] not rejected" >&2; return 1
+    fi
+    echo "[HARNESS_SELF_TEST_M34] PASS (6/6 negative M34 log mutations rejected)"
+    return 0
+}
+
 case "${1:-}" in
     --self-test)
         run_self_test "${2:-}"
@@ -2503,8 +2574,15 @@ case "${1:-}" in
     --m33-self-test)
         run_m33_self_test "${2:-}"
         ;;
+    --m34)
+        verify_m34_log "${2:-}"
+        echo "[VERIFY_QEMU_M34] PASS: all required Milestone 34 ext2 markers verified"
+        ;;
+    --m34-self-test)
+        run_m34_self_test "${2:-}"
+        ;;
     "")
-        echo "Usage: $0 [--self-test|--i386|--i386-self-test|--i386-pae-no-nx|--i386-no-pae|--m20|--m20-self-test|--m21|--m21-self-test|--m23|--m23-self-test|--m24|--m24-self-test|--m25|--m25-self-test|--m26|--m26-self-test|--m27|--m27-self-test|--m28|--m28-self-test|--m29|--m29-self-test|--m30|--m30-self-test|--m32|--m32-self-test|--m33|--m33-self-test] <qemu_serial.log>" >&2
+        echo "Usage: $0 [--self-test|--i386|--i386-self-test|--i386-pae-no-nx|--i386-no-pae|--m20|--m20-self-test|--m21|--m21-self-test|--m23|--m23-self-test|--m24|--m24-self-test|--m25|--m25-self-test|--m26|--m26-self-test|--m27|--m27-self-test|--m28|--m28-self-test|--m29|--m29-self-test|--m30|--m30-self-test|--m32|--m32-self-test|--m33|--m33-self-test|--m34|--m34-self-test] <qemu_serial.log>" >&2
         exit 2
         ;;
     *)

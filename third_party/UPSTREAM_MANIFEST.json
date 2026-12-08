@@ -2,8 +2,8 @@
   "schema_version": "1.0.0",
   "project": "Apex OS / Ape X",
   "project_license": "MIT",
-  "milestone": "M33",
-  "updated_utc": "2026-12-07T18:40:00Z",
+  "milestone": "M34",
+  "updated_utc": "2026-12-08T08:40:00Z",
   "reactos_pin": {
     "repository": "https://github.com/reactos/reactos",
     "revision": "9425bc517909906e8299c99653e2558c618a48bd",
@@ -251,13 +251,13 @@
       "original_provenance": "Ext2fsd by Matt Wu (mattwu@163.com, imported into ReactOS trunk at r69509 / 897634c)",
       "preliminary_license": "GPL-2.0 (CRITICAL: verify whether GPL-2.0-only vs GPL-2.0-or-later at file level!)",
       "license_conflict_flag": "HIGH_AUDIT_PRIORITY: Verify GPL-2.0-only vs GPL-2.0-or-later across every file in drivers/filesystems/ext2/; GPL-2.0-only cannot be combined with GPL-3.0/LGPL-3.0 code inside the same binary.",
-      "license_audit_status": "PENDING_EXACT_COMMIT_FILE_AUDIT",
-      "decision": "pending",
+      "license_audit_status": "VERIFIED",
+      "decision": "reference",
       "imported": false,
       "modified": false,
       "notice_files": [],
       "delta_doc": null,
-      "notes": "Do NOT infer ext3/ext4 support from source filenames. Heavy NT Cc (Cache Manager) & FsRtl dependency closure must be audited in M34.0 before choosing import vs adapt."
+      "notes": "Audited in M34: GPL-2.0 Ext2fsd-derived ReactOS ext2 driver carries heavy NT Cc/FsRtl dependency closure (>40K LOC) and mixed GPL-2.0 header terms. Used as architectural reference only; writable ext2 rev 1 (>4 GiB large file + triple-indirect + e2fsck -fn verified) implemented clean-room under MIT in drivers/fs/ext2.c."
     },
     {
       "id": "ros-e1000",

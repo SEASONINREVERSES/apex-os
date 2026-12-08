@@ -12,6 +12,17 @@
 - Hardened same-thread recursion during `UNLOADING` in `vmm64.c`/`ldr.c` (`OwnerTid` check returns `STATUS_DLL_INIT_FAILED` immediately instead of spinning on `STATUS_PENDING`).
 - Reconciled `VERSION`, `docs/STATUS.md`, `README.md`, and `CHANGELOG.md`, and published `docs/ROADMAP_M18_M21.md` incorporating rootless `dosfstools`/`mtools` FAT32 CI inspection, dual-CR3/PFN-baseline M19 criteria, serial-synced QMP `screendump`/`send-key` Ring 3 `DispatchMessageW` M20 architecture, and unmodified `XXD.EXE` integration in M21.
 
+## [Unreleased] - Milestone 34 (Storage Integration & Writable ext2 > 4 GiB)
+
+### Added
+- Implemented clean-room MIT 64-bit block device abstraction (`APEX_BLOCK_DEV`) and writable `ext2` revision 1 filesystem driver (`public/include/apex_ext2.h`, `drivers/fs/ext2.c`): 1K/2K/4K blocks, direct + single/double/triple-indirect block trees, sparse holes, `> 4 GiB` regular files (`EXT2_FEATURE_RO_COMPAT_LARGE_FILE` + `i_size_high`), full directory/file lifecycle (`Mkdir`, `Rmdir`, `CreateFile`, `Unlink`, `Read`, `Write`, `Truncate`, `ReadDir`, `Stat`, `Sync`), and write-fault error handling.
+- Added `tools/host_m34test.c` (`56/56` `M34-T01`..`T11` checks, ASan+UBSan clean, real `mke2fs -t ext2 -b 4096` + `> 4 GiB` file + `e2fsck -fn` `0` errors), `drivers/fs/m34_selftest.c` (`[M34_EXT2_PASS]` + `m34-test` serial command), `tools/verify_qemu_log.sh --m34` & `--m34-self-test` (`6/6` negative mutations -> `208/208` total / `199/199` auto), `docs/M34_STORAGE_EXT2_DESIGN.md`, and `docs/M34_MILESTONE_REPORT.md`.
+
+### Changed
+- Updated `third_party/UPSTREAM_MANIFEST.json` (`ros-ext2fs` `VERIFIED`/`reference` clean-room MIT).
+- Added M34 ASan+UBSan, `e2fsck -fn` oracle, and live QEMU `[M34_EXT2_PASS]` verification step to `.github/workflows/ci.yml`.
+- Held `VERSION` at `0.4.1` so M30.1 release-bundle qualification remains green during `0.5.0` work-order milestones.
+
 ## [Unreleased] - Milestone 33 (GDI/USER & Software Display Foundation)
 
 ### Added
