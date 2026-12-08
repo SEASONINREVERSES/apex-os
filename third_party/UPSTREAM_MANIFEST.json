@@ -383,6 +383,26 @@
       "notice_files": [],
       "delta_doc": null,
       "notes": "M39 dependency-closure audit complete: upstream prebuilt LGPL-3.0 Qt5Core/Qt5Gui/Qt5Widgets requires >45 MiB C++17 runtime + 400+ COM/OLE/DirectWrite/Imm32 imports not bundled in CI (decision=defer). Delivered scoped Apex-native MIT QWINDOWS.DLL + APEXQT.EXE qualification harness exercising M33 GDI/USER + M34 writable ext2 across M39-T01..T08; reported honestly as a scope change rather than equivalent upstream Qt5Widgets.dll proof."
+    },
+    {
+      "id": "exfat-spec-reference",
+      "name": "Microsoft exFAT File System Specification (M40 reference & patent gate)",
+      "target_milestone": "M40",
+      "upstream_repo": "https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification",
+      "revision": "PUBLISHED_SPEC_2019_08",
+      "upstream_paths": [
+        "exfat-specification"
+      ],
+      "original_provenance": "Microsoft Corporation (published specification; Linux fs/exfat/ GPL-2.0 NOT read and NOT imported)",
+      "preliminary_license": "Microsoft Open Specification / Patent Notice (UNRESOLVED until maintainer confirms distribution terms)",
+      "license_conflict_flag": "PATENT_GATE_UNRESOLVED: EXFAT_LICENSE_GATE_RESOLVED=0 ships default RW disabled (read-only mount only) until maintainer personally confirms patent/licensing posture.",
+      "license_audit_status": "UNRESOLVED",
+      "decision": "reference",
+      "imported": false,
+      "modified": false,
+      "notice_files": [],
+      "delta_doc": null,
+      "notes": "M40.0 gate recorded: implemented originally in MIT C11 (drivers/fs/exfat.c) solely from the published Microsoft exFAT specification. Linux fs/exfat/ (GPL-2.0) was NOT read and NOT imported. Ships RW-disabled by default (EXFAT_LICENSE_GATE_RESOLVED=0) until patent/licensing status is personally confirmed by the maintainer."
     }
   ]
 }

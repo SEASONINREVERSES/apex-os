@@ -12,6 +12,18 @@
 - Hardened same-thread recursion during `UNLOADING` in `vmm64.c`/`ldr.c` (`OwnerTid` check returns `STATUS_DLL_INIT_FAILED` immediately instead of spinning on `STATUS_PENDING`).
 - Reconciled `VERSION`, `docs/STATUS.md`, `README.md`, and `CHANGELOG.md`, and published `docs/ROADMAP_M18_M21.md` incorporating rootless `dosfstools`/`mtools` FAT32 CI inspection, dual-CR3/PFN-baseline M19 criteria, serial-synced QMP `screendump`/`send-key` Ring 3 `DispatchMessageW` M20 architecture, and unmodified `XXD.EXE` integration in M21.
 
+## [Unreleased] - Milestone 40 (exFAT Volume Support)
+
+### Added
+- Implemented original MIT C11 exFAT volume support (`public/include/apex_exfat.h`, `drivers/fs/exfat.c`) over M34's existing 64-bit `APEX_BLOCK_DEV` without modifying or reopening M34 `ext2.c` or `fat32.c`: boot/upcase/entry-set checksums, allocation bitmap, on-disk UTF-16LE upcase table lookup, `NoFatChain` contiguous allocation + FAT-chained transition, `VolumeDirty` handling, >4 GiB 64-bit file sizes, and `EXFAT_LICENSE_GATE_RESOLVED = 0` RO-default safety gate.
+- Added `tools/host_m40test.c` (`M40-T01`..`T12`, sparse 5 GiB >4 GiB test, ASan+UBSan clean, `0` leaked bytes, live `mkfs.exfat`/`fsck.exfat -n` verification in CI), `drivers/fs/m40_selftest.c` (`[M40_EXFAT_PASS]` + `m40-test` serial command, `< 4 KiB` stack), `tools/verify_qemu_log.sh --m40` & `--m40-self-test` (`6/6` -> `244/244` total / `235/235` auto), `docs/M40_EXFAT_DESIGN.md`, `docs/M40_MILESTONE_REPORT.md`, and `docs/FILESYSTEM_NAMESPACE_POLICY.md` Section 8.
+
+### Changed
+- Recorded `exfat-spec-reference` in `third_party/UPSTREAM_MANIFEST.json` (`decision: reference`, `license_audit_status: UNRESOLVED`, `imported: false`) and `THIRD_PARTY_LICENSES.md` Section 9; Linux `fs/exfat/` (GPL-2.0) was not read and not imported.
+- Marked Milestone 39 (`cc56ca9`, CI `40/2/0`, `4m 39s`, `186/186` host+PE32+) Verified in `docs/ROADMAP.md` and `docs/STATUS.md`.
+- Added M40 ASan+UBSan, `exfatprogs` (`mkfs.exfat`/`fsck.exfat -n`), and live QEMU `[M40_EXFAT_PASS]` verification step to `.github/workflows/ci.yml`.
+- Held `VERSION` at `0.4.1` so M30.1 release-bundle qualification remains green during `0.5.0` work-order milestones.
+
 ## [Unreleased] - Milestone 39 (Qt Widgets Application Qualification)
 
 ### Added

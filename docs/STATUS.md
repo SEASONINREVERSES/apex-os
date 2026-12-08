@@ -1,4 +1,4 @@
-# Apex OS / Ape X Component Maturity Matrix (`v0.4.1` / `M31`–`M38` Verified + `M39` Qt Widgets Qualification)
+# Apex OS / Ape X Component Maturity Matrix (`v0.4.1` / `M31`–`M39` Verified + `M40` exFAT Volume Support)
 
 This document summarizes the build, host-test, and QEMU guest-runtime status of **Apex OS / Ape X** as of **Milestone 30.1 (`v0.4.1`, verified live in CI Run #94)** plus **Milestone 31** baseline, 3-tier CI, and ReactOS reuse-control housekeeping (`VERSION` held at **`0.4.1`** pending tag/bump confirmation).
 
@@ -90,3 +90,5 @@ See `docs/INFRA_INVENTORY_M31.md` for full line references and test evidence:
 - **Built-in kernel-linked apps (`apps/*.c`):** `15` entrypoints across `8` files (incl. `AppRunClockApp`, `AppRunSecurityDialog` in `apps/clock_app.c`).
 - **Negative mutation self-tests (`226/226` total; `217/217` automatic on `main` + `9/9` i386 manual dispatch):** Previous `211/211` auto (M1–M36, M36 CI-verified at `6167ae8` `37/2/0`) + **`6/6` M37 full-duplex audio verifier** (`tools/verify_qemu_log.sh --m37-self-test`) + `4/4` i386 PAE+NX + `5/5` i386 CPU fallback.
 - **Explicit Boot-Banner Note:** Immutable frozen tag `i386-freeze-v0.2.38c` (`42b154e`) preserves historical `Auberon-OS v0.2.33` banner verbatim; `main` displays `Apex OS v0.4.1 (amd64 Graphical Server)` and `Apex OS v0.4.1 (Deprecated i386 Baseline Build)`.
+
+| exFAT Volume Support (M40) | `drivers/fs/exfat.c`, `public/include/apex_exfat.h`, `drivers/fs/m40_selftest.c` | Original MIT C11 (`M40-T01`–`T12`; `EXFAT_LICENSE_GATE_RESOLVED=0` RO default; >4 GiB verified; live `mkfs.exfat`/`fsck.exfat` in CI) |

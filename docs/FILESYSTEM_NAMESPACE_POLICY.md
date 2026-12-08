@@ -68,3 +68,11 @@ It extends `docs/WRITABLE_FAT32_POLICY.md` (Milestone 18, which remains valid fo
 - `fopen` supports `r`, `r+`, `w`, `w+`, `a`, `a+` (with optional `b`). Writable disk streams buffer up to `512 B` and flush synchronously on buffer fill, `fflush`, `fseek`, `rewind`, read-after-write switch, or `fclose`. Write flush errors latch `ferror(fp) != 0` and return `EOF` / short counts.
 - Low-level POSIX file descriptors `3..18` (`16` slots) back `_open`/`open`, `_close`/`close`, `_read`/`read`, `_write`/`write`, and `_lseek`/`lseek`.
 - Minimal CRT namespace helpers added: `remove`, `rename`, `_mkdir`, `_rmdir`, `_chdir`, `_getcwd`.
+
+## 8. exFAT Volume Namespace Policy (Milestone 40)
+- **Character encoding & length:** File and directory names are stored on disk as **UTF-16LE** (BMP `U+0001..U+FFFF`), up to **`255` UTF-16 code units** per path component (`EXFAT_MAX_NAME_CHARS = 255`). Paths passed through the UTF-8 API are validated and transcoded to UTF-16LE.
+- **Case sensitivity & upcase table:** exFAT is **case-preserving, case-insensitive**. All name comparisons and `NameHash` computations use the **on-disk Up-case Table** (`0x82` directory entry, validated by its 32-bit `TableChecksum` at mount time).
+- **Invalid characters & reserved names:** Control characters (`< 0x20`), `"`, `*`, `/`, `:`, `<`, `>`, `?`, `\`, `|`, trailing spaces or dots, `.` / `..`, and Windows DOS/NT reserved device names (`CON`, `PRN`, `AUX`, `NUL`, `COM1`–`COM9`, `LPT1`–`LPT9`, case-insensitive, including with extensions) are rejected with `STATUS_OBJECT_NAME_INVALID`.
+- **Large files (>4 GiB):** exFAT uses 64-bit `ValidDataLength` and `DataLength` fields in the Stream Extension (`0xC0`) entry, supporting files above `4 GiB` (verified on a sparse `5 GiB` virtual block device in `host_m40test` `M40-T08`).
+- **Explicit limits:** exFAT has **no POSIX permissions, no ACLs, no symbolic links, no hard links, no journaling, and no crash safety**. A set `VolumeDirty` flag (`0x0002`) is never mounted read-write (`STATUS_MEDIA_WRITE_PROTECTED`).
+- **Licensing gate:** While `EXFAT_LICENSE_GATE_RESOLVED == 0` (`UNRESOLVED`), production `ExfatMount(..., FALSE)` refuses read-write mounts and mounts read-only only.
