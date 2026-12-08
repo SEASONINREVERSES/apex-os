@@ -814,12 +814,14 @@ NTSTATUS RegLoadHive(APEX_REG_STORE *store, const uint8_t *buf, uint32_t buf_siz
     const uint8_t *payload_raw = buf + sizeof(APEX_HIVE2_HDR);
     if (rt_crc32(payload_raw, hdr.PayloadSize) != hdr.PayloadCrc32) return STATUS_DATA_ERROR;
 
+    APEX_REG_SNAPSHOT *snap = (APEX_REG_SNAPSHOT *)ExAllocatePoolWithTag(sizeof(APEX_REG_SNAPSHOT), RT_POOL_TAG);
+    if (!snap) return STATUS_INSUFFICIENT_RESOURCES;
+    rt_memcpy(snap, payload_raw, sizeof(*snap));
     RegStoreDestroy(store);
-    APEX_REG_SNAPSHOT snap;
-    rt_memcpy(&snap, payload_raw, sizeof(snap));
-    rt_memcpy(store->Keys, snap.Keys, sizeof(store->Keys));
-    rt_memcpy(store->Values, snap.Values, sizeof(store->Values));
-    store->KeyCount   = snap.KeyCount;
-    store->ValueCount = snap.ValueCount;
+    rt_memcpy(store->Keys, snap->Keys, sizeof(store->Keys));
+    rt_memcpy(store->Values, snap->Values, sizeof(store->Values));
+    store->KeyCount   = snap->KeyCount;
+    store->ValueCount = snap->ValueCount;
+    ExFreePoolWithTag(snap, RT_POOL_TAG);
     return STATUS_SUCCESS;
 }
