@@ -13,7 +13,9 @@
 #include "apex_install.h"
 
 #define M41_RAM_TAG    0x5231344DU /* 'M41R' */
-#define M41_RAM_BYTES  (4U * 1024U * 1024U) /* 4 MiB target disk */
+#define M41_RAM_BYTES  (1024U * 1024U)      /* 1 MiB static BSS target disk */
+
+static uint8_t g_m41_ram_disk[M41_RAM_BYTES];
 #define M41_SECTOR_SZ  512U
 
 static NTSTATUS m41_ram_read(APEX_BLOCK_DEV *dev, uint64_t lba, uint32_t count, void *buf) {
@@ -83,11 +85,7 @@ BOOLEAN M41RunKernelSelfTest(void) {
         ok_logo = TRUE;
     }
 
-    uint8_t *ram = (uint8_t *)ExAllocatePoolWithTag(M41_RAM_BYTES, M41_RAM_TAG);
-    if (!ram) {
-        HalDisplayString("[M41_INSTALL_FAIL] ram_alloc\n");
-        return FALSE;
-    }
+    uint8_t *ram = g_m41_ram_disk;
     for (SIZE_T i = 0; i < M41_RAM_BYTES; ++i) ram[i] = 0U;
 
     APEX_BLOCK_DEV bdev;
@@ -186,7 +184,6 @@ BOOLEAN M41RunKernelSelfTest(void) {
         }
     }
 
-    ExFreePoolWithTag(ram, M41_RAM_TAG);
 
     APEX_POOL_STATS pool_after;
     ExQueryPoolStats(&pool_after);

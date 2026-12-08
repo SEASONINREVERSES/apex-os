@@ -30,9 +30,9 @@
 #define APEX_MBR_PART_TYPE_EXT2        0x83U
 #define APEX_MBR_PART_TYPE_EXFAT       0x07U
 
-#define APEX_INSTALL_MIN_SECTORS       8192ULL  /* 4 MiB minimum qualification target */
+#define APEX_INSTALL_MIN_SECTORS       2048ULL  /* 1 MiB minimum qualification target */
 #define APEX_BOOT_PART_START_LBA       64U
-#define APEX_BOOT_PART_SECTORS         2048U    /* 1 MiB FAT32 boot partition */
+#define APEX_BOOT_PART_SECTORS         128U     /* 64 KiB FAT32 boot metadata partition */
 #define APEX_ROOT_PART_START_LBA       (APEX_BOOT_PART_START_LBA + APEX_BOOT_PART_SECTORS)
 
 #define APEX_BOOT_CFG_MAGIC            0x31544F42U /* 'BOT1' */
