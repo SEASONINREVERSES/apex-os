@@ -2681,6 +2681,77 @@ M37_EOF
     return 0
 }
 
+verify_m38_log() {
+    local log_file="${1:-}"
+    if [ ! -f "${log_file}" ]; then
+        echo "[VERIFY_QEMU_M38] FAIL: log file not found: ${log_file}" >&2
+        return 1
+    fi
+    local bad
+    for bad in '[M38_WINE_FAIL]' 'BugCheck' 'KERNEL PANIC' 'leaks=1'; do
+        if grep -Fq "${bad}" "${log_file}"; then
+            echo "[VERIFY_QEMU_M38] FAIL: forbidden marker '${bad}' in log" >&2
+            return 1
+        fi
+    done
+    local m
+    for m in \
+        '[M38] Running Wine DLL integration & qualification self-test...' \
+        '[M38_WINE_PASS] shlwapi=OK version=OK pe_abi=OK deps=OK manifest=OK native=OK leaks=0'
+    do
+        if ! grep -Fq "${m}" "${log_file}"; then
+            echo "[VERIFY_QEMU_M38] FAIL: missing required marker: ${m}" >&2
+            return 1
+        fi
+    done
+    return 0
+}
+
+run_m38_self_test() {
+    local input_log="${1:-}"
+    local tmpdir
+    tmpdir="$(mktemp -d)"
+    trap 'rm -rf "${tmpdir}"' RETURN
+    local good_log="${input_log}"
+    if [ -z "${good_log}" ] || [ ! -f "${good_log}" ]; then
+        good_log="${tmpdir}/good_m38.log"
+        cat > "${good_log}" << 'M38_EOF'
+[M38] Running Wine DLL integration & qualification self-test...
+[M38_WINE_PASS] shlwapi=OK version=OK pe_abi=OK deps=OK manifest=OK native=OK leaks=0
+M38_EOF
+    fi
+    if ! verify_m38_log "${good_log}"; then
+        echo "[HARNESS_SELF_TEST_M38] FAIL: valid baseline M38 log rejected" >&2
+        return 1
+    fi
+    grep -Fv '[M38_WINE_PASS]' "${good_log}" > "${tmpdir}/m1.log"
+    if verify_m38_log "${tmpdir}/m1.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M38] FAIL: missing [M38_WINE_PASS] not rejected" >&2; return 1
+    fi
+    sed 's/shlwapi=OK/shlwapi=FAIL/' "${good_log}" > "${tmpdir}/m2.log"
+    if verify_m38_log "${tmpdir}/m2.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M38] FAIL: shlwapi=FAIL not rejected" >&2; return 1
+    fi
+    sed 's/version=OK/version=FAIL/' "${good_log}" > "${tmpdir}/m3.log"
+    if verify_m38_log "${tmpdir}/m3.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M38] FAIL: version=FAIL not rejected" >&2; return 1
+    fi
+    sed 's/deps=OK/deps=FAIL/' "${good_log}" > "${tmpdir}/m4.log"
+    if verify_m38_log "${tmpdir}/m4.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M38] FAIL: deps=FAIL not rejected" >&2; return 1
+    fi
+    sed 's/leaks=0/leaks=1/' "${good_log}" > "${tmpdir}/m5.log"
+    if verify_m38_log "${tmpdir}/m5.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M38] FAIL: leaks=1 not rejected" >&2; return 1
+    fi
+    { cat "${good_log}"; echo "[M38_WINE_FAIL] injected wine failure"; } > "${tmpdir}/m6.log"
+    if verify_m38_log "${tmpdir}/m6.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M38] FAIL: [M38_WINE_FAIL] not rejected" >&2; return 1
+    fi
+    echo "[HARNESS_SELF_TEST_M38] PASS (6/6 negative M38 log mutations rejected)"
+    return 0
+}
+
 case "${1:-}" in
     --self-test)
         run_self_test "${2:-}"
@@ -2815,8 +2886,15 @@ case "${1:-}" in
     --m37-self-test)
         run_m37_self_test "${2:-}"
         ;;
+    --m38)
+        verify_m38_log "${2:-}"
+        echo "[VERIFY_QEMU_M38] PASS: all required Milestone 38 Wine DLL markers verified"
+        ;;
+    --m38-self-test)
+        run_m38_self_test "${2:-}"
+        ;;
     "")
-        echo "Usage: $0 [--self-test|--i386|--i386-self-test|--i386-pae-no-nx|--i386-no-pae|--m20|--m20-self-test|--m21|--m21-self-test|--m23|--m23-self-test|--m24|--m24-self-test|--m25|--m25-self-test|--m26|--m26-self-test|--m27|--m27-self-test|--m28|--m28-self-test|--m29|--m29-self-test|--m30|--m30-self-test|--m32|--m32-self-test|--m33|--m33-self-test|--m34|--m34-self-test|--m35|--m35-self-test|--m36|--m36-self-test|--m37|--m37-self-test] <qemu_serial.log>" >&2
+        echo "Usage: $0 [--self-test|--i386|--i386-self-test|--i386-pae-no-nx|--i386-no-pae|--m20|--m20-self-test|--m21|--m21-self-test|--m23|--m23-self-test|--m24|--m24-self-test|--m25|--m25-self-test|--m26|--m26-self-test|--m27|--m27-self-test|--m28|--m28-self-test|--m29|--m29-self-test|--m30|--m30-self-test|--m32|--m32-self-test|--m33|--m33-self-test|--m34|--m34-self-test|--m35|--m35-self-test|--m36|--m36-self-test|--m37|--m37-self-test|--m38|--m38-self-test] <qemu_serial.log>" >&2
         exit 2
         ;;
     *)

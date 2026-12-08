@@ -12,6 +12,20 @@
 - Hardened same-thread recursion during `UNLOADING` in `vmm64.c`/`ldr.c` (`OwnerTid` check returns `STATUS_DLL_INIT_FAILED` immediately instead of spinning on `STATUS_PENDING`).
 - Reconciled `VERSION`, `docs/STATUS.md`, `README.md`, and `CHANGELOG.md`, and published `docs/ROADMAP_M18_M21.md` incorporating rootless `dosfstools`/`mtools` FAT32 CI inspection, dual-CR3/PFN-baseline M19 criteria, serial-synced QMP `screendump`/`send-key` Ring 3 `DispatchMessageW` M20 architecture, and unmodified `XXD.EXE` integration in M21.
 
+## [Unreleased] - Milestone 38 (Exercised Wine DLL Integration)
+
+### Added
+- Implemented original MIT C11 Win32/Wine-interface contracts for `shlwapi.dll` (path manipulation, canonicalization, wildcard matching, case-insensitive string search, integer parsing) and `version.dll` (`VS_VERSIONINFO`/`VS_FIXEDFILEINFO` binary resource parser, `StringFileInfo` UTF-16LE lookup, `VarFileInfo\Translation`, `VerLanguageNameA`) in `public/include/apex_wine_m38.h` and `lib/apex_compat/wine_dll_m38.c`.
+- Added reproducible standalone MinGW-w64 PE32+ DLL sources (`apps/ext_compat/shlwapi_m38.c` -> `SHLWAPI.DLL`, `apps/ext_compat/version_m38.c` -> `VERSION.DLL`) with zero Linux/POSIX/libwine runtime dependencies, staged onto `apex_disk64.img`.
+- Added `tools/host_m38test.c` (`47/47` `M38-T01`..`T10` checks + `--check-pe` live PE32+ export/import verification, ASan+UBSan clean, `0` leaked bytes), `lib/apex_compat/m38_selftest.c` (`[M38_WINE_PASS]` + `m38-test` serial command, `< 4 KiB` stack per frame), `tools/verify_qemu_log.sh --m38` & `--m38-self-test` (`6/6` negative mutations -> `232/232` total / `223/223` auto), `docs/M38_WINE_DLL_DESIGN.md`, and `docs/M38_MILESTONE_REPORT.md`.
+
+### Changed
+- Upgraded `mergedcomponents/wine_tier_manifest.inf` and `tools/stage_compat_runtime.py` to enforce explicit qualification states (`proposed`, `built`, `staged`, `runtime-qualified`) and honest provenance labels (`original`, `proposed-upstream`); only `shlwapi.dll` and `version.dll` are marked `runtime-qualified` while the remaining 14 Wine-tier DLLs stay `proposed`.
+- Recorded `wine-dll-candidates` as `VERIFIED` / `reference` in `third_party/UPSTREAM_MANIFEST.json` and documented the M38 audit in `THIRD_PARTY_LICENSES.md`.
+- Marked Milestone 37 (`7d0243e`, CI `38/2/0`, `4m 32s`) Verified and updated `docs/ROADMAP.md` to the revised `M38`-`M43` schedule (inserting new `M40` exFAT volume support).
+- Added M38 ASan+UBSan, PE32+ export/import audit, manifest check, and live QEMU `[M38_WINE_PASS]` verification step to `.github/workflows/ci.yml`.
+- Held `VERSION` at `0.4.1` so M30.1 release-bundle qualification remains green during `0.5.0` work-order milestones.
+
 ## [Unreleased] - Milestone 37 (Basic Full-Duplex Audio)
 
 ### Added

@@ -1,39 +1,46 @@
-; Project Monolith: Apex — Phase 15C Offline DLL Staging & Provenance Manifest
-; Bypasses brittle MSI installers by staging native, selective Wine LGPL-2.1,
-; and Qt 5.15 LTS runtime binaries offline directly into System32/Qt5 paths.
+; Project Monolith: Apex -- Offline DLL Staging, Qualification & Provenance Manifest
+; Updated for Milestone 38 (0.4.9): explicitly distinguishes qualification states:
+;   proposed          : listed candidate only (not built, not staged, not tested)
+;   built             : reproducibly compiled PE32+ DLL (not yet staged or runtime-qualified)
+;   staged            : staged into disk image / System32 (not yet runtime-qualified)
+;   runtime-qualified : genuinely exercised with functional assertions in CI + QEMU
+;
+; Honest provenance labels: original | adapted | imported | proposed-upstream
 
 [ApexNativeCore]
-; Clean-room Apex OS implementations (never overridden by Wine)
-ntdll.dll       = \APEX\SYSTEM32\ntdll.dll      ; Clean-Room (Apex)
-kernelbase.dll  = \APEX\SYSTEM32\kernelbase.dll ; Clean-Room (Apex)
-kernel32.dll    = \APEX\SYSTEM32\kernel32.dll   ; Clean-Room (Apex)
-user32.dll      = \APEX\SYSTEM32\user32.dll     ; Clean-Room (Apex -> win32k.sys)
-gdi32.dll       = \APEX\SYSTEM32\gdi32.dll      ; Clean-Room (Apex -> DIB/BGA)
-advapi32.dll    = \APEX\SYSTEM32\advapi32.dll   ; Clean-Room (Apex -> CM/SRM)
-ws2_32.dll      = \APEX\SYSTEM32\ws2_32.dll     ; Clean-Room (Apex -> AFD TCP/IP)
+; Original Apex OS core implementations (never overridden by Wine layer)
+ntdll.dll       = \APEX\SYSTEM32\ntdll.dll      ; status=runtime-qualified | provenance=original (Apex MIT)
+kernelbase.dll  = \APEX\SYSTEM32\kernelbase.dll ; status=runtime-qualified | provenance=original (Apex MIT)
+kernel32.dll    = \APEX\SYSTEM32\kernel32.dll   ; status=runtime-qualified | provenance=original (Apex MIT)
+user32.dll      = \APEX\SYSTEM32\user32.dll     ; status=runtime-qualified | provenance=original (Apex MIT -> win32k)
+gdi32.dll       = \APEX\SYSTEM32\gdi32.dll      ; status=runtime-qualified | provenance=original (Apex MIT -> DIB/BGA)
+advapi32.dll    = \APEX\SYSTEM32\advapi32.dll   ; status=runtime-qualified | provenance=original (Apex MIT -> CM/SRM)
 
 [WineSelectiveUpperLayer]
-; Selective LGPL-2.1 Wine DLLs staged for Tier 1-3 compatibility
-msvcrt.dll      = \APEX\SYSTEM32\msvcrt.dll     ; LGPL-2.1 (Wine)
-ucrtbase.dll    = \APEX\SYSTEM32\ucrtbase.dll   ; LGPL-2.1 (Wine)
-comctl32.dll    = \APEX\SYSTEM32\comctl32.dll   ; LGPL-2.1 (Wine)
-comdlg32.dll    = \APEX\SYSTEM32\comdlg32.dll   ; LGPL-2.1 (Wine)
-shell32.dll     = \APEX\SYSTEM32\shell32.dll    ; LGPL-2.1 (Wine)
-shlwapi.dll     = \APEX\SYSTEM32\shlwapi.dll    ; LGPL-2.1 (Wine)
-ole32.dll       = \APEX\SYSTEM32\ole32.dll      ; LGPL-2.1 (Wine)
-oleaut32.dll    = \APEX\SYSTEM32\oleaut32.dll   ; LGPL-2.1 (Wine)
-winmm.dll       = \APEX\SYSTEM32\winmm.dll      ; LGPL-2.1 (Wine)
-imm32.dll       = \APEX\SYSTEM32\imm32.dll      ; LGPL-2.1 (Wine)
-dwmapi.dll      = \APEX\SYSTEM32\dwmapi.dll     ; LGPL-2.1 (Wine)
-uxtheme.dll     = \APEX\SYSTEM32\uxtheme.dll    ; LGPL-2.1 (Wine)
-version.dll     = \APEX\SYSTEM32\version.dll    ; LGPL-2.1 (Wine)
-crypt32.dll     = \APEX\SYSTEM32\crypt32.dll    ; LGPL-2.1 (Wine)
-bcrypt.dll      = \APEX\SYSTEM32\bcrypt.dll     ; LGPL-2.1 (Wine)
+; Selective upper-layer Win32/Wine-interface DLLs
+; M38 qualified: shlwapi.dll and version.dll (original MIT Win32/Wine ABI, zero Linux deps)
+; Remaining entries stay explicitly marked proposed until built, staged, and functionally tested.
+shlwapi.dll     = \APEX\SYSTEM32\shlwapi.dll    ; status=runtime-qualified | provenance=original (Apex MIT, Win32/Wine ABI)
+version.dll     = \APEX\SYSTEM32\version.dll    ; status=runtime-qualified | provenance=original (Apex MIT, Win32/Wine ABI)
+msvcrt.dll      = \APEX\SYSTEM32\msvcrt.dll     ; status=proposed | provenance=proposed-upstream (Wine LGPL-2.1; native Apex MSVCRT staged separately)
+ucrtbase.dll    = \APEX\SYSTEM32\ucrtbase.dll   ; status=proposed | provenance=proposed-upstream (Wine LGPL-2.1)
+comctl32.dll    = \APEX\SYSTEM32\comctl32.dll   ; status=proposed | provenance=proposed-upstream (Wine LGPL-2.1)
+comdlg32.dll    = \APEX\SYSTEM32\comdlg32.dll   ; status=proposed | provenance=proposed-upstream (Wine LGPL-2.1)
+shell32.dll     = \APEX\SYSTEM32\shell32.dll    ; status=proposed | provenance=proposed-upstream (Wine LGPL-2.1)
+ole32.dll       = \APEX\SYSTEM32\ole32.dll      ; status=proposed | provenance=proposed-upstream (Wine LGPL-2.1)
+oleaut32.dll    = \APEX\SYSTEM32\oleaut32.dll   ; status=proposed | provenance=proposed-upstream (Wine LGPL-2.1)
+ws2_32.dll      = \APEX\SYSTEM32\ws2_32.dll     ; status=proposed | provenance=proposed-upstream (Wine LGPL-2.1 -> Apex TCP/IP)
+winmm.dll       = \APEX\SYSTEM32\winmm.dll      ; status=proposed | provenance=proposed-upstream (Wine LGPL-2.1)
+imm32.dll       = \APEX\SYSTEM32\imm32.dll      ; status=proposed | provenance=proposed-upstream (Wine LGPL-2.1)
+dwmapi.dll      = \APEX\SYSTEM32\dwmapi.dll     ; status=proposed | provenance=proposed-upstream (Wine LGPL-2.1)
+uxtheme.dll     = \APEX\SYSTEM32\uxtheme.dll    ; status=proposed | provenance=proposed-upstream (Wine LGPL-2.1)
+crypt32.dll     = \APEX\SYSTEM32\crypt32.dll    ; status=proposed | provenance=proposed-upstream (Wine LGPL-2.1)
+bcrypt.dll      = \APEX\SYSTEM32\bcrypt.dll     ; status=proposed | provenance=proposed-upstream (Wine LGPL-2.1)
 
 [Qt515Runtime]
-; Locked-in Tier 3 GUI Toolkit (Software Raster over Win32 GDI)
-Qt5Core.dll     = \APEX\QT5\Qt5Core.dll         ; LGPL-3.0 (Qt 5.15 LTS)
-Qt5Gui.dll      = \APEX\QT5\Qt5Gui.dll          ; LGPL-3.0 (Qt 5.15 LTS)
-Qt5Widgets.dll  = \APEX\QT5\Qt5Widgets.dll      ; LGPL-3.0 (Qt 5.15 LTS)
-Qt5Network.dll  = \APEX\QT5\Qt5Network.dll      ; LGPL-3.0 (Qt 5.15 LTS)
-qwindows.dll    = \APEX\QT5\platforms\qwindows.dll ; LGPL-3.0 (Qt 5.15 GDI Raster)
+; Target GUI Toolkit for M39 (proposed until M39 qualification passes)
+Qt5Core.dll     = \APEX\QT5\Qt5Core.dll         ; status=proposed | provenance=proposed-upstream (Qt 5.15 LTS LGPL-3.0)
+Qt5Gui.dll      = \APEX\QT5\Qt5Gui.dll          ; status=proposed | provenance=proposed-upstream (Qt 5.15 LTS LGPL-3.0)
+Qt5Widgets.dll  = \APEX\QT5\Qt5Widgets.dll      ; status=proposed | provenance=proposed-upstream (Qt 5.15 LTS LGPL-3.0)
+Qt5Network.dll  = \APEX\QT5\Qt5Network.dll      ; status=proposed | provenance=proposed-upstream (Qt 5.15 LTS LGPL-3.0)
+qwindows.dll    = \APEX\QT5\platforms\qwindows.dll ; status=proposed | provenance=proposed-upstream (Qt 5.15 GDI Raster LGPL-3.0)

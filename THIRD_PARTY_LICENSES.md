@@ -40,3 +40,11 @@ Apex OS bundles pre-rasterized assets and downloads pinned, **unmodified** upstr
 - **SHA-256:** `56bfca7c575bfa800ad24ebea44ecb01a6823ca8543664344c5f0ebfeca17535`
 - **Notice File:** `third_party/imported/ros-null-drv/NOTICE.txt`
 - **Milestone:** Milestone 32 (`0.4.3`) proof port
+
+## 7. Wine Selective DLL Reference Audit (`shlwapi.dll`, `version.dll`, Milestone 38)
+
+- **Upstream Reference:** Wine Project / ReactOS (`https://github.com/reactos/reactos`, pinned commit `9425bc517909906e8299c99653e2558c618a48bd`, paths `dll/win32/shlwapi/` and `dll/win32/version/`).
+- **Upstream License:** `LGPL-2.1-or-later`.
+- **M38 Reuse Decision:** **Reference** (not imported). Upstream Wine C sources couple to `wine/debug.h`, `wine/unicode.h`, and `wineserver`/Unix-lib shims that violate Apex OS's zero-Linux-runtime-dependency gate.
+- **Shipped Implementation Provenance:** **Original** (Apex OS MIT license) in `lib/apex_compat/wine_dll_m38.c`, `apps/ext_compat/shlwapi_m38.c`, and `apps/ext_compat/version_m38.c`, conforming to the published Win32/Wine ABI contracts for `shlwapi.dll` and `version.dll` with reproducible MinGW-w64 PE32+ DLL builds and zero Linux runtime dependencies.
+- **Remaining `[WineSelectiveUpperLayer]` entries** in `mergedcomponents/wine_tier_manifest.inf` remain explicitly marked `status=proposed` and `provenance=proposed-upstream (Wine LGPL-2.1)` until individually audited, built, staged, and runtime-qualified.

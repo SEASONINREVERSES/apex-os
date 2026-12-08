@@ -27,12 +27,13 @@ This roadmap records verified milestones through **Milestone 30.1 (`v0.4.1`, Int
 | **M34** | `0.4.5` *(held at `0.4.1`)* | Storage integration and writable `ext2` (`> 4 GiB` file) | Nightly (+ fast gate) | `M34-T01`–`T11` | **Verified** (`0b322de`, CI `35/2/0`, `3m 51s`) |
 | **M35** | `0.4.6` *(held at `0.4.1`)* | Runtime, loader, configuration contracts | Fast gate + nightly | `M35-T01`–`T10` | **Verified** (`67c851b`, CI `36/2/0`, `4m 35s`) |
 | **M36** | `0.4.7` *(held at `0.4.1`)* | Network driver path and application sockets | Nightly (+ fast gate) | `M36-T01`–`T10` | **Verified** (`6167ae8`, CI `37/2/0`, `5m 5s`) |
-| **M37** | `0.4.8` *(held at `0.4.1`)* | Basic full-duplex audio | Nightly (+ fast gate) | `M37-T01`–`T10` | **In progress** *(offline `41/41` host/ASan/UBSan + `<4 KiB` stack + ELF + `6/6` verifier PASS; live CI pending push)* |
-| **M38** | `0.4.9` | Exercised Wine DLL integration (`>= 2` DLLs) | Nightly (+ fast gate) | `M38-T01`–`T08` | Planned |
+| **M37** | `0.4.8` *(held at `0.4.1`)* | Basic full-duplex audio | Nightly (+ fast gate) | `M37-T01`–`T10` | **Verified** (`7d0243e`, CI `38/2/0`, `4m 32s`) |
+| **M38** | `0.4.9` *(held at `0.4.1`)* | Exercised Wine DLL integration (`shlwapi.dll`, `version.dll`) | Nightly (+ fast gate) | `M38-T01`–`T10` | **In progress** *(offline `47/47` host/ASan/UBSan + `<4 KiB` stack + ELF + `6/6` verifier PASS; live CI pending push)* |
 | **M39** | `0.4.10` | Qualified Windows-targeted Qt Widgets application | Nightly (+ fast gate) | `M39-T01`–`T08` | Planned |
-| **M40** | `0.4.11` | Installation engine and independent installed boot | Nightly (+ fast gate) | `M40-T01`–`T10` | Planned |
-| **M41** | `0.5.0-rc1` | Graphical installer and integrated acceptance (incl. `M41.4` mascot preservation) | Release candidate (+ fast gate) | `M41-T01`–`T08` | Planned |
-| **M42** | `0.5.0` | Hardening and exact-media qualification | Release candidate (+ fast gate) | `M42-T01`–`T10` | Planned |
+| **M40 (new)** | `0.4.11` | exFAT volume support (large-file volume; patent/license gate + `mkfs.exfat`/`fsck.exfat`) | Fast gate + nightly | `M40-T01`–`T12` | Planned |
+| **M41** | `0.4.12` | Installation engine and independent installed boot (was M40) | Nightly (+ fast gate) | `M41-T01`–`T10` | Planned |
+| **M42** | `0.5.0-rc1` | Graphical installer and integrated acceptance (was M41; preserves `Ape X` chimp/cigarette/glasses mascot) | Release candidate (+ fast gate) | `M42-T01`–`T08` | Planned |
+| **M43** | `0.5.0` | Hardening, provenance, and exact-media qualification (was M42) | Release candidate (+ fast gate) | `M43-T01`–`T10` | Planned |
 
 ## Completed & Verified Milestones (`M1–M30.1`, `v0.2.0` – `v0.4.1`)
 

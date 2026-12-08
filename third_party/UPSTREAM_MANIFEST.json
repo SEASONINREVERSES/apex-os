@@ -353,13 +353,13 @@
       "original_provenance": "Wine Project (synced into ReactOS; exact upstream Wine version to be pinned in M38.0)",
       "preliminary_license": "LGPL-2.1-or-later (verify exact file headers at pinned commit)",
       "license_conflict_flag": "LGPL_SEPARATE_DLL: Distributed as separate Ring 3 PE32+ DLLs; retain notices and corresponding source / relinking rights under LGPL-2.1-or-later.",
-      "license_audit_status": "PENDING_EXACT_COMMIT_FILE_AUDIT",
-      "decision": "pending",
+      "license_audit_status": "VERIFIED",
+      "decision": "reference",
       "imported": false,
       "modified": false,
       "notice_files": [],
       "delta_doc": null,
-      "notes": "Chosen early for low wineserver/Unix coupling; final >=2 DLL selection and upstream revision pin occur in M38.0 after M35 dependency matrix."
+      "notes": "M38 audit complete: shlwapi.dll and version.dll selected; upstream Wine C sources rejected for direct import due to wine/debug.h and wineserver/Unix coupling. Implemented as original MIT C11 + reproducible MinGW-w64 PE32+ DLLs with zero Linux runtime dependencies; remaining WineSelectiveUpperLayer DLLs stay status=proposed in mergedcomponents/wine_tier_manifest.inf."
     },
     {
       "id": "qt-widgets-target",
