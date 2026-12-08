@@ -20,7 +20,8 @@ HOST_COMPAT15D := $(HOST_DIR)/host_compat15d
 HOST_M32TEST  := $(HOST_DIR)/host_m32test
 HOST_M33TEST  := $(HOST_DIR)/host_m33test
 HOST_M34TEST  := $(HOST_DIR)/host_m34test
-HOST_TOOLS    := $(HOST_MKHIVE) $(HOST_TJFUTIL) $(HOST_SEHTEST) $(HOST_SPECGEN) $(HOST_APEXTEST) $(HOST_LDRTEST) $(HOST_K32TEST) $(HOST_W32TEST) $(HOST_COMPAT15D) $(HOST_M32TEST) $(HOST_M33TEST) $(HOST_M34TEST)
+HOST_M35TEST  := $(HOST_DIR)/host_m35test
+HOST_TOOLS    := $(HOST_MKHIVE) $(HOST_TJFUTIL) $(HOST_SEHTEST) $(HOST_SPECGEN) $(HOST_APEXTEST) $(HOST_LDRTEST) $(HOST_K32TEST) $(HOST_W32TEST) $(HOST_COMPAT15D) $(HOST_M32TEST) $(HOST_M33TEST) $(HOST_M34TEST) $(HOST_M35TEST)
 
 ifeq ($(RELAY),1)
 SPECGEN_RELAY_FLAG := --relay
@@ -110,6 +111,11 @@ $(HOST_M34TEST): tools/host_m34test.c drivers/fs/ext2.c public/include/apex_ext2
 	$(HOST_CC) $(HOST_CFLAGS) -DAPEX_HOST_BUILD tools/host_m34test.c drivers/fs/ext2.c -o $@
 	@echo "[HOST STAGE 1 OK] Built native host_m34test (M34 Storage & Writable ext2 >4GiB)"
 
+$(HOST_M35TEST): tools/host_m35test.c lib/apex_rt/rt_cfg.c lib/apex_ldr/ldr.c public/include/apex_rt_cfg.h
+	@mkdir -p $(HOST_DIR)
+	$(HOST_CC) $(HOST_CFLAGS) -DAPEX_HOST_BUILD tools/host_m35test.c lib/apex_rt/rt_cfg.c lib/apex_ldr/ldr.c -o $@
+	@echo "[HOST STAGE 1 OK] Built native host_m35test (M35 Runtime, Loader & Config Contracts)"
+
 host-check: $(HOST_TOOLS)
 	$(HOST_TJFUTIL) --self-test
 	$(HOST_SEHTEST)
@@ -121,6 +127,7 @@ host-check: $(HOST_TOOLS)
 	$(HOST_M32TEST)
 	$(HOST_M33TEST)
 	$(HOST_M34TEST)
+	$(HOST_M35TEST)
 	python3 tools/stage_compat_runtime.py --manifest mergedcomponents/wine_tier_manifest.inf --out-json build/compat_stage_manifest.json --out-header build/generated/apex_compat_manifest.h
 
 
@@ -347,6 +354,8 @@ C_SRCS := \
     windows/core/m33_selftest.c \
     drivers/fs/ext2.c \
     drivers/fs/m34_selftest.c \
+    lib/apex_rt/rt_cfg.c \
+    lib/apex_rt/m35_selftest.c \
     windows/core/font.c \
     windows/core/icon.c \
     windows/core/theme.c \

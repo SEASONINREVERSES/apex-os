@@ -12,6 +12,17 @@
 - Hardened same-thread recursion during `UNLOADING` in `vmm64.c`/`ldr.c` (`OwnerTid` check returns `STATUS_DLL_INIT_FAILED` immediately instead of spinning on `STATUS_PENDING`).
 - Reconciled `VERSION`, `docs/STATUS.md`, `README.md`, and `CHANGELOG.md`, and published `docs/ROADMAP_M18_M21.md` incorporating rootless `dosfstools`/`mtools` FAT32 CI inspection, dual-CR3/PFN-baseline M19 criteria, serial-synced QMP `screendump`/`send-key` Ring 3 `DispatchMessageW` M20 architecture, and unmodified `XXD.EXE` integration in M21.
 
+## [Unreleased] - Milestone 35 (Runtime, Loader & Configuration Contracts)
+
+### Added
+- Implemented clean-room MIT runtime, loader, and configuration contracts (`public/include/apex_rt_cfg.h`, `lib/apex_rt/rt_cfg.c`): case-insensitive Process Environment Block (`APEX_ENV_BLOCK`, `%VAR%` expansion, clone), 64-slot Per-Thread TLS (`APEX_TLS_TABLE`), Win32 command-line parser (`RtSplitCommandLine`) and canonical path normalizer (`RtNormalizePath`), deterministic DLL search-order resolver (`LdrResolveDllSearchPath` with KnownDLLs and `LdrResolveApiSet`), dependency DAG init/detach planner with cycle detection (`LdrPlanInitOrder`), SxS assembly matcher (`LdrMatchSxsAssembly`), and writable hierarchical Registry (`APEX_REG_STORE`) with auto-created parent keys, `EXPAND_SZ` expansion, pool-backed transaction rollback/commit, and CRC32-verified `APX2` binary hive persistence.
+- Added `tools/host_m35test.c` (`80/80` `M35-T01`..`T10` checks, ASan+UBSan clean, `0` leaked bytes), `lib/apex_rt/m35_selftest.c` (`[M35_RTCFG_PASS]` + `m35-test` serial command), `tools/verify_qemu_log.sh --m35` & `--m35-self-test` (`6/6` negative mutations -> `214/214` total / `205/205` auto), `docs/M35_RUNTIME_LOADER_CFG_DESIGN.md`, and `docs/M35_MILESTONE_REPORT.md`.
+
+### Changed
+- Marked Milestone 34 (`0b322de`, CI `35/2/0`, `3m 51s`) Verified in `docs/ROADMAP.md` and `docs/STATUS.md`; updated `third_party/UPSTREAM_MANIFEST.json` to `M35`.
+- Added M35 ASan+UBSan and live QEMU `[M35_RTCFG_PASS]` verification step to `.github/workflows/ci.yml`.
+- Held `VERSION` at `0.4.1` so M30.1 release-bundle qualification remains green during `0.5.0` work-order milestones.
+
 ## [Unreleased] - Milestone 34 (Storage Integration & Writable ext2 > 4 GiB)
 
 ### Added
