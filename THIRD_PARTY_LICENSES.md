@@ -29,3 +29,14 @@ Apex OS bundles pre-rasterized assets and downloads pinned, **unmodified** upstr
 - **SHA-256:** `4d151298125a81da3b2efa2e0eed8bdb7a9318569804e4fa4d7a2375ab83ef70`
 - **License:** MIT License (permissive OSI-approved license; unmodified upstream source).
 - **Usage:** Fetched and SHA-256 verified by `tools/fetch_m27_utils.sh` into `third_party/md4c/`; compiled unmodified with MinGW-w64 (`\APEX\MD2HTML.EXE`) and host `gcc` (independent reference oracle).
+
+## ReactOS Null Device Driver (`third_party/imported/ros-null-drv/null.c`)
+
+- **Upstream Project:** ReactOS (`https://github.com/reactos/reactos`)
+- **Pinned Commit:** `9425bc517909906e8299c99653e2558c618a48bd`
+- **Upstream Path:** `drivers/base/null/null.c` (217 lines, unmodified)
+- **License:** `GPL-2.0-or-later` (SPDX `GPL-2.0+`)
+- **Authors:** David Welch (1998-2018), Alex Ionescu (2007-2018)
+- **SHA-256:** `56bfca7c575bfa800ad24ebea44ecb01a6823ca8543664344c5f0ebfeca17535`
+- **Notice File:** `third_party/imported/ros-null-drv/NOTICE.txt`
+- **Milestone:** Milestone 32 (`0.4.3`) proof port

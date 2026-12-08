@@ -9,7 +9,9 @@ Navigation guide for all project documentation in `docs/`, `third_party/`, and t
 - [`TROUBLESHOOTING.md`](TROUBLESHOOTING.md) — QEMU setup fixes, missing-file diagnostics, and known `v0.4.x` limitations.
 
 ## `0.5.0` Work Order & Milestone 31 (Baseline, CI Tiers & Reuse Controls)
-- [`M31_BASELINE_REPORT.md`](M31_BASELINE_REPORT.md) — Formal 10-point M31 baseline & exit report (`M31-T01`–`T06`, commit `8853b08`, licensing flags).
+- [`M32_DRIVER_FOUNDATION_DESIGN.md`](M32_DRIVER_FOUNDATION_DESIGN.md) — M32 7-row shared-interface contract (9 driver areas) & 8-step ReactOS audit (`ros-null-drv`, `ros-remlock`, `ros-beep-drv`).
+- [`M32_MILESTONE_REPORT.md`](M32_MILESTONE_REPORT.md) — Formal M32 milestone report & `M32-T01`–`T26` verification matrix.
+- [`M31_BASELINE_REPORT.md`](M31_BASELINE_REPORT.md) — Formal 10-point M31 baseline & exit report (`M31-T01`–`T06`, CI-verified at `066c02f` Run #97 `32/2/0`).
 - [`REUSE_POLICY.md`](REUSE_POLICY.md) — 8-step ReactOS-first procedure, 4 reuse decisions, source separation, MIT ↔ GPL/LGPL matrix, and 7-row shared-interface template.
 - [`UPSTREAM_INVENTORY.md`](UPSTREAM_INVENTORY.md) — M31.2 pinned ReactOS (`9425bc517909906e8299c99653e2558c618a48bd`), Wine, and Qt candidate license/provenance inventory.
 - [`INFRA_INVENTORY_M31.md`](INFRA_INVENTORY_M31.md) — Evidence-backed M31.3 audit of all 9 kernel/driver infrastructure areas.
@@ -27,7 +29,7 @@ Navigation guide for all project documentation in `docs/`, `third_party/`, and t
 - [`../THIRD_PARTY_LICENSES.md`](../THIRD_PARTY_LICENSES.md) — Pinned upstream source commits, SHA-256 digests, and full third-party license texts.
 
 ## CI, i386 Preservation & Future PE32 Compatibility
-- [`CI_POLICY.md`](CI_POLICY.md) — 3-tier CI architecture (`ci.yml`, `nightly.yml`, `release-candidate.yml`), `M31-T03` test registry, `190/190` negative self-tests, and Option 2/3 i386 criteria.
+- [`CI_POLICY.md`](CI_POLICY.md) — 3-tier CI architecture (`ci.yml`, `nightly.yml`, `release-candidate.yml`), `M31-T03` test registry, `196/196` negative self-tests, and Option 2/3 i386 criteria.
 - [`I386_FREEZE_BASELINE.md`](I386_FREEZE_BASELINE.md) — Frozen standalone i386 baseline (`i386-freeze-v0.2.38c`, `42b154e`), preservation export, and manual reproduction.
 - [`I386_SHARED_CODE_AUDIT.md`](I386_SHARED_CODE_AUDIT.md) — Refreshed classification of i386-only, shared, host-test, and PE32-reusable source files.
 - [`PE32_ON_AMD64_COMPATIBILITY_PLAN.md`](PE32_ON_AMD64_COMPATIBILITY_PLAN.md) — Post-`v0.4.x` engineering plan for future 32-bit Windows PE32 compatibility on AMD64.

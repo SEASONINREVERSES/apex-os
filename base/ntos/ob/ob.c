@@ -5,7 +5,7 @@
 
 #define OB_POOL_TAG 0x206A624FU /* 'Obj ' */
 
-static OBJECT_TYPE g_ObjectTypes[6];
+static OBJECT_TYPE g_ObjectTypes[ObTypeMax + 1];
 static POBJECT_DIRECTORY g_RootDirectory = NULL;
 
 static void str_copy(char *dst, PCSTR src, size_t max_len) {
@@ -53,6 +53,9 @@ void ObInitializeObjectManager(void) {
     init_type(ObTypeThread,    "Thread");
     init_type(ObTypeSection,   "Section");
     init_type(ObTypeEvent,     "Event");
+    init_type(ObTypeDriver,    "Driver");
+    init_type(ObTypeDevice,    "Device");
+    init_type(ObTypeFile,      "File");
 
     /* Create root namespace directory '\' */
     if (NT_SUCCESS(ObCreateObject(ObTypeDirectory, sizeof(OBJECT_DIRECTORY),
@@ -61,11 +64,12 @@ void ObInitializeObjectManager(void) {
         g_RootDirectory->EntryCount = 0;
     }
 
-    /* Seed core Stage-4/5 directories (Contract Section 3 & 20.4) */
+    /* Seed core Stage-4/5 & M32 directories */
     create_subdir("KernelObjects");
     create_subdir("BaseNamedObjects");
     create_subdir("KnownDlls");
     create_subdir("Device");
+    create_subdir("Driver");
 }
 
 NTSTATUS ObCreateObject(OB_TYPE_INDEX type_index,
@@ -73,7 +77,7 @@ NTSTATUS ObCreateObject(OB_TYPE_INDEX type_index,
                         PCSTR name,
                         ULONG flags,
                         PVOID *out_body) {
-    if (!out_body || type_index < ObTypeDirectory || type_index > ObTypeEvent) {
+    if (!out_body || type_index < ObTypeDirectory || type_index > ObTypeMax) {
         return STATUS_INVALID_PARAMETER;
     }
 
@@ -88,14 +92,15 @@ NTSTATUS ObCreateObject(OB_TYPE_INDEX type_index,
         raw[i] = 0;
     }
 
-    hdr->PointerCount = 1;
-    hdr->HandleCount  = 0;
-    hdr->Type         = &g_ObjectTypes[type_index];
-    hdr->Flags        = flags;
+    hdr->PointerCount    = 1;
+    hdr->HandleCount     = 0;
+    hdr->Type            = &g_ObjectTypes[type_index];
+    hdr->Flags           = flags;
+    hdr->ParentDirectory = NULL;
     str_copy(hdr->Name, name ? name : "", OB_MAX_NAME_LEN);
     InitializeListHead(&hdr->DirectoryLink);
 
-    hdr->Type->TotalNumberOfObjects++;
+    __sync_fetch_and_add(&hdr->Type->TotalNumberOfObjects, 1U);
     *out_body = OBJECT_HEADER_TO_BODY(hdr);
     return STATUS_SUCCESS;
 }
@@ -144,8 +149,31 @@ NTSTATUS ObInsertObject(PVOID object_body, PCSTR directory_path) {
         return STATUS_INVALID_PARAMETER;
     }
     POBJECT_HEADER hdr = OBJECT_TO_OBJECT_HEADER(object_body);
+    if (hdr->ParentDirectory != NULL) {
+        return STATUS_CONFLICTING_ADDRESSES;
+    }
     InsertTailList(&dir->ChildrenHead, &hdr->DirectoryLink);
+    hdr->ParentDirectory = dir;
     dir->EntryCount++;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS ObRemoveObjectFromDirectory(PVOID object_body) {
+    if (!object_body) {
+        return STATUS_INVALID_PARAMETER;
+    }
+    POBJECT_HEADER hdr = OBJECT_TO_OBJECT_HEADER(object_body);
+    POBJECT_DIRECTORY dir = (POBJECT_DIRECTORY)hdr->ParentDirectory;
+    if (!dir) {
+        return STATUS_SUCCESS;
+    }
+    hdr->DirectoryLink.Blink->Flink = hdr->DirectoryLink.Flink;
+    hdr->DirectoryLink.Flink->Blink = hdr->DirectoryLink.Blink;
+    InitializeListHead(&hdr->DirectoryLink);
+    if (dir->EntryCount > 0) {
+        dir->EntryCount--;
+    }
+    hdr->ParentDirectory = NULL;
     return STATUS_SUCCESS;
 }
 
@@ -179,7 +207,7 @@ NTSTATUS ObLookupObjectByName(PCSTR full_path, PVOID *out_body) {
             }
         }
         if (!match) {
-            return STATUS_UNSUCCESSFUL;
+            return STATUS_OBJECT_NAME_NOT_FOUND;
         }
         if (!has_more) {
             PVOID body = OBJECT_HEADER_TO_BODY(match);
@@ -188,34 +216,49 @@ NTSTATUS ObLookupObjectByName(PCSTR full_path, PVOID *out_body) {
             return STATUS_SUCCESS;
         }
         if (match->Type->TypeIndex != ObTypeDirectory) {
-            return STATUS_UNSUCCESSFUL;
+            return STATUS_OBJECT_NAME_NOT_FOUND;
         }
         cur_dir = (POBJECT_DIRECTORY)OBJECT_HEADER_TO_BODY(match);
     }
-    return STATUS_UNSUCCESSFUL;
+    return STATUS_OBJECT_NAME_NOT_FOUND;
 }
 
 void ObReferenceObject(PVOID object_body) {
     if (!object_body) return;
     POBJECT_HEADER hdr = OBJECT_TO_OBJECT_HEADER(object_body);
-    hdr->PointerCount++;
+    __sync_fetch_and_add(&hdr->PointerCount, 1);
 }
 
 void ObDereferenceObject(PVOID object_body) {
     if (!object_body) return;
     POBJECT_HEADER hdr = OBJECT_TO_OBJECT_HEADER(object_body);
-    if (hdr->PointerCount > 0) {
-        hdr->PointerCount--;
+    LONG rem = __sync_sub_and_fetch(&hdr->PointerCount, 1);
+    if (rem < 0) {
+        hdr->PointerCount = 0;
+        return;
     }
-    if (hdr->PointerCount == 0 && hdr->HandleCount == 0 && !(hdr->Flags & OBJ_PERMANENT)) {
+    if (rem == 0 && hdr->HandleCount == 0 && !(hdr->Flags & OBJ_PERMANENT)) {
+        if (hdr->ParentDirectory != NULL) {
+            ObRemoveObjectFromDirectory(object_body);
+        }
         if (hdr->Type->DeleteProcedure) {
             hdr->Type->DeleteProcedure(object_body);
         }
         if (hdr->Type->TotalNumberOfObjects > 0) {
-            hdr->Type->TotalNumberOfObjects--;
+            __sync_fetch_and_sub(&hdr->Type->TotalNumberOfObjects, 1U);
         }
         ExFreePoolWithTag(hdr, OB_POOL_TAG);
     }
+}
+
+ULONG ObGetTypeObjectCount(OB_TYPE_INDEX type_index) {
+    if (type_index < ObTypeDirectory || type_index > ObTypeMax) return 0;
+    return g_ObjectTypes[type_index].TotalNumberOfObjects;
+}
+
+ULONG ObGetTypeHandleCount(OB_TYPE_INDEX type_index) {
+    if (type_index < ObTypeDirectory || type_index > ObTypeMax) return 0;
+    return g_ObjectTypes[type_index].TotalNumberOfHandles;
 }
 
 void ObInitializeHandleTable(PHANDLE_TABLE table) {
@@ -247,9 +290,9 @@ NTSTATUS ObCreateHandle(PHANDLE_TABLE table,
     for (ULONG i = 1; i < OB_MAX_HANDLES; ++i) {
         if (table->Entries[i].ObjectHeader == NULL) {
             POBJECT_HEADER hdr = OBJECT_TO_OBJECT_HEADER(object_body);
-            hdr->PointerCount++;
-            hdr->HandleCount++;
-            hdr->Type->TotalNumberOfHandles++;
+            __sync_fetch_and_add(&hdr->PointerCount, 1);
+            __sync_fetch_and_add(&hdr->HandleCount, 1);
+            __sync_fetch_and_add(&hdr->Type->TotalNumberOfHandles, 1U);
             table->Entries[i].ObjectHeader  = hdr;
             table->Entries[i].GrantedAccess = granted_access;
             table->HandleCount++;
@@ -260,10 +303,11 @@ NTSTATUS ObCreateHandle(PHANDLE_TABLE table,
     return STATUS_NO_MEMORY;
 }
 
-NTSTATUS ObReferenceObjectByHandle(PHANDLE_TABLE table,
-                                   HANDLE handle,
-                                   OB_TYPE_INDEX expected_type,
-                                   PVOID *out_body) {
+NTSTATUS ObReferenceObjectByHandleWithAccess(PHANDLE_TABLE table,
+                                             HANDLE handle,
+                                             OB_TYPE_INDEX expected_type,
+                                             ACCESS_MASK desired_access,
+                                             PVOID *out_body) {
     if (!table || !out_body || handle == 0 || (handle & 0x3U) != 0) {
         return STATUS_INVALID_HANDLE;
     }
@@ -275,10 +319,22 @@ NTSTATUS ObReferenceObjectByHandle(PHANDLE_TABLE table,
     if (expected_type != 0 && hdr->Type->TypeIndex != expected_type) {
         return STATUS_INVALID_HANDLE;
     }
+    ACCESS_MASK granted = table->Entries[idx].GrantedAccess;
+    if (desired_access != 0 && !(granted & GENERIC_ALL) &&
+        ((granted & desired_access) != desired_access)) {
+        return STATUS_ACCESS_DENIED;
+    }
     PVOID body = OBJECT_HEADER_TO_BODY(hdr);
     ObReferenceObject(body);
     *out_body = body;
     return STATUS_SUCCESS;
+}
+
+NTSTATUS ObReferenceObjectByHandle(PHANDLE_TABLE table,
+                                   HANDLE handle,
+                                   OB_TYPE_INDEX expected_type,
+                                   PVOID *out_body) {
+    return ObReferenceObjectByHandleWithAccess(table, handle, expected_type, 0, out_body);
 }
 
 NTSTATUS ObCloseHandle(PHANDLE_TABLE table, HANDLE handle) {
@@ -293,8 +349,10 @@ NTSTATUS ObCloseHandle(PHANDLE_TABLE table, HANDLE handle) {
     table->Entries[idx].ObjectHeader  = NULL;
     table->Entries[idx].GrantedAccess = 0;
     if (table->HandleCount > 0) table->HandleCount--;
-    if (hdr->HandleCount > 0) hdr->HandleCount--;
-    if (hdr->Type->TotalNumberOfHandles > 0) hdr->Type->TotalNumberOfHandles--;
+    __sync_fetch_and_sub(&hdr->HandleCount, 1);
+    if (hdr->Type->TotalNumberOfHandles > 0) {
+        __sync_fetch_and_sub(&hdr->Type->TotalNumberOfHandles, 1U);
+    }
     ObDereferenceObject(OBJECT_HEADER_TO_BODY(hdr));
     return STATUS_SUCCESS;
 }

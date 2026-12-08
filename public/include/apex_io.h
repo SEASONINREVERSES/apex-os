@@ -4,14 +4,18 @@
 #include "apex_types.h"
 #include "apex_ob.h"
 
-/* IRP Major Function Codes (Contract Section 14.1) */
+/* IRP Major Function Codes (Contract Section 14.1 + M32 WDM extensions) */
 #define IRP_MJ_CREATE                   0x00U
 #define IRP_MJ_CLOSE                    0x02U
 #define IRP_MJ_READ                     0x03U
 #define IRP_MJ_WRITE                    0x04U
-#define IRP_MJ_DEVICE_CONTROL           0x0EU
-#define IRP_MJ_CLEANUP                  0x12U
+#define IRP_MJ_QUERY_INFORMATION        0x05U
+#define IRP_MJ_SET_INFORMATION          0x06U
 #define IRP_MJ_FILE_SYSTEM_CONTROL      0x0DU
+#define IRP_MJ_DEVICE_CONTROL           0x0EU
+#define IRP_MJ_SHUTDOWN                 0x10U
+#define IRP_MJ_LOCK_CONTROL             0x11U
+#define IRP_MJ_CLEANUP                  0x12U
 #define IRP_MJ_POWER                    0x16U
 #define IRP_MJ_PNP                      0x1BU
 #define IRP_MJ_MAXIMUM_FUNCTION         0x1BU
@@ -24,11 +28,20 @@
 #define DO_DIRECT_IO                    0x00000010U
 #define DO_DEVICE_INITIALIZING          0x00000080U
 
+/* File Object Flags */
+#define FO_SYNCHRONOUS_IO               0x00000002U
+
 /* IO_STACK_LOCATION Control Flags */
 #define SL_PENDING_RETURNED             0x01U
 #define SL_INVOKE_ON_CANCEL             0x20U
 #define SL_INVOKE_ON_SUCCESS            0x40U
 #define SL_INVOKE_ON_ERROR              0x80U
+
+/* IRP Lifecycle State Tags (M32 double-completion & ownership guard) */
+#define IRP_STATE_ALLOCATED             0x01U
+#define IRP_STATE_IN_FLIGHT             0x02U
+#define IRP_STATE_COMPLETED             0x03U
+#define IRP_STATE_FREED                 0x04U
 
 /* Special completion return status (Contract Section 14.4) */
 #define STATUS_MORE_PROCESSING_REQUIRED ((NTSTATUS)0xC0000016L)
@@ -49,30 +62,37 @@ struct _DEVICE_OBJECT;
 struct _FILE_OBJECT;
 struct _IRP;
 struct _VPB;
+struct _FAST_IO_DISPATCH;
 
 typedef struct _IO_STATUS_BLOCK {
-    NTSTATUS Status;
-    ULONG    Information;
+    NTSTATUS  Status;
+    ULONG_PTR Information;
 } IO_STATUS_BLOCK, *PIO_STATUS_BLOCK;
 
-/* Memory Descriptor List for Direct I/O (Contract Section 14.3) */
+/* 64-bit Memory Descriptor List for Direct I/O (M32 upgraded PFN array) */
 typedef struct _MDL {
     struct _MDL *Next;
     USHORT       Size;
     USHORT       MdlFlags;
     PVOID        StartVa;
+    PVOID        MappedSystemVa;
     ULONG        ByteOffset;
     ULONG        ByteCount;
-    ULONG        PhysAddr;
+    ULONG        PfnCount;
+    uint64_t     PhysAddr; /* First page physical address (compat + quick check) */
+    uint64_t     PfnArray[1]; /* Flexible PFN array (PfnCount entries) */
 } MDL, *PMDL;
 
 typedef NTSTATUS (*PDRIVER_DISPATCH)(struct _DEVICE_OBJECT *DeviceObject, struct _IRP *Irp);
 typedef NTSTATUS (*PIO_COMPLETION_ROUTINE)(struct _DEVICE_OBJECT *DeviceObject,
                                            struct _IRP *Irp,
                                            PVOID Context);
+typedef void (*PDRIVER_CANCEL)(struct _DEVICE_OBJECT *DeviceObject, struct _IRP *Irp);
 typedef void (*PDRIVER_UNLOAD)(struct _DRIVER_OBJECT *DriverObject);
 typedef NTSTATUS (*PDRIVER_ADD_DEVICE)(struct _DRIVER_OBJECT *DriverObject,
                                        struct _DEVICE_OBJECT *PhysicalDeviceObject);
+typedef NTSTATUS (*PDRIVER_INITIALIZE)(struct _DRIVER_OBJECT *DriverObject,
+                                       PUNICODE_STRING RegistryPath);
 
 /* Volume Parameter Block linking storage device to mounted filesystem */
 typedef struct _VPB {
@@ -83,12 +103,15 @@ typedef struct _VPB {
 } VPB, *PVPB;
 
 typedef struct _DRIVER_OBJECT {
-    PCSTR              DriverName;
-    struct _DEVICE_OBJECT *DeviceObject;
-    PDRIVER_UNLOAD     DriverUnload;
-    PDRIVER_ADD_DEVICE AddDevice;
-    PDRIVER_DISPATCH   MajorFunction[IRP_MJ_MAXIMUM_FUNCTION + 1];
-    LIST_ENTRY         DriverListEntry;
+    PCSTR                     DriverName;
+    struct _DEVICE_OBJECT    *DeviceObject;
+    PDRIVER_UNLOAD            DriverUnload;
+    PDRIVER_ADD_DEVICE        AddDevice;
+    struct _FAST_IO_DISPATCH *FastIoDispatch;
+    PDRIVER_DISPATCH          MajorFunction[IRP_MJ_MAXIMUM_FUNCTION + 1];
+    LIST_ENTRY                DriverListEntry;
+    BOOLEAN                   Loaded;
+    BOOLEAN                   Unloading;
 } DRIVER_OBJECT, *PDRIVER_OBJECT;
 
 typedef struct _DEVICE_OBJECT {
@@ -97,9 +120,13 @@ typedef struct _DEVICE_OBJECT {
     struct _DEVICE_OBJECT *AttachedDevice;
     PVPB                   Vpb;
     ULONG                  Flags;
+    ULONG                  DeviceType;
+    ULONG                  Characteristics;
     UCHAR                  StackSize;
     PCSTR                  DeviceName;
+    char                   DeviceNameBuf[64];
     PVOID                  DeviceExtension;
+    volatile LONG          ReferenceCount;
     LIST_ENTRY             DeviceListEntry;
 } DEVICE_OBJECT, *PDEVICE_OBJECT;
 
@@ -108,6 +135,8 @@ typedef struct _FILE_OBJECT {
     PVPB           Vpb;
     PVOID          FsContext;
     PVOID          FsContext2;
+    PVOID          PrivateCacheMap;
+    ULONG          Flags;
     ULONGLONG      CurrentByteOffset;
     char           FileName[64];
 } FILE_OBJECT, *PFILE_OBJECT;
@@ -127,6 +156,10 @@ typedef struct _IO_STACK_LOCATION {
             ULONGLONG ByteOffset;
         } Write;
         struct {
+            ULONG Length;
+            ULONG FileInformationClass;
+        } QueryFile;
+        struct {
             ULONG OutputBufferLength;
             ULONG InputBufferLength;
             ULONG IoControlCode;
@@ -138,16 +171,25 @@ typedef struct _IO_STACK_LOCATION {
     PVOID                  Context;
 } IO_STACK_LOCATION, *PIO_STACK_LOCATION;
 
-/* I/O Request Packet (Contract Section 14.2) */
+/* I/O Request Packet (Contract Section 14.2 + M32 cancel & ownership) */
 typedef struct _IRP {
     PMDL               MdlAddress;
-    PVOID              SystemBuffer;
+    union {
+        PVOID          SystemBuffer;
+        struct {
+            PVOID      SystemBuffer;
+        } AssociatedIrp;
+    };
     PVOID              UserBuffer;
     IO_STATUS_BLOCK    IoStatus;
     UCHAR              StackCount;
     UCHAR              CurrentLocation;
+    UCHAR              State;
     BOOLEAN            PendingReturned;
     BOOLEAN            Cancel;
+    KIRQL              CancelIrql;
+    PDRIVER_CANCEL     CancelRoutine;
+    PKEVENT            UserEvent;
     PIO_STACK_LOCATION CurrentStackLocation;
     PIO_STACK_LOCATION StackLocations; /* Contiguous array of StackCount entries */
 } IRP, *PIRP;
@@ -155,13 +197,24 @@ typedef struct _IRP {
 /* I/O Manager Core APIs */
 void           IoInitializeManager(void);
 PDRIVER_OBJECT IoCreateDriver(PCSTR name);
+NTSTATUS       IoLoadDriver(PCSTR name, PDRIVER_INITIALIZE entry_fn, PDRIVER_OBJECT *out_driver);
+NTSTATUS       IoUnloadDriver(PDRIVER_OBJECT driver);
 NTSTATUS       IoCreateDevice(PDRIVER_OBJECT driver,
                               ULONG extension_size,
                               PCSTR device_name,
                               ULONG flags,
                               PDEVICE_OBJECT *out_device);
+NTSTATUS       IoCreateDeviceWdm(PDRIVER_OBJECT driver,
+                                 ULONG extension_size,
+                                 PUNICODE_STRING device_name,
+                                 ULONG device_type,
+                                 ULONG device_characteristics,
+                                 BOOLEAN exclusive,
+                                 PDEVICE_OBJECT *out_device);
 PDEVICE_OBJECT IoAttachDeviceToDeviceStack(PDEVICE_OBJECT source_device,
                                            PDEVICE_OBJECT target_device);
+void           IoDetachDevice(PDEVICE_OBJECT target_device);
+void           IoDeleteDevice(PDEVICE_OBJECT device_object);
 PDEVICE_OBJECT IoGetDeviceByName(PCSTR device_name);
 
 PIRP               IoAllocateIrp(UCHAR stack_size);
@@ -176,9 +229,18 @@ void               IoSetCompletionRoutine(PIRP irp,
                                           BOOLEAN on_cancel);
 void               IoMarkIrpPending(PIRP irp);
 NTSTATUS           IoCallDriver(PDEVICE_OBJECT device, PIRP irp);
+void               IoCompleteRequestEx(PIRP irp, UCHAR priority_boost);
 void               IoCompleteRequest(PIRP irp);
+ULONG              IoGetDoubleCompleteRejectCount(void);
+void               IoResetDoubleCompleteRejectCount(void);
 
-/* Synchronous kernel helper for block/control I/O */
+/* M32 IRP Cancellation */
+void           IoAcquireCancelSpinLock(KIRQL *out_irql);
+void           IoReleaseCancelSpinLock(KIRQL old_irql);
+PDRIVER_CANCEL IoSetCancelRoutine(PIRP irp, PDRIVER_CANCEL cancel_routine);
+BOOLEAN        IoCancelIrp(PIRP irp);
+
+/* Synchronous kernel helper for block/control I/O (M32 STATUS_PENDING safe) */
 NTSTATUS IoSynchronousRead(PDEVICE_OBJECT device,
                            ULONGLONG byte_offset,
                            PVOID buffer,

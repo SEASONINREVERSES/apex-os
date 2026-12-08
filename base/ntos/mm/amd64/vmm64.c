@@ -1160,3 +1160,119 @@ NTSTATUS Pe64DynamicUnloadDll(uint64_t image_base, BOOLEAN finalize, uint64_t *o
     Ke64ReleaseSpinLockIrqRestore(&g_LdrLock64, &ls);
     return st;
 }
+
+
+/* ============================================================================
+ * Milestone 32: VA->Phys Translation, Page Unmap & Contiguous DMA Allocator
+ * ============================================================================ */
+BOOLEAN Mm64TranslateVaToPhys(uint64_t va, uint64_t *out_phys, uint64_t *out_flags) {
+    KLOCK_STATE64 ls;
+    Ke64AcquireSpinLockIrqSave(&g_VmmLock64, DISPATCH_LEVEL, &ls);
+    uint64_t *pml4 = (uint64_t *)phys_to_virt(read_cr3_64());
+    uint64_t pml4e = pml4[(va >> 39) & 0x1FFU];
+    if (!(pml4e & PAGE64_PRESENT)) {
+        Ke64ReleaseSpinLockIrqRestore(&g_VmmLock64, &ls);
+        return FALSE;
+    }
+    uint64_t *pdpt = (uint64_t *)phys_to_virt(pml4e & 0x000FFFFFFFFFF000ULL);
+    uint64_t pdpte = pdpt[(va >> 30) & 0x1FFU];
+    if (!(pdpte & PAGE64_PRESENT)) {
+        Ke64ReleaseSpinLockIrqRestore(&g_VmmLock64, &ls);
+        return FALSE;
+    }
+    if (pdpte & 0x80ULL) { /* 1 GiB page */
+        if (out_phys)  *out_phys  = (pdpte & 0x000FFFFFC0000000ULL) | (va & 0x3FFFFFFFULL);
+        if (out_flags) *out_flags = pdpte & ~0x000FFFFFFFFFF000ULL;
+        Ke64ReleaseSpinLockIrqRestore(&g_VmmLock64, &ls);
+        return TRUE;
+    }
+    uint64_t *pd = (uint64_t *)phys_to_virt(pdpte & 0x000FFFFFFFFFF000ULL);
+    uint64_t pde = pd[(va >> 21) & 0x1FFU];
+    if (!(pde & PAGE64_PRESENT)) {
+        Ke64ReleaseSpinLockIrqRestore(&g_VmmLock64, &ls);
+        return FALSE;
+    }
+    if (pde & 0x80ULL) { /* 2 MiB page */
+        if (out_phys)  *out_phys  = (pde & 0x000FFFFFFFE00000ULL) | (va & 0x1FFFFFULL);
+        if (out_flags) *out_flags = pde & ~0x000FFFFFFFFFF000ULL;
+        Ke64ReleaseSpinLockIrqRestore(&g_VmmLock64, &ls);
+        return TRUE;
+    }
+    uint64_t *pt = (uint64_t *)phys_to_virt(pde & 0x000FFFFFFFFFF000ULL);
+    uint64_t pte = pt[(va >> 12) & 0x1FFU];
+    if (!(pte & PAGE64_PRESENT)) {
+        Ke64ReleaseSpinLockIrqRestore(&g_VmmLock64, &ls);
+        return FALSE;
+    }
+    if (out_phys)  *out_phys  = (pte & 0x000FFFFFFFFFF000ULL) | (va & 0xFFFULL);
+    if (out_flags) *out_flags = pte & ~0x000FFFFFFFFFF000ULL;
+    Ke64ReleaseSpinLockIrqRestore(&g_VmmLock64, &ls);
+    return TRUE;
+}
+
+void Mm64UnmapPage(uint64_t va) {
+    KLOCK_STATE64 ls;
+    Ke64AcquireSpinLockIrqSave(&g_VmmLock64, DISPATCH_LEVEL, &ls);
+    uint64_t *pml4 = (uint64_t *)phys_to_virt(read_cr3_64());
+    uint64_t pml4e = pml4[(va >> 39) & 0x1FFU];
+    if (pml4e & PAGE64_PRESENT) {
+        uint64_t *pdpt = (uint64_t *)phys_to_virt(pml4e & 0x000FFFFFFFFFF000ULL);
+        uint64_t pdpte = pdpt[(va >> 30) & 0x1FFU];
+        if ((pdpte & PAGE64_PRESENT) && !(pdpte & 0x80ULL)) {
+            uint64_t *pd = (uint64_t *)phys_to_virt(pdpte & 0x000FFFFFFFFFF000ULL);
+            uint64_t pde = pd[(va >> 21) & 0x1FFU];
+            if ((pde & PAGE64_PRESENT) && !(pde & 0x80ULL)) {
+                uint64_t *pt = (uint64_t *)phys_to_virt(pde & 0x000FFFFFFFFFF000ULL);
+                pt[(va >> 12) & 0x1FFU] = 0ULL;
+                invlpg64(va);
+            }
+        }
+    }
+    Ke64ReleaseSpinLockIrqRestore(&g_VmmLock64, &ls);
+}
+
+uint64_t Mm64AllocContiguousPhys(ULONG page_count, uint64_t max_phys, uint64_t boundary) {
+    if (page_count == 0 || page_count > 256U) return 0ULL;
+    KLOCK_STATE64 ls;
+    Ke64AcquireSpinLockIrqSave(&g_PfnLock64, DISPATCH_LEVEL, &ls);
+    uint64_t limit = g_MaxPhysRam;
+    if (max_phys > 0ULL && max_phys < limit) {
+        limit = (max_phys + 1ULL) & ~((uint64_t)PAGE_SIZE - 1ULL);
+    }
+    uint64_t span = ((uint64_t)page_count) << PAGE_SHIFT;
+    /* Align g_NextFreePhys to boundary if needed so run does not cross boundary */
+    uint64_t cand = g_NextFreePhys;
+    if (boundary > PAGE_SIZE && ((boundary & (boundary - 1ULL)) == 0ULL)) {
+        uint64_t bmask = ~(boundary - 1ULL);
+        if ((cand & bmask) != ((cand + span - 1ULL) & bmask)) {
+            cand = (cand + boundary - 1ULL) & bmask;
+        }
+    }
+    if (cand + span > limit || cand + span > g_MaxPhysRam) {
+        Ke64ReleaseSpinLockIrqRestore(&g_PfnLock64, &ls);
+        return 0ULL;
+    }
+    /* Ensure every page in [cand, cand+span) is currently free */
+    for (ULONG i = 0; i < page_count; ++i) {
+        if (phys_bmp_test(cand + ((uint64_t)i << PAGE_SHIFT))) {
+            Ke64ReleaseSpinLockIrqRestore(&g_PfnLock64, &ls);
+            return 0ULL;
+        }
+    }
+    g_NextFreePhys = cand + span;
+    for (ULONG i = 0; i < page_count; ++i) {
+        uint64_t p = cand + ((uint64_t)i << PAGE_SHIFT);
+        phys_bmp_set(p);
+        g_PagesAllocated++;
+        uint8_t *vp = (uint8_t *)phys_to_virt(p);
+        for (SIZE_T j = 0; j < PAGE_SIZE; ++j) vp[j] = 0;
+    }
+    Ke64ReleaseSpinLockIrqRestore(&g_PfnLock64, &ls);
+    return cand;
+}
+
+void Mm64FreeContiguousPhys(uint64_t phys, ULONG page_count) {
+    for (ULONG i = 0; i < page_count; ++i) {
+        Mm64FreePhysPage(phys + ((uint64_t)i << PAGE_SHIFT));
+    }
+}

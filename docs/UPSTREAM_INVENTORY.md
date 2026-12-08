@@ -16,13 +16,13 @@ Authoritative machine-readable source: `third_party/UPSTREAM_MANIFEST.json` (ver
 | `zlib-minigzip` | M27 | `v1.3.2` (`da607da`) | `Zlib` | `VERIFIED` | `import` (unmodified) | `bb329a0a2cd0274d05519d61c667c062e06990d72e125ee2dfa8de64f0119d16` |
 | `md4c-md2html` | M27 | `v0.6.0` | `MIT` | `VERIFIED` | `import` (unmodified) | `4d151298125a81da3b2efa2e0eed8bdb7a9318569804e4fa4d7a2375ab83ef70` |
 
-## 2. Candidate Upstream Components for `M32`–`M39` (`12` Tracked, `0` Imported Yet)
+## 2. Candidate Upstream Components for `M32`–`M39` (`12` Tracked, `1` Imported in M32)
 
 | ID | Target | Upstream Path(s) | Original Provenance | Preliminary License | Audit Status | Key Risk / Flag |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `ros-null-drv` | M32 | `drivers/base/null/` | ReactOS Project | `GPL-2.0-or-later` | `PENDING_EXACT_COMMIT_FILE_AUDIT` | Kernel copyleft boundary; minimal proof-port candidate A |
-| `ros-beep-drv` | M32 | `drivers/base/beep/beep.c` | ReactOS Project | `GPL-2.0-or-later` | `PENDING_EXACT_COMMIT_FILE_AUDIT` | Exercises pending IRP, timer DPC, `BeepCancel()`, unload (candidate B) |
-| `ros-remlock` | M32 | `ntoskrnl/io/iomgr/remlock.c` | ReactOS Project | `GPL-2.0-or-later` | `PENDING_EXACT_COMMIT_FILE_AUDIT` | Teardown lifetime reference (`IoAcquireRemoveLockEx`) |
+| `ros-null-drv` | M32 | `drivers/base/null/null.c` | ReactOS Project | `GPL-2.0-or-later` | `VERIFIED` (**imported unmodified**) | SHA-256 `56bfca7c575b...`; `third_party/imported/ros-null-drv/` + `NOTICE.txt` |
+| `ros-beep-drv` | M32 | `drivers/base/beep/beep.c` | ReactOS Project | `GPL-2.0-or-later` | `VERIFIED` (`defer` to M37) | Audited (411 lines); deferred in favor of `ros-null-drv` for M32 |
+| `ros-remlock` | M32 | `ntoskrnl/io/iomgr/remlock.c` | ReactOS Project | `GPL-2.0-or-later` | `VERIFIED` (`reference`, clean-room MIT) | Implemented clean-room in `base/ntos/io/io.c` |
 | `ros-win32ss-gdi` | M33 | `win32ss/gdi/eng/bitblt.c`, `win32ss/gdi/dib/` | ReactOS Project | `GPL-2.0-or-later` | `PENDING_EXACT_COMMIT_FILE_AUDIT` | Heavy `win32k.h` coupling; evaluate closure in M33.0 |
 | `ros-freetype` | M33 | `sdk/lib/3rdparty/freetype/` | FreeType Project | `FTL OR GPL-2.0-or-later` | `PENDING_EXACT_COMMIT_FILE_AUDIT` | Credit clause under FTL |
 | `ros-ext2fs` | M34 | `drivers/filesystems/ext2/` | **Ext2fsd** (Matt Wu, r69509 / `897634c`) | `GPL-2.0` *(check `-only` vs `+`)* | `PENDING_EXACT_COMMIT_FILE_AUDIT` | **HIGH PRIORITY:** Check `GPL-2.0-only`, heavy `Cc`/`FsRtl` closure; do NOT infer ext3/ext4 support |

@@ -33,7 +33,7 @@ Clean-room MIT **AMD64** NT-inspired OS in C/ASM with PE32+ DLLs (`KERNEL32`/`MS
   - `MINIGZIP.EXE` — `madler/zlib` `v1.3.2` (`test/minigzip.c` + 15 root `.c`, zlib License)
   - `MD2HTML.EXE` — `mity/md4c` `v0.6.0` (CommonMark 0.31.2 + GFM, MIT License)
 - **External MinGW-w64 PE32+ test targets (`15` audited by `tools/check_pe64_imports.py`):** `EXTHELLO`–`EXTM27`, `EXTM28.EXE` (**APEX DOC STUDIO**), plus `EXTM29.EXE` & `EXTM29L.EXE` (negative-path, pointer-boundary, leak-on-exit, fault-containment & `5x` lifecycle suite).
-- **3-Tier Automated CI Verification:** Fast Gate (`ci.yml`), Nightly (`nightly.yml`, incl. `M31-T04` clean double-build SHA-256 check), and Release Candidate (`release-candidate.yml`). Runs native host tests (64-bit ASan+UBSan + `-m32` `host_ldrtest`/`host_ldrfuzz` `20,000` ops + `host_pe32test`), M31 reuse/license/sentinel gate, `isa-debug-exit` QEMU boots, rootless `fsck.fat`/`mcopy`, host `gcc` byte-for-byte oracles, headless QMP `screendump` PPM P6 pixel verification, and **`190/190`** total negative mutation self-tests (**`181/181`** automatic on every `main` push/PR + `9/9` manual i386 dispatch).
+- **3-Tier Automated CI Verification:** Fast Gate (`ci.yml`), Nightly (`nightly.yml`, incl. `M31-T04` clean double-build SHA-256 check), and Release Candidate (`release-candidate.yml`). Runs native host tests (64-bit ASan+UBSan incl. `host_m32test` + `-m32` `host_ldrtest`/`host_ldrfuzz` `20,000` ops + `host_pe32test`), M31 reuse/license/sentinel gate, `isa-debug-exit` QEMU boots (incl. M32 driver foundation & unmodified ReactOS `null.c` self-test), rootless `fsck.fat`/`mcopy`, host `gcc` byte-for-byte oracles, headless QMP `screendump` PPM P6 pixel verification, and **`196/196`** total negative mutation self-tests (**`187/187`** automatic on every `main` push/PR + `9/9` manual i386 dispatch).
 
 ## Quick Start (Ubuntu x86_64)
 
@@ -68,13 +68,15 @@ Reproduce or export the deprecated frozen i386 baseline (`i386-freeze-v0.2.38c`,
 
 ## Key Documentation
 
-- `docs/M31_BASELINE_REPORT.md` — Formal 10-point M31 baseline & exit report (`M31-T01`–`T06`, licensing flags)
+- `docs/M32_DRIVER_FOUNDATION_DESIGN.md` — M32 7-row shared-interface contract & 8-step ReactOS candidate audit
+- `docs/M32_MILESTONE_REPORT.md` — M32 milestone report & `M32-T01`–`T26` verification matrix
+- `docs/M31_BASELINE_REPORT.md` — Formal 10-point M31 baseline & exit report (`M31-T01`–`T06`, Run #97 `066c02f`)
 - `docs/REUSE_POLICY.md` — 8-step ReactOS-first reuse policy (`9425bc517909906e8299c99653e2558c618a48bd`), license conflict matrix & 7-row contract template
 - `docs/UPSTREAM_INVENTORY.md` — M31.2 upstream candidate inventory & provenance tracking (`third_party/UPSTREAM_MANIFEST.json`)
 - `docs/INFRA_INVENTORY_M31.md` — M31.3 9-area NT driver/kernel infrastructure baseline audit
 - `docs/QUALIFICATION_PROFILES.md` — M31.4 QEMU VM profiles, hardware/NIC/audio shortlist, early Wine/Qt targets
 - `docs/ROADMAP.md` — Complete M1–M30.1 verified history and active `M31`–`M42` (`0.5.0`) work order
-- `docs/CI_POLICY.md` — 3-tier CI architecture (`ci.yml`, `nightly.yml`, `release-candidate.yml`), `M31-T03` test registry & `190/190` negative self-tests
+- `docs/CI_POLICY.md` — 3-tier CI architecture (`ci.yml`, `nightly.yml`, `release-candidate.yml`), `M31-T03` test registry & `196/196` negative self-tests
 - `docs/STATUS.md` — Component maturity matrix separating implemented, verified (Run #94, `8853b08`), and published status
 - `docs/RELEASE_NOTES_v0.4.1.md` — `v0.4.1` (M30.1) release notes with verified Run #94 SHA-256 digests (untagged)
 - `docs/RELEASE_NOTES_v0.4.0.md` — `v0.4.0` (M30) release notes (CI-qualified at `26a8cb7`, Run #93)

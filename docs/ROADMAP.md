@@ -21,8 +21,8 @@ This roadmap records verified milestones through **Milestone 30.1 (`v0.4.1`, Int
 
 | Milestone | Proposed Version | Deliverable | Qualification Tier | Test IDs | Status |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **M31** | `0.4.2` *(held at `0.4.1`)* | Verified baseline, 3-tier CI workflows, ReactOS reuse controls, 9-area infra inventory, qualification profiles | Fast gate | `M31-T01`–`T06` | **In progress** *(offline checks PASS; live CI pending push)* |
-| **M32** | `0.4.3` | Shared NT-oriented driver foundation + ReactOS proof port | Fast gate + nightly | `M32-T01`–`T26` | Planned *(gated on `fetch_reactos_pin.sh` header audit)* |
+| **M31** | `0.4.2` *(held at `0.4.1`)* | Verified baseline, 3-tier CI workflows, ReactOS reuse controls, 9-area infra inventory, qualification profiles | Fast gate | `M31-T01`–`T06` | **Verified** (`066c02f`, [CI Run #97](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47801748869/job/146569291859), `32/2/0`) |
+| **M32** | `0.4.3` *(held at `0.4.1`)* | Shared NT-oriented driver foundation (9 areas) + unmodified ReactOS `null.c` proof port | Fast gate + nightly | `M32-T01`–`T26` | **In progress** *(offline host/ASan/UBSan/ELF PASS; live CI pending push)* |
 | **M33** | `0.4.4` | GDI/USER and software display stack | Fast gate + nightly | `M33-T01`–`T12` | Planned |
 | **M34** | `0.4.5` | Storage integration and writable `ext2` (`> 4 GiB` file) | Nightly (+ fast gate) | `M34-T01`–`T11` | Planned |
 | **M35** | `0.4.6` | Runtime, loader, configuration contracts | Fast gate + nightly | `M35-T01`–`T10` | Planned |

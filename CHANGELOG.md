@@ -12,6 +12,18 @@
 - Hardened same-thread recursion during `UNLOADING` in `vmm64.c`/`ldr.c` (`OwnerTid` check returns `STATUS_DLL_INIT_FAILED` immediately instead of spinning on `STATUS_PENDING`).
 - Reconciled `VERSION`, `docs/STATUS.md`, `README.md`, and `CHANGELOG.md`, and published `docs/ROADMAP_M18_M21.md` incorporating rootless `dosfstools`/`mtools` FAT32 CI inspection, dual-CR3/PFN-baseline M19 criteria, serial-synced QMP `screendump`/`send-key` Ring 3 `DispatchMessageW` M20 architecture, and unmodified `XXD.EXE` integration in M21.
 
+## [Unreleased] - Milestone 32 (Shared NT Driver Foundation & ReactOS null.c Proof Port)
+
+### Added
+- Implemented shared NT-oriented driver foundation across all 9 infrastructure areas: IRQL assertions, `FAST_MUTEX`, `ERESOURCE`, 2 MiB coalescing tagged pool, Object Manager handle ACL enforcement (`ObReferenceObjectByHandleWithAccess`), IRP cancel spinlock + double-completion guard + `IO_REMOVE_LOCK` + `IoLoadDriver` rollback, 64-bit `MDL`, shared IRQ0-15 `KINTERRUPT` + `KDPC` + `IO_WORKITEM`, PCI bus scanner + `CM_RESOURCE_LIST`, and `MmMapIoSpace` (`PCD|PWT|NX`) + 64-bit `DMA_ADAPTER`/SGL.
+- Imported unmodified 217-line ReactOS `drivers/base/null/null.c` (`9425bc517909906e8299c99653e2558c618a48bd`, `GPL-2.0-or-later`, SHA-256 `56bfca7c575bfa800ad24ebea44ecb01a6823ca8543664344c5f0ebfeca17535`) under `third_party/imported/ros-null-drv/` with `NOTICE.txt` and `public/include/ddk/wdm.h`.
+- Added `tools/host_m32test.c` (`68/68` `M32-T01`..`T26` checks, ASan+UBSan clean), `base/ntos/io/m32_selftest.c` (`[M32_DRV_PASS]`), `tools/verify_qemu_log.sh --m32` & `--m32-self-test` (`6/6` negative mutations, raising total to `196/196`), `docs/M32_DRIVER_FOUNDATION_DESIGN.md`, and `docs/M32_MILESTONE_REPORT.md`.
+
+### Changed
+- Updated `third_party/UPSTREAM_MANIFEST.json` (`ros-null-drv` VERIFIED/imported, `ros-remlock` VERIFIED/reference, `ros-beep-drv` VERIFIED/deferred) and `THIRD_PARTY_LICENSES.md`.
+- Added M32 ASan+UBSan and live QEMU `[M32_DRV_PASS]` verification step to `.github/workflows/ci.yml`.
+- Held `VERSION` at `0.4.1` so M30.1 release-bundle qualification remains green during `0.5.0` work-order milestones.
+
 ## [Unreleased] - Milestone 31 (Baseline, CI Tiers & Reuse Controls)
 
 ### Added

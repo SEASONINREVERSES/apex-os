@@ -534,9 +534,20 @@ void KiInitializeArch64(uint64_t kernel_stack_top) {
         isr64_stub_16, isr64_stub_17, isr64_stub_18, isr64_stub_19
     };
     for (uint8_t i = 0; i < 20; ++i) set_idt64_gate(i, stubs[i]);
-    set_idt64_gate(32, isr64_stub_32); /* IRQ0: PIT */
-    set_idt64_gate(33, isr64_stub_33); /* IRQ1: Keyboard */
-    set_idt64_gate(44, isr64_stub_44); /* IRQ12: Mouse */
+    extern void isr64_stub_34(void); extern void isr64_stub_35(void);
+    extern void isr64_stub_36(void); extern void isr64_stub_37(void);
+    extern void isr64_stub_38(void); extern void isr64_stub_39(void);
+    extern void isr64_stub_40(void); extern void isr64_stub_41(void);
+    extern void isr64_stub_42(void); extern void isr64_stub_43(void);
+    extern void isr64_stub_45(void); extern void isr64_stub_46(void);
+    extern void isr64_stub_47(void);
+    void (*const irq_stubs[16])(void) = {
+        isr64_stub_32, isr64_stub_33, isr64_stub_34, isr64_stub_35,
+        isr64_stub_36, isr64_stub_37, isr64_stub_38, isr64_stub_39,
+        isr64_stub_40, isr64_stub_41, isr64_stub_42, isr64_stub_43,
+        isr64_stub_44, isr64_stub_45, isr64_stub_46, isr64_stub_47
+    };
+    for (uint8_t q = 0; q < 16; ++q) set_idt64_gate((uint8_t)(32U + q), irq_stubs[q]);
 
     g_Idtr64.Limit = (uint16_t)(sizeof(g_Idt64) - 1U);
     g_Idtr64.Base  = (uint64_t)(uintptr_t)g_Idt64;
@@ -1393,8 +1404,19 @@ void KiTrapHandler64(PKTRAP_FRAME64 frame) {
         return;
     }
     if (frame->Vector == 44ULL) {
+        extern BOOLEAN KiDispatchRegisteredIrq(ULONG irq);
         Ps2HandleMouseIrq();
+        KiDispatchRegisteredIrq(12U);
         Hal64EndInterrupt(12);
+        return;
+    }
+    if (frame->Vector >= 34ULL && frame->Vector <= 47ULL) {
+        extern BOOLEAN KiDispatchRegisteredIrq(ULONG irq);
+        extern ULONG   KiDrainDpcQueue(void);
+        ULONG irq = (ULONG)(frame->Vector - 32ULL);
+        KiDispatchRegisteredIrq(irq);
+        Hal64EndInterrupt(irq);
+        KiDrainDpcQueue();
         return;
     }
     uint64_t cr2 = 0;

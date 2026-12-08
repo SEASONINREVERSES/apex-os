@@ -17,7 +17,8 @@ HOST_LDRTEST  := $(HOST_DIR)/host_ldrtest
 HOST_K32TEST  := $(HOST_DIR)/host_k32test
 HOST_W32TEST  := $(HOST_DIR)/host_w32test
 HOST_COMPAT15D := $(HOST_DIR)/host_compat15d
-HOST_TOOLS    := $(HOST_MKHIVE) $(HOST_TJFUTIL) $(HOST_SEHTEST) $(HOST_SPECGEN) $(HOST_APEXTEST) $(HOST_LDRTEST) $(HOST_K32TEST) $(HOST_W32TEST) $(HOST_COMPAT15D)
+HOST_M32TEST  := $(HOST_DIR)/host_m32test
+HOST_TOOLS    := $(HOST_MKHIVE) $(HOST_TJFUTIL) $(HOST_SEHTEST) $(HOST_SPECGEN) $(HOST_APEXTEST) $(HOST_LDRTEST) $(HOST_K32TEST) $(HOST_W32TEST) $(HOST_COMPAT15D) $(HOST_M32TEST)
 
 ifeq ($(RELAY),1)
 SPECGEN_RELAY_FLAG := --relay
@@ -88,6 +89,15 @@ $(HOST_COMPAT15D): tools/host_compat15d.c lib/apex_compat/compat_net_reg.c lib/a
 	$(HOST_CC) $(HOST_CFLAGS) -DAPEX_HOST_BUILD tools/host_compat15d.c lib/apex_compat/compat_net_reg.c lib/apex_win32/win32_subsys.c lib/apex_k32/k32.c lib/apex_ldr/ldr.c -o $@
 	@echo "[HOST STAGE 1 OK] Built native host_compat15d (Phase 15D End-to-End Compat Harness)"
 
+$(HOST_DIR)/ros_null_host.o: third_party/imported/ros-null-drv/null.c public/include/ddk/wdm.h public/include/apex_drv.h
+	@mkdir -p $(HOST_DIR)
+	$(HOST_CC) $(HOST_CFLAGS) -DAPEX_HOST_BUILD -fshort-wchar -Ipublic/include/ddk -DDriverEntry=RosNullDriverEntry -Wno-unused-parameter -c $< -o $@
+
+$(HOST_M32TEST): tools/host_m32test.c base/ntos/ob/ob.c base/ntos/io/io.c base/ntos/io/io_irq_dpc.c base/ntos/io/io_mdl.c drivers/bus/pci_bus.c base/ntos/mm/amd64/mm_dma64.c $(HOST_DIR)/ros_null_host.o public/include/apex_drv.h
+	@mkdir -p $(HOST_DIR)
+	$(HOST_CC) $(HOST_CFLAGS) -DAPEX_HOST_BUILD tools/host_m32test.c base/ntos/ob/ob.c base/ntos/io/io.c base/ntos/io/io_irq_dpc.c base/ntos/io/io_mdl.c drivers/bus/pci_bus.c base/ntos/mm/amd64/mm_dma64.c $(HOST_DIR)/ros_null_host.o -o $@
+	@echo "[HOST STAGE 1 OK] Built native host_m32test (M32 NT Driver Foundation + ReactOS null.c)"
+
 host-check: $(HOST_TOOLS)
 	$(HOST_TJFUTIL) --self-test
 	$(HOST_SEHTEST)
@@ -96,6 +106,7 @@ host-check: $(HOST_TOOLS)
 	$(HOST_K32TEST)
 	$(HOST_W32TEST)
 	$(HOST_COMPAT15D)
+	$(HOST_M32TEST)
 	python3 tools/stage_compat_runtime.py --manifest mergedcomponents/wine_tier_manifest.inf --out-json build/compat_stage_manifest.json --out-header build/generated/apex_compat_manifest.h
 
 
@@ -298,6 +309,12 @@ C_SRCS := \
     base/ntos/mm/amd64/vmm64.c \
     base/ntos/ob/ob.c \
     base/ntos/io/io.c \
+    base/ntos/io/io_irq_dpc.c \
+    base/ntos/io/io_mdl.c \
+    base/ntos/io/m32_selftest.c \
+    base/ntos/mm/amd64/mm_dma64.c \
+    drivers/bus/pci_bus.c \
+    third_party/imported/ros-null-drv/null.c \
     base/ntos/cm/cm.c \
     base/ntos/lpc/lpc.c \
     base/ntos/se/se.c \
@@ -574,6 +591,10 @@ $(BUILD_DIR)/%.o: %.S
 $(BUILD_DIR)/base/ntos/init/main64.o: base/ntos/init/main64.c $(NATIVE_HDR)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/third_party/imported/ros-null-drv/null.o: third_party/imported/ros-null-drv/null.c public/include/ddk/wdm.h public/include/apex_drv.h
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -fshort-wchar -Ipublic/include/ddk -DDriverEntry=RosNullDriverEntry -Wno-unused-parameter -c $< -o $@
 
 $(BUILD_DIR)/%.o: %.c
 	@mkdir -p $(dir $@)

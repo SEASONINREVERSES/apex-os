@@ -689,6 +689,37 @@ jobs:
           bash tools/verify_qemu_log.sh --m30 build/amd64/m30-qual/qemu_m30_boot1_release.log build/amd64/m30-qual/qemu_m30_boot2_reopen.log build/amd64/m30-qual/qemu_m30_boot3_missing.log build/amd64/m30-qual/qemu_m30_boot4_diag.log
           bash tools/verify_qemu_log.sh --m30-self-test build/amd64/m30-qual/qemu_m30_boot1_release.log build/amd64/m30-qual/qemu_m30_boot2_reopen.log build/amd64/m30-qual/qemu_m30_boot3_missing.log build/amd64/m30-qual/qemu_m30_boot4_diag.log
 
+      - name: Verify M32 driver foundation (ASan+UBSan + QEMU log)
+        run: |
+          set -euo pipefail
+          bash tools/verify_qemu_log.sh --m32-self-test
+          mkdir -p build/host
+          gcc -O1 -g -Wall -Wextra -Werror -DAPEX_HOST_BUILD -fshort-wchar \
+            -Ipublic/include -Ipublic/include/ddk -DDriverEntry=RosNullDriverEntry \
+            -Wno-unused-parameter -fsanitize=address,undefined -fno-omit-frame-pointer \
+            -c third_party/imported/ros-null-drv/null.c -o build/host/ros_null_asan.o
+          gcc -O1 -g -Wall -Wextra -Werror -DAPEX_HOST_BUILD -Ipublic/include \
+            -fsanitize=address,undefined -fno-omit-frame-pointer \
+            tools/host_m32test.c base/ntos/ob/ob.c base/ntos/io/io.c \
+            base/ntos/io/io_irq_dpc.c base/ntos/io/io_mdl.c drivers/bus/pci_bus.c \
+            base/ntos/mm/amd64/mm_dma64.c build/host/ros_null_asan.o \
+            -o build/host/host_m32test_asan
+          ./build/host/host_m32test_asan
+          M32_LOG=""
+          for cand in build/amd64/qemu*.log build/qemu*.log qemu*.log; do
+            if [ -f "$cand" ] && grep -Fq "[M32_DRV_PASS]" "$cand"; then
+              M32_LOG="$cand"
+              break
+            fi
+          done
+          if [ -z "$M32_LOG" ]; then
+            echo "[M32_CI] FAIL: no AMD64 QEMU serial log with [M32_DRV_PASS] found" >&2
+            exit 1
+          fi
+          echo "[M32_CI] Verifying live QEMU log: $M32_LOG"
+          bash tools/verify_qemu_log.sh --m32 "$M32_LOG"
+          bash tools/verify_qemu_log.sh --m32-self-test "$M32_LOG"
+
       - name: Verify M31 reuse controls & manifest
         run: |
           set -euo pipefail
@@ -748,6 +779,6 @@ jobs:
           - **M31 ReactOS reuse controls:** Pinned upstream revision `9425bc517909906e8299c99653e2558c618a48bd` in `third_party/UPSTREAM_MANIFEST.json` (`5` active verified components, `12` M32-M39 candidates gated pending `tools/fetch_reactos_pin.sh` header audit, `0` imported). Validated by `tools/verify_m31_reuse_controls.py` (`8/8` negative self-tests + M29 sentinel `978576E4`).
           - **Pinned unmodified upstream C utilities (`3`, zero source patches):** `XXD.EXE` (`vim/vim` `v9.1.1616`), `MINIGZIP.EXE` (`madler/zlib` `v1.3.2`), `MD2HTML.EXE` (`mity/md4c` `v0.6.0`).
           - **Deprecated standalone i386 policy (Option 2 retained):** `make ARCH=i386` and `-m32` host/PE32 tests (`host_pe32test`, `host_ldrtest`/`host_ldrfuzz` `20,000` ops) remain active on every push/PR; `qemu-system-i386` 3-boot runtime stays manual `workflow_dispatch` only (`verify_i386_freeze_tag=true`). Frozen baseline: `i386-freeze-v0.2.38c` (`42b154e`, Run #69). Zero i386 source deletions.
-          - **Negative mutation self-tests:** **`190/190` total** (**`181/181` automatic** on every `main` push/PR + `9/9` manual i386 dispatch).
+          - **Negative mutation self-tests:** **`196/196` total** (**`187/187` automatic** on every `main` push/PR + `9/9` manual i386 dispatch).
           SUMMARY_EOF
 

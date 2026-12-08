@@ -2,8 +2,8 @@
   "schema_version": "1.0.0",
   "project": "Apex OS / Ape X",
   "project_license": "MIT",
-  "milestone": "M31",
-  "updated_utc": "2026-12-06",
+  "milestone": "M32",
+  "updated_utc": "2026-12-07T00:00:00Z",
   "reactos_pin": {
     "repository": "https://github.com/reactos/reactos",
     "revision": "9425bc517909906e8299c99653e2558c618a48bd",
@@ -139,15 +139,20 @@
         "drivers/base/null/"
       ],
       "original_provenance": "ReactOS Project",
-      "preliminary_license": "GPL-2.0-or-later (verify exact file headers at pinned commit)",
+      "preliminary_license": "GPL-2.0-or-later",
       "license_conflict_flag": "COPYLEFT_KERNEL_BOUNDARY: Linking GPL-2.0-or-later source into apex_krnl64.elf triggers GPL-2.0-or-later copyleft & corresponding-source obligations for the combined distributed binary.",
-      "license_audit_status": "PENDING_EXACT_COMMIT_FILE_AUDIT",
-      "decision": "pending",
-      "imported": false,
+      "license_audit_status": "VERIFIED",
+      "decision": "import",
+      "imported": true,
       "modified": false,
-      "notice_files": [],
-      "delta_doc": null,
-      "notes": "Smallest non-boot-critical NT driver candidate; exercises DriverEntry, IoCreateDevice, FastIO/IRP_MJ_CREATE/READ/WRITE/LOCK_CONTROL/CLOSE, and unload."
+      "notice_files": [
+        "third_party/imported/ros-null-drv/NOTICE.txt"
+      ],
+      "delta_doc": "docs/M32_DRIVER_FOUNDATION_DESIGN.md",
+      "notes": "Unmodified 217-line ReactOS drivers/base/null/null.c imported under third_party/imported/ros-null-drv/ as the M32 proof port; compiled via public/include/ddk/wdm.h compatibility shim with -fshort-wchar. User explicitly approved GPL-2.0-or-later kernel boundary.",
+      "license": "GPL-2.0-or-later",
+      "local_path": "third_party/imported/ros-null-drv/null.c",
+      "sha256": "56bfca7c575bfa800ad24ebea44ecb01a6823ca8543664344c5f0ebfeca17535"
     },
     {
       "id": "ros-beep-drv",
@@ -161,13 +166,13 @@
       "original_provenance": "ReactOS Project",
       "preliminary_license": "GPL-2.0-or-later (verify exact file header at pinned commit)",
       "license_conflict_flag": "COPYLEFT_KERNEL_BOUNDARY: GPL-2.0-or-later if linked into kernel binary; verify separate loadable .sys vs static boundary.",
-      "license_audit_status": "PENDING_EXACT_COMMIT_FILE_AUDIT",
-      "decision": "pending",
+      "license_audit_status": "VERIFIED",
+      "decision": "defer",
       "imported": false,
       "modified": false,
       "notice_files": [],
       "delta_doc": null,
-      "notes": "Strong M32 proof-port candidate because it exercises IRP queueing, pending IOCTL_BEEP_SET, DPC timer completion, BeepCancel() cancellation path, and unload without requiring DMA."
+      "notes": "Audited at pinned ReactOS commit (411 lines, GPL-2.0+); deferred in favor of ros-null-drv for M32, candidate for M37 audio/beep follow-up."
     },
     {
       "id": "ros-remlock",
@@ -179,15 +184,16 @@
         "ntoskrnl/io/iomgr/remlock.c"
       ],
       "original_provenance": "ReactOS Project",
-      "preliminary_license": "GPL-2.0-or-later (verify exact file header at pinned commit)",
+      "preliminary_license": "GPL-2.0-or-later",
       "license_conflict_flag": "COPYLEFT_KERNEL_BOUNDARY: If referenced only, Apex implementation remains MIT; if imported/adapted, GPL-2.0-or-later applies to combined kernel.",
-      "license_audit_status": "PENDING_EXACT_COMMIT_FILE_AUDIT",
-      "decision": "pending",
+      "license_audit_status": "VERIFIED",
+      "decision": "reference",
       "imported": false,
       "modified": false,
       "notice_files": [],
-      "delta_doc": null,
-      "notes": "Explicitly named in M32.5 as a reference for device teardown lifetime protection (IoAcquireRemoveLockEx / IoReleaseRemoveLockAndWaitEx)."
+      "delta_doc": "docs/M32_DRIVER_FOUNDATION_DESIGN.md",
+      "notes": "Audited at pinned ReactOS commit; implemented clean-room under MIT in base/ntos/io/io.c (IoInitializeRemoveLockEx / IoAcquireRemoveLockEx / IoReleaseRemoveLockEx / IoReleaseRemoveLockAndWaitEx).",
+      "license": "GPL-2.0-or-later"
     },
     {
       "id": "ros-win32ss-gdi",

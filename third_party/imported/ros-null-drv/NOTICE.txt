@@ -1,0 +1,33 @@
+Apex OS / Ape X — Third-Party Upstream Notice: ros-null-drv
+===========================================================
+
+Component ID      : ros-null-drv
+Upstream Project  : ReactOS (https://github.com/reactos/reactos)
+Pinned Commit     : 9425bc517909906e8299c99653e2558c618a48bd
+Upstream Path     : drivers/base/null/null.c
+Reuse Decision    : import (unmodified, 0 lines changed; compiled via Apex DDK shim
+                    public/include/ddk/wdm.h with -DDriverEntry=RosNullDriverEntry)
+License (SPDX)    : GPL-2.0-or-later (header: GPL-2.0+)
+Audit Status      : VERIFIED (exact-commit file header scanned via tools/fetch_reactos_pin.sh)
+
+Original Copyright Holders:
+  Copyright 1998-2018 David Welch (welch@mcmail.com)
+  Copyright 2007-2018 Alex Ionescu (alex.ionescu@reactos.org)
+
+License Summary (GNU General Public License v2.0 or later):
+  This component is free software; you can redistribute it and/or modify it under
+  the terms of the GNU General Public License as published by the Free Software
+  Foundation; either version 2 of the License, or (at your option) any later
+  version.
+
+  This program is distributed in the hope that it will be useful, but WITHOUT ANY
+  WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
+  PARTICULAR PURPOSE. See the GNU General Public License for more details.
+
+  Full license text: https://www.gnu.org/licenses/old-licenses/gpl-2.0.txt
+  (Also present in ReactOS top-level COPYING at commit 9425bc517909906e8299c99653e2558c618a48bd.)
+
+Distribution Notice:
+  When compiled and linked into apex_krnl64.elf, the resulting combined kernel
+  binary is distributed in accordance with GPL-2.0-or-later obligations, while
+  individual Apex OS native source files retain their MIT License headers.

@@ -2218,6 +2218,104 @@ SYN_M30_B4
     return 0
 }
 
+
+verify_m32_log() {
+    local log_file="${1:-}"
+    if [ -z "${log_file}" ] || [ ! -f "${log_file}" ]; then
+        echo "[VERIFY_QEMU_M32] FAIL: log file not found: ${log_file}" >&2
+        return 1
+    fi
+
+    local c
+    c="$(tr -d '\r' < "${log_file}")"
+
+    for bad in '[M32] FAIL:' 'BugCheck' 'KERNEL PANIC' 'leaks=1' 'pci=0 '; do
+        if printf '%s\n' "${c}" | grep -Fq "${bad}"; then
+            echo "[VERIFY_QEMU_M32] FAIL: forbidden marker '${bad}' in log" >&2
+            return 1
+        fi
+    done
+
+    local req=(
+        '[M32] Running shared NT-oriented driver foundation & ReactOS proof-port self-test...'
+        '[M32] PCI enumerated='
+        '[M32_DRV_PASS] '
+        'ros_null=OK mmio=OK dma_sgl=OK irq_dpc_wi=OK locks=OK leaks=0'
+    )
+    for m in "${req[@]}"; do
+        if ! printf '%s\n' "${c}" | grep -Fq "${m}"; then
+            echo "[VERIFY_QEMU_M32] FAIL: missing required marker: ${m}" >&2
+            return 1
+        fi
+    done
+
+    if ! printf '%s\n' "${c}" | grep -Eq '^\[M32_DRV_PASS\] pci=[1-9][0-9]* ros_null=OK mmio=OK dma_sgl=OK irq_dpc_wi=OK locks=OK leaks=0$'; then
+        echo "[VERIFY_QEMU_M32] FAIL: malformed [M32_DRV_PASS] line or pci=0" >&2
+        return 1
+    fi
+    return 0
+}
+
+run_m32_self_test() {
+    local good_log="${1:-}"
+    local tmpdir
+    tmpdir="$(mktemp -d)"
+    trap 'rm -rf "${tmpdir}"' RETURN
+
+    if [ -z "${good_log}" ] || [ ! -f "${good_log}" ]; then
+        good_log="${tmpdir}/good_m32.log"
+        cat > "${good_log}" << 'M32_EOF'
+[M32] Running shared NT-oriented driver foundation & ReactOS proof-port self-test...
+[M32] PCI enumerated=5 (VGA found)
+[M32_DRV_PASS] pci=5 ros_null=OK mmio=OK dma_sgl=OK irq_dpc_wi=OK locks=OK leaks=0
+M32_EOF
+    fi
+
+    if ! verify_m32_log "${good_log}"; then
+        echo "[HARNESS_SELF_TEST_M32] FAIL: valid baseline M32 log rejected" >&2
+        return 1
+    fi
+
+    # 1. Missing [M32_DRV_PASS] line
+    grep -Fv '[M32_DRV_PASS]' "${good_log}" > "${tmpdir}/m1.log"
+    if verify_m32_log "${tmpdir}/m1.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M32] FAIL: missing [M32_DRV_PASS] not rejected" >&2; return 1
+    fi
+
+    # 2. Zero PCI devices (pci=0)
+    sed 's/pci=[0-9][0-9]*/pci=0/' "${good_log}" > "${tmpdir}/m2.log"
+    if verify_m32_log "${tmpdir}/m2.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M32] FAIL: pci=0 not rejected" >&2; return 1
+    fi
+
+    # 3. Missing ros_null=OK
+    sed 's/ros_null=OK/ros_null=FAIL/' "${good_log}" > "${tmpdir}/m3.log"
+    if verify_m32_log "${tmpdir}/m3.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M32] FAIL: ros_null=FAIL not rejected" >&2; return 1
+    fi
+
+    # 4. Leaked resource (leaks=0 -> leaks=1)
+    sed 's/leaks=0/leaks=1/' "${good_log}" > "${tmpdir}/m4.log"
+    if verify_m32_log "${tmpdir}/m4.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M32] FAIL: leaks=1 not rejected" >&2; return 1
+    fi
+
+    # 5. Forbidden [M32] FAIL: marker present
+    { cat "${good_log}"; echo "[M32] FAIL: injected driver failure"; } > "${tmpdir}/m5.log"
+    if verify_m32_log "${tmpdir}/m5.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M32] FAIL: [M32] FAIL: not rejected" >&2; return 1
+    fi
+
+    # 6. Missing PCI enumerated marker
+    grep -Fv '[M32] PCI enumerated=' "${good_log}" > "${tmpdir}/m6.log"
+    if verify_m32_log "${tmpdir}/m6.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M32] FAIL: missing PCI enumerated marker not rejected" >&2; return 1
+    fi
+
+    echo "[HARNESS_SELF_TEST_M32] PASS (6/6 negative M32 log mutations rejected)"
+    return 0
+}
+
 case "${1:-}" in
     --self-test)
         run_self_test "${2:-}"
@@ -2310,8 +2408,15 @@ case "${1:-}" in
     --m30-self-test)
         run_m30_self_test "${2:-}" "${3:-}" "${4:-}" "${5:-}"
         ;;
+    --m32)
+        verify_m32_log "${2:-}"
+        echo "[VERIFY_QEMU_M32] PASS: all required Milestone 32 driver foundation markers verified"
+        ;;
+    --m32-self-test)
+        run_m32_self_test "${2:-}"
+        ;;
     "")
-        echo "Usage: $0 [--self-test|--i386|--i386-self-test|--i386-pae-no-nx|--i386-no-pae|--m20|--m20-self-test|--m21|--m21-self-test|--m23|--m23-self-test|--m24|--m24-self-test|--m25|--m25-self-test|--m26|--m26-self-test|--m27|--m27-self-test|--m28|--m28-self-test|--m29|--m29-self-test|--m30|--m30-self-test] <qemu_serial.log>" >&2
+        echo "Usage: $0 [--self-test|--i386|--i386-self-test|--i386-pae-no-nx|--i386-no-pae|--m20|--m20-self-test|--m21|--m21-self-test|--m23|--m23-self-test|--m24|--m24-self-test|--m25|--m25-self-test|--m26|--m26-self-test|--m27|--m27-self-test|--m28|--m28-self-test|--m29|--m29-self-test|--m30|--m30-self-test|--m32|--m32-self-test] <qemu_serial.log>" >&2
         exit 2
         ;;
     *)

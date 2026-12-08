@@ -1,4 +1,4 @@
-# Apex OS / Ape X Component Maturity Matrix (`v0.4.1` Verified + `M31` Baseline)
+# Apex OS / Ape X Component Maturity Matrix (`v0.4.1` / `M31` Verified + `M32` Driver Foundation)
 
 This document summarizes the build, host-test, and QEMU guest-runtime status of **Apex OS / Ape X** as of **Milestone 30.1 (`v0.4.1`, verified live in CI Run #94)** plus **Milestone 31** baseline, 3-tier CI, and ReactOS reuse-control housekeeping (`VERSION` held at **`0.4.1`** pending tag/bump confirmation).
 
@@ -84,5 +84,5 @@ See `docs/INFRA_INVENTORY_M31.md` for full line references and test evidence:
 - **Declarative `.spec` stub exports (`host_specgen`):** `116` stubs (`ntdll.dll`: `18`, `user32.dll`: `26`, `kernel32.dll`: `28`, `gdi32.dll`: `16`, `advapi32.dll`: `11`, `ws2_32.dll`: `17`).
 - **Static import audit (`tools/check_pe64_imports.py`):** **`15` PE32+ images** (`648` imports resolved cleanly).
 - **Built-in kernel-linked apps (`apps/*.c`):** `15` entrypoints across `8` files (incl. `AppRunClockApp`, `AppRunSecurityDialog` in `apps/clock_app.c`).
-- **Negative mutation self-tests (`190/190` total; `181/181` automatic on `main` + `9/9` i386 manual dispatch):** Previous `173/173` auto (M1–M30.1) + **`8/8` M31 reuse/license/sentinel verifier** (`tools/verify_m31_reuse_controls.py --self-test`) + `4/4` i386 PAE+NX + `5/5` i386 CPU fallback.
+- **Negative mutation self-tests (`196/196` total; `187/187` automatic on `main` + `9/9` i386 manual dispatch):** Previous `181/181` auto (M1–M31) + **`6/6` M32 driver foundation verifier** (`tools/verify_qemu_log.sh --m32-self-test`) + `4/4` i386 PAE+NX + `5/5` i386 CPU fallback.
 - **Explicit Boot-Banner Note:** Immutable frozen tag `i386-freeze-v0.2.38c` (`42b154e`) preserves historical `Auberon-OS v0.2.33` banner verbatim; `main` displays `Apex OS v0.4.1 (amd64 Graphical Server)` and `Apex OS v0.4.1 (Deprecated i386 Baseline Build)`.

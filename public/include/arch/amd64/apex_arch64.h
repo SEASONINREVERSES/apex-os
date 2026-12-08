@@ -131,6 +131,10 @@ void     Mm64DestroyAddressSpace(uint64_t pml4_phys);
 NTSTATUS Mm64AllocUserRegion(uint64_t va, SIZE_T size, uint64_t flags);
 NTSTATUS Mm64ProtectUserRegion(uint64_t va, SIZE_T size, uint64_t flags);
 uint64_t Mm64QueryPteFlags(uint64_t va);
+BOOLEAN  Mm64TranslateVaToPhys(uint64_t va, uint64_t *out_phys, uint64_t *out_flags);
+void     Mm64UnmapPage(uint64_t va);
+uint64_t Mm64AllocContiguousPhys(ULONG page_count, uint64_t max_phys, uint64_t boundary);
+void     Mm64FreeContiguousPhys(uint64_t phys, ULONG page_count);
 void     Mm64FreeUserRegion(uint64_t va, SIZE_T size);
 typedef enum _MM64_FAIL_STAGE {
     MM64_FAIL_NONE    = 0,
