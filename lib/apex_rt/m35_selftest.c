@@ -12,7 +12,8 @@
 #include "apex_drv.h"
 #include "apex_rt_cfg.h"
 
-#define M35_ST_TAG 0x5435334DU /* 'M35T' */
+#define M35_ST_TAG      0x5435334DU /* 'M35T' */
+#define M35_HIVE_BUF_SZ 36864U
 
 static BOOLEAN st_streq(PCSTR a, PCSTR b) {
     if (!a || !b) return FALSE;
@@ -46,7 +47,7 @@ BOOLEAN M35RunKernelSelfTest(void) {
     APEX_TLS_TABLE *tls = (APEX_TLS_TABLE *)ExAllocatePoolWithTag(sizeof(APEX_TLS_TABLE), M35_ST_TAG);
     APEX_REG_STORE *reg = (APEX_REG_STORE *)ExAllocatePoolWithTag(sizeof(APEX_REG_STORE), M35_ST_TAG);
     APEX_REG_STORE *reg2 = (APEX_REG_STORE *)ExAllocatePoolWithTag(sizeof(APEX_REG_STORE), M35_ST_TAG);
-    uint8_t *hive_buf = (uint8_t *)ExAllocatePoolWithTag(16384U, M35_ST_TAG);
+    uint8_t *hive_buf = (uint8_t *)ExAllocatePoolWithTag(M35_HIVE_BUF_SZ, M35_ST_TAG);
     APEX_ARGV *argv = (APEX_ARGV *)ExAllocatePoolWithTag(sizeof(APEX_ARGV), M35_ST_TAG);
 
     if (!env || !env2 || !tls || !reg || !reg2 || !hive_buf || !argv) {
@@ -205,7 +206,7 @@ BOOLEAN M35RunKernelSelfTest(void) {
     /* 9. CRC32-verified Hive Save / Load + corruption rejection */
     uint32_t hive_sz = 0U;
     RegStoreInit(reg2);
-    if (ok_tx && NT_SUCCESS(RegSaveHive(reg, hive_buf, 16384U, &hive_sz)) && hive_sz > 20U &&
+    if (ok_tx && NT_SUCCESS(RegSaveHive(reg, hive_buf, M35_HIVE_BUF_SZ, &hive_sz)) && hive_sz > 20U &&
         NT_SUCCESS(RegLoadHive(reg2, hive_buf, hive_sz))) {
         uint32_t k2 = 0U;
         vlen = sizeof(dw_out);
