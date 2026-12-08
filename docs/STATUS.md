@@ -1,4 +1,4 @@
-# Apex OS / Ape X Component Maturity Matrix (`v0.4.1` / `M31`–`M39` Verified + `M40` exFAT Volume Support)
+# Apex OS / Ape X Component Maturity Matrix (`v0.4.1` / `M31`–`M40` Verified + `M41` Installation Engine)
 
 This document summarizes the build, host-test, and QEMU guest-runtime status of **Apex OS / Ape X** as of **Milestone 30.1 (`v0.4.1`, verified live in CI Run #94)** plus **Milestone 31** baseline, 3-tier CI, and ReactOS reuse-control housekeeping (`VERSION` held at **`0.4.1`** pending tag/bump confirmation).
 
@@ -92,3 +92,4 @@ See `docs/INFRA_INVENTORY_M31.md` for full line references and test evidence:
 - **Explicit Boot-Banner Note:** Immutable frozen tag `i386-freeze-v0.2.38c` (`42b154e`) preserves historical `Auberon-OS v0.2.33` banner verbatim; `main` displays `Apex OS v0.4.1 (amd64 Graphical Server)` and `Apex OS v0.4.1 (Deprecated i386 Baseline Build)`.
 
 | exFAT Volume Support (M40) | `drivers/fs/exfat.c`, `public/include/apex_exfat.h`, `drivers/fs/m40_selftest.c` | Original MIT C11 (`M40-T01`–`T12`; `EXFAT_LICENSE_GATE_RESOLVED=0` RO default; >4 GiB verified; live `mkfs.exfat`/`fsck.exfat` in CI) |
+| Installation Engine & Independent Boot (M41) | `base/setup/install_engine.c`, `base/setup/installer_logo.c`, `public/include/apex_install.h` | Original MIT C11 (`M41-T01`–`T10`; MBR/FAT32+ext2/exFAT, atomic boot activation, official `Ape X` `128x128` RLE logo) |

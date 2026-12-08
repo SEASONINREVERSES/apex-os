@@ -12,6 +12,18 @@
 - Hardened same-thread recursion during `UNLOADING` in `vmm64.c`/`ldr.c` (`OwnerTid` check returns `STATUS_DLL_INIT_FAILED` immediately instead of spinning on `STATUS_PENDING`).
 - Reconciled `VERSION`, `docs/STATUS.md`, `README.md`, and `CHANGELOG.md`, and published `docs/ROADMAP_M18_M21.md` incorporating rootless `dosfstools`/`mtools` FAT32 CI inspection, dual-CR3/PFN-baseline M19 criteria, serial-synced QMP `screendump`/`send-key` Ring 3 `DispatchMessageW` M20 architecture, and unmodified `XXD.EXE` integration in M21.
 
+## [Unreleased] - Milestone 41 (Installation Engine & Independent Boot)
+
+### Added
+- Implemented original MIT C11 installation engine and independent boot verifier (`public/include/apex_install.h`, `base/setup/install_engine.c`) using `APEX_PART_SLICE` over M34 `ext2.c` and M40 `exfat.c`: MBR partitioning (`0x0C` FAT32 active boot + `0x83` ext2 default / `0x07` exFAT optional data), signed `APEX_BOOT_CONFIG`, atomic boot-activation commit, wipe confirmation safety gate, fault-injection rollback, and reinstall generation tracking.
+- Embedded official `Ape X` installer logo (`1000427698.jpg` split green `#10713B` / black `#000000` white-silhouette chimp with glasses & cigarette + `Ape X` wordmark) as `128x128` 4-color RLE C asset (`public/include/apex_installer_logo.h`, `base/setup/installer_logo.c`, `1,717` B, `FNV1a=0x9C3D7EE6`), wired into `base/setup/oobe_gui.c` and deployed to `/apex/brand/apex_logo.rle`.
+- Added `tools/host_m41test.c` (`M41-T01`..`T10`, `e2fsck -fn` + `fsck.exfat -n`, ASan+UBSan clean, `0` leaks), `base/setup/m41_selftest.c` (`[M41_INSTALL_PASS]` + `m41-test`), `tools/verify_qemu_log.sh --m41` & `--m41-self-test` (`6/6` -> `250/250` total / `241/241` auto), `docs/M41_INSTALLER_DESIGN.md`, and `docs/M41_MILESTONE_REPORT.md`.
+
+### Changed
+- Marked Milestone 40 (`56d88af`, CI `41/2/0`, `4m 40s`, `59/59` host+`exfatprogs`) Verified in `docs/ROADMAP.md` and `docs/STATUS.md`.
+- Added M41 ASan+UBSan, `e2fsck`/`fsck.exfat`, and live QEMU `[M41_INSTALL_PASS]` verification step to `.github/workflows/ci.yml`.
+- Held `VERSION` at `0.4.1` so M30.1 release-bundle qualification remains green during `0.5.0` work-order milestones.
+
 ## [Unreleased] - Milestone 40 (exFAT Volume Support)
 
 ### Added

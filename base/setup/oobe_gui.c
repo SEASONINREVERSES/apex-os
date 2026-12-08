@@ -5,6 +5,12 @@
 #include "apex_theme.h"
 #include "apex_eventlog.h"
 #include "apex_oobe.h"
+#include "apex_installer_logo.h"
+
+static void oobe_logo_plot(void *ctx, int32_t x, int32_t y, uint32_t w, uint32_t h, uint32_t rgb) {
+    (void)ctx;
+    EngFillRect((LONG)x, (LONG)y, (LONG)w, (LONG)h, 0xFF000000U | rgb);
+}
 
 /* Retained prototype setup profile (not used for persistent authentication). */
 static APEX_USER_PROFILE g_UserProfile = {
@@ -54,9 +60,12 @@ static void draw_wizard_chrome(int active_step, PCSTR heading, PCSTR subheading)
     EngFillGradientV(wx + 2, wy + 2, sb_w, wh - 4, 0xFF090F1EU, 0xFF172554U);
     EngFillGradientH(wx + 2, wy + 2, ww - 4, 4, th->TitleActiveLeft, th->AccentColor);
 
-    EngDrawApexLogo(wx + sb_w / 2, wy + 68, 2, 0xFF1E293BU, th->AccentColor);
-    EngDrawText(wx + 42, wy + 114, "APEX OS V" APEX_VERSION_STRING, 0xFFFFFFFFU, 0);
-    EngDrawText(wx + 28, wy + 132, "SETUP (PROTOTYPE)", 0xFF94A3B8U, 0);
+    /* Official Ape X Installer Logo (128x128 from 1000427698.jpg) */
+    LONG lx = wx + (sb_w - (LONG)APEX_INSTALLER_LOGO_WIDTH) / 2;
+    LONG ly = wy + 18;
+    ApexInstallerLogoRender((int32_t)lx, (int32_t)ly, 1U, oobe_logo_plot, NULL);
+    EngDrawRect(lx - 1, ly - 1, (LONG)APEX_INSTALLER_LOGO_WIDTH + 2, (LONG)APEX_INSTALLER_LOGO_HEIGHT + 2, th->AccentColor);
+    EngDrawText(wx + 42, wy + 154, "APEX OS V" APEX_VERSION_STRING, 0xFFFFFFFFU, 0);
 
     static const char *steps[4] = {
         "1. WELCOME",
