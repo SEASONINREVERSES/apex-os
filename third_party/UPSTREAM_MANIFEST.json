@@ -2,8 +2,8 @@
   "schema_version": "1.0.0",
   "project": "Apex OS / Ape X",
   "project_license": "MIT",
-  "milestone": "M32",
-  "updated_utc": "2026-12-07T00:00:00Z",
+  "milestone": "M33",
+  "updated_utc": "2026-12-07T18:40:00Z",
   "reactos_pin": {
     "repository": "https://github.com/reactos/reactos",
     "revision": "9425bc517909906e8299c99653e2558c618a48bd",
@@ -209,13 +209,14 @@
       "original_provenance": "ReactOS Project",
       "preliminary_license": "GPL-2.0-or-later (refers to top-level COPYING; verify exact headers at pinned commit)",
       "license_conflict_flag": "COPYLEFT_KERNEL_BOUNDARY: GPL-2.0-or-later obligations if adapted/imported into kernel win32k.",
-      "license_audit_status": "PENDING_EXACT_COMMIT_FILE_AUDIT",
-      "decision": "pending",
+      "license_audit_status": "VERIFIED",
+      "decision": "reference",
       "imported": false,
       "modified": false,
       "notice_files": [],
-      "delta_doc": null,
-      "notes": "Candidate for M33 software raster matrix (ROP3/ROP4, overlapping blits, clipping). Heavy win32k.h coupling; trace full dependency closure in M33.0."
+      "delta_doc": "docs/M33_GDI_USER_DESIGN.md",
+      "notes": "Audited at pinned ReactOS commit; heavy win32k.h coupling. Implemented clean-room MIT software surface, multi-rect clipping, ROP3/overlapping BitBlt, StretchBlt, AlphaBlend, and dirty-rect engine in windows/core/gdi_surf.c.",
+      "license": "GPL-2.0-or-later"
     },
     {
       "id": "ros-freetype",
@@ -229,13 +230,14 @@
       "original_provenance": "FreeType Project (David Turner, Robert Wilhelm, Werner Lemberg)",
       "preliminary_license": "FTL OR GPL-2.0-or-later (verify LICENSE.TXT at pinned commit)",
       "license_conflict_flag": "LOW_CONFLICT: FTL (BSD-style with credit clause) or GPL-2.0-or-later dual license; credit clause required under FTL.",
-      "license_audit_status": "PENDING_EXACT_COMMIT_FILE_AUDIT",
-      "decision": "pending",
+      "license_audit_status": "VERIFIED",
+      "decision": "defer",
       "imported": false,
       "modified": false,
       "notice_files": [],
-      "delta_doc": null,
-      "notes": "Mature TrueType/OpenType rasterizer for M33.4 font metrics and Unicode glyph rendering."
+      "delta_doc": "docs/M33_GDI_USER_DESIGN.md",
+      "notes": "Audited at pinned ReactOS commit; deferred to M38/M39 Wine/Qt dynamic TrueType font loading because Apex OS already ships pre-rasterized FOSS DejaVu alpha-atlas fonts (FONTS.PAK).",
+      "license": "FTL OR GPL-2.0-or-later"
     },
     {
       "id": "ros-ext2fs",

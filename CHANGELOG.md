@@ -12,6 +12,17 @@
 - Hardened same-thread recursion during `UNLOADING` in `vmm64.c`/`ldr.c` (`OwnerTid` check returns `STATUS_DLL_INIT_FAILED` immediately instead of spinning on `STATUS_PENDING`).
 - Reconciled `VERSION`, `docs/STATUS.md`, `README.md`, and `CHANGELOG.md`, and published `docs/ROADMAP_M18_M21.md` incorporating rootless `dosfstools`/`mtools` FAT32 CI inspection, dual-CR3/PFN-baseline M19 criteria, serial-synced QMP `screendump`/`send-key` Ring 3 `DispatchMessageW` M20 architecture, and unmodified `XXD.EXE` integration in M21.
 
+## [Unreleased] - Milestone 33 (GDI/USER & Software Display Foundation)
+
+### Added
+- Implemented clean-room MIT shared GDI/USER and software display foundation (`public/include/apex_gdi_user.h`, `windows/core/gdi_surf.c`, `windows/core/user_wm.c`): display mode enumeration/validation (`800x600`, `1024x768`, `1280x720` x 32-bpp), refcounted software surfaces, multi-rect `APEX_REGION` with 4-band occlusion subtraction, 9 NT ROP3 modes with 4-direction overlap-safe `GdiSurfBitBlt`, `GdiSurfStretchBlt`, `GdiSurfAlphaBlend`, Bresenham lines, dirty-rect coalescing & partial present, hierarchical `USER_WND` Z-order/visibility clipping, hit-testing, focus/capture routing, `WM_PAINT` synthesis, `WM_TIMER` coalescing, and bounded queue backpressure.
+- Added `tools/host_m33test.c` (`70/70` `M33-T01`..`T12` checks, ASan+UBSan clean, `0` leaks), `windows/core/m33_selftest.c` (`[M33_GFX_PASS]` + `m33-test` serial command), `tools/verify_qemu_log.sh --m33` & `--m33-self-test` (`6/6` negative mutations -> `202/202` total / `193/193` auto), `docs/M33_GDI_USER_DESIGN.md`, and `docs/M33_MILESTONE_REPORT.md`.
+
+### Changed
+- Recorded verified M32 CI baseline (`a65c425`, `33/2/0`, `4m 15s`) and updated `third_party/UPSTREAM_MANIFEST.json` (`ros-win32ss-gdi` VERIFIED/reference clean-room MIT, `ros-freetype` VERIFIED/defer to M38/M39).
+- Added M33 ASan+UBSan and live QEMU `[M33_GFX_PASS]` verification step to `.github/workflows/ci.yml`.
+- Held `VERSION` at `0.4.1` so M30.1 release-bundle qualification remains green during `0.5.0` work-order milestones.
+
 ## [Unreleased] - Milestone 32 (Shared NT Driver Foundation & ReactOS null.c Proof Port)
 
 ### Added

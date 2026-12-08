@@ -23,8 +23,8 @@ Authoritative machine-readable source: `third_party/UPSTREAM_MANIFEST.json` (ver
 | `ros-null-drv` | M32 | `drivers/base/null/null.c` | ReactOS Project | `GPL-2.0-or-later` | `VERIFIED` (**imported unmodified**) | SHA-256 `56bfca7c575b...`; `third_party/imported/ros-null-drv/` + `NOTICE.txt` |
 | `ros-beep-drv` | M32 | `drivers/base/beep/beep.c` | ReactOS Project | `GPL-2.0-or-later` | `VERIFIED` (`defer` to M37) | Audited (411 lines); deferred in favor of `ros-null-drv` for M32 |
 | `ros-remlock` | M32 | `ntoskrnl/io/iomgr/remlock.c` | ReactOS Project | `GPL-2.0-or-later` | `VERIFIED` (`reference`, clean-room MIT) | Implemented clean-room in `base/ntos/io/io.c` |
-| `ros-win32ss-gdi` | M33 | `win32ss/gdi/eng/bitblt.c`, `win32ss/gdi/dib/` | ReactOS Project | `GPL-2.0-or-later` | `PENDING_EXACT_COMMIT_FILE_AUDIT` | Heavy `win32k.h` coupling; evaluate closure in M33.0 |
-| `ros-freetype` | M33 | `sdk/lib/3rdparty/freetype/` | FreeType Project | `FTL OR GPL-2.0-or-later` | `PENDING_EXACT_COMMIT_FILE_AUDIT` | Credit clause under FTL |
+| `ros-win32ss-gdi` | M33 | `win32ss/gdi/eng/bitblt.c`, `win32ss/gdi/dib/` | ReactOS Project | `GPL-2.0-or-later` | `VERIFIED` (`reference`, clean-room MIT) | Heavy `win32k.h` coupling; implemented clean-room in `windows/core/gdi_surf.c` |
+| `ros-freetype` | M33 | `sdk/lib/3rdparty/freetype/` | FreeType Project | `FTL OR GPL-2.0-or-later` | `VERIFIED` (`defer` to M38/M39) | Credit clause under FTL; Apex OS already ships FOSS DejaVu `FONTS.PAK` |
 | `ros-ext2fs` | M34 | `drivers/filesystems/ext2/` | **Ext2fsd** (Matt Wu, r69509 / `897634c`) | `GPL-2.0` *(check `-only` vs `+`)* | `PENDING_EXACT_COMMIT_FILE_AUDIT` | **HIGH PRIORITY:** Check `GPL-2.0-only`, heavy `Cc`/`FsRtl` closure; do NOT infer ext3/ext4 support |
 | `ros-e1000` | M36 | `drivers/network/dd/e1000/` | ReactOS Project (M. Jansen, V. Perevertkin) | `GPL-2.0-or-later` | `PENDING_EXACT_COMMIT_FILE_AUDIT` | Primary NIC candidate: 64-bit DMA descriptors (`UINT64 Address`) |
 | `ros-rtl8139` | M36 | `drivers/network/dd/rtl8139/` | ReactOS Project | `GPL-2.0-or-later` | `PENDING_EXACT_COMMIT_FILE_AUDIT` | Secondary NIC candidate: 32-bit `< 4 GiB` DMA limit |

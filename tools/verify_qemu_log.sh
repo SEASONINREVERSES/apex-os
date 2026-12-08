@@ -2316,6 +2316,87 @@ M32_EOF
     return 0
 }
 
+
+verify_m33_log() {
+    local log_file="${1:-}"
+    if [ -z "${log_file}" ] || [ ! -f "${log_file}" ]; then
+        echo "[VERIFY_QEMU_M33] FAIL: log file not found: ${log_file}" >&2
+        return 1
+    fi
+    local c
+    c="$(tr -d '\r' < "${log_file}")"
+    for bad in '[M33] FAIL:' 'BugCheck' 'KERNEL PANIC' 'leaks=1'; do
+        if printf '%s\n' "${c}" | grep -Fq "${bad}"; then
+            echo "[VERIFY_QEMU_M33] FAIL: forbidden marker '${bad}' in log" >&2
+            return 1
+        fi
+    done
+    local req=(
+        '[M33] Running GDI/USER & software display foundation self-test...'
+        '[M33_GFX_PASS] surf=OK rop3=OK overlap=OK rgn=OK user_wm=OK dirty=OK leaks=0'
+    )
+    for m in "${req[@]}"; do
+        if ! printf '%s\n' "${c}" | grep -Fq "${m}"; then
+            echo "[VERIFY_QEMU_M33] FAIL: missing required marker: ${m}" >&2
+            return 1
+        fi
+    done
+    return 0
+}
+
+run_m33_self_test() {
+    local good_log="${1:-}"
+    local tmpdir
+    tmpdir="$(mktemp -d)"
+    trap 'rm -rf "${tmpdir}"' RETURN
+
+    if [ -z "${good_log}" ] || [ ! -f "${good_log}" ]; then
+        good_log="${tmpdir}/good_m33.log"
+        cat > "${good_log}" << 'M33_EOF'
+[M33] Running GDI/USER & software display foundation self-test...
+[M33_GFX_PASS] surf=OK rop3=OK overlap=OK rgn=OK user_wm=OK dirty=OK leaks=0
+M33_EOF
+    fi
+
+    if ! verify_m33_log "${good_log}"; then
+        echo "[HARNESS_SELF_TEST_M33] FAIL: valid baseline M33 log rejected" >&2
+        return 1
+    fi
+
+    grep -Fv '[M33_GFX_PASS]' "${good_log}" > "${tmpdir}/m1.log"
+    if verify_m33_log "${tmpdir}/m1.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M33] FAIL: missing [M33_GFX_PASS] not rejected" >&2; return 1
+    fi
+
+    sed 's/rop3=OK/rop3=FAIL/' "${good_log}" > "${tmpdir}/m2.log"
+    if verify_m33_log "${tmpdir}/m2.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M33] FAIL: rop3=FAIL not rejected" >&2; return 1
+    fi
+
+    sed 's/overlap=OK/overlap=FAIL/' "${good_log}" > "${tmpdir}/m3.log"
+    if verify_m33_log "${tmpdir}/m3.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M33] FAIL: overlap=FAIL not rejected" >&2; return 1
+    fi
+
+    sed 's/user_wm=OK/user_wm=FAIL/' "${good_log}" > "${tmpdir}/m4.log"
+    if verify_m33_log "${tmpdir}/m4.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M33] FAIL: user_wm=FAIL not rejected" >&2; return 1
+    fi
+
+    sed 's/leaks=0/leaks=1/' "${good_log}" > "${tmpdir}/m5.log"
+    if verify_m33_log "${tmpdir}/m5.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M33] FAIL: leaks=1 not rejected" >&2; return 1
+    fi
+
+    { cat "${good_log}"; echo "[M33] FAIL: injected graphics failure"; } > "${tmpdir}/m6.log"
+    if verify_m33_log "${tmpdir}/m6.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M33] FAIL: [M33] FAIL: not rejected" >&2; return 1
+    fi
+
+    echo "[HARNESS_SELF_TEST_M33] PASS (6/6 negative M33 log mutations rejected)"
+    return 0
+}
+
 case "${1:-}" in
     --self-test)
         run_self_test "${2:-}"
@@ -2415,8 +2496,15 @@ case "${1:-}" in
     --m32-self-test)
         run_m32_self_test "${2:-}"
         ;;
+    --m33)
+        verify_m33_log "${2:-}"
+        echo "[VERIFY_QEMU_M33] PASS: all required Milestone 33 GDI/USER markers verified"
+        ;;
+    --m33-self-test)
+        run_m33_self_test "${2:-}"
+        ;;
     "")
-        echo "Usage: $0 [--self-test|--i386|--i386-self-test|--i386-pae-no-nx|--i386-no-pae|--m20|--m20-self-test|--m21|--m21-self-test|--m23|--m23-self-test|--m24|--m24-self-test|--m25|--m25-self-test|--m26|--m26-self-test|--m27|--m27-self-test|--m28|--m28-self-test|--m29|--m29-self-test|--m30|--m30-self-test|--m32|--m32-self-test] <qemu_serial.log>" >&2
+        echo "Usage: $0 [--self-test|--i386|--i386-self-test|--i386-pae-no-nx|--i386-no-pae|--m20|--m20-self-test|--m21|--m21-self-test|--m23|--m23-self-test|--m24|--m24-self-test|--m25|--m25-self-test|--m26|--m26-self-test|--m27|--m27-self-test|--m28|--m28-self-test|--m29|--m29-self-test|--m30|--m30-self-test|--m32|--m32-self-test|--m33|--m33-self-test] <qemu_serial.log>" >&2
         exit 2
         ;;
     *)
