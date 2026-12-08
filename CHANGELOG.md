@@ -12,6 +12,17 @@
 - Hardened same-thread recursion during `UNLOADING` in `vmm64.c`/`ldr.c` (`OwnerTid` check returns `STATUS_DLL_INIT_FAILED` immediately instead of spinning on `STATUS_PENDING`).
 - Reconciled `VERSION`, `docs/STATUS.md`, `README.md`, and `CHANGELOG.md`, and published `docs/ROADMAP_M18_M21.md` incorporating rootless `dosfstools`/`mtools` FAT32 CI inspection, dual-CR3/PFN-baseline M19 criteria, serial-synced QMP `screendump`/`send-key` Ring 3 `DispatchMessageW` M20 architecture, and unmodified `XXD.EXE` integration in M21.
 
+## [Unreleased] - Milestone 36 (Network Driver Path & Application Sockets)
+
+### Added
+- Implemented clean-room MIT Intel e1000 64-bit DMA ring engine, IPv4/ARP/ICMP/DHCPv4/DNS protocol stack, and BSD/Winsock-style UDP & TCP application socket layer (`public/include/apex_net_m36.h`, `net/tcpip/net_stack_m36.c`): native 64-bit TX/RX descriptors, RFC 826 ARP request/reply + cache, RFC 1071 IPv4/ICMP Echo, RFC 2131 DHCPv4 4-way lease exchange, RFC 1035 DNS wire codec + cache, UDP datagrams, full TCP 3-way handshake + stream + FIN/RST teardown, and `NetSockPoll` readiness multiplexing.
+- Added `tools/host_m36test.c` (`61/61` `M36-T01`..`T10` checks, ASan+UBSan clean, `0` leaked bytes), `net/tcpip/m36_selftest.c` (`[M36_NET_PASS]` + `m36-test` serial command, `< 4 KiB` stack per frame), `tools/verify_qemu_log.sh --m36` & `--m36-self-test` (`6/6` negative mutations -> `220/220` total / `211/211` auto), `docs/M36_NETWORK_SOCKETS_DESIGN.md`, and `docs/M36_MILESTONE_REPORT.md`.
+
+### Changed
+- Marked Milestone 35 (`67c851b`, CI `36/2/0`, `4m 35s`) Verified in `docs/ROADMAP.md` and `docs/STATUS.md`; audited `ros-e1000`, `ros-rtl8139`, and `ros-lwip` as `VERIFIED`/`reference` in `third_party/UPSTREAM_MANIFEST.json`.
+- Added M36 ASan+UBSan and live QEMU `[M36_NET_PASS]` verification step to `.github/workflows/ci.yml`.
+- Held `VERSION` at `0.4.1` so M30.1 release-bundle qualification remains green during `0.5.0` work-order milestones.
+
 ## [Unreleased] - Milestone 35 (Runtime, Loader & Configuration Contracts)
 
 ### Added
