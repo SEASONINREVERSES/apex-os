@@ -7,6 +7,7 @@
 #include "apex_ext2.h"
 #include "apex_rt_cfg.h"
 #include "apex_net_m36.h"
+#include "apex_audio_m37.h"
 #include "apex_cm.h"
 #include "apex_lpc.h"
 #include "apex_se.h"
@@ -1445,7 +1446,8 @@ static void mount_hive_and_exec_disk64(void) {
     BOOLEAN m34_ok  = M34RunKernelSelfTest();
     BOOLEAN m35_ok  = M35RunKernelSelfTest();
     BOOLEAN m36_ok  = M36RunKernelSelfTest();
-    BOOLEAN sec_ok  = (exit_ok && wx_ok && prot_ok && rb_ok && deps_ok && adv_ok && preempt_ok && m32_ok && m33_ok && m34_ok && m35_ok && m36_ok);
+    BOOLEAN m37_ok  = M37RunKernelSelfTest();
+    BOOLEAN sec_ok  = (exit_ok && wx_ok && prot_ok && rb_ok && deps_ok && adv_ok && preempt_ok && m32_ok && m33_ok && m34_ok && m35_ok && m36_ok && m37_ok);
     if (!NT_SUCCESS(r1) || ex1 != STATUS_SUCCESS) sec_ok = FALSE;
     /* Assert exact hardware fault vector, error-code bits, RIP, and CR2 for all 3 fixtures */
     if (!NT_SUCCESS(rf_null) || fex_null != STATUS_ACCESS_VIOLATION ||
@@ -1846,6 +1848,8 @@ static void run_prompt64(void) {
             M35RunKernelSelfTest();
         } else if (str_eq(line, "m36-test")) {
             M36RunKernelSelfTest();
+        } else if (str_eq(line, "m37-test")) {
+            M37RunKernelSelfTest();
         } else if (str_eq(line, "disk")) {
             AtaDumpDiskInfo();
         } else if (str_eq(line, "ls")) {

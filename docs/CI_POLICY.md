@@ -69,7 +69,7 @@ Every existing test has an assigned tier, execution reference, and recorded base
 | `qemu-system-i386` 3-boot verification (`pentium3,+nx`, fallback, `pentium` halt) | Manual dispatch only | `ci.yml` (`verify_i386_freeze_tag=true`) | Deprecated i386 | **SKIPPED** on push/PR (last live **PASS**: Run #69 `42b154e`) |
 | Frozen i386 tag reproduction script | Manual dispatch / local | `tools/verify_i386_freeze.sh i386-freeze-v0.2.38c` | Frozen i386 tag | **PASS** (Run #69 `42b154e`; `M30-T03` archive verified live) |
 
-## 4. Hardened Negative Self-Test Inventory (`220/220`)
+## 4. Hardened Negative Self-Test Inventory (`226/226`)
 
 | Suite | Command | Automatic on `main`? | Mode | Mutations Rejected |
 | :--- | :--- | :--- | :--- | ---: |
@@ -99,10 +99,11 @@ Every existing test has an assigned tier, execution reference, and recorded base
 | **M34 storage & writable `ext2` (`> 4 GiB`) verifier** | `tools/verify_qemu_log.sh --m34-self-test` | **Yes** | Standalone | **`6/6`** |
 | **M35 runtime, loader & config contracts verifier** | `tools/verify_qemu_log.sh --m35-self-test` | **Yes** | Standalone | **`6/6`** |
 | **M36 network driver & application sockets verifier** | `tools/verify_qemu_log.sh --m36-self-test` | **Yes** | Standalone | **`6/6`** |
+| **M37 full-duplex AC'97 audio & PCM mixer verifier** | `tools/verify_qemu_log.sh --m37-self-test` | **Yes** | Standalone | **`6/6`** |
 | i386 PAE+NX log verifier | `tools/verify_qemu_log.sh --i386-self-test <log>` | Manual `workflow_dispatch` / freeze script | Log-fed | `4/4` |
 | i386 CPU fallback log verifier | `tools/verify_qemu_log.sh --i386-fallbacks-self-test <log>` | Manual `workflow_dispatch` / freeze script | Log-fed | `5/5` |
-| **Subtotal automatic on every `main` push/PR** | | | | **`211/211`** |
-| **Total negative mutations / self-tests in repository** | | | | **`220/220`** |
+| **Subtotal automatic on every `main` push/PR** | | | | **`217/217`** |
+| **Total negative mutations / self-tests in repository** | | | | **`226/226`** |
 
 ## 5. Historical M28 Reassessment & Criteria for Dropping Mainline `make ARCH=i386` (Option 3)
 

@@ -12,6 +12,17 @@
 - Hardened same-thread recursion during `UNLOADING` in `vmm64.c`/`ldr.c` (`OwnerTid` check returns `STATUS_DLL_INIT_FAILED` immediately instead of spinning on `STATUS_PENDING`).
 - Reconciled `VERSION`, `docs/STATUS.md`, `README.md`, and `CHANGELOG.md`, and published `docs/ROADMAP_M18_M21.md` incorporating rootless `dosfstools`/`mtools` FAT32 CI inspection, dual-CR3/PFN-baseline M19 criteria, serial-synced QMP `screendump`/`send-key` Ring 3 `DispatchMessageW` M20 architecture, and unmodified `XXD.EXE` integration in M21.
 
+## [Unreleased] - Milestone 37 (Basic Full-Duplex Audio)
+
+### Added
+- Implemented clean-room MIT Intel ICH AC'97 full-duplex audio controller and saturating 4-stream PCM mixer (`public/include/apex_audio_m37.h`, `drivers/audio/ac97_audio.c`): 32-entry NABM TX/RX Buffer Descriptor Lists, Variable Rate Audio (`8000`..`48000 Hz`), `S16_LE`/`U8` mono/stereo format validation and mono-to-stereo up-mix, simultaneous full-duplex `WaveOut`/`WaveIn` loopback, per-stream and master volume/mute attenuation, and XRUN (underrun silence / overrun drop) recovery.
+- Added `tools/host_m37test.c` (`41/41` `M37-T01`..`T10` checks, ASan+UBSan clean, `0` leaked bytes), `drivers/audio/m37_selftest.c` (`[M37_AUDIO_PASS]` + `m37-test` serial command, `< 4 KiB` stack per frame), `tools/verify_qemu_log.sh --m37` & `--m37-self-test` (`6/6` negative mutations -> `226/226` total / `217/217` auto), `docs/M37_AUDIO_FULL_DUPLEX_DESIGN.md`, and `docs/M37_MILESTONE_REPORT.md`.
+
+### Changed
+- Marked Milestone 36 (`6167ae8`, CI `37/2/0`, `5m 5s`) Verified in `docs/ROADMAP.md` and `docs/STATUS.md`; audited `ros-ac97-audio` as `VERIFIED`/`reference` in `third_party/UPSTREAM_MANIFEST.json`.
+- Added M37 ASan+UBSan and live QEMU `[M37_AUDIO_PASS]` verification step to `.github/workflows/ci.yml`.
+- Held `VERSION` at `0.4.1` so M30.1 release-bundle qualification remains green during `0.5.0` work-order milestones.
+
 ## [Unreleased] - Milestone 36 (Network Driver Path & Application Sockets)
 
 ### Added

@@ -820,6 +820,31 @@ jobs:
           bash tools/verify_qemu_log.sh --m36 "$M36_LOG"
           bash tools/verify_qemu_log.sh --m36-self-test "$M36_LOG"
 
+      - name: Verify M37 full-duplex audio & PCM mixer (ASan+UBSan + QEMU log)
+        run: |
+          set -euo pipefail
+          bash tools/verify_qemu_log.sh --m37-self-test
+          mkdir -p build/host
+          gcc -O1 -g -Wall -Wextra -Werror -DAPEX_HOST_BUILD -Ipublic/include \
+            -fsanitize=address,undefined -fno-omit-frame-pointer \
+            tools/host_m37test.c drivers/audio/ac97_audio.c \
+            -o build/host/host_m37test_asan
+          ./build/host/host_m37test_asan
+          M37_LOG=""
+          for cand in build/amd64/qemu*.log build/qemu*.log qemu*.log; do
+            if [ -f "$cand" ] && grep -Fq "[M37_AUDIO_PASS]" "$cand"; then
+              M37_LOG="$cand"
+              break
+            fi
+          done
+          if [ -z "$M37_LOG" ]; then
+            echo "[M37_CI] FAIL: no AMD64 QEMU serial log with [M37_AUDIO_PASS] found" >&2
+            exit 1
+          fi
+          echo "[M37_CI] Verifying live QEMU log: $M37_LOG"
+          bash tools/verify_qemu_log.sh --m37 "$M37_LOG"
+          bash tools/verify_qemu_log.sh --m37-self-test "$M37_LOG"
+
       - name: Verify M31 reuse controls & manifest
         run: |
           set -euo pipefail
@@ -879,6 +904,6 @@ jobs:
           - **M31 ReactOS reuse controls:** Pinned upstream revision `9425bc517909906e8299c99653e2558c618a48bd` in `third_party/UPSTREAM_MANIFEST.json` (`5` active verified components, `12` M32-M39 candidates gated pending `tools/fetch_reactos_pin.sh` header audit, `0` imported). Validated by `tools/verify_m31_reuse_controls.py` (`8/8` negative self-tests + M29 sentinel `978576E4`).
           - **Pinned unmodified upstream C utilities (`3`, zero source patches):** `XXD.EXE` (`vim/vim` `v9.1.1616`), `MINIGZIP.EXE` (`madler/zlib` `v1.3.2`), `MD2HTML.EXE` (`mity/md4c` `v0.6.0`).
           - **Deprecated standalone i386 policy (Option 2 retained):** `make ARCH=i386` and `-m32` host/PE32 tests (`host_pe32test`, `host_ldrtest`/`host_ldrfuzz` `20,000` ops) remain active on every push/PR; `qemu-system-i386` 3-boot runtime stays manual `workflow_dispatch` only (`verify_i386_freeze_tag=true`). Frozen baseline: `i386-freeze-v0.2.38c` (`42b154e`, Run #69). Zero i386 source deletions.
-          - **Negative mutation self-tests:** **`220/220` total** (**`211/211` automatic** on every `main` push/PR + `9/9` manual i386 dispatch).
+          - **Negative mutation self-tests:** **`226/226` total** (**`217/217` automatic** on every `main` push/PR + `9/9` manual i386 dispatch).
           SUMMARY_EOF
 

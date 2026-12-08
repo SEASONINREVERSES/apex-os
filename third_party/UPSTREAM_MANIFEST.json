@@ -2,8 +2,8 @@
   "schema_version": "1.0.0",
   "project": "Apex OS / Ape X",
   "project_license": "MIT",
-  "milestone": "M36",
-  "updated_utc": "2026-12-08T11:15:00Z",
+  "milestone": "M37",
+  "updated_utc": "2026-12-08T12:50:00Z",
   "reactos_pin": {
     "repository": "https://github.com/reactos/reactos",
     "revision": "9425bc517909906e8299c99653e2558c618a48bd",

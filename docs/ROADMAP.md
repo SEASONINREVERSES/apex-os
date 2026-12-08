@@ -26,8 +26,8 @@ This roadmap records verified milestones through **Milestone 30.1 (`v0.4.1`, Int
 | **M33** | `0.4.4` *(held at `0.4.1`)* | GDI/USER and software display stack | Fast gate + nightly | `M33-T01`–`T12` | **Completed** ([CI Job](https://github.com/SEASONINREVERSES/apex-os/actions/runs/48020320580/job/147319498370)) |
 | **M34** | `0.4.5` *(held at `0.4.1`)* | Storage integration and writable `ext2` (`> 4 GiB` file) | Nightly (+ fast gate) | `M34-T01`–`T11` | **Verified** (`0b322de`, CI `35/2/0`, `3m 51s`) |
 | **M35** | `0.4.6` *(held at `0.4.1`)* | Runtime, loader, configuration contracts | Fast gate + nightly | `M35-T01`–`T10` | **Verified** (`67c851b`, CI `36/2/0`, `4m 35s`) |
-| **M36** | `0.4.7` *(held at `0.4.1`)* | Network driver path and application sockets | Nightly (+ fast gate) | `M36-T01`–`T10` | **In progress** *(offline `61/61` host/ASan/UBSan + `<4 KiB` stack + ELF + `6/6` verifier PASS; live CI pending push)* |
-| **M37** | `0.4.8` | Basic full-duplex audio | Nightly (+ fast gate) | `M37-T01`–`T10` | Planned |
+| **M36** | `0.4.7` *(held at `0.4.1`)* | Network driver path and application sockets | Nightly (+ fast gate) | `M36-T01`–`T10` | **Verified** (`6167ae8`, CI `37/2/0`, `5m 5s`) |
+| **M37** | `0.4.8` *(held at `0.4.1`)* | Basic full-duplex audio | Nightly (+ fast gate) | `M37-T01`–`T10` | **In progress** *(offline `41/41` host/ASan/UBSan + `<4 KiB` stack + ELF + `6/6` verifier PASS; live CI pending push)* |
 | **M38** | `0.4.9` | Exercised Wine DLL integration (`>= 2` DLLs) | Nightly (+ fast gate) | `M38-T01`–`T08` | Planned |
 | **M39** | `0.4.10` | Qualified Windows-targeted Qt Widgets application | Nightly (+ fast gate) | `M39-T01`–`T08` | Planned |
 | **M40** | `0.4.11` | Installation engine and independent installed boot | Nightly (+ fast gate) | `M40-T01`–`T10` | Planned |

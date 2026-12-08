@@ -22,7 +22,8 @@ HOST_M33TEST  := $(HOST_DIR)/host_m33test
 HOST_M34TEST  := $(HOST_DIR)/host_m34test
 HOST_M35TEST  := $(HOST_DIR)/host_m35test
 HOST_M36TEST  := $(HOST_DIR)/host_m36test
-HOST_TOOLS    := $(HOST_MKHIVE) $(HOST_TJFUTIL) $(HOST_SEHTEST) $(HOST_SPECGEN) $(HOST_APEXTEST) $(HOST_LDRTEST) $(HOST_K32TEST) $(HOST_W32TEST) $(HOST_COMPAT15D) $(HOST_M32TEST) $(HOST_M33TEST) $(HOST_M34TEST) $(HOST_M35TEST) $(HOST_M36TEST)
+HOST_M37TEST  := $(HOST_DIR)/host_m37test
+HOST_TOOLS    := $(HOST_MKHIVE) $(HOST_TJFUTIL) $(HOST_SEHTEST) $(HOST_SPECGEN) $(HOST_APEXTEST) $(HOST_LDRTEST) $(HOST_K32TEST) $(HOST_W32TEST) $(HOST_COMPAT15D) $(HOST_M32TEST) $(HOST_M33TEST) $(HOST_M34TEST) $(HOST_M35TEST) $(HOST_M36TEST) $(HOST_M37TEST)
 
 ifeq ($(RELAY),1)
 SPECGEN_RELAY_FLAG := --relay
@@ -122,6 +123,11 @@ $(HOST_M36TEST): tools/host_m36test.c net/tcpip/net_stack_m36.c public/include/a
 	$(HOST_CC) $(HOST_CFLAGS) -DAPEX_HOST_BUILD tools/host_m36test.c net/tcpip/net_stack_m36.c -o $@
 	@echo "[HOST STAGE 1 OK] Built native host_m36test (M36 Network Driver & Application Sockets)"
 
+$(HOST_M37TEST): tools/host_m37test.c drivers/audio/ac97_audio.c public/include/apex_audio_m37.h
+	@mkdir -p $(HOST_DIR)
+	$(HOST_CC) $(HOST_CFLAGS) -DAPEX_HOST_BUILD tools/host_m37test.c drivers/audio/ac97_audio.c -o $@
+	@echo "[HOST STAGE 1 OK] Built native host_m37test (M37 Full-Duplex AC'97 Audio & PCM Mixer)"
+
 host-check: $(HOST_TOOLS)
 	$(HOST_TJFUTIL) --self-test
 	$(HOST_SEHTEST)
@@ -135,6 +141,7 @@ host-check: $(HOST_TOOLS)
 	$(HOST_M34TEST)
 	$(HOST_M35TEST)
 	$(HOST_M36TEST)
+	$(HOST_M37TEST)
 	python3 tools/stage_compat_runtime.py --manifest mergedcomponents/wine_tier_manifest.inf --out-json build/compat_stage_manifest.json --out-header build/generated/apex_compat_manifest.h
 
 
@@ -381,6 +388,8 @@ C_SRCS := \
     net/tcpip/tcpip.c \
     net/tcpip/net_stack_m36.c \
     net/tcpip/m36_selftest.c \
+    drivers/audio/ac97_audio.c \
+    drivers/audio/m37_selftest.c \
     termsrv/session.c \
     base/ntos/init/main64.c
 

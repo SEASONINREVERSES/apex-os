@@ -2610,6 +2610,77 @@ M36_EOF
     return 0
 }
 
+verify_m37_log() {
+    local log_file="${1:-}"
+    if [ ! -f "${log_file}" ]; then
+        echo "[VERIFY_QEMU_M37] FAIL: log file not found: ${log_file}" >&2
+        return 1
+    fi
+    local bad
+    for bad in '[M37_AUDIO_FAIL]' 'BugCheck' 'KERNEL PANIC' 'leaks=1'; do
+        if grep -Fq "${bad}" "${log_file}"; then
+            echo "[VERIFY_QEMU_M37] FAIL: forbidden marker '${bad}' in log" >&2
+            return 1
+        fi
+    done
+    local m
+    for m in \
+        "[M37] Running AC'97 full-duplex audio & PCM mixer self-test..." \
+        '[M37_AUDIO_PASS] ac97=OK fmt=OK mix=OK out=OK in=OK duplex=OK vol=OK xrun=OK reset=OK leaks=0'
+    do
+        if ! grep -Fq "${m}" "${log_file}"; then
+            echo "[VERIFY_QEMU_M37] FAIL: missing required marker: ${m}" >&2
+            return 1
+        fi
+    done
+    return 0
+}
+
+run_m37_self_test() {
+    local input_log="${1:-}"
+    local tmpdir
+    tmpdir="$(mktemp -d)"
+    trap 'rm -rf "${tmpdir}"' RETURN
+    local good_log="${input_log}"
+    if [ -z "${good_log}" ] || [ ! -f "${good_log}" ]; then
+        good_log="${tmpdir}/good_m37.log"
+        cat > "${good_log}" << 'M37_EOF'
+[M37] Running AC'97 full-duplex audio & PCM mixer self-test...
+[M37_AUDIO_PASS] ac97=OK fmt=OK mix=OK out=OK in=OK duplex=OK vol=OK xrun=OK reset=OK leaks=0
+M37_EOF
+    fi
+    if ! verify_m37_log "${good_log}"; then
+        echo "[HARNESS_SELF_TEST_M37] FAIL: valid baseline M37 log rejected" >&2
+        return 1
+    fi
+    grep -Fv '[M37_AUDIO_PASS]' "${good_log}" > "${tmpdir}/m1.log"
+    if verify_m37_log "${tmpdir}/m1.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M37] FAIL: missing [M37_AUDIO_PASS] not rejected" >&2; return 1
+    fi
+    sed 's/duplex=OK/duplex=FAIL/' "${good_log}" > "${tmpdir}/m2.log"
+    if verify_m37_log "${tmpdir}/m2.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M37] FAIL: duplex=FAIL not rejected" >&2; return 1
+    fi
+    sed 's/mix=OK/mix=FAIL/' "${good_log}" > "${tmpdir}/m3.log"
+    if verify_m37_log "${tmpdir}/m3.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M37] FAIL: mix=FAIL not rejected" >&2; return 1
+    fi
+    sed 's/xrun=OK/xrun=FAIL/' "${good_log}" > "${tmpdir}/m4.log"
+    if verify_m37_log "${tmpdir}/m4.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M37] FAIL: xrun=FAIL not rejected" >&2; return 1
+    fi
+    sed 's/leaks=0/leaks=1/' "${good_log}" > "${tmpdir}/m5.log"
+    if verify_m37_log "${tmpdir}/m5.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M37] FAIL: leaks=1 not rejected" >&2; return 1
+    fi
+    { cat "${good_log}"; echo "[M37_AUDIO_FAIL] injected audio failure"; } > "${tmpdir}/m6.log"
+    if verify_m37_log "${tmpdir}/m6.log" 2>/dev/null; then
+        echo "[HARNESS_SELF_TEST_M37] FAIL: [M37_AUDIO_FAIL] not rejected" >&2; return 1
+    fi
+    echo "[HARNESS_SELF_TEST_M37] PASS (6/6 negative M37 log mutations rejected)"
+    return 0
+}
+
 case "${1:-}" in
     --self-test)
         run_self_test "${2:-}"
@@ -2737,8 +2808,15 @@ case "${1:-}" in
     --m36-self-test)
         run_m36_self_test "${2:-}"
         ;;
+    --m37)
+        verify_m37_log "${2:-}"
+        echo "[VERIFY_QEMU_M37] PASS: all required Milestone 37 audio markers verified"
+        ;;
+    --m37-self-test)
+        run_m37_self_test "${2:-}"
+        ;;
     "")
-        echo "Usage: $0 [--self-test|--i386|--i386-self-test|--i386-pae-no-nx|--i386-no-pae|--m20|--m20-self-test|--m21|--m21-self-test|--m23|--m23-self-test|--m24|--m24-self-test|--m25|--m25-self-test|--m26|--m26-self-test|--m27|--m27-self-test|--m28|--m28-self-test|--m29|--m29-self-test|--m30|--m30-self-test|--m32|--m32-self-test|--m33|--m33-self-test|--m34|--m34-self-test|--m35|--m35-self-test|--m36|--m36-self-test] <qemu_serial.log>" >&2
+        echo "Usage: $0 [--self-test|--i386|--i386-self-test|--i386-pae-no-nx|--i386-no-pae|--m20|--m20-self-test|--m21|--m21-self-test|--m23|--m23-self-test|--m24|--m24-self-test|--m25|--m25-self-test|--m26|--m26-self-test|--m27|--m27-self-test|--m28|--m28-self-test|--m29|--m29-self-test|--m30|--m30-self-test|--m32|--m32-self-test|--m33|--m33-self-test|--m34|--m34-self-test|--m35|--m35-self-test|--m36|--m36-self-test|--m37|--m37-self-test] <qemu_serial.log>" >&2
         exit 2
         ;;
     *)
