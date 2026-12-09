@@ -2,6 +2,17 @@
 #include "apex_types.h"
 #include "apex_ob.h"
 #include "apex_io.h"
+#include "apex_drv.h"
+#include "apex_gdi_user.h"
+#include "apex_ext2.h"
+#include "apex_rt_cfg.h"
+#include "apex_net_m36.h"
+#include "apex_audio_m37.h"
+#include "apex_wine_m38.h"
+#include "apex_qt_m39.h"
+#include "apex_exfat.h"
+#include "apex_install.h"
+#include "apex_gui_installer.h"
 #include "apex_cm.h"
 #include "apex_lpc.h"
 #include "apex_se.h"
@@ -18,6 +29,7 @@
 #include "apex_win32k.h"
 #include "apex_theme.h"
 #include "apex_oobe.h"
+#include "apex_apps.h"
 #include "arch/amd64/apex_arch64.h"
 #include "native_pe64_image.h"
 #include "preempt64_test_image.h"
@@ -29,12 +41,142 @@ extern void     Ke64YieldToNextThread(void);
 extern void     Ke64DumpThreads(void);
 extern uint64_t Mm64CreateAddressSpace(void);
 
+typedef enum _APEX_BOOT_MODE64 {
+    APEX_BOOT_TEST    = 0,
+    APEX_BOOT_RELEASE = 1,
+    APEX_BOOT_DIAG    = 2
+} APEX_BOOT_MODE64;
+
+static APEX_BOOT_MODE64 g_BootMode64 = APEX_BOOT_TEST;
+static char             g_BootCmdline64[256];
+static ULONG            g_ReleaseMissingCount64 = 0U;
+
 static int str_eq(const char *a, const char *b) {
     while (*a && *b) {
         if (*a != *b) return 0;
         a++; b++;
     }
     return (*a == '\0' && *b == '\0');
+}
+
+static BOOLEAN cmdline_has_token(const char *cmd, const char *tok) {
+    if (!cmd || !tok || !tok[0]) return FALSE;
+    size_t tlen = 0;
+    while (tok[tlen]) tlen++;
+    const char *p = cmd;
+    while (*p) {
+        while (*p == ' ' || *p == '\t') p++;
+        if (!*p) break;
+        const char *start = p;
+        while (*p && *p != ' ' && *p != '\t') p++;
+        size_t len = (size_t)(p - start);
+        if (len == tlen) {
+            BOOLEAN match = TRUE;
+            for (size_t i = 0; i < tlen; ++i) {
+                if (start[i] != tok[i]) { match = FALSE; break; }
+            }
+            if (match) return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+static void parse_multiboot_cmdline64(uint64_t multiboot_magic, uint64_t mbi_phys) {
+    g_BootCmdline64[0] = '\0';
+    g_BootMode64 = APEX_BOOT_TEST;
+    if (multiboot_magic != 0x2BADB002ULL) return;
+    if (mbi_phys < 0x1000ULL || mbi_phys > 0x3FFF0000ULL) return;
+
+    const volatile uint32_t *mbi = (const volatile uint32_t *)(uintptr_t)(0xFFFF800000000000ULL + mbi_phys);
+    uint32_t flags = mbi[0];
+    if ((flags & (1U << 2)) == 0U) return;
+
+    uint32_t cmd_phys = mbi[4]; /* Multiboot v1 cmdline field at offset +16 */
+    if (cmd_phys < 0x1000U || cmd_phys > 0x3FFF0000U) return;
+
+    const volatile char *src = (const volatile char *)(uintptr_t)(0xFFFF800000000000ULL + (uint64_t)cmd_phys);
+    size_t n = 0;
+    while (n + 1 < sizeof(g_BootCmdline64)) {
+        char c = src[n];
+        if (c == '\0') break;
+        g_BootCmdline64[n++] = c;
+    }
+    g_BootCmdline64[n] = '\0';
+
+    if (cmdline_has_token(g_BootCmdline64, "apex_mode=release")) {
+        g_BootMode64 = APEX_BOOT_RELEASE;
+    } else if (cmdline_has_token(g_BootCmdline64, "apex_mode=diag")) {
+        g_BootMode64 = APEX_BOOT_DIAG;
+    } else {
+        g_BootMode64 = APEX_BOOT_TEST;
+    }
+}
+
+static PCSTR boot_mode_name64(APEX_BOOT_MODE64 m) {
+    if (m == APEX_BOOT_RELEASE) return "release";
+    if (m == APEX_BOOT_DIAG)    return "diag";
+    return "test";
+}
+
+static ULONG verify_release_runtime_files64(void) {
+    static const PCSTR kReq[10] = {
+        "\\APEX\\SYSTEM.HIV",
+        "\\APEX\\KERNEL32.DLL",
+        "\\APEX\\MSVCRT.DLL",
+        "\\APEX\\USER32.DLL",
+        "\\APEX\\GDI32.DLL",
+        "\\APEX\\EXTM28.EXE",
+        "\\APEX\\MD2HTML.EXE",
+        "\\APEX\\MINIGZIP.EXE",
+        "\\APEX\\XXD.EXE",
+        "\\APEX\\M27DOC.MD"
+    };
+    if (!Fat32IsMounted()) {
+        Hal64Puts("[RELEASE64] MISSING disk=FAT32_NOT_MOUNTED\n");
+        Hal64Puts("[RELEASE64] RUNTIME_CHECK ok=0/10 missing=10\n");
+        g_ReleaseMissingCount64 = 10U;
+        ShellSetRuntimeMissingCount(10U);
+        return 10U;
+    }
+    ULONG ok = 0U;
+    ULONG missing = 0U;
+    for (ULONG i = 0U; i < 10U; ++i) {
+        uint8_t *buf = NULL;
+        SIZE_T   sz  = 0U;
+        if (NT_SUCCESS(Fat32ReadWholeFile(kReq[i], &buf, &sz)) && buf && sz > 0U) {
+            ExFreePoolWithTag(buf, FAT_POOL_TAG);
+            ok++;
+        } else {
+            if (buf) ExFreePoolWithTag(buf, FAT_POOL_TAG);
+            Hal64Puts("[RELEASE64] MISSING path=");
+            Hal64Puts(kReq[i]);
+            Hal64Puts("\n");
+            missing++;
+        }
+    }
+    Hal64Puts("[RELEASE64] RUNTIME_CHECK ok=");
+    Hal64PrintDec(ok);
+    Hal64Puts("/10 missing=");
+    Hal64PrintDec(missing);
+    Hal64Puts("\n");
+    g_ReleaseMissingCount64 = missing;
+    ShellSetRuntimeMissingCount(missing);
+    return missing;
+}
+
+static void mount_hive_readonly64(void) {
+    uint8_t *hiv_buf = NULL;
+    SIZE_T   hiv_sz  = 0U;
+    if (NT_SUCCESS(Fat32ReadWholeFile("\\APEX\\SYSTEM.HIV", &hiv_buf, &hiv_sz))) {
+        if (NT_SUCCESS(CmLoadHiveFromBuffer(hiv_buf, hiv_sz))) {
+            Hal64Puts("[CM64] Mounted \\APEX\\SYSTEM.HIV from FAT32 disk.\n");
+        } else {
+            Hal64Puts("[RELEASE64] WARN: failed to parse \\APEX\\SYSTEM.HIV\n");
+        }
+        ExFreePoolWithTag(hiv_buf, FAT_POOL_TAG);
+    } else {
+        Hal64Puts("[RELEASE64] MISSING path=\\APEX\\SYSTEM.HIV\n");
+    }
 }
 
 static NTSTATUS launch_disk_pe64_ex(PCSTR path, NTSTATUS *out_exit) {
@@ -60,6 +202,73 @@ static NTSTATUS launch_disk_pe64_ex(PCSTR path, NTSTATUS *out_exit) {
 
 static void launch_disk_pe64(PCSTR path) {
     (void)launch_disk_pe64_ex(path, NULL);
+}
+
+static NTSTATUS shell_launch_external_pe64(PCSTR path, NTSTATUS *out_exit, BOOLEAN *out_clean) {
+    Hal64Puts("[SHELL_LAUNCH] path=");
+    Hal64Puts(path);
+    Hal64Puts("\n");
+
+    Ps2FlushKeyQueue();
+    Ps2FlushMouseQueue();
+
+    uint64_t pg_before = Mm64GetActivePages();
+    ULONG    wn_before = Win32kGetActiveWindowCount();
+    uint32_t f0 = 0U, p0 = 0U, pr0 = 0U;
+    Ps64QueryResourceCounts(&f0, &p0, &pr0);
+    uint32_t s0  = Ps64QueryActiveSyncCount();
+    uint32_t fn0 = Ps64QueryActiveFindCount();
+
+    NTSTATUS ex_st = STATUS_UNSUCCESSFUL;
+    NTSTATUS run_st = launch_disk_pe64_ex(path, &ex_st);
+
+    uint64_t pg_after = Mm64GetActivePages();
+    ULONG    wn_after = Win32kGetActiveWindowCount();
+    uint32_t f1 = 0U, p1 = 0U, pr1 = 0U;
+    Ps64QueryResourceCounts(&f1, &p1, &pr1);
+    uint32_t s1  = Ps64QueryActiveSyncCount();
+    uint32_t fn1 = Ps64QueryActiveFindCount();
+
+    uint64_t pg_delta = (pg_after >= pg_before) ? (pg_after - pg_before) : (pg_before - pg_after);
+    BOOLEAN base_clean = (pg_after == pg_before && wn_after == wn_before &&
+                          f1 == f0 && p1 == p0 && pr1 == pr0 && s1 == s0 && fn1 == fn0);
+
+    if (!NT_SUCCESS(run_st)) {
+        if (out_exit)  *out_exit  = run_st;
+        if (out_clean) *out_clean = base_clean;
+        Hal64Puts("[SHELL_LAUNCH_ERR] path=");
+        Hal64Puts(path);
+        Hal64Puts(" status=");
+        Hal64PrintHex((uint64_t)(uint32_t)run_st);
+        Hal64Puts(base_clean ? " leaks=0\n" : " leaks=1\n");
+        return run_st;
+    }
+
+    uint32_t lk_w = 0U, lk_b = 0U, lk_d = 0U, lk_bm = 0U, lk_rg = 0U;
+    Win32k64QueryLastProcessGdiLeaks(&lk_w, &lk_b, &lk_d, &lk_bm, &lk_rg);
+    BOOLEAN clean = (base_clean && ex_st == STATUS_SUCCESS &&
+                     lk_w == 0U && lk_b == 0U && lk_d == 0U && lk_bm == 0U && lk_rg == 0U);
+    if (out_exit)  *out_exit  = ex_st;
+    if (out_clean) *out_clean = clean;
+
+    Hal64Puts("[SHELL_RETURN] path=");
+    Hal64Puts(path);
+    Hal64Puts(" exit="); Hal64PrintHex((uint64_t)(uint32_t)ex_st);
+    Hal64Puts(" win="); Hal64PrintDec(lk_w);
+    Hal64Puts(" brush="); Hal64PrintDec(lk_b);
+    Hal64Puts(" dc="); Hal64PrintDec(lk_d);
+    Hal64Puts(" bmp="); Hal64PrintDec(lk_bm);
+    Hal64Puts(" rgn="); Hal64PrintDec(lk_rg);
+    Hal64Puts(" files="); Hal64PrintDec(f1 - f0);
+    Hal64Puts(" finds="); Hal64PrintDec(fn1 - fn0);
+    Hal64Puts(" pipes="); Hal64PrintDec(p1 - p0);
+    Hal64Puts(" procs="); Hal64PrintDec(pr1 - pr0);
+    Hal64Puts(" sync="); Hal64PrintDec(s1 - s0);
+    Hal64Puts(" pg_delta="); Hal64PrintDec(pg_delta);
+    Hal64Puts(" wnd_cnt="); Hal64PrintDec(wn_before);
+    Hal64Puts("->"); Hal64PrintDec(wn_after);
+    Hal64Puts(clean ? " clean=1\n" : " clean=0\n");
+    return run_st;
 }
 
 static void build_ring3_test_pe64(uint8_t buf[1024], const uint8_t *code, SIZE_T code_len) {
@@ -1068,6 +1277,162 @@ static void mount_hive_and_exec_disk64(void) {
                 r2 = STATUS_UNSUCCESSFUL;
             }
         }
+        uint8_t *m24_raw = NULL;
+        SIZE_T m24_sz = 0;
+        if (NT_SUCCESS(Fat32ReadWholeFile("\\APEX\\EXTM24.EXE", &m24_raw, &m24_sz))) {
+            ExFreePoolWithTag(m24_raw, FAT_POOL_TAG);
+            uint64_t m24_pages_before = Mm64GetActivePages();
+            NTSTATUS m24_ex = STATUS_UNSUCCESSFUL;
+            NTSTATUS m24_r  = launch_disk_pe64_ex("\\APEX\\EXTM24.EXE", &m24_ex);
+            uint64_t m24_pages_after = Mm64GetActivePages();
+            uint32_t m24_files = 0U, m24_pipes = 0U, m24_procs = 0U;
+            Ps64QueryResourceCounts(&m24_files, &m24_pipes, &m24_procs);
+            uint32_t m24_sync = Ps64QueryActiveSyncCount();
+            if (NT_SUCCESS(m24_r) && m24_ex == STATUS_SUCCESS &&
+                m24_pages_before == m24_pages_after &&
+                m24_sync == 0U && m24_files == 0U && m24_pipes == 0U && m24_procs == 0U) {
+                Hal64Puts("[EXTM24_64] Blocking sync & stdin/stdout/stderr redirection PASS (0 leaked sync, 0 leaked pipes, 0 leaked pages)\n");
+            } else {
+                Hal64Puts("[EXTM24_64] Blocking sync & stdin/stdout/stderr redirection FAIL (pages ");
+                Hal64PrintDec(m24_pages_before);
+                Hal64Puts("->");
+                Hal64PrintDec(m24_pages_after);
+                Hal64Puts(" sync=");
+                Hal64PrintDec(m24_sync);
+                Hal64Puts(" pipes=");
+                Hal64PrintDec(m24_pipes);
+                Hal64Puts(" files=");
+                Hal64PrintDec(m24_files);
+                Hal64Puts(" procs=");
+                Hal64PrintDec(m24_procs);
+                Hal64Puts(")\n");
+                r2 = STATUS_UNSUCCESSFUL;
+            }
+        }
+        uint8_t *m25_raw = NULL;
+        SIZE_T m25_sz = 0;
+        if (NT_SUCCESS(Fat32ReadWholeFile("\\APEX\\EXTM25.EXE", &m25_raw, &m25_sz))) {
+            ExFreePoolWithTag(m25_raw, FAT_POOL_TAG);
+            uint8_t *m25_probe = NULL;
+            SIZE_T m25_probe_sz = 0;
+            BOOLEAN m25_persist = FALSE;
+            if (NT_SUCCESS(Fat32ReadWholeFile("\\WORK\\PERSIST.BIN", &m25_probe, &m25_probe_sz))) {
+                ExFreePoolWithTag(m25_probe, FAT_POOL_TAG);
+                m25_persist = TRUE;
+            }
+            uint64_t m25_pages_before = Mm64GetActivePages();
+            NTSTATUS m25_ex = STATUS_UNSUCCESSFUL;
+            NTSTATUS m25_r;
+            if (m25_persist) {
+                uint8_t *pe_buf = NULL;
+                SIZE_T pe_sz = 0;
+                m25_r = Fat32ReadWholeFile("\\APEX\\EXTM25.EXE", &pe_buf, &pe_sz);
+                if (NT_SUCCESS(m25_r)) {
+                    m25_r = Ps64RunNativePeImageEx(pe_buf, pe_sz, "EXTM25.EXE",
+                                                   "\\APEX\\EXTM25.EXE --verify-persist", &m25_ex);
+                    ExFreePoolWithTag(pe_buf, FAT_POOL_TAG);
+                }
+            } else {
+                m25_r = launch_disk_pe64_ex("\\APEX\\EXTM25.EXE", &m25_ex);
+            }
+            uint64_t m25_pages_after = Mm64GetActivePages();
+            uint32_t m25_files = 0U, m25_pipes = 0U, m25_procs = 0U;
+            Ps64QueryResourceCounts(&m25_files, &m25_pipes, &m25_procs);
+            uint32_t m25_sync  = Ps64QueryActiveSyncCount();
+            uint32_t m25_finds = Ps64QueryActiveFindCount();
+            if (NT_SUCCESS(m25_r) && m25_ex == STATUS_SUCCESS &&
+                m25_pages_before == m25_pages_after &&
+                m25_files == 0U && m25_finds == 0U && m25_pipes == 0U &&
+                m25_procs == 0U && m25_sync == 0U) {
+                if (m25_persist) {
+                    Hal64Puts("[EXTM25_64] Fresh-boot FAT32 namespace persistence PASS (0 leaked finds, 0 leaked files, 0 leaked pages)\n");
+                } else {
+                    Hal64Puts("[EXTM25_64] FAT32 namespace & CRT file operations PASS (0 leaked finds, 0 leaked files, 0 leaked pages)\n");
+                }
+            } else {
+                Hal64Puts("[EXTM25_64] FAT32 namespace & CRT file operations FAIL (pages ");
+                Hal64PrintDec(m25_pages_before);
+                Hal64Puts("->");
+                Hal64PrintDec(m25_pages_after);
+                Hal64Puts(" files="); Hal64PrintDec(m25_files);
+                Hal64Puts(" finds="); Hal64PrintDec(m25_finds);
+                Hal64Puts(" pipes="); Hal64PrintDec(m25_pipes);
+                Hal64Puts(" procs="); Hal64PrintDec(m25_procs);
+                Hal64Puts(" sync=");  Hal64PrintDec(m25_sync);
+                Hal64Puts(")\n");
+                r2 = STATUS_UNSUCCESSFUL;
+            }
+        }
+        /* Milestone 27: Third-party unmodified C utility suite (EXTM27.EXE) */
+        BOOLEAN m27_ready = TRUE;
+        static const char *const m27_req_bins[4] = {
+            "\\APEX\\EXTM27.EXE",
+            "\\APEX\\MINIGZIP.EXE",
+            "\\APEX\\MD2HTML.EXE",
+            "\\APEX\\XXD.EXE"
+        };
+        for (uint32_t m27_i = 0U; m27_i < 4U; ++m27_i) {
+            uint8_t *m27_p = NULL;
+            SIZE_T m27_psz = 0;
+            if (NT_SUCCESS(Fat32ReadWholeFile(m27_req_bins[m27_i], &m27_p, &m27_psz))) {
+                ExFreePoolWithTag(m27_p, FAT_POOL_TAG);
+            } else {
+                m27_ready = FALSE;
+                break;
+            }
+        }
+        if (m27_ready) {
+            uint8_t *m27_probe = NULL;
+            SIZE_T m27_probe_sz = 0;
+            BOOLEAN m27_persist = FALSE;
+            if (NT_SUCCESS(Fat32ReadWholeFile("\\M27\\MANIFEST.TXT", &m27_probe, &m27_probe_sz))) {
+                ExFreePoolWithTag(m27_probe, FAT_POOL_TAG);
+                m27_persist = TRUE;
+            }
+            uint64_t m27_pages_before = Mm64GetActivePages();
+            NTSTATUS m27_ex = STATUS_UNSUCCESSFUL;
+            NTSTATUS m27_r;
+            if (m27_persist) {
+                uint8_t *pe_buf = NULL;
+                SIZE_T pe_sz = 0;
+                m27_r = Fat32ReadWholeFile("\\APEX\\EXTM27.EXE", &pe_buf, &pe_sz);
+                if (NT_SUCCESS(m27_r)) {
+                    m27_r = Ps64RunNativePeImageEx(pe_buf, pe_sz, "EXTM27.EXE",
+                                                   "\\APEX\\EXTM27.EXE --verify-persist", &m27_ex);
+                    ExFreePoolWithTag(pe_buf, FAT_POOL_TAG);
+                }
+            } else {
+                m27_r = launch_disk_pe64_ex("\\APEX\\EXTM27.EXE", &m27_ex);
+            }
+            uint64_t m27_pages_after = Mm64GetActivePages();
+            uint32_t m27_files = 0U, m27_pipes = 0U, m27_procs = 0U;
+            Ps64QueryResourceCounts(&m27_files, &m27_pipes, &m27_procs);
+            uint32_t m27_sync  = Ps64QueryActiveSyncCount();
+            uint32_t m27_finds = Ps64QueryActiveFindCount();
+            if (NT_SUCCESS(m27_r) && m27_ex == STATUS_SUCCESS &&
+                m27_pages_before == m27_pages_after &&
+                m27_files == 0U && m27_finds == 0U && m27_pipes == 0U &&
+                m27_procs == 0U && m27_sync == 0U) {
+                if (m27_persist) {
+                    Hal64Puts("[EXTM27_64] Fresh-boot third-party utility persistence PASS (0 leaked finds, 0 leaked files, 0 leaked pages)\n");
+                } else {
+                    Hal64Puts("[EXTM27_64] Third-party utilities (md2html/minigzip/xxd) PASS (0 leaked finds, 0 leaked files, 0 leaked pipes, 0 leaked procs, 0 leaked sync, 0 leaked pages)\n");
+                }
+            } else {
+                Hal64Puts("[EXTM27_64] Third-party utilities FAIL (st=");
+                Hal64PrintDec((uint64_t)(uint32_t)m27_r);
+                Hal64Puts(" ex="); Hal64PrintDec((uint64_t)(uint32_t)m27_ex);
+                Hal64Puts(" pages "); Hal64PrintDec(m27_pages_before);
+                Hal64Puts("->"); Hal64PrintDec(m27_pages_after);
+                Hal64Puts(" files="); Hal64PrintDec(m27_files);
+                Hal64Puts(" finds="); Hal64PrintDec(m27_finds);
+                Hal64Puts(" pipes="); Hal64PrintDec(m27_pipes);
+                Hal64Puts(" procs="); Hal64PrintDec(m27_procs);
+                Hal64Puts(" sync=");  Hal64PrintDec(m27_sync);
+                Hal64Puts(")\n");
+                r2 = STATUS_UNSUCCESSFUL;
+            }
+        }
     }
     uint64_t pages_after = Mm64GetActivePages();
 
@@ -1081,7 +1446,18 @@ static void mount_hive_and_exec_disk64(void) {
     BOOLEAN adv_ok  = run_adversarial_sweep_tests64();
     Hal64InitPicAndPit(200U);
     BOOLEAN preempt_ok = Ps64RunPreemptiveTest64(g_Preempt64TestBin, sizeof(g_Preempt64TestBin));
-    BOOLEAN sec_ok  = (exit_ok && wx_ok && prot_ok && rb_ok && deps_ok && adv_ok && preempt_ok);
+    BOOLEAN m32_ok  = NT_SUCCESS(M32RunKernelSelfTest());
+    BOOLEAN m33_ok  = NT_SUCCESS(M33RunKernelSelfTest());
+    BOOLEAN m34_ok  = M34RunKernelSelfTest();
+    BOOLEAN m35_ok  = M35RunKernelSelfTest();
+    BOOLEAN m36_ok  = M36RunKernelSelfTest();
+    BOOLEAN m37_ok  = M37RunKernelSelfTest();
+    BOOLEAN m38_ok  = M38RunKernelSelfTest();
+    BOOLEAN m39_ok  = M39RunKernelSelfTest();
+    BOOLEAN m40_ok  = M40RunKernelSelfTest();
+    BOOLEAN m41_ok  = M41RunKernelSelfTest();
+    BOOLEAN m42_ok  = M42RunKernelSelfTest();
+    BOOLEAN sec_ok  = (exit_ok && wx_ok && prot_ok && rb_ok && deps_ok && adv_ok && preempt_ok && m32_ok && m33_ok && m34_ok && m35_ok && m36_ok && m37_ok && m38_ok && m39_ok && m40_ok && m41_ok && m42_ok);
     if (!NT_SUCCESS(r1) || ex1 != STATUS_SUCCESS) sec_ok = FALSE;
     /* Assert exact hardware fault vector, error-code bits, RIP, and CR2 for all 3 fixtures */
     if (!NT_SUCCESS(rf_null) || fex_null != STATUS_ACCESS_VIOLATION ||
@@ -1140,9 +1516,56 @@ static void run_prompt64(void) {
         if (len == 0) continue;
         if (str_eq(line, "help")) {
             Hal64Puts("Commands:\n");
-            Hal64Puts("  Apps   : cmd, guiapp, gui (OOBE+Desktop), oobe, splash, theme\n");
-            Hal64Puts("  Core   : mem, kpcr, threads, ob, lpc, scm, win32k, setup, shutdown, reboot\n");
+            Hal64Puts("  Apps   : cmd, guiapp, gui-release, gui (regression), splash, theme\n");
+            Hal64Puts("  Info   : version, clock, release-check, oobe (prototype), setup (dry-run)\n");
+            Hal64Puts("  Core   : mem, kpcr, threads, ob, lpc, scm, win32k, shutdown, reboot\n");
             Hal64Puts("  Server : io, disk, ls, reg, sec-test, tjf-test, net, ping, eventlog, sessions\n");
+        } else if (str_eq(line, "version")) {
+            Hal64Puts("Apex OS v" APEX_VERSION_STRING " (" APEX_PREVIEW_LABEL ") mode=");
+            Hal64Puts(boot_mode_name64(g_BootMode64));
+            Hal64Puts("\n");
+        } else if (str_eq(line, "clock")) {
+            static const char *kDays[7] = { "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat" };
+            APEX_RTC_TIME rtc;
+            HalReadRtcTime(&rtc);
+            if (rtc.Valid) {
+                char buf[36];
+                buf[0]  = (char)('0' + ((rtc.Year / 1000U) % 10U));
+                buf[1]  = (char)('0' + ((rtc.Year / 100U)  % 10U));
+                buf[2]  = (char)('0' + ((rtc.Year / 10U)   % 10U));
+                buf[3]  = (char)('0' + (rtc.Year % 10U));
+                buf[4]  = '-';
+                buf[5]  = (char)('0' + (rtc.Month / 10U));
+                buf[6]  = (char)('0' + (rtc.Month % 10U));
+                buf[7]  = '-';
+                buf[8]  = (char)('0' + (rtc.Day / 10U));
+                buf[9]  = (char)('0' + (rtc.Day % 10U));
+                buf[10] = ' ';
+                buf[11] = (char)('0' + (rtc.Hour / 10U));
+                buf[12] = (char)('0' + (rtc.Hour % 10U));
+                buf[13] = ':';
+                buf[14] = (char)('0' + (rtc.Minute / 10U));
+                buf[15] = (char)('0' + (rtc.Minute % 10U));
+                buf[16] = ':';
+                buf[17] = (char)('0' + (rtc.Second / 10U));
+                buf[18] = (char)('0' + (rtc.Second % 10U));
+                buf[19] = '\0';
+                Hal64Puts("[CLOCK] ");
+                Hal64Puts(buf);
+                Hal64Puts(" UTC (");
+                Hal64Puts(kDays[rtc.Weekday % 7U]);
+                Hal64Puts(")\n");
+            } else {
+                Hal64Puts("[CLOCK] RTC read unavailable\n");
+            }
+        } else if (str_eq(line, "release-check")) {
+            (void)verify_release_runtime_files64();
+        } else if (str_eq(line, "gui-release")) {
+            ShellSetReleaseMode(TRUE);
+            ShellRunInteractiveDesktop();
+            if (!ShellGetLastExitClean()) {
+                g_BootAllTestsPass64 = FALSE;
+            }
         } else if (str_eq(line, "cmd")) {
             launch_disk_pe64("\\APEX\\CMD.EXE");
         } else if (str_eq(line, "guiapp")) {
@@ -1179,10 +1602,224 @@ static void run_prompt64(void) {
                     g_BootAllTestsPass64 = FALSE;
                 }
             }
+        } else if (str_eq(line, "extm21")) {
+            if (!VideoGetModeInfo()->HardwareBacked) {
+                Hal64Puts("[EXTM21_64] FAIL: BGA hardware framebuffer not active (launch with -vga std)\n");
+                g_BootAllTestsPass64 = FALSE;
+            } else {
+                uint64_t pg_before = Mm64GetActivePages();
+                ULONG    wn_before = Win32kGetActiveWindowCount();
+                uint32_t f_before = 0, pi_before = 0, pr_before = 0;
+                Ps64QueryResourceCounts(&f_before, &pi_before, &pr_before);
+                NTSTATUS m21_ex = STATUS_UNSUCCESSFUL;
+                NTSTATUS m21_r  = launch_disk_pe64_ex("\\APEX\\EXTM21.EXE", &m21_ex);
+                uint32_t lk_w = 0, lk_b = 0, lk_d = 0;
+                Win32k64QueryLastProcessLeaks(&lk_w, &lk_b, &lk_d);
+                uint32_t f_after = 0, pi_after = 0, pr_after = 0;
+                Ps64QueryResourceCounts(&f_after, &pi_after, &pr_after);
+                uint64_t pg_after = Mm64GetActivePages();
+                ULONG    wn_after = Win32kGetActiveWindowCount();
+                if (NT_SUCCESS(m21_r) && m21_ex == STATUS_SUCCESS &&
+                    lk_w == 0U && lk_b == 0U && lk_d == 0U &&
+                    wn_after == wn_before &&
+                    f_after == f_before && pi_after == pi_before && pr_after == pr_before &&
+                    pg_after == pg_before) {
+                    Hal64Puts("[EXTM21_64] Integrated XXD+FAT32+GUI workflow PASS (0 leaked windows, 0 leaked gdi, 0 leaked handles, 0 leaked pages)\n");
+                } else {
+                    Hal64Puts("[EXTM21_64] FAIL (st=");
+                    Hal64PrintHex((uint64_t)(uint32_t)m21_r);
+                    Hal64Puts(" ex="); Hal64PrintHex((uint64_t)(uint32_t)m21_ex);
+                    Hal64Puts(" win="); Hal64PrintDec(lk_w);
+                    Hal64Puts(" brush="); Hal64PrintDec(lk_b);
+                    Hal64Puts(" dc="); Hal64PrintDec(lk_d);
+                    Hal64Puts(" f="); Hal64PrintDec(f_before); Hal64Puts("->"); Hal64PrintDec(f_after);
+                    Hal64Puts(" p="); Hal64PrintDec(pi_before); Hal64Puts("->"); Hal64PrintDec(pi_after);
+                    Hal64Puts(" pr="); Hal64PrintDec(pr_before); Hal64Puts("->"); Hal64PrintDec(pr_after);
+                    Hal64Puts(" pg="); Hal64PrintDec(pg_before); Hal64Puts("->"); Hal64PrintDec(pg_after);
+                    Hal64Puts(")\n");
+                    g_BootAllTestsPass64 = FALSE;
+                }
+            }
+        } else if (str_eq(line, "extm21-verify")) {
+            uint64_t pg_before = Mm64GetActivePages();
+            uint32_t f_before = 0, pi_before = 0, pr_before = 0;
+            Ps64QueryResourceCounts(&f_before, &pi_before, &pr_before);
+            uint8_t *pe_buf = NULL;
+            SIZE_T   pe_sz  = 0;
+            NTSTATUS m21_ex = STATUS_UNSUCCESSFUL;
+            NTSTATUS m21_r  = Fat32ReadWholeFile("\\APEX\\EXTM21.EXE", &pe_buf, &pe_sz);
+            if (NT_SUCCESS(m21_r)) {
+                m21_r = Ps64RunNativePeImageEx(pe_buf, pe_sz, "EXTM21.EXE",
+                                               "\\APEX\\EXTM21.EXE --verify-persist", &m21_ex);
+                ExFreePoolWithTag(pe_buf, FAT_POOL_TAG);
+            }
+            uint32_t f_after = 0, pi_after = 0, pr_after = 0;
+            Ps64QueryResourceCounts(&f_after, &pi_after, &pr_after);
+            uint64_t pg_after = Mm64GetActivePages();
+            if (NT_SUCCESS(m21_r) && m21_ex == STATUS_SUCCESS &&
+                f_after == f_before && pi_after == pi_before && pr_after == pr_before &&
+                pg_after == pg_before) {
+                Hal64Puts("[EXTM21_64] Fresh-boot XXD workflow persistence PASS (0 leaked handles, 0 leaked pages)\n");
+            } else {
+                Hal64Puts("[EXTM21_64] FAIL persist (st=");
+                Hal64PrintHex((uint64_t)(uint32_t)m21_r);
+                Hal64Puts(" ex="); Hal64PrintHex((uint64_t)(uint32_t)m21_ex);
+                Hal64Puts(" f="); Hal64PrintDec(f_before); Hal64Puts("->"); Hal64PrintDec(f_after);
+                Hal64Puts(" pg="); Hal64PrintDec(pg_before); Hal64Puts("->"); Hal64PrintDec(pg_after);
+                Hal64Puts(")\n");
+                g_BootAllTestsPass64 = FALSE;
+            }
+        } else if (str_eq(line, "extm23")) {
+            if (!VideoGetModeInfo()->HardwareBacked) {
+                Hal64Puts("[EXTM23_64] FAIL: BGA hardware framebuffer not active (launch with -vga std)\n");
+                g_BootAllTestsPass64 = FALSE;
+            } else {
+                Ps2FlushKeyQueue();
+                Ps2ResetMousePosition(400, 300);
+                uint64_t pg_before = Mm64GetActivePages();
+                ULONG    wn_before = Win32kGetActiveWindowCount();
+                NTSTATUS m23_ex = STATUS_UNSUCCESSFUL;
+                NTSTATUS m23_r  = launch_disk_pe64_ex("\\APEX\\EXTM23.EXE", &m23_ex);
+                uint32_t lk_w = 0, lk_b = 0, lk_d = 0;
+                Win32k64QueryLastProcessLeaks(&lk_w, &lk_b, &lk_d);
+                uint64_t pg_after = Mm64GetActivePages();
+                ULONG    wn_after = Win32kGetActiveWindowCount();
+                if (NT_SUCCESS(m23_r) && m23_ex == STATUS_SUCCESS &&
+                    lk_w == 0U && lk_b == 0U && lk_d == 0U &&
+                    wn_after == wn_before && pg_after == pg_before) {
+                    Hal64Puts("[EXTM23_64] Interactive GUI input & routing PASS (0 leaked windows, 0 leaked gdi, 0 leaked pages)\n");
+                } else {
+                    Hal64Puts("[EXTM23_64] FAIL (st=");
+                    Hal64PrintHex((uint64_t)(uint32_t)m23_r);
+                    Hal64Puts(" ex="); Hal64PrintHex((uint64_t)(uint32_t)m23_ex);
+                    Hal64Puts(" win="); Hal64PrintDec(lk_w);
+                    Hal64Puts(" brush="); Hal64PrintDec(lk_b);
+                    Hal64Puts(" dc="); Hal64PrintDec(lk_d);
+                    Hal64Puts(" wnd_cnt="); Hal64PrintDec(wn_before);
+                    Hal64Puts("->"); Hal64PrintDec(wn_after);
+                    Hal64Puts(" pg="); Hal64PrintDec(pg_before);
+                    Hal64Puts("->"); Hal64PrintDec(pg_after);
+                    Hal64Puts(")\n");
+                    g_BootAllTestsPass64 = FALSE;
+                }
+            }
+        } else if (str_eq(line, "extm26")) {
+            if (!VideoGetModeInfo()->HardwareBacked) {
+                Hal64Puts("[EXTM26_64] FAIL: BGA hardware framebuffer not active (launch with -vga std)\n");
+                g_BootAllTestsPass64 = FALSE;
+            } else {
+                Ps2FlushKeyQueue();
+                Ps2FlushMouseQueue();
+                Ps2ResetMousePosition(400, 300);
+                uint64_t pg_before = Mm64GetActivePages();
+                ULONG    wn_before = Win32kGetActiveWindowCount();
+                NTSTATUS m26_ex = STATUS_UNSUCCESSFUL;
+                NTSTATUS m26_r  = launch_disk_pe64_ex("\\APEX\\EXTM26.EXE", &m26_ex);
+                uint32_t lk_w = 0, lk_b = 0, lk_d = 0, lk_bm = 0, lk_rg = 0;
+                Win32k64QueryLastProcessGdiLeaks(&lk_w, &lk_b, &lk_d, &lk_bm, &lk_rg);
+                uint64_t pg_after = Mm64GetActivePages();
+                ULONG    wn_after = Win32kGetActiveWindowCount();
+                if (NT_SUCCESS(m26_r) && m26_ex == STATUS_SUCCESS &&
+                    lk_w == 0U && lk_b == 0U && lk_d == 0U && lk_bm == 0U && lk_rg == 0U &&
+                    wn_after == wn_before && pg_after == pg_before) {
+                    Hal64Puts("[EXTM26_64] Bitmap GUI & reusable controls PASS (0 leaked windows, 0 leaked brushes, 0 leaked dcs, 0 leaked bitmaps, 0 leaked rgns, 0 leaked pages)\n");
+                } else {
+                    Hal64Puts("[EXTM26_64] FAIL (st=");
+                    Hal64PrintHex((uint64_t)(uint32_t)m26_r);
+                    Hal64Puts(" ex="); Hal64PrintHex((uint64_t)(uint32_t)m26_ex);
+                    Hal64Puts(" win="); Hal64PrintDec(lk_w);
+                    Hal64Puts(" brush="); Hal64PrintDec(lk_b);
+                    Hal64Puts(" dc="); Hal64PrintDec(lk_d);
+                    Hal64Puts(" bmp="); Hal64PrintDec(lk_bm);
+                    Hal64Puts(" rgn="); Hal64PrintDec(lk_rg);
+                    Hal64Puts(" wnd_cnt="); Hal64PrintDec(wn_before);
+                    Hal64Puts("->"); Hal64PrintDec(wn_after);
+                    Hal64Puts(" pg="); Hal64PrintDec(pg_before);
+                    Hal64Puts("->"); Hal64PrintDec(pg_after);
+                    Hal64Puts(")\n");
+                    g_BootAllTestsPass64 = FALSE;
+                }
+            }
+        } else if (str_eq(line, "extm29")) {
+            uint64_t pg_before = Mm64GetActivePages();
+            ULONG    wn_before = Win32kGetActiveWindowCount();
+            NTSTATUS m29_ex = STATUS_UNSUCCESSFUL;
+            NTSTATUS m29_r  = launch_disk_pe64_ex("\\APEX\\EXTM29.EXE", &m29_ex);
+            uint32_t lk_w = 0, lk_b = 0, lk_d = 0, lk_bm = 0, lk_rg = 0;
+            Win32k64QueryLastProcessGdiLeaks(&lk_w, &lk_b, &lk_d, &lk_bm, &lk_rg);
+            uint32_t m29_files = 0U, m29_pipes = 0U, m29_procs = 0U;
+            Ps64QueryResourceCounts(&m29_files, &m29_pipes, &m29_procs);
+            uint32_t m29_sync  = Ps64QueryActiveSyncCount();
+            uint32_t m29_finds = Ps64QueryActiveFindCount();
+            uint64_t pg_after  = Mm64GetActivePages();
+            ULONG    wn_after  = Win32kGetActiveWindowCount();
+            if (NT_SUCCESS(m29_r) && m29_ex == STATUS_SUCCESS &&
+                lk_w == 0U && lk_b == 0U && lk_d == 0U && lk_bm == 0U && lk_rg == 0U &&
+                m29_files == 0U && m29_finds == 0U && m29_pipes == 0U &&
+                m29_procs == 0U && m29_sync == 0U &&
+                wn_after == wn_before && pg_after == pg_before) {
+                Hal64Puts("[EXTM29_64] Release hardening PASS (0 leaked windows, 0 leaked brushes, 0 leaked dcs, 0 leaked bitmaps, 0 leaked rgns, 0 leaked files, 0 leaked finds, 0 leaked pipes, 0 leaked procs, 0 leaked sync, 0 leaked pages)\n");
+            } else {
+                Hal64Puts("[EXTM29_64] FAIL (st=");
+                Hal64PrintHex((uint64_t)(uint32_t)m29_r);
+                Hal64Puts(" ex="); Hal64PrintHex((uint64_t)(uint32_t)m29_ex);
+                Hal64Puts(" win="); Hal64PrintDec(lk_w);
+                Hal64Puts(" brush="); Hal64PrintDec(lk_b);
+                Hal64Puts(" dc="); Hal64PrintDec(lk_d);
+                Hal64Puts(" bmp="); Hal64PrintDec(lk_bm);
+                Hal64Puts(" rgn="); Hal64PrintDec(lk_rg);
+                Hal64Puts(" files="); Hal64PrintDec(m29_files);
+                Hal64Puts(" finds="); Hal64PrintDec(m29_finds);
+                Hal64Puts(" pipes="); Hal64PrintDec(m29_pipes);
+                Hal64Puts(" procs="); Hal64PrintDec(m29_procs);
+                Hal64Puts(" sync="); Hal64PrintDec(m29_sync);
+                Hal64Puts(" wnd_cnt="); Hal64PrintDec(wn_before);
+                Hal64Puts("->"); Hal64PrintDec(wn_after);
+                Hal64Puts(" pg="); Hal64PrintDec(pg_before);
+                Hal64Puts("->"); Hal64PrintDec(pg_after);
+                Hal64Puts(")\n");
+                g_BootAllTestsPass64 = FALSE;
+            }
+        } else if (str_eq(line, "extm29-persist")) {
+            uint64_t pg_before = Mm64GetActivePages();
+            ULONG    wn_before = Win32kGetActiveWindowCount();
+            NTSTATUS m29_ex = STATUS_UNSUCCESSFUL;
+            uint8_t *pe_buf = NULL;
+            SIZE_T   pe_sz  = 0U;
+            NTSTATUS m29_r  = Fat32ReadWholeFile("\\APEX\\EXTM29.EXE", &pe_buf, &pe_sz);
+            if (NT_SUCCESS(m29_r)) {
+                m29_r = Ps64RunNativePeImageEx(pe_buf, pe_sz, "EXTM29.EXE",
+                                               "\\APEX\\EXTM29.EXE --verify-persist", &m29_ex);
+                ExFreePoolWithTag(pe_buf, FAT_POOL_TAG);
+            }
+            uint32_t m29_files = 0U, m29_pipes = 0U, m29_procs = 0U;
+            Ps64QueryResourceCounts(&m29_files, &m29_pipes, &m29_procs);
+            uint32_t m29_sync  = Ps64QueryActiveSyncCount();
+            uint32_t m29_finds = Ps64QueryActiveFindCount();
+            uint64_t pg_after  = Mm64GetActivePages();
+            ULONG    wn_after  = Win32kGetActiveWindowCount();
+            if (NT_SUCCESS(m29_r) && m29_ex == STATUS_SUCCESS &&
+                m29_files == 0U && m29_finds == 0U && m29_pipes == 0U &&
+                m29_procs == 0U && m29_sync == 0U &&
+                wn_after == wn_before && pg_after == pg_before) {
+                Hal64Puts("[EXTM29_64] Fresh-boot sentinel persistence PASS (0 leaked files, 0 leaked finds, 0 leaked pipes, 0 leaked procs, 0 leaked sync, 0 leaked pages)\n");
+            } else {
+                Hal64Puts("[EXTM29_64] FAIL persist (st=");
+                Hal64PrintHex((uint64_t)(uint32_t)m29_r);
+                Hal64Puts(" ex="); Hal64PrintHex((uint64_t)(uint32_t)m29_ex);
+                Hal64Puts(" pg="); Hal64PrintDec(pg_before);
+                Hal64Puts("->"); Hal64PrintDec(pg_after);
+                Hal64Puts(")\n");
+                g_BootAllTestsPass64 = FALSE;
+            }
         } else if (str_eq(line, "win32hello")) {
             launch_disk_pe64("\\APEX\\WIN32HEL.EXE");
         } else if (str_eq(line, "gui")) {
+            ShellSetReleaseMode(FALSE);
             ShellRunInteractiveDesktop();
+            if (!ShellGetLastExitClean()) {
+                g_BootAllTestsPass64 = FALSE;
+            }
         } else if (str_eq(line, "oobe")) {
             OobeRunGraphicalSetup();
         } else if (str_eq(line, "splash")) {
@@ -1208,6 +1845,31 @@ static void run_prompt64(void) {
             ObDumpNamespace();
         } else if (str_eq(line, "io")) {
             IoDumpDriversAndDevices();
+        } else if (str_eq(line, "pci")) {
+            PciEnumerateBus();
+            PciDumpDevices();
+        } else if (str_eq(line, "m32-test")) {
+            M32RunKernelSelfTest();
+        } else if (str_eq(line, "m33-test")) {
+            M33RunKernelSelfTest();
+        } else if (str_eq(line, "m34-test")) {
+            M34RunKernelSelfTest();
+        } else if (str_eq(line, "m35-test")) {
+            M35RunKernelSelfTest();
+        } else if (str_eq(line, "m36-test")) {
+            M36RunKernelSelfTest();
+        } else if (str_eq(line, "m37-test")) {
+            M37RunKernelSelfTest();
+        } else if (str_eq(line, "m38-test")) {
+            M38RunKernelSelfTest();
+        } else if (str_eq(line, "m39-test")) {
+            M39RunKernelSelfTest();
+        } else if (str_eq(line, "m40-test")) {
+            M40RunKernelSelfTest();
+        } else if (str_eq(line, "m41-test")) {
+            M41RunKernelSelfTest();
+        } else if (str_eq(line, "m42-test")) {
+            M42RunKernelSelfTest();
         } else if (str_eq(line, "disk")) {
             AtaDumpDiskInfo();
         } else if (str_eq(line, "ls")) {
@@ -1262,14 +1924,19 @@ static void run_prompt64(void) {
 }
 
 void KiSystemStartup64(uint64_t multiboot_magic, uint64_t mbi_phys, uint64_t kernel_stack_top) {
-    (void)mbi_phys;
+    parse_multiboot_cmdline64(multiboot_magic, mbi_phys);
     Hal64InitSerial();
     Hal64Puts("\n============================================================\n");
-    Hal64Puts("  Auberon-OS (Phase 8 amd64 Graphical Server)\n");
-    Hal64Puts("  64-bit Long Mode | BGA 800x600x32 | Ring 3 CMD & GUIAPP\n");
+    Hal64Puts("  Apex OS v" APEX_VERSION_STRING " (" APEX_PREVIEW_LABEL ")\n");
+    Hal64Puts("  64-bit Long Mode | BGA 800x600x32 | Writable FAT32\n");
     Hal64Puts("============================================================\n");
     if (multiboot_magic == 0x2BADB002ULL) {
         Hal64Puts("[BOOT64] Multiboot v1 -> 4-level PML4 Long Mode verified.\n");
+    }
+    if (g_BootMode64 != APEX_BOOT_TEST) {
+        Hal64Puts("[RELEASE64] BOOT_MODE=");
+        Hal64Puts(boot_mode_name64(g_BootMode64));
+        Hal64Puts(" version=" APEX_VERSION_STRING "\n");
     }
 
     KiInitializeArch64(kernel_stack_top);
@@ -1291,6 +1958,7 @@ void KiSystemStartup64(uint64_t multiboot_magic, uint64_t mbi_phys, uint64_t ker
     LdrInitialize();
     K32Initialize();
     IoInitializeManager();
+    KiInitializeInterruptAndDpcSubsystem();
     CmInitializeRegistry();
     LpcInitialize();
     EventLogInitialize();
@@ -1301,23 +1969,61 @@ void KiSystemStartup64(uint64_t multiboot_magic, uint64_t mbi_phys, uint64_t ker
 
     Ke64YieldToNextThread();
 
-    if (NT_SUCCESS(AtaDriverEntry()) && NT_SUCCESS(Fat32DriverEntry())) {
-        mount_hive_and_exec_disk64();
+    BOOLEAN disk_ok = (NT_SUCCESS(AtaDriverEntry()) && NT_SUCCESS(Fat32DriverEntry()));
+    if (g_BootMode64 == APEX_BOOT_TEST) {
+        if (disk_ok) {
+            mount_hive_and_exec_disk64();
+        } else {
+            NTSTATUS exit_st = STATUS_UNSUCCESSFUL;
+            Ps64RunNativePeImage(g_NativePe64Image, sizeof(g_NativePe64Image), "native_hello64.exe", &exit_st);
+        }
     } else {
-        NTSTATUS exit_st = STATUS_UNSUCCESSFUL;
-        Ps64RunNativePeImage(g_NativePe64Image, sizeof(g_NativePe64Image), "native_hello64.exe", &exit_st);
+        /* Non-destructive boot: mount hive and verify required runtime files read-only. */
+        if (disk_ok) {
+            mount_hive_readonly64();
+        } else {
+            Hal64Puts("[RELEASE64] WARN: ATA/FAT32 disk not mounted; attach the v" APEX_VERSION_STRING " working disk image.\n");
+        }
+        ULONG miss_cnt = verify_release_runtime_files64();
+        g_BootAllTestsPass64 = (BOOLEAN)(disk_ok && miss_cnt == 0U);
+        Hal64InitPicAndPit(200U);
     }
 
-    /* Phase 8: BGA 800x600x32 Video Miniport, PS/2 Input, win32k.sys & SCM on amd64 */
+    /* BGA 800x600x32 Video Miniport, PS/2 Input, win32k.sys & SCM on amd64 */
     if (NT_SUCCESS(VideoMiniportInitialize(800U, 600U))) {
         Hal64Puts("[VIDEO64] BGA 800x600x32 linear framebuffer mapped at 0xFFFF900000000000.\n");
+    } else if (g_BootMode64 == APEX_BOOT_RELEASE) {
+        Hal64Puts("[RELEASE64] VIDEO_FALLBACK=headless (boot with -vga std for desktop)\n");
     }
     Ps2InitializeInput(800U, 600U);
     Win32kInitialize();
     Win32SubsysInitialize();
     CompatNetRegInitialize();
     ScmInitializeServices();
+    ShellRegisterExternalLauncher(shell_launch_external_pe64);
 
+    if (g_BootMode64 == APEX_BOOT_RELEASE) {
+        ShellSetReleaseMode(TRUE);
+        if (VideoGetModeInfo()->HardwareBacked) {
+            Win32kShowSplashScreen();
+            Win32kCompositeDesktop();
+            ShellRunInteractiveDesktop();
+            if (!ShellGetLastExitClean()) {
+                g_BootAllTestsPass64 = FALSE;
+            }
+        }
+        Hal64Puts("[RELEASE64] SERIAL_FALLBACK_READY\n");
+        run_prompt64();
+    } else if (g_BootMode64 == APEX_BOOT_DIAG) {
+        ShellSetReleaseMode(TRUE);
+        if (VideoGetModeInfo()->HardwareBacked) {
+            Win32kShowSplashScreen();
+        }
+        Hal64Puts("[RELEASE64] DIAGNOSTIC_SHELL_READY version=" APEX_VERSION_STRING "\n");
+        run_prompt64();
+    }
+
+    ShellSetReleaseMode(FALSE);
     if (VideoGetModeInfo()->HardwareBacked) {
         Win32kShowSplashScreen();
         Win32kCompositeDesktop();
