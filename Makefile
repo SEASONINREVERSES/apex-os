@@ -3,7 +3,7 @@
 # Stage 1: Native host tools (build/host/*) sharing freestanding C libraries
 # Stage 2: Target OS binaries (ARCH=i386 | ARCH=amd64) using Stage 1 host tools
 
-ARCH      ?= amd64
+ARCH      ?= i386
 TOOLCHAIN ?= gcc
 RELAY     ?= 0
 
@@ -17,18 +17,7 @@ HOST_LDRTEST  := $(HOST_DIR)/host_ldrtest
 HOST_K32TEST  := $(HOST_DIR)/host_k32test
 HOST_W32TEST  := $(HOST_DIR)/host_w32test
 HOST_COMPAT15D := $(HOST_DIR)/host_compat15d
-HOST_M32TEST  := $(HOST_DIR)/host_m32test
-HOST_M33TEST  := $(HOST_DIR)/host_m33test
-HOST_M34TEST  := $(HOST_DIR)/host_m34test
-HOST_M35TEST  := $(HOST_DIR)/host_m35test
-HOST_M36TEST  := $(HOST_DIR)/host_m36test
-HOST_M37TEST  := $(HOST_DIR)/host_m37test
-HOST_M38TEST  := $(HOST_DIR)/host_m38test
-HOST_M39TEST  := $(HOST_DIR)/host_m39test
-HOST_M40TEST  := $(HOST_DIR)/host_m40test
-HOST_M41TEST  := $(HOST_DIR)/host_m41test
-HOST_M42TEST  := $(HOST_DIR)/host_m42test
-HOST_TOOLS    := $(HOST_MKHIVE) $(HOST_TJFUTIL) $(HOST_SEHTEST) $(HOST_SPECGEN) $(HOST_APEXTEST) $(HOST_LDRTEST) $(HOST_K32TEST) $(HOST_W32TEST) $(HOST_COMPAT15D) $(HOST_M32TEST) $(HOST_M33TEST) $(HOST_M34TEST) $(HOST_M35TEST) $(HOST_M36TEST) $(HOST_M37TEST) $(HOST_M38TEST) $(HOST_M39TEST) $(HOST_M40TEST) $(HOST_M41TEST) $(HOST_M42TEST)
+HOST_TOOLS    := $(HOST_MKHIVE) $(HOST_TJFUTIL) $(HOST_SEHTEST) $(HOST_SPECGEN) $(HOST_APEXTEST) $(HOST_LDRTEST) $(HOST_K32TEST) $(HOST_W32TEST) $(HOST_COMPAT15D)
 
 ifeq ($(RELAY),1)
 SPECGEN_RELAY_FLAG := --relay
@@ -99,65 +88,6 @@ $(HOST_COMPAT15D): tools/host_compat15d.c lib/apex_compat/compat_net_reg.c lib/a
 	$(HOST_CC) $(HOST_CFLAGS) -DAPEX_HOST_BUILD tools/host_compat15d.c lib/apex_compat/compat_net_reg.c lib/apex_win32/win32_subsys.c lib/apex_k32/k32.c lib/apex_ldr/ldr.c -o $@
 	@echo "[HOST STAGE 1 OK] Built native host_compat15d (Phase 15D End-to-End Compat Harness)"
 
-$(HOST_DIR)/ros_null_host.o: third_party/imported/ros-null-drv/null.c public/include/ddk/wdm.h public/include/apex_drv.h
-	@mkdir -p $(HOST_DIR)
-	$(HOST_CC) $(HOST_CFLAGS) -DAPEX_HOST_BUILD -fshort-wchar -Ipublic/include/ddk -DDriverEntry=RosNullDriverEntry -Wno-unused-parameter -c $< -o $@
-
-$(HOST_M32TEST): tools/host_m32test.c base/ntos/ob/ob.c base/ntos/io/io.c base/ntos/io/io_irq_dpc.c base/ntos/io/io_mdl.c drivers/bus/pci_bus.c base/ntos/mm/amd64/mm_dma64.c $(HOST_DIR)/ros_null_host.o public/include/apex_drv.h
-	@mkdir -p $(HOST_DIR)
-	$(HOST_CC) $(HOST_CFLAGS) -DAPEX_HOST_BUILD tools/host_m32test.c base/ntos/ob/ob.c base/ntos/io/io.c base/ntos/io/io_irq_dpc.c base/ntos/io/io_mdl.c drivers/bus/pci_bus.c base/ntos/mm/amd64/mm_dma64.c $(HOST_DIR)/ros_null_host.o -o $@
-	@echo "[HOST STAGE 1 OK] Built native host_m32test (M32 NT Driver Foundation + ReactOS null.c)"
-
-$(HOST_M33TEST): tools/host_m33test.c windows/core/gdi_surf.c windows/core/user_wm.c public/include/apex_gdi_user.h
-	@mkdir -p $(HOST_DIR)
-	$(HOST_CC) $(HOST_CFLAGS) -DAPEX_HOST_BUILD tools/host_m33test.c windows/core/gdi_surf.c windows/core/user_wm.c -o $@
-	@echo "[HOST STAGE 1 OK] Built native host_m33test (M33 GDI/USER & Software Display Foundation)"
-
-$(HOST_M34TEST): tools/host_m34test.c drivers/fs/ext2.c public/include/apex_ext2.h
-	@mkdir -p $(HOST_DIR)
-	$(HOST_CC) $(HOST_CFLAGS) -DAPEX_HOST_BUILD tools/host_m34test.c drivers/fs/ext2.c -o $@
-	@echo "[HOST STAGE 1 OK] Built native host_m34test (M34 Storage & Writable ext2 >4GiB)"
-
-$(HOST_M35TEST): tools/host_m35test.c lib/apex_rt/rt_cfg.c lib/apex_ldr/ldr.c public/include/apex_rt_cfg.h
-	@mkdir -p $(HOST_DIR)
-	$(HOST_CC) $(HOST_CFLAGS) -DAPEX_HOST_BUILD tools/host_m35test.c lib/apex_rt/rt_cfg.c lib/apex_ldr/ldr.c -o $@
-	@echo "[HOST STAGE 1 OK] Built native host_m35test (M35 Runtime, Loader & Config Contracts)"
-
-$(HOST_M36TEST): tools/host_m36test.c net/tcpip/net_stack_m36.c public/include/apex_net_m36.h
-	@mkdir -p $(HOST_DIR)
-	$(HOST_CC) $(HOST_CFLAGS) -DAPEX_HOST_BUILD tools/host_m36test.c net/tcpip/net_stack_m36.c -o $@
-	@echo "[HOST STAGE 1 OK] Built native host_m36test (M36 Network Driver & Application Sockets)"
-
-$(HOST_M37TEST): tools/host_m37test.c drivers/audio/ac97_audio.c public/include/apex_audio_m37.h
-	@mkdir -p $(HOST_DIR)
-	$(HOST_CC) $(HOST_CFLAGS) -DAPEX_HOST_BUILD tools/host_m37test.c drivers/audio/ac97_audio.c -o $@
-	@echo "[HOST STAGE 1 OK] Built native host_m37test (M37 Full-Duplex AC'97 Audio & PCM Mixer)"
-
-$(HOST_M38TEST): tools/host_m38test.c lib/apex_compat/wine_dll_m38.c public/include/apex_wine_m38.h
-	@mkdir -p $(HOST_DIR)
-	$(HOST_CC) $(HOST_CFLAGS) -DAPEX_HOST_BUILD tools/host_m38test.c lib/apex_compat/wine_dll_m38.c -o $@
-	@echo "[HOST STAGE 1 OK] Built native host_m38test (M38 Wine DLL Integration & Qualification)"
-
-$(HOST_M39TEST): tools/host_m39test.c lib/apex_compat/qt_widgets_m39.c lib/apex_compat/wine_dll_m38.c windows/core/gdi_surf.c windows/core/user_wm.c drivers/fs/ext2.c public/include/apex_qt_m39.h
-	@mkdir -p $(HOST_DIR)
-	$(HOST_CC) $(HOST_CFLAGS) -DAPEX_HOST_BUILD tools/host_m39test.c lib/apex_compat/qt_widgets_m39.c lib/apex_compat/wine_dll_m38.c windows/core/gdi_surf.c windows/core/user_wm.c drivers/fs/ext2.c -o $@
-	@echo "[HOST STAGE 1 OK] Built native host_m39test (M39 Qt Widgets & qwindows Qualification)"
-
-$(HOST_M40TEST): tools/host_m40test.c drivers/fs/exfat.c public/include/apex_exfat.h
-	@mkdir -p $(HOST_DIR)
-	$(HOST_CC) $(HOST_CFLAGS) -DAPEX_HOST_BUILD tools/host_m40test.c drivers/fs/exfat.c -o $@
-	@echo "[HOST STAGE 1 OK] Built native host_m40test (M40 exFAT Volume & Safety Gate)"
-
-$(HOST_M41TEST): tools/host_m41test.c base/setup/install_engine.c base/setup/installer_logo.c drivers/fs/ext2.c drivers/fs/exfat.c public/include/apex_install.h public/include/apex_installer_logo.h
-	@mkdir -p $(HOST_DIR)
-	$(HOST_CC) $(HOST_CFLAGS) -DAPEX_HOST_BUILD tools/host_m41test.c base/setup/install_engine.c base/setup/installer_logo.c drivers/fs/ext2.c drivers/fs/exfat.c -o $@
-	@echo "[HOST STAGE 1 OK] Built native host_m41test (M41 Installation Engine & Independent Boot)"
-
-$(HOST_M42TEST): tools/host_m42test.c base/setup/gui_installer.c base/setup/install_engine.c base/setup/installer_logo.c windows/core/gdi_surf.c windows/core/user_wm.c drivers/fs/ext2.c drivers/fs/exfat.c lib/apex_compat/wine_dll_m38.c lib/apex_compat/qt_widgets_m39.c public/include/apex_gui_installer.h
-	@mkdir -p $(HOST_DIR)
-	$(HOST_CC) $(HOST_CFLAGS) -DAPEX_HOST_BUILD tools/host_m42test.c base/setup/gui_installer.c base/setup/install_engine.c base/setup/installer_logo.c windows/core/gdi_surf.c windows/core/user_wm.c drivers/fs/ext2.c drivers/fs/exfat.c lib/apex_compat/wine_dll_m38.c lib/apex_compat/qt_widgets_m39.c -o $@
-	@echo "[HOST STAGE 1 OK] Built native host_m42test (M42 Graphical Installer & Integrated Acceptance)"
-
 host-check: $(HOST_TOOLS)
 	$(HOST_TJFUTIL) --self-test
 	$(HOST_SEHTEST)
@@ -166,17 +96,6 @@ host-check: $(HOST_TOOLS)
 	$(HOST_K32TEST)
 	$(HOST_W32TEST)
 	$(HOST_COMPAT15D)
-	$(HOST_M32TEST)
-	$(HOST_M33TEST)
-	$(HOST_M34TEST)
-	$(HOST_M35TEST)
-	$(HOST_M36TEST)
-	$(HOST_M37TEST)
-	$(HOST_M38TEST)
-	$(HOST_M39TEST)
-	$(HOST_M40TEST)
-	$(HOST_M41TEST)
-	$(HOST_M42TEST)
 	python3 tools/stage_compat_runtime.py --manifest mergedcomponents/wine_tier_manifest.inf --out-json build/compat_stage_manifest.json --out-header build/generated/apex_compat_manifest.h
 
 
@@ -320,43 +239,17 @@ EXTFAIL_DLL  := $(BUILD_DIR)/EXTFAIL.DLL
 EXTM12_EXE   := $(BUILD_DIR)/EXTM12.EXE
 EXTM17A_DLL  := $(BUILD_DIR)/EXTM17A.DLL
 EXTM17F_DLL  := $(BUILD_DIR)/EXTM17F.DLL
-SHLWAPI_DLL  := $(BUILD_DIR)/SHLWAPI.DLL
-VERSION_DLL  := $(BUILD_DIR)/VERSION.DLL
-QWINDOWS_DLL := $(BUILD_DIR)/QWINDOWS.DLL
-APEXQT_EXE   := $(BUILD_DIR)/APEXQT.EXE
 EXTM17_EXE   := $(BUILD_DIR)/EXTM17.EXE
 EXTM18_EXE   := $(BUILD_DIR)/EXTM18.EXE
 EXTM19_EXE   := $(BUILD_DIR)/EXTM19.EXE
 EXTM19C_EXE  := $(BUILD_DIR)/EXTM19C.EXE
 EXTM20_EXE   := $(BUILD_DIR)/EXTM20.EXE
-EXTM21_EXE   := $(BUILD_DIR)/EXTM21.EXE
-EXTM23_EXE   := $(BUILD_DIR)/EXTM23.EXE
-EXTM24_EXE   := $(BUILD_DIR)/EXTM24.EXE
-EXTM24C_EXE  := $(BUILD_DIR)/EXTM24C.EXE
-EXTM25_EXE   := $(BUILD_DIR)/EXTM25.EXE
-EXTM25C_EXE  := $(BUILD_DIR)/EXTM25C.EXE
-EXTM26_EXE   := $(BUILD_DIR)/EXTM26.EXE
-EXTM27_EXE   := $(BUILD_DIR)/EXTM27.EXE
-EXTM28_EXE   := $(BUILD_DIR)/EXTM28.EXE
-EXTM29_EXE   := $(BUILD_DIR)/EXTM29.EXE
-EXTM29L_EXE  := $(BUILD_DIR)/EXTM29L.EXE
-M27_DOC_FIX  := apps/ext_compat/m27_doc.md
-M27_DATA_FIX := apps/ext_compat/m27_data.bin
-M27_BAD_FIX  := apps/ext_compat/m27_bad.gz
 EXTCKSUM_EXE := $(BUILD_DIR)/EXTCKSUM.EXE
 M13_FIXTURE  := apps/ext_compat/m13_fixture.txt
 XXD_SRC      := third_party/xxd/xxd.c
 XXD_EXE      := $(BUILD_DIR)/XXD.EXE
 M16_FIXTURE  := apps/ext_compat/m16_fixture.txt
 HAVE_XXD_SRC := $(wildcard $(XXD_SRC))
-ZLIB_DIR     := third_party/zlib
-ZLIB_SRCS    := $(addprefix $(ZLIB_DIR)/,test/minigzip.c adler32.c compress.c crc32.c deflate.c gzclose.c gzlib.c gzread.c gzwrite.c infback.c inffast.c inflate.c inftrees.c trees.c uncompr.c zutil.c)
-MINIGZIP_EXE := $(BUILD_DIR)/MINIGZIP.EXE
-HAVE_ZLIB_SRC := $(wildcard $(ZLIB_DIR)/test/minigzip.c)
-MD4C_DIR     := third_party/md4c
-MD4C_SRCS    := $(addprefix $(MD4C_DIR)/,src/md4c.c src/md4c-html.c src/entity.c md2html/cmdline.c md2html/md2html.c)
-MD2HTML_EXE  := $(BUILD_DIR)/MD2HTML.EXE
-HAVE_MD4C_SRC := $(wildcard $(MD4C_DIR)/md2html/md2html.c)
 HAVE_MINGW64 := $(shell command -v x86_64-w64-mingw32-gcc 2>/dev/null)
 SYSTEM_HIV := $(BUILD_DIR)/SYSTEM.HIV
 TJF_IMG    := $(BUILD_DIR)/apex_tjf64.img
@@ -383,12 +276,6 @@ C_SRCS := \
     base/ntos/mm/amd64/vmm64.c \
     base/ntos/ob/ob.c \
     base/ntos/io/io.c \
-    base/ntos/io/io_irq_dpc.c \
-    base/ntos/io/io_mdl.c \
-    base/ntos/io/m32_selftest.c \
-    base/ntos/mm/amd64/mm_dma64.c \
-    drivers/bus/pci_bus.c \
-    third_party/imported/ros-null-drv/null.c \
     base/ntos/cm/cm.c \
     base/ntos/lpc/lpc.c \
     base/ntos/se/se.c \
@@ -399,23 +286,9 @@ C_SRCS := \
     drivers/acpi/acpi_pm.c \
     base/setup/setup_sif.c \
     base/setup/oobe_gui.c \
-    base/setup/installer_logo.c \
-    base/setup/install_engine.c \
-    base/setup/m41_selftest.c \
-    base/setup/gui_installer.c \
-    base/setup/m42_selftest.c \
     drivers/video/bga_fb.c \
     drivers/input/ps2_input.c \
     windows/core/win32k.c \
-    windows/core/gdi_surf.c \
-    windows/core/user_wm.c \
-    windows/core/m33_selftest.c \
-    drivers/fs/ext2.c \
-    drivers/fs/exfat.c \
-    drivers/fs/m40_selftest.c \
-    drivers/fs/m34_selftest.c \
-    lib/apex_rt/rt_cfg.c \
-    lib/apex_rt/m35_selftest.c \
     windows/core/font.c \
     windows/core/icon.c \
     windows/core/theme.c \
@@ -429,17 +302,8 @@ C_SRCS := \
     apps/media_player_app.c \
     apps/games_app.c \
     apps/foss_suite_app.c \
-    apps/clock_app.c \
     net/ndis/ndis.c \
     net/tcpip/tcpip.c \
-    net/tcpip/net_stack_m36.c \
-    net/tcpip/m36_selftest.c \
-    drivers/audio/ac97_audio.c \
-    drivers/audio/m37_selftest.c \
-    lib/apex_compat/wine_dll_m38.c \
-    lib/apex_compat/m38_selftest.c \
-    lib/apex_compat/qt_widgets_m39.c \
-    lib/apex_compat/m39_selftest.c \
     termsrv/session.c \
     base/ntos/init/main64.c
 
@@ -509,7 +373,7 @@ $(K32_BIN): $(K32_ELF)
 	$(OBJCOPY) -O binary $< $@
 
 $(KERNEL32_DLL): $(K32_ELF) $(K32_BIN) tools/mkpe64_dll.py
-	python3 tools/mkpe64_dll.py KERNEL32.DLL $(K32_ELF) $(K32_BIN) $(KERNEL32_DLL) GetStdHandle GetLastError SetLastError GetTickCount64 WriteConsoleA ExitProcess VirtualAlloc VirtualFree VirtualProtect GetProcessHeap HeapCreate HeapDestroy HeapAlloc HeapReAlloc HeapFree LoadLibraryA GetProcAddress FreeLibrary GetModuleHandleA CreateFileA ReadFile WriteFile CloseHandle GetFileType GetCommandLineA InitializeCriticalSection EnterCriticalSection LeaveCriticalSection DeleteCriticalSection GetStartupInfoA GetCurrentProcess GetCurrentProcessId GetCurrentThreadId TerminateProcess GetTickCount GetSystemTimeAsFileTime QueryPerformanceCounter Sleep TlsGetValue SetUnhandledExceptionFilter UnhandledExceptionFilter VirtualQuery RtlAddFunctionTable RtlCaptureContext RtlLookupFunctionEntry RtlVirtualUnwind IsDBCSLeadByteEx MultiByteToWideChar WideCharToMultiByte TlsAlloc TlsFree TlsSetValue GetModuleHandleW GetModuleFileNameA GetModuleFileNameW GetCommandLineW GetEnvironmentStrings GetEnvironmentStringsW FreeEnvironmentStringsA FreeEnvironmentStringsW GetFileSize GetFileSizeEx SetFilePointer SetFilePointerEx GetConsoleMode WriteConsoleW GetACP GetCPInfo IsValidCodePage IsProcessorFeaturePresent EncodePointer DecodePointer RaiseException OutputDebugStringA GetVersion GetVersionExA SetConsoleMode GetConsoleOutputCP CreateThread ExitThread WaitForSingleObject SwitchToThread CreatePipe SetHandleInformation CreateProcessA GetExitCodeProcess WaitForMultipleObjects CreateEventA SetEvent ResetEvent CreateMutexA ReleaseMutex CreateSemaphoreA ReleaseSemaphore SetEndOfFile FlushFileBuffers GetFileAttributesA CreateDirectoryA RemoveDirectoryA DeleteFileA MoveFileA MoveFileExA FindFirstFileA FindNextFileA FindClose GetCurrentDirectoryA SetCurrentDirectoryA GetFullPathNameA
+	python3 tools/mkpe64_dll.py KERNEL32.DLL $(K32_ELF) $(K32_BIN) $(KERNEL32_DLL) GetStdHandle GetLastError SetLastError GetTickCount64 WriteConsoleA ExitProcess VirtualAlloc VirtualFree VirtualProtect GetProcessHeap HeapCreate HeapDestroy HeapAlloc HeapReAlloc HeapFree LoadLibraryA GetProcAddress FreeLibrary GetModuleHandleA CreateFileA ReadFile WriteFile CloseHandle GetFileType GetCommandLineA InitializeCriticalSection EnterCriticalSection LeaveCriticalSection DeleteCriticalSection GetStartupInfoA GetCurrentProcess GetCurrentProcessId GetCurrentThreadId TerminateProcess GetTickCount GetSystemTimeAsFileTime QueryPerformanceCounter Sleep TlsGetValue SetUnhandledExceptionFilter UnhandledExceptionFilter VirtualQuery RtlAddFunctionTable RtlCaptureContext RtlLookupFunctionEntry RtlVirtualUnwind IsDBCSLeadByteEx MultiByteToWideChar WideCharToMultiByte TlsAlloc TlsFree TlsSetValue GetModuleHandleW GetModuleFileNameA GetModuleFileNameW GetCommandLineW GetEnvironmentStrings GetEnvironmentStringsW FreeEnvironmentStringsA FreeEnvironmentStringsW GetFileSize GetFileSizeEx SetFilePointer SetFilePointerEx GetConsoleMode WriteConsoleW GetACP GetCPInfo IsValidCodePage IsProcessorFeaturePresent EncodePointer DecodePointer RaiseException OutputDebugStringA GetVersion GetVersionExA SetConsoleMode GetConsoleOutputCP CreateThread ExitThread WaitForSingleObject SwitchToThread CreatePipe SetHandleInformation CreateProcessA GetExitCodeProcess
 
 $(BUILD_DIR)/base/subsys/win32hello64.o: base/subsys/win32hello64.c
 	@mkdir -p $(dir $@)
@@ -535,7 +399,7 @@ $(MSVCRT_BIN): $(MSVCRT_ELF)
 	$(OBJCOPY) -O binary $< $@
 
 $(MSVCRT_DLL): $(MSVCRT_ELF) $(MSVCRT_BIN) tools/mkpe64_dll.py
-	python3 tools/mkpe64_dll.py --image-base 0x184000000 MSVCRT.DLL $(MSVCRT_ELF) $(MSVCRT_BIN) $(MSVCRT_DLL) _fmode _commode _acmdln __initenv _iob __getmainargs __set_app_type __setusermatherr __lconv_init _initterm _initterm_e _onexit atexit __dllonexit _cexit exit _exit _amsg_exit abort __C_specific_handler __iob_func __acrt_iob_func _lock _unlock signal _set_invalid_parameter_handler __p__fmode __p__commode __p___argc __p___argv __p__acmdln _errno malloc calloc realloc free memcpy memmove memset memcmp strlen strcmp strncmp strcpy strchr strerror putchar fputc fputs puts fwrite fflush vfprintf fprintf printf snprintf sprintf __mb_cur_max ___lc_codepage_func ___mb_cur_max_func _fpreset _c_exit _setmode _fileno localeconv setlocale vsnprintf _vsnprintf _snprintf _vscprintf strnlen wcslen memchr strncpy strcat strrchr strstr mbrtowc wcrtomb _ismbblead raise getenv _matherr fgetc getc _filbuf putc _flsbuf ungetc fgets fread fseek ftell rewind fopen fclose ferror feof clearerr perror setmode fileno _isatty isatty __pctype_func _isctype isupper islower isalpha isdigit isalnum isxdigit isspace isprint toupper tolower strtol strtoul strtoll strtoull atoi atol _open open _close close _read read _write write _lseek lseek _fdopen fdopen _fseeki64 _ftelli64 vprintf vsprintf remove rename _mkdir _rmdir _chdir _getcwd _filelengthi64 _filelength _lseeki64 _get_osfhandle fgetpos fsetpos _lock_file _unlock_file bsearch qsort clock _unlink unlink wcstombs _wopen
+	python3 tools/mkpe64_dll.py --image-base 0x184000000 MSVCRT.DLL $(MSVCRT_ELF) $(MSVCRT_BIN) $(MSVCRT_DLL) _fmode _commode _acmdln __initenv _iob __getmainargs __set_app_type __setusermatherr __lconv_init _initterm _initterm_e _onexit atexit __dllonexit _cexit exit _exit _amsg_exit abort __C_specific_handler __iob_func __acrt_iob_func _lock _unlock signal _set_invalid_parameter_handler __p__fmode __p__commode __p___argc __p___argv __p__acmdln _errno malloc calloc realloc free memcpy memmove memset memcmp strlen strcmp strncmp strcpy strchr strerror putchar fputc fputs puts fwrite fflush vfprintf fprintf printf snprintf sprintf __mb_cur_max ___lc_codepage_func ___mb_cur_max_func _fpreset _c_exit _setmode _fileno localeconv setlocale vsnprintf _vsnprintf _snprintf _vscprintf strnlen wcslen memchr strncpy strcat strrchr strstr mbrtowc wcrtomb _ismbblead raise getenv _matherr fgetc getc _filbuf putc _flsbuf ungetc fgets fread fseek ftell rewind fopen fclose ferror feof clearerr perror setmode fileno _isatty isatty __pctype_func _isctype isupper islower isalpha isdigit isalnum isxdigit isspace isprint toupper tolower strtol strtoul strtoll strtoull atoi atol _open open _close close _read read _write write _lseek lseek _fdopen fdopen _fseeki64 _ftelli64 vprintf vsprintf
 
 $(BUILD_DIR)/base/subsys/user32_pe64.o: base/subsys/user32_pe64.c
 	@mkdir -p $(dir $@)
@@ -548,7 +412,7 @@ $(USER32_BIN): $(USER32_ELF)
 	$(OBJCOPY) -O binary $< $@
 
 $(USER32_DLL): $(USER32_ELF) $(USER32_BIN) tools/mkpe64_dll.py
-	python3 tools/mkpe64_dll.py --image-base 0x188000000 USER32.DLL $(USER32_ELF) $(USER32_BIN) $(USER32_DLL) RegisterClassW RegisterClassExW UnregisterClassW CreateWindowExW DestroyWindow ShowWindow UpdateWindow GetMessageW PeekMessageW TranslateMessage DispatchMessageW DefWindowProcW PostMessageW SendMessageW PostQuitMessage BeginPaint EndPaint InvalidateRect FillRect GetClientRect GetDC ReleaseDC GetSystemMetrics GetWindowLongPtrW SetWindowLongPtrW LoadCursorW LoadIconW GetFocus SetFocus GetActiveWindow WindowFromPoint SetWindowTextW GetWindowTextW GetWindowTextLengthW EnableWindow IsWindowEnabled GetDlgItem GetDlgCtrlID GetParent IsWindow SetCapture ReleaseCapture
+	python3 tools/mkpe64_dll.py --image-base 0x188000000 USER32.DLL $(USER32_ELF) $(USER32_BIN) $(USER32_DLL) RegisterClassW RegisterClassExW UnregisterClassW CreateWindowExW DestroyWindow ShowWindow UpdateWindow GetMessageW PeekMessageW TranslateMessage DispatchMessageW DefWindowProcW PostMessageW SendMessageW PostQuitMessage BeginPaint EndPaint InvalidateRect FillRect GetClientRect GetDC ReleaseDC GetSystemMetrics GetWindowLongPtrW SetWindowLongPtrW LoadCursorW LoadIconW
 
 $(BUILD_DIR)/base/subsys/gdi32_pe64.o: base/subsys/gdi32_pe64.c
 	@mkdir -p $(dir $@)
@@ -561,24 +425,12 @@ $(GDI32_BIN): $(GDI32_ELF)
 	$(OBJCOPY) -O binary $< $@
 
 $(GDI32_DLL): $(GDI32_ELF) $(GDI32_BIN) tools/mkpe64_dll.py
-	python3 tools/mkpe64_dll.py --image-base 0x18A000000 GDI32.DLL $(GDI32_ELF) $(GDI32_BIN) $(GDI32_DLL) CreateSolidBrush DeleteObject GetStockObject SelectObject SetTextColor SetBkColor SetBkMode TextOutW TextOutA PatBlt Rectangle GetDeviceCaps CreateCompatibleDC DeleteDC CreateCompatibleBitmap CreateDIBSection BitBlt CreateRectRgn SelectClipRgn IntersectClipRect GetClipBox GetTextExtentPoint32W
+	python3 tools/mkpe64_dll.py --image-base 0x18A000000 GDI32.DLL $(GDI32_ELF) $(GDI32_BIN) $(GDI32_DLL) CreateSolidBrush DeleteObject GetStockObject SelectObject SetTextColor SetBkColor SetBkMode TextOutW TextOutA PatBlt Rectangle GetDeviceCaps
 
 $(XXD_EXE): $(XXD_SRC)
 	@mkdir -p $(dir $@)
 	x86_64-w64-mingw32-gcc -O2 -DWIN32 $< -o $@
 	@echo "[M16] Exercised PE32+ imports for unmodified XXD.EXE:"
-	x86_64-w64-mingw32-objdump -p $@ | awk '/DLL Name:/ || /^[[:space:]]+[0-9a-fA-F]+[[:space:]]+[0-9a-fA-F]+[[:space:]]+[^0-9]/' || true
-
-$(MINIGZIP_EXE): $(ZLIB_SRCS)
-	@mkdir -p $(dir $@)
-	x86_64-w64-mingw32-gcc -O2 -s -DNDEBUG -DWIN32 -I$(ZLIB_DIR) $(ZLIB_SRCS) -o $@
-	@echo "[M27] Exercised PE32+ imports for unmodified MINIGZIP.EXE (zlib v1.3.2):"
-	x86_64-w64-mingw32-objdump -p $@ | awk '/DLL Name:/ || /^[[:space:]]+[0-9a-fA-F]+[[:space:]]+[0-9a-fA-F]+[[:space:]]+[^0-9]/' || true
-
-$(MD2HTML_EXE): $(MD4C_SRCS)
-	@mkdir -p $(dir $@)
-	x86_64-w64-mingw32-gcc -O2 -s -DNDEBUG -DMD4C_USE_UTF8 -DMD_VERSION_MAJOR=0 -DMD_VERSION_MINOR=6 -DMD_VERSION_RELEASE=0 -I$(MD4C_DIR)/src -I$(MD4C_DIR)/md2html $(MD4C_SRCS) -o $@
-	@echo "[M27] Exercised PE32+ imports for unmodified MD2HTML.EXE (md4c v0.6.0):"
 	x86_64-w64-mingw32-objdump -p $@ | awk '/DLL Name:/ || /^[[:space:]]+[0-9a-fA-F]+[[:space:]]+[0-9a-fA-F]+[[:space:]]+[^0-9]/' || true
 
 $(EXTCKSUM_EXE): apps/ext_compat/ext_cksum.c
@@ -606,22 +458,6 @@ $(EXTM17F_DLL): apps/ext_compat/ext_m17f.c
 	@mkdir -p $(dir $@)
 	x86_64-w64-mingw32-gcc -O2 -shared -nostdlib -fno-builtin -fno-asynchronous-unwind-tables -e DllMain -Wl,--image-base,0x196000000 $< -o $@
 
-$(SHLWAPI_DLL): apps/ext_compat/shlwapi_m38.c lib/apex_compat/wine_dll_m38.c public/include/apex_wine_m38.h
-	@mkdir -p $(dir $@)
-	x86_64-w64-mingw32-gcc -O2 -Ipublic/include -shared -nostdlib -fno-builtin -fno-asynchronous-unwind-tables -e DllMain -Wl,--image-base,0x198000000 $< -o $@
-
-$(VERSION_DLL): apps/ext_compat/version_m38.c lib/apex_compat/wine_dll_m38.c public/include/apex_wine_m38.h
-	@mkdir -p $(dir $@)
-	x86_64-w64-mingw32-gcc -O2 -Ipublic/include -shared -nostdlib -fno-builtin -fno-asynchronous-unwind-tables -e DllMain -Wl,--image-base,0x19A000000 $< -o $@
-
-$(QWINDOWS_DLL): apps/ext_compat/qwindows_m39.c
-	@mkdir -p $(dir $@)
-	x86_64-w64-mingw32-gcc -O2 -shared -nostdlib -fno-builtin -fno-asynchronous-unwind-tables -e DllMain -Wl,--image-base,0x19C000000 $< -o $@
-
-$(APEXQT_EXE): apps/ext_compat/apexqt_m39.c
-	@mkdir -p $(dir $@)
-	x86_64-w64-mingw32-gcc -O2 -std=c11 -nostdlib -fno-builtin -fno-asynchronous-unwind-tables -e WinMainCRTStartup -Wl,--subsystem,windows -Wl,--image-base,0x140000000 $< -lkernel32 -luser32 -lgdi32 -o $@
-
 $(EXTM17_EXE): apps/ext_compat/ext_m17.c
 	@mkdir -p $(dir $@)
 	x86_64-w64-mingw32-gcc -O2 -nostdlib -fno-builtin -fno-asynchronous-unwind-tables -e mainCRTStartup -Wl,--subsystem,console -Wl,--image-base,0x140000000 $< -lkernel32 -o $@
@@ -642,58 +478,13 @@ $(EXTM20_EXE): apps/ext_compat/ext_m20.c
 	@mkdir -p $(dir $@)
 	x86_64-w64-mingw32-gcc -O2 -nostdlib -fno-builtin -fno-asynchronous-unwind-tables -e WinMainCRTStartup -Wl,--subsystem,windows -Wl,--image-base,0x140000000 $< -lkernel32 -luser32 -lgdi32 -o $@
 
-$(EXTM21_EXE): apps/ext_compat/ext_m21.c
-	@mkdir -p $(dir $@)
-	x86_64-w64-mingw32-gcc -O2 -std=c11 -nostdlib -fno-builtin -fno-asynchronous-unwind-tables -e WinMainCRTStartup -Wl,--subsystem,windows -Wl,--image-base,0x140000000 $< -lkernel32 -luser32 -lgdi32 -o $@
-
-$(EXTM23_EXE): apps/ext_compat/ext_m23.c
-	@mkdir -p $(dir $@)
-	x86_64-w64-mingw32-gcc -O2 -std=c11 -nostdlib -fno-builtin -fno-asynchronous-unwind-tables -e WinMainCRTStartup -Wl,--subsystem,windows -Wl,--image-base,0x140000000 $< -lkernel32 -luser32 -lgdi32 -o $@
-
-$(EXTM24C_EXE): apps/ext_compat/ext_m24c.c
-	@mkdir -p $(dir $@)
-	x86_64-w64-mingw32-gcc -O2 -Wall -Wextra $< -o $@
-
-$(EXTM24_EXE): apps/ext_compat/ext_m24.c
-	@mkdir -p $(dir $@)
-	x86_64-w64-mingw32-gcc -O2 -std=c11 -nostdlib -fno-builtin -fno-asynchronous-unwind-tables -e mainCRTStartup -Wl,--subsystem,console -Wl,--image-base,0x140000000 $< -lkernel32 -o $@
-
-$(EXTM25C_EXE): apps/ext_compat/ext_m25c.c
-	@mkdir -p $(dir $@)
-	x86_64-w64-mingw32-gcc -O2 -Wall -Wextra $< -o $@
-
-$(EXTM25_EXE): apps/ext_compat/ext_m25.c
-	@mkdir -p $(dir $@)
-	x86_64-w64-mingw32-gcc -O2 -std=c11 -nostdlib -fno-builtin -fno-asynchronous-unwind-tables -e mainCRTStartup -Wl,--subsystem,console -Wl,--image-base,0x140000000 $< -lkernel32 -o $@
-
-$(EXTM26_EXE): apps/ext_compat/ext_m26.c
-	@mkdir -p $(dir $@)
-	x86_64-w64-mingw32-gcc -O2 -std=c11 -nostdlib -fno-builtin -fno-asynchronous-unwind-tables -e WinMainCRTStartup -Wl,--subsystem,windows -Wl,--image-base,0x140000000 $< -lkernel32 -luser32 -lgdi32 -o $@
-
-$(EXTM27_EXE): apps/ext_compat/ext_m27.c
-	@mkdir -p $(dir $@)
-	x86_64-w64-mingw32-gcc -O2 -std=c11 -nostdlib -fno-builtin -fno-asynchronous-unwind-tables -e mainCRTStartup -Wl,--subsystem,console -Wl,--image-base,0x140000000 $< -lkernel32 -o $@
-
-$(EXTM28_EXE): apps/ext_compat/ext_m28.c
-	@mkdir -p $(dir $@)
-	x86_64-w64-mingw32-gcc -O2 -std=c11 -nostdlib -fno-builtin -fno-asynchronous-unwind-tables -e WinMainCRTStartup -Wl,--subsystem,windows -Wl,--image-base,0x140000000 $< -lkernel32 -luser32 -lgdi32 -o $@
-
-$(EXTM29L_EXE): apps/ext_compat/ext_m29l.c
-	@mkdir -p $(dir $@)
-	x86_64-w64-mingw32-gcc -O2 -std=c11 -nostdlib -fno-builtin -fno-asynchronous-unwind-tables -e mainCRTStartup -Wl,--subsystem,console -Wl,--image-base,0x140000000 $< -lkernel32 -luser32 -lgdi32 -o $@
-
-$(EXTM29_EXE): apps/ext_compat/ext_m29.c
-	@mkdir -p $(dir $@)
-	x86_64-w64-mingw32-gcc -O2 -std=c11 -nostdlib -fno-builtin -fno-asynchronous-unwind-tables -e mainCRTStartup -Wl,--subsystem,console -Wl,--image-base,0x140000000 $< -lkernel32 -luser32 -lgdi32 -o $@
-
 $(EXTHELLO_EXE): apps/ext_compat/ext_hello.c
 	@mkdir -p $(dir $@)
 	x86_64-w64-mingw32-gcc -O2 -nostdlib -fno-asynchronous-unwind-tables -e mainCRTStartup -Wl,--subsystem,console -Wl,--image-base,0x140000000 $< -lkernel32 -o $@
 	x86_64-w64-mingw32-objdump -p $@ | grep -E 'DLL Name|GetStdHandle|WriteConsoleA|SetLastError|GetLastError|GetTickCount64|ExitProcess'
 
-$(DISK_IMG): $(NATIVE_EXE) $(SYSTEM_HIV) $(CMD_EXE) $(GUI_EXE) $(KERNEL32_DLL) $(MSVCRT_DLL) $(USER32_DLL) $(GDI32_DLL) $(WIN32HEL_EXE) $(M13_FIXTURE) $(M16_FIXTURE) $(M27_DOC_FIX) $(M27_DATA_FIX) $(M27_BAD_FIX) $(if $(HAVE_MINGW64),$(EXTHELLO_EXE) $(EXTMOD_DLL) $(EXTFAIL_DLL) $(EXTM12_EXE) $(EXTM17A_DLL) $(EXTM17F_DLL) $(SHLWAPI_DLL) $(VERSION_DLL) $(QWINDOWS_DLL) $(APEXQT_EXE) $(EXTM17_EXE) $(EXTM18_EXE) $(EXTM19_EXE) $(EXTM19C_EXE) $(EXTM20_EXE) $(EXTM21_EXE) $(EXTM23_EXE) $(EXTM24_EXE) $(EXTM24C_EXE) $(EXTM25_EXE) $(EXTM25C_EXE) $(EXTM26_EXE) $(EXTM27_EXE) $(EXTM28_EXE) $(EXTM29_EXE) $(EXTM29L_EXE) $(EXTCKSUM_EXE) $(if $(HAVE_XXD_SRC),$(XXD_EXE),) $(if $(HAVE_ZLIB_SRC),$(MINIGZIP_EXE),) $(if $(HAVE_MD4C_SRC),$(MD2HTML_EXE),),) $(FONTS_PAK) $(ICONS_PAK) tools/mkdisk.py
-	python3 tools/mkdisk.py $(NATIVE_EXE) $(SYSTEM_HIV) $(DISK_IMG) $(CMD_EXE) $(GUI_EXE) --fonts-pak $(FONTS_PAK) --icons-pak $(ICONS_PAK) --extra KERNEL32.DLL=$(KERNEL32_DLL) --extra MSVCRT.DLL=$(MSVCRT_DLL) --extra USER32.DLL=$(USER32_DLL) --extra GDI32.DLL=$(GDI32_DLL) --extra WIN32HEL.EXE=$(WIN32HEL_EXE) --extra M13FIX.TXT=$(M13_FIXTURE) --extra M16FIX.TXT=$(M16_FIXTURE) --extra M27DOC.MD=$(M27_DOC_FIX) --extra M27DATA.BIN=$(M27_DATA_FIX) --extra M27BAD.GZ=$(M27_BAD_FIX) $(if $(HAVE_MINGW64),--extra EXTHELLO.EXE=$(EXTHELLO_EXE) --extra EXTMOD.DLL=$(EXTMOD_DLL) --extra EXTFAIL.DLL=$(EXTFAIL_DLL) --extra EXTM12.EXE=$(EXTM12_EXE) --extra EXTM17A.DLL=$(EXTM17A_DLL) --extra EXTM17F.DLL=$(EXTM17F_DLL) --extra SHLWAPI.DLL=$(SHLWAPI_DLL) --extra VERSION.DLL=$(VERSION_DLL) --extra QWINDOWS.DLL=$(QWINDOWS_DLL) --extra APEXQT.EXE=$(APEXQT_EXE) --extra EXTM17.EXE=$(EXTM17_EXE) --extra EXTM18.EXE=$(EXTM18_EXE) --extra EXTM19.EXE=$(EXTM19_EXE) --extra EXTM19C.EXE=$(EXTM19C_EXE) --extra EXTM20.EXE=$(EXTM20_EXE) --extra EXTM21.EXE=$(EXTM21_EXE) --extra EXTM23.EXE=$(EXTM23_EXE) --extra EXTM24.EXE=$(EXTM24_EXE) --extra EXTM24C.EXE=$(EXTM24C_EXE) --extra EXTM25.EXE=$(EXTM25_EXE) --extra EXTM25C.EXE=$(EXTM25C_EXE) --extra EXTM26.EXE=$(EXTM26_EXE) --extra EXTM27.EXE=$(EXTM27_EXE) --extra EXTM28.EXE=$(EXTM28_EXE) --extra EXTM29.EXE=$(EXTM29_EXE) --extra EXTM29L.EXE=$(EXTM29L_EXE) --extra EXTCKSUM.EXE=$(EXTCKSUM_EXE) $(if $(HAVE_XXD_SRC),--extra XXD.EXE=$(XXD_EXE),) $(if $(HAVE_ZLIB_SRC),--extra MINIGZIP.EXE=$(MINIGZIP_EXE),) $(if $(HAVE_MD4C_SRC),--extra MD2HTML.EXE=$(MD2HTML_EXE),),)
-	$(if $(HAVE_MINGW64),python3 tools/check_pe64_imports.py $(BUILD_DIR) $(EXTM20_EXE) $(EXTM21_EXE) $(EXTM23_EXE) $(EXTM24_EXE) $(EXTM24C_EXE) $(EXTM25_EXE) $(EXTM25C_EXE) $(EXTM26_EXE) $(EXTM27_EXE) $(EXTM28_EXE) $(EXTM29_EXE) $(EXTM29L_EXE) $(if $(HAVE_XXD_SRC),$(XXD_EXE),) $(if $(HAVE_ZLIB_SRC),$(MINIGZIP_EXE),) $(if $(HAVE_MD4C_SRC),$(MD2HTML_EXE),),)
+$(DISK_IMG): $(NATIVE_EXE) $(SYSTEM_HIV) $(CMD_EXE) $(GUI_EXE) $(KERNEL32_DLL) $(MSVCRT_DLL) $(USER32_DLL) $(GDI32_DLL) $(WIN32HEL_EXE) $(M13_FIXTURE) $(M16_FIXTURE) $(if $(HAVE_MINGW64),$(EXTHELLO_EXE) $(EXTMOD_DLL) $(EXTFAIL_DLL) $(EXTM12_EXE) $(EXTM17A_DLL) $(EXTM17F_DLL) $(EXTM17_EXE) $(EXTM18_EXE) $(EXTM19_EXE) $(EXTM19C_EXE) $(EXTM20_EXE) $(EXTCKSUM_EXE) $(if $(HAVE_XXD_SRC),$(XXD_EXE),),) $(FONTS_PAK) $(ICONS_PAK) tools/mkdisk.py
+	python3 tools/mkdisk.py $(NATIVE_EXE) $(SYSTEM_HIV) $(DISK_IMG) $(CMD_EXE) $(GUI_EXE) --fonts-pak $(FONTS_PAK) --icons-pak $(ICONS_PAK) --extra KERNEL32.DLL=$(KERNEL32_DLL) --extra MSVCRT.DLL=$(MSVCRT_DLL) --extra USER32.DLL=$(USER32_DLL) --extra GDI32.DLL=$(GDI32_DLL) --extra WIN32HEL.EXE=$(WIN32HEL_EXE) --extra M13FIX.TXT=$(M13_FIXTURE) --extra M16FIX.TXT=$(M16_FIXTURE) $(if $(HAVE_MINGW64),--extra EXTHELLO.EXE=$(EXTHELLO_EXE) --extra EXTMOD.DLL=$(EXTMOD_DLL) --extra EXTFAIL.DLL=$(EXTFAIL_DLL) --extra EXTM12.EXE=$(EXTM12_EXE) --extra EXTM17A.DLL=$(EXTM17A_DLL) --extra EXTM17F.DLL=$(EXTM17F_DLL) --extra EXTM17.EXE=$(EXTM17_EXE) --extra EXTM18.EXE=$(EXTM18_EXE) --extra EXTM19.EXE=$(EXTM19_EXE) --extra EXTM19C.EXE=$(EXTM19C_EXE) --extra EXTM20.EXE=$(EXTM20_EXE) --extra EXTCKSUM.EXE=$(EXTCKSUM_EXE) $(if $(HAVE_XXD_SRC),--extra XXD.EXE=$(XXD_EXE),),)
 	@echo "[AMD64 STAGE 2 OK] Mastered 16 MiB FAT32 Disk Image (NATIVE+CMD+GUIAPP+KERNEL32.DLL+WIN32HEL.EXE): $(DISK_IMG)"
 
 $(BUILD_DIR)/%.o: %.S
@@ -703,10 +494,6 @@ $(BUILD_DIR)/%.o: %.S
 $(BUILD_DIR)/base/ntos/init/main64.o: base/ntos/init/main64.c $(NATIVE_HDR)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c $< -o $@
-
-$(BUILD_DIR)/third_party/imported/ros-null-drv/null.o: third_party/imported/ros-null-drv/null.c public/include/ddk/wdm.h public/include/apex_drv.h
-	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) -fshort-wchar -Ipublic/include/ddk -DDriverEntry=RosNullDriverEntry -Wno-unused-parameter -c $< -o $@
 
 $(BUILD_DIR)/%.o: %.c
 	@mkdir -p $(dir $@)
@@ -766,7 +553,6 @@ C_SRCS := \
     drivers/acpi/acpi_pm.c \
     base/setup/setup_sif.c \
     base/setup/oobe_gui.c \
-    base/setup/installer_logo.c \
     drivers/video/bga_fb.c \
     drivers/input/ps2_input.c \
     windows/core/win32k.c \
@@ -783,7 +569,6 @@ C_SRCS := \
     apps/media_player_app.c \
     apps/games_app.c \
     apps/foss_suite_app.c \
-    apps/clock_app.c \
     net/ndis/ndis.c \
     net/tcpip/tcpip.c \
     com/com_abi.c \

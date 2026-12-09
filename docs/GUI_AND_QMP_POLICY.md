@@ -1,4 +1,4 @@
-# Apex OS External Ring 3 GUI & QMP Verification Policy (Milestone 20)
+# Auberon-OS External Ring 3 GUI & QMP Verification Policy (Milestone 20)
 
 This policy defines the bounded `amd64` Ring 3 Win32 GUI subsystem (`USER32.DLL`, `GDI32.DLL`), Shadow SSDT64 contract, resource teardown accounting, and headless QMP verification harness introduced in **v0.2.37**.
 
