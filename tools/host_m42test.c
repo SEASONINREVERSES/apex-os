@@ -30,6 +30,7 @@ typedef struct _H_ALLOC_HDR {
 #define H_ALLOC_MAGIC 0x4D343241U
 
 static uint64_t g_alloc_bytes = 0ULL;
+static uint64_t g_peak_bytes  = 0ULL;
 static uint64_t g_alloc_count = 0ULL;
 static uint64_t g_free_count  = 0ULL;
 
@@ -41,6 +42,7 @@ void *ExAllocatePool(ULONG PoolType, SIZE_T NumberOfBytes) {
     hdr->Size  = NumberOfBytes;
     hdr->Magic = H_ALLOC_MAGIC;
     g_alloc_bytes += NumberOfBytes;
+    if (g_alloc_bytes > g_peak_bytes) g_peak_bytes = g_alloc_bytes;
     g_alloc_count++;
     return (void *)(hdr + 1);
 }
@@ -59,9 +61,9 @@ void ExFreePool(void *P) {
 }
 
 
-void *ExAllocatePoolWithTag(ULONG PoolType, SIZE_T NumberOfBytes, ULONG Tag) {
+void *ExAllocatePoolWithTag(SIZE_T NumberOfBytes, ULONG Tag) {
     (void)Tag;
-    return ExAllocatePool(PoolType, NumberOfBytes);
+    return ExAllocatePool(0U, NumberOfBytes);
 }
 
 void ExFreePoolWithTag(void *P, ULONG Tag) {
@@ -399,6 +401,7 @@ int main(void) {
     check(UserWmGetWindowCount() == wnds_before, "M42-T08", "Zero leaked USER windows across 5 cycles");
 
     /* 1 MiB kernel RAM-disk parity check (mirrors M42RunKernelSelfTest in QEMU) */
+    g_peak_bytes = g_alloc_bytes;
     uint8_t *small_disk = (uint8_t *)malloc(1024U * 1024U);
     APEX_BLOCK_DEV small_bdev;
     init_ram_disk(&small_bdev, small_disk, 1024U * 1024U);
@@ -418,6 +421,8 @@ int main(void) {
     free(disk);
     check(g_alloc_bytes == 0ULL && g_alloc_count == g_free_count,
           "M42-T08", "Zero leaked heap bytes");
+    check(g_peak_bytes < (512ULL * 1024ULL),
+          "M42-T08", "Peak pool allocation stays under 512 KiB kernel budget");
 
     if (g_fail == 0U) {
         printf("[HOST_M42TEST] PASS (%u/%u M42-T01..T08 checks passed, e2fsck=%s fsck_exfat=%s, logo=0x%08X, leaks=%llu)\n",

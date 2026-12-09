@@ -21,8 +21,8 @@
 #define GUI_COL_BTN_DANGER  0x00992222U
 #define GUI_COL_TEXT_DIM    0x0099AA9FU
 
-#define GUI_LOGO_X          30
-#define GUI_LOGO_Y          48
+#define GUI_LOGO_X          12
+#define GUI_LOGO_Y          16
 
 static void gui_str_copy(char *dst, SIZE_T cap, const char *src) {
     if (!dst || cap == 0U) return;
@@ -177,8 +177,8 @@ NTSTATUS GuiInstallerRender(APEX_GUI_INSTALLER *ctx) {
 
     /* Main window background + left branding sidebar */
     gui_fill_box(s, 0, 0, (int32_t)APEX_GUI_INST_WIDTH, (int32_t)APEX_GUI_INST_HEIGHT, GUI_COL_BG);
-    gui_fill_box(s, 0, 0, 188, (int32_t)APEX_GUI_INST_HEIGHT, GUI_COL_SIDEBAR);
-    gui_fill_box(s, 188, 0, 2, (int32_t)APEX_GUI_INST_HEIGHT, GUI_COL_BRAND_GREEN);
+    gui_fill_box(s, 0, 0, 152, (int32_t)APEX_GUI_INST_HEIGHT, GUI_COL_SIDEBAR);
+    gui_fill_box(s, 152, 0, 2, (int32_t)APEX_GUI_INST_HEIGHT, GUI_COL_BRAND_GREEN);
 
     /* Official Ape X 128x128 logo rendered directly into the GDI framebuffer */
     (void)ApexInstallerLogoRender(GUI_LOGO_X, GUI_LOGO_Y, 1U, gui_logo_plot_cb, s);
@@ -189,19 +189,19 @@ NTSTATUS GuiInstallerRender(APEX_GUI_INSTALLER *ctx) {
 
     /* Left sidebar step indicators (0..4) */
     for (int32_t step = 0; step < 5; ++step) {
-        int32_t sy = 206 + step * 28;
+        int32_t sy = 154 + step * 15;
         uint32_t col = ((int32_t)ctx->Page == step) ? GUI_COL_ACCENT : GUI_COL_BTN_IDLE;
-        gui_fill_box(s, 24, sy, 140, 18, col);
-        gui_draw_frame(s, 24, sy, 140, 18, GUI_COL_BORDER);
+        gui_fill_box(s, 12, sy, 128, 11, col);
+        gui_draw_frame(s, 12, sy, 128, 11, GUI_COL_BORDER);
     }
 
     /* Main content card */
-    gui_fill_box(s, 206, 24, 412, 320, GUI_COL_PANEL);
-    gui_draw_frame(s, 206, 24, 412, 320, GUI_COL_BORDER);
+    gui_fill_box(s, 162, 14, 228, 176, GUI_COL_PANEL);
+    gui_draw_frame(s, 162, 14, 228, 176, GUI_COL_BORDER);
 
     /* Page header banner */
     uint32_t hdr_col = (ctx->Page == APEX_GUI_PAGE_ERROR) ? GUI_COL_BTN_DANGER : GUI_COL_BRAND_GREEN;
-    gui_fill_box(s, 206, 24, 412, 42, hdr_col);
+    gui_fill_box(s, 162, 14, 228, 30, hdr_col);
 
     /* Page-specific interactive controls */
     if (ctx->Page == APEX_GUI_PAGE_DISK_SELECT) {
@@ -216,12 +216,12 @@ NTSTATUS GuiInstallerRender(APEX_GUI_INSTALLER *ctx) {
         gui_fill_box(s, APEX_CHK_WIPE_X, APEX_CHK_WIPE_Y, APEX_CHK_WIPE_W, APEX_CHK_WIPE_H, chk_col);
         gui_draw_frame(s, APEX_CHK_WIPE_X, APEX_CHK_WIPE_Y, APEX_CHK_WIPE_W, APEX_CHK_WIPE_H, GUI_COL_WHITE);
     } else if (ctx->Page == APEX_GUI_PAGE_INSTALLING || ctx->Page == APEX_GUI_PAGE_COMPLETE) {
-        int32_t bar_w = 360;
+        int32_t bar_w = 204;
         int32_t fill_w = (int32_t)((ctx->ProgressPct * (uint32_t)bar_w) / 100U);
         if (fill_w > bar_w) fill_w = bar_w;
-        gui_fill_box(s, 230, 190, bar_w, 26, GUI_COL_BTN_IDLE);
-        if (fill_w > 0) gui_fill_box(s, 230, 190, fill_w, 26, GUI_COL_ACCENT);
-        gui_draw_frame(s, 230, 190, bar_w, 26, GUI_COL_WHITE);
+        gui_fill_box(s, 174, 108, bar_w, 22, GUI_COL_BTN_IDLE);
+        if (fill_w > 0) gui_fill_box(s, 174, 108, fill_w, 22, GUI_COL_ACCENT);
+        gui_draw_frame(s, 174, 108, bar_w, 22, GUI_COL_WHITE);
     }
 
     /* Footer action buttons: Back, Next/Install/Finish, Cancel */

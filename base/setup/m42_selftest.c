@@ -57,6 +57,7 @@ BOOLEAN M42RunKernelSelfTest(void) {
     APEX_POOL_STATS pool_before;
     ExQueryPoolStats(&pool_before);
     uint64_t pages_before = Mm64GetActivePages();
+    UserWmInit(800U, 600U);
     ULONG wnds_before = UserWmGetWindowCount();
 
     BOOLEAN ok_ui = FALSE, ok_logo_fb = FALSE, ok_nav = FALSE, ok_gate = FALSE;
@@ -158,7 +159,12 @@ BOOLEAN M42RunKernelSelfTest(void) {
     if (all_ok) {
         HalDisplayString("[M42_GUI_INST_PASS] ui=OK logo_fb=OK nav=OK gate=OK install=OK fault=OK teardown=OK leaks=0\n");
     } else {
-        HalDisplayString("[M42_GUI_INST_FAIL] self-test failed\n");
+        HalDisplayString("[M42_GUI_INST_FAIL] flags=");
+        HalPrintHex(((uint32_t)ok_ui << 0) | ((uint32_t)ok_logo_fb << 1) |
+                    ((uint32_t)ok_nav << 2) | ((uint32_t)ok_gate << 3) |
+                    ((uint32_t)ok_install << 4) | ((uint32_t)ok_fault << 5) |
+                    ((uint32_t)ok_teardown << 6) | ((uint32_t)no_leaks << 7));
+        HalDisplayString("\n");
     }
     return all_ok;
 }

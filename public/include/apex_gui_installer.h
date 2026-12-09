@@ -12,8 +12,8 @@
  * and the official Ape X logo (1000427698.jpg -> 128x128 RLE C asset).
  * ============================================================================ */
 
-#define APEX_GUI_INST_WIDTH   640U
-#define APEX_GUI_INST_HEIGHT  420U
+#define APEX_GUI_INST_WIDTH   400U
+#define APEX_GUI_INST_HEIGHT  240U
 
 #define APEX_VK_BACK          0x08U
 #define APEX_VK_TAB           0x09U
@@ -21,36 +21,36 @@
 #define APEX_VK_ESCAPE        0x1BU
 #define APEX_VK_SPACE         0x20U
 
-/* Interactive control hit-test rectangles inside the 640x420 installer surface */
-#define APEX_BTN_BACK_X       210
-#define APEX_BTN_BACK_Y       366
-#define APEX_BTN_BACK_W       100
-#define APEX_BTN_BACK_H       32
+/* Interactive control hit-test rectangles inside the 400x240 installer surface (375 KiB) */
+#define APEX_BTN_BACK_X       162
+#define APEX_BTN_BACK_Y       200
+#define APEX_BTN_BACK_W       68
+#define APEX_BTN_BACK_H       28
 
-#define APEX_BTN_NEXT_X       330
-#define APEX_BTN_NEXT_Y       366
-#define APEX_BTN_NEXT_W       140
-#define APEX_BTN_NEXT_H       32
+#define APEX_BTN_NEXT_X       238
+#define APEX_BTN_NEXT_Y       200
+#define APEX_BTN_NEXT_W       78
+#define APEX_BTN_NEXT_H       28
 
-#define APEX_BTN_CANCEL_X     490
-#define APEX_BTN_CANCEL_Y     366
-#define APEX_BTN_CANCEL_W     120
-#define APEX_BTN_CANCEL_H     32
+#define APEX_BTN_CANCEL_X     324
+#define APEX_BTN_CANCEL_Y     200
+#define APEX_BTN_CANCEL_W     66
+#define APEX_BTN_CANCEL_H     28
 
-#define APEX_CHK_WIPE_X       210
-#define APEX_CHK_WIPE_Y       240
-#define APEX_CHK_WIPE_W       260
-#define APEX_CHK_WIPE_H       28
+#define APEX_CHK_WIPE_X       172
+#define APEX_CHK_WIPE_Y       134
+#define APEX_CHK_WIPE_W       206
+#define APEX_CHK_WIPE_H       26
 
-#define APEX_OPT_EXT2_X       210
-#define APEX_OPT_EXT2_Y       180
-#define APEX_OPT_EXT2_W       180
-#define APEX_OPT_EXT2_H       28
+#define APEX_OPT_EXT2_X       172
+#define APEX_OPT_EXT2_Y       96
+#define APEX_OPT_EXT2_W       98
+#define APEX_OPT_EXT2_H       26
 
-#define APEX_OPT_EXFAT_X      410
-#define APEX_OPT_EXFAT_Y      180
-#define APEX_OPT_EXFAT_W      180
-#define APEX_OPT_EXFAT_H      28
+#define APEX_OPT_EXFAT_X      280
+#define APEX_OPT_EXFAT_Y      96
+#define APEX_OPT_EXFAT_W      98
+#define APEX_OPT_EXFAT_H      26
 
 typedef enum _APEX_GUI_INST_PAGE {
     APEX_GUI_PAGE_WELCOME = 0,
