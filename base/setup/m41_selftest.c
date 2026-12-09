@@ -15,7 +15,7 @@
 #define M41_RAM_TAG    0x5231344DU /* 'M41R' */
 #define M41_RAM_BYTES  (1024U * 1024U)      /* 1 MiB static BSS target disk */
 
-static uint8_t g_m41_ram_disk[M41_RAM_BYTES];
+uint8_t g_m41_ram_disk[M41_RAM_BYTES];
 #define M41_SECTOR_SZ  512U
 
 static NTSTATUS m41_ram_read(APEX_BLOCK_DEV *dev, uint64_t lba, uint32_t count, void *buf) {

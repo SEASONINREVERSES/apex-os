@@ -15,7 +15,7 @@
 #define M42_RAM_BYTES  (1024U * 1024U) /* 1 MiB static BSS disk */
 #define M42_SECTOR_SZ  512U
 
-static uint8_t g_m42_ram_disk[M42_RAM_BYTES];
+extern uint8_t g_m41_ram_disk[M42_RAM_BYTES]; /* shared 1 MiB BSS disk; keeps kernel < 8 MiB */
 
 static NTSTATUS m42_ram_read(APEX_BLOCK_DEV *dev, uint64_t lba, uint32_t count, void *buf) {
     uint8_t *base = (uint8_t *)dev->Context;
@@ -63,13 +63,13 @@ BOOLEAN M42RunKernelSelfTest(void) {
     BOOLEAN ok_ui = FALSE, ok_logo_fb = FALSE, ok_nav = FALSE, ok_gate = FALSE;
     BOOLEAN ok_install = FALSE, ok_fault = FALSE, ok_teardown = FALSE;
 
-    for (SIZE_T i = 0; i < M42_RAM_BYTES; ++i) g_m42_ram_disk[i] = 0U;
+    for (SIZE_T i = 0; i < M42_RAM_BYTES; ++i) g_m41_ram_disk[i] = 0U;
 
     APEX_BLOCK_DEV bdev;
     bdev.SectorCount     = M42_RAM_BYTES / M42_SECTOR_SZ;
     bdev.SectorSize      = M42_SECTOR_SZ;
     bdev.ReadOnly        = FALSE;
-    bdev.Context         = g_m42_ram_disk;
+    bdev.Context         = g_m41_ram_disk;
     bdev.ReadSectors     = m42_ram_read;
     bdev.WriteSectors    = m42_ram_write;
     bdev.Flush           = m42_ram_flush;
