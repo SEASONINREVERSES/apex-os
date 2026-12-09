@@ -12,6 +12,17 @@
 - Hardened same-thread recursion during `UNLOADING` in `vmm64.c`/`ldr.c` (`OwnerTid` check returns `STATUS_DLL_INIT_FAILED` immediately instead of spinning on `STATUS_PENDING`).
 - Reconciled `VERSION`, `docs/STATUS.md`, `README.md`, and `CHANGELOG.md`, and published `docs/ROADMAP_M18_M21.md` incorporating rootless `dosfstools`/`mtools` FAT32 CI inspection, dual-CR3/PFN-baseline M19 criteria, serial-synced QMP `screendump`/`send-key` Ring 3 `DispatchMessageW` M20 architecture, and unmodified `XXD.EXE` integration in M21.
 
+## [Unreleased] - Milestone 42 (Graphical Installer & Integrated Acceptance)
+
+### Added
+- Implemented original MIT C11 6-page graphical installer wizard (`public/include/apex_gui_installer.h`, `base/setup/gui_installer.c`) over M33 `GdiSurf` + `UserWm` and M41 `InstallRun` / `InstallVerifyBootTarget`, rendering the official `Ape X` logo (`1000427698.jpg` -> `128x128` 2-bit RLE, `FNV1a=0x9C3D7EE6`, `#10713B` green / `#000000` black / `#FFFFFF` white) directly in the installer framebuffer with pixel verification (`GuiInstallerVerifyLogoPixels`).
+- Added `tools/host_m42test.c` (`M42-T01`..`T08`, `52/52` checks, `e2fsck -fn` + `fsck.exfat -n`, ASan+UBSan clean, integrated M38 Wine `shlwapi` + M39 Qt Widgets + concurrent native `UserWm` window on installed ext2 root, fault-injection rollback, `0` leaks), `base/setup/m42_selftest.c` (`[M42_GUI_INST_PASS]` + `m42-test`), `tools/verify_qemu_log.sh --m42` & `--m42-self-test` (`6/6` -> `256/256` total / `247/247` auto), `docs/M42_GUI_INSTALLER_DESIGN.md`, and `docs/M42_MILESTONE_REPORT.md`.
+
+### Changed
+- Marked Milestone 41 (`63faa49`, CI Run #111 `42/2/0`, `4m 21s`, `29/29` host + `e2fsck` + `fsck.exfat` + QEMU) Verified in `docs/ROADMAP.md` and `docs/STATUS.md`.
+- Added M42 ASan+UBSan, `e2fsck`/`fsck.exfat`, and live QEMU `[M42_GUI_INST_PASS]` verification step to `.github/workflows/ci.yml`.
+- Held `VERSION` at `0.4.1` so M30.1 release-bundle qualification remains green until M43 `0.5.0` release qualification.
+
 ## [Unreleased] - Milestone 41 (Installation Engine & Independent Boot)
 
 ### Added

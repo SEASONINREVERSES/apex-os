@@ -69,7 +69,7 @@ Every existing test has an assigned tier, execution reference, and recorded base
 | `qemu-system-i386` 3-boot verification (`pentium3,+nx`, fallback, `pentium` halt) | Manual dispatch only | `ci.yml` (`verify_i386_freeze_tag=true`) | Deprecated i386 | **SKIPPED** on push/PR (last live **PASS**: Run #69 `42b154e`) |
 | Frozen i386 tag reproduction script | Manual dispatch / local | `tools/verify_i386_freeze.sh i386-freeze-v0.2.38c` | Frozen i386 tag | **PASS** (Run #69 `42b154e`; `M30-T03` archive verified live) |
 
-## 4. Hardened Negative Self-Test Inventory (`250/250`)
+## 4. Hardened Negative Self-Test Inventory (`256/256`)
 
 | Suite | Command | Automatic on `main`? | Mode | Mutations Rejected |
 | :--- | :--- | :--- | :--- | ---: |
@@ -104,8 +104,9 @@ Every existing test has an assigned tier, execution reference, and recorded base
 | i386 CPU fallback log verifier | `tools/verify_qemu_log.sh --i386-fallbacks-self-test <log>` | Manual `workflow_dispatch` / freeze script | Log-fed | `5/5` |
 | M40 exFAT Volume & Safety Gate (`--m40-self-test`) | `tools/verify_qemu_log.sh` | Fast Gate | M40 | `6/6` |
 | M41 Installation Engine & Independent Boot (`--m41-self-test`) | `tools/verify_qemu_log.sh` | Fast Gate | M41 | `6/6` |
-| **Subtotal automatic on every `main` push/PR** | | | | **`241/241`** |
-| **Total negative mutations / self-tests in repository** | | | | **`250/250`** |
+| M42 Graphical Installer & Integrated Acceptance (`--m42-self-test`) | `tools/verify_qemu_log.sh` | Fast Gate | M42 | `6/6` |
+| **Subtotal automatic on every `main` push/PR** | | | | **`247/247`** |
+| **Total negative mutations / self-tests in repository** | | | | **`256/256`** |
 
 ## 5. Historical M28 Reassessment & Criteria for Dropping Mainline `make ARCH=i386` (Option 3)
 
