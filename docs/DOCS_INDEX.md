@@ -27,6 +27,7 @@ Navigation guide for all project documentation in `docs/`, `third_party/`, and t
 - [`M41_MILESTONE_REPORT.md`](M41_MILESTONE_REPORT.md) — Formal M41 milestone report & `M41-T01`–`T10` verification status.
 - [`M42_GUI_INSTALLER_DESIGN.md`](M42_GUI_INSTALLER_DESIGN.md) — M42 graphical installer wizard, official `Ape X` logo framebuffer & integrated acceptance design.
 - [`M42_MILESTONE_REPORT.md`](M42_MILESTONE_REPORT.md) — Formal M42 milestone report & `M42-T01`–`T08` verification status.
+- [`M43_HARDENING_PROVENANCE_REPORT.md`](M43_HARDENING_PROVENANCE_REPORT.md) — Final `0.5.0` hardening, provenance, ELF `<8 MiB` gate & exact-media qualification report.
 - [`M33_GDI_USER_DESIGN.md`](M33_GDI_USER_DESIGN.md) — M33 7-row GDI/USER & software display contract & ReactOS audit (`ros-win32ss-gdi`, `ros-freetype`).
 - [`M33_MILESTONE_REPORT.md`](M33_MILESTONE_REPORT.md) — Formal M33 milestone report & `M33-T01`–`T12` verification matrix.
 - [`M32_DRIVER_FOUNDATION_DESIGN.md`](M32_DRIVER_FOUNDATION_DESIGN.md) — M32 7-row shared-interface contract (9 driver areas) & 8-step ReactOS audit (`ros-null-drv`, `ros-remlock`, `ros-beep-drv`).

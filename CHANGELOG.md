@@ -12,6 +12,20 @@
 - Hardened same-thread recursion during `UNLOADING` in `vmm64.c`/`ldr.c` (`OwnerTid` check returns `STATUS_DLL_INIT_FAILED` immediately instead of spinning on `STATUS_PENDING`).
 - Reconciled `VERSION`, `docs/STATUS.md`, `README.md`, and `CHANGELOG.md`, and published `docs/ROADMAP_M18_M21.md` incorporating rootless `dosfstools`/`mtools` FAT32 CI inspection, dual-CR3/PFN-baseline M19 criteria, serial-synced QMP `screendump`/`send-key` Ring 3 `DispatchMessageW` M20 architecture, and unmodified `XXD.EXE` integration in M21.
 
+## [Unreleased] - Milestone 43 (0.5.0 Hardening, Provenance & Exact-Media Qualification)
+
+### Added
+- Added `tools/verify_m43_release_audit.py` (`--repo-root`, `--elf`, `--self-test` `6/6` negative mutations -> `262/262` total / `253/253` auto) enforcing AMD64 kernel ELF physical end `< 0x00800000` (`g_NextFreePhys` floor), `0` `KeUserModeCallback()` calls, official `Ape X` logo checksum (`0x9C3D7EE6`), ReactOS upstream pin, `THIRD_PARTY_LICENSES.md` coverage (ReactOS, Wine, Qt, exFAT), and `EXFAT_LICENSE_GATE_RESOLVED == 0U` while `exfat-spec-reference` remains `UNRESOLVED`.
+- Added `docs/M43_HARDENING_PROVENANCE_REPORT.md` documenting complete `M31`–`M43` provenance and release sign-off items.
+
+### Fixed
+- Fixed `.github/workflows/release-candidate.yml` clean double-build step (`Verify M31-T04 clean double-build`) to run `mkdir -p build/rc` after the second `rm -rf build` before writing `build/rc/double_build_sha256.txt` (resolving RC Run #1 failure).
+
+### Changed
+- Marked Milestone 42 (`658dfbb`, CI Run #114 `4m 36s` `Success`, `53/53` host/ASan/UBSan + `e2fsck`/`fsck.exfat` + QEMU) Verified in `docs/ROADMAP.md` and `docs/STATUS.md`.
+- Wired `Verify M43 hardening, provenance & ELF <8 MiB bound` into `.github/workflows/ci.yml` and `.github/workflows/release-candidate.yml`.
+- Held `VERSION` at `0.4.1` (zero auto-tags) pending manual owner sign-off and `v0.5.0` release tag.
+
 ## [Unreleased] - Milestone 42 (Graphical Installer & Integrated Acceptance)
 
 ### Added

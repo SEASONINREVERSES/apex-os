@@ -1,4 +1,4 @@
-# Apex OS / Ape X Component Maturity Matrix (`v0.4.1` / `M31`–`M41` Verified + `M42` Graphical Installer)
+# Apex OS / Ape X Component Maturity Matrix (`v0.4.1` / `M31`–`M42` Verified + `M43` Release Hardening)
 
 This document summarizes the build, host-test, and QEMU guest-runtime status of **Apex OS / Ape X** as of **Milestone 30.1 (`v0.4.1`, verified live in CI Run #94)** plus **Milestone 31** baseline, 3-tier CI, and ReactOS reuse-control housekeeping (`VERSION` held at **`0.4.1`** pending tag/bump confirmation).
 
@@ -93,4 +93,5 @@ See `docs/INFRA_INVENTORY_M31.md` for full line references and test evidence:
 
 | exFAT Volume Support (M40) | `drivers/fs/exfat.c`, `public/include/apex_exfat.h`, `drivers/fs/m40_selftest.c` | Original MIT C11 (`M40-T01`–`T12`; `EXFAT_LICENSE_GATE_RESOLVED=0` RO default; >4 GiB verified; live `mkfs.exfat`/`fsck.exfat` in CI) |
 | Installation Engine & Independent Boot (M41) | `base/setup/install_engine.c`, `base/setup/installer_logo.c`, `public/include/apex_install.h` | Original MIT C11 (`M41-T01`–`T10`; CI Run #111 `63faa49` `42/2/0`, `29/29` host + `e2fsck` + `fsck.exfat`) |
-| Graphical Installer & Integrated Acceptance (M42) | `base/setup/gui_installer.c`, `base/setup/m42_selftest.c`, `public/include/apex_gui_installer.h` | Original MIT C11 (`M42-T01`–`T08`; M33 GDI/USER wizard + official `Ape X` logo framebuffer + M38/M39/ext2 acceptance) |
+| Graphical Installer & Integrated Acceptance (M42) | `base/setup/gui_installer.c`, `base/setup/m42_selftest.c`, `public/include/apex_gui_installer.h` | Original MIT C11 (`M42-T01`–`T08`; CI Run #114 `658dfbb` `4m 36s`, `53/53` host/ASan/UBSan + QEMU) |
+| Hardening, Provenance & Exact-Media Release Audit (M43) | `tools/verify_m43_release_audit.py`, `.github/workflows/release-candidate.yml` | Original MIT Python (`M43-T01`–`T10`; ELF `<0x800000` gate, exFAT RO gate check, `0` `KeUserModeCallback`, RC double-build fix) |

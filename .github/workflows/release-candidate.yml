@@ -119,10 +119,17 @@ jobs:
             echo "[RC FAIL] Clean double-build mismatch: ${SHA1} vs ${SHA2}" >&2
             exit 1
           fi
+          mkdir -p build/rc
           echo "double_build_sha256=${SHA1}" | tee build/rc/double_build_sha256.txt
           make ARCH=amd64 clean
           make ARCH=amd64 all
           make ARCH=i386 build/apex_krnl.elf
+
+      - name: Verify M43 hardening, provenance & ELF <8 MiB bound
+        run: |
+          set -euo pipefail
+          python3 -B tools/verify_m43_release_audit.py --self-test
+          python3 -B tools/verify_m43_release_audit.py --repo-root . --elf build/amd64/apex_krnl64.elf
 
       - name: Build & checksum-verify exact-media release bundle
         env:
