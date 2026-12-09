@@ -1,5 +1,5 @@
 /* ============================================================================
- * Apex OS Milestone 41 (0.4.12) - Kernel-Mode Installation Engine Self-Test
+ * Apex OS Milestone 41/44 - Kernel-Mode Installation Engine Self-Test
  * Runs during APEX_BOOT_TEST regression boot and via 'm41-test' serial command.
  * Emits: [M41_INSTALL_PASS] probe=OK mbr=OK bootcfg=OK ext2=OK exfat_opt=OK boot_indep=OK fault=OK reinstall=OK logo=OK leaks=0
  * ============================================================================ */
@@ -17,6 +17,14 @@
 
 uint8_t g_m41_ram_disk[M41_RAM_BYTES];
 #define M41_SECTOR_SZ  512U
+
+/* Clearly labeled TEST-ONLY synthetic ELF fixture (production has no stub fallback) */
+static const uint8_t k_M41TestElfFixture[128] = {
+    0x7FU, 'E', 'L', 'F', 2U, 1U, 1U, 0U,
+    'A', 'P', 'E', 'X', '_', 'T', 'E', 'S',
+    'T', '_', 'F', 'I', 'X', 'T', 'U', 'R',
+    'E', '_', 'M', '4', '4', '_', '0', '3'
+};
 
 static NTSTATUS m41_ram_read(APEX_BLOCK_DEV *dev, uint64_t lba, uint32_t count, void *buf) {
     uint8_t *base = (uint8_t *)dev->Context;
@@ -67,7 +75,7 @@ static void m41_logo_plot(void *ctx, int32_t x, int32_t y, uint32_t w, uint32_t 
 }
 
 BOOLEAN M41RunKernelSelfTest(void) {
-    HalDisplayString("[M41] Running installation engine & independent installed boot self-test...\n");
+    HalDisplayString("[M41] Running installation engine & target verification self-test...\n");
     APEX_POOL_STATS pool_before;
     ExQueryPoolStats(&pool_before);
     uint64_t pages_before = Mm64GetActivePages();
@@ -102,26 +110,37 @@ BOOLEAN M41RunKernelSelfTest(void) {
     bdev.FaultEnabled    = FALSE;
     bdev.FailAfterWrites = 0U;
 
-    /* 1. Probe blank disk & confirm unconfirmed wipe is refused */
+    /* 1. Probe blank disk, confirm unconfirmed wipe AND NULL kernel are refused with 0 writes */
     APEX_INSTALL_DISK_INFO dinfo;
     APEX_INSTALL_SPEC spec;
-    spec.RootFsType  = APEX_INSTALL_FS_EXT2;
-    spec.Flags       = 0U; /* missing CONFIRM_WIPE */
-    spec.Hostname    = "APEX-M41";
-    spec.KernelImage = NULL;
-    spec.KernelSize  = 0U;
+    spec.RootFsType          = APEX_INSTALL_FS_EXT2;
+    spec.Flags               = 0U; /* missing CONFIRM_WIPE */
+    spec.Hostname            = "APEX-M41";
+    spec.KernelImage         = NULL;
+    spec.KernelSize          = 0U;
+    spec.ExpectedKernelFnv1a = 0U;
+    spec.ProgressCb          = NULL;
+    spec.ProgressCtx         = NULL;
+
     APEX_INSTALL_RESULT res;
+    NTSTATUS st_unconf = InstallRun(&bdev, &spec, &res);
+    spec.Flags = APEX_INSTALL_FLAG_CONFIRM_WIPE;
+    NTSTATUS st_nokern = InstallRun(&bdev, &spec, &res);
     if (NT_SUCCESS(InstallProbeDisk(&bdev, &dinfo)) &&
         dinfo.SectorCount == bdev.SectorCount && !dinfo.HasExistingMbr &&
-        InstallRun(&bdev, &spec, &res) == STATUS_ACCESS_DENIED) {
+        st_unconf == STATUS_ACCESS_DENIED &&
+        st_nokern == STATUS_INVALID_PARAMETER &&
+        res.FailureKind == APEX_INSTALL_FAIL_BEFORE_WRITES &&
+        bdev.WriteOps == 0ULL) {
         ok_probe = TRUE;
     }
 
-    /* 2. Full ext2 installation + MBR + BootConfig + Independent Boot Check */
-    spec.Flags = APEX_INSTALL_FLAG_CONFIRM_WIPE;
+    /* 2. Full ext2 installation with explicit test ELF payload + target content verification */
+    spec.KernelImage = k_M41TestElfFixture;
+    spec.KernelSize  = (uint32_t)sizeof(k_M41TestElfFixture);
     if (ok_probe && NT_SUCCESS(InstallRun(&bdev, &spec, &res)) &&
         res.State == APEX_INSTALL_STATE_COMPLETE && res.Generation == 1U &&
-        res.FilesDeployed == 4U) {
+        res.FilesDeployed == 4U && res.FailureKind == APEX_INSTALL_FAIL_NONE) {
         ok_ext2 = TRUE;
         APEX_MBR_LAYOUT mbr;
         if (NT_SUCCESS(InstallParseMbr(&bdev, &mbr)) && mbr.ValidSignature &&
@@ -151,11 +170,14 @@ BOOLEAN M41RunKernelSelfTest(void) {
     /* 4. Optional exFAT data volume install (honors M40 license gate) */
     if (ok_reinstall) {
         APEX_INSTALL_SPEC ex_spec;
-        ex_spec.RootFsType  = APEX_INSTALL_FS_EXFAT;
-        ex_spec.Flags       = APEX_INSTALL_FLAG_CONFIRM_WIPE; /* no EXFAT_QUAL -> blocked while gate=0 */
-        ex_spec.Hostname    = "APEX-EXFAT";
-        ex_spec.KernelImage = NULL;
-        ex_spec.KernelSize  = 0U;
+        ex_spec.RootFsType          = APEX_INSTALL_FS_EXFAT;
+        ex_spec.Flags               = APEX_INSTALL_FLAG_CONFIRM_WIPE;
+        ex_spec.Hostname            = "APEX-EXFAT";
+        ex_spec.KernelImage         = k_M41TestElfFixture;
+        ex_spec.KernelSize          = (uint32_t)sizeof(k_M41TestElfFixture);
+        ex_spec.ExpectedKernelFnv1a = 0U;
+        ex_spec.ProgressCb          = NULL;
+        ex_spec.ProgressCtx         = NULL;
         NTSTATUS st_gated = InstallRun(&bdev, &ex_spec, &res);
 
         ex_spec.Flags = APEX_INSTALL_FLAG_CONFIRM_WIPE | APEX_INSTALL_FLAG_EXFAT_QUAL;
@@ -168,7 +190,7 @@ BOOLEAN M41RunKernelSelfTest(void) {
         }
     }
 
-    /* 5. Fault-injection mid-install leaves disk NON-bootable */
+    /* 5. Fault-injection mid-install leaves disk NON-bootable with truthful FailureKind */
     if (ok_exfat_opt) {
         bdev.FaultEnabled    = TRUE;
         bdev.FailAfterWrites = 6U;
@@ -177,13 +199,13 @@ BOOLEAN M41RunKernelSelfTest(void) {
         APEX_MBR_LAYOUT mbr_f;
         APEX_INSTALL_BOOT_CHECK chk_f;
         if (!NT_SUCCESS(st_flt) && res.State == APEX_INSTALL_STATE_FAILED &&
+            res.FailureKind == APEX_INSTALL_FAIL_AFTER_WRITES && res.TargetModified &&
             NT_SUCCESS(InstallParseMbr(&bdev, &mbr_f)) &&
             mbr_f.Part[0].BootIndicator == 0x00U &&
             !NT_SUCCESS(InstallVerifyBootTarget(&bdev, &chk_f))) {
             ok_fault = TRUE;
         }
     }
-
 
     APEX_POOL_STATS pool_after;
     ExQueryPoolStats(&pool_after);

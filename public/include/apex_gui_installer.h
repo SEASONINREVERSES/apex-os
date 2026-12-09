@@ -6,10 +6,16 @@
 #include "apex_install.h"
 
 /* ============================================================================
- * Apex OS Milestone 42 (0.5.0-rc1): Graphical Installer & Integrated Acceptance
+ * Apex OS Milestone 42/44: Graphical Installer & Safety Controls
  * Original MIT C11 GUI installer built on M33 GDI/USER (GdiSurf + UserWm),
- * M41 Installation Engine (InstallProbeDisk / InstallRun / InstallVerifyBootTarget),
- * and the official Ape X logo (1000427698.jpg -> 128x128 RLE C asset).
+ * M41/M44 Installation Engine, and official Ape X 128x128 logo asset.
+ *
+ * M44-03 / M44-05 Hardening:
+ *   - Explicit kernel payload binding via GuiInstallerSetPayload (no stub).
+ *   - Real stage progress callbacks from InstallRun (no synthetic percentages).
+ *   - Truthful pre-write vs post-write vs verify failure states (no false rollback).
+ *   - Zero-write cancellation lock & duplicate-install prevention.
+ *   - exFAT selection disabled in UI while EXFAT_LICENSE_GATE_RESOLVED == 0U.
  * ============================================================================ */
 
 #define APEX_GUI_INST_WIDTH   400U
@@ -69,13 +75,21 @@ typedef struct _APEX_GUI_INSTALLER {
     APEX_INSTALL_RESULT     InstallRes;
     APEX_INSTALL_BOOT_CHECK BootCheck;
 
+    const void             *KernelImage;
+    uint32_t                KernelSize;
+    uint32_t                ExpectedKernelFnv1a;
+
     APEX_GUI_INST_PAGE      Page;
+    APEX_INSTALL_STAGE      CurrentStage;
+    uint32_t                StageCallbackCount;
     uint32_t                SelectedFs;      /* APEX_INSTALL_FS_EXT2 or APEX_INSTALL_FS_EXFAT */
     uint32_t                ExtraFlags;      /* e.g. APEX_INSTALL_FLAG_EXFAT_QUAL */
     BOOLEAN                 ConfirmedWipe;
     BOOLEAN                 Cancelled;
+    BOOLEAN                 InstallInProgress;
+    BOOLEAN                 InstallCompleted;
     BOOLEAN                 RebootRequested;
-    uint32_t                ProgressPct;     /* 0..100 */
+    uint32_t                ProgressPct;     /* 0..100 driven by InstallRun callbacks */
     uint32_t                RenderCount;
     uint32_t                LastFrameCrc32;
     NTSTATUS                LastStatus;
@@ -90,6 +104,8 @@ typedef struct _APEX_GUI_LOGO_PIXELS {
 } APEX_GUI_LOGO_PIXELS;
 
 NTSTATUS GuiInstallerCreate(APEX_GUI_INSTALLER *ctx, APEX_BLOCK_DEV *target_disk, const char *hostname);
+void     GuiInstallerSetPayload(APEX_GUI_INSTALLER *ctx, const void *kernel_image,
+                                uint32_t kernel_size, uint32_t expected_fnv1a);
 void     GuiInstallerDestroy(APEX_GUI_INSTALLER *ctx);
 NTSTATUS GuiInstallerRender(APEX_GUI_INSTALLER *ctx);
 NTSTATUS GuiInstallerHandleKey(APEX_GUI_INSTALLER *ctx, uint32_t vk);

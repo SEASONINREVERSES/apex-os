@@ -1,8 +1,14 @@
 /* ============================================================================
- * Apex OS Milestone 42 (0.5.0-rc1): Graphical Installer Implementation
+ * Apex OS Milestone 42/44: Graphical Installer Implementation
  * Original MIT C11 GUI wizard built on M33 GDI/USER (GdiSurf + UserWm),
- * M41 Installation Engine (InstallProbeDisk / InstallRun / InstallVerifyBootTarget),
- * and the official Ape X logo (128x128 2-bit RLE C asset from 1000427698.jpg).
+ * M41/M44 Installation Engine, and the official Ape X 128x128 logo asset.
+ *
+ * M44-03 / M44-05 Fixes:
+ *   - Explicit kernel payload binding via GuiInstallerSetPayload (no stub).
+ *   - Real stage progress callbacks from InstallRun (no hardcoded fake steps).
+ *   - Truthful failure status messages (no false rollback claim).
+ *   - Zero-write cancel lock & duplicate-install prevention.
+ *   - exFAT disabled in UI while EXFAT_LICENSE_GATE_RESOLVED == 0U.
  * ============================================================================ */
 
 #include "apex_gui_installer.h"
@@ -20,6 +26,7 @@
 #define GUI_COL_BTN_IDLE    0x0026332BU
 #define GUI_COL_BTN_DANGER  0x00992222U
 #define GUI_COL_TEXT_DIM    0x0099AA9FU
+#define GUI_COL_DISABLED    0x00222824U
 
 #define GUI_LOGO_X          12
 #define GUI_LOGO_Y          16
@@ -45,6 +52,12 @@ static BOOLEAN gui_hit(int32_t x, int32_t y, int32_t rx, int32_t ry, int32_t rw,
     return (x >= rx && x < rx + rw && y >= ry && y < ry + rh) ? TRUE : FALSE;
 }
 
+static BOOLEAN gui_exfat_allowed(const APEX_GUI_INSTALLER *ctx) {
+    if (!ctx) return FALSE;
+    return (EXFAT_LICENSE_GATE_RESOLVED != 0U ||
+            (ctx->ExtraFlags & APEX_INSTALL_FLAG_EXFAT_QUAL) != 0U) ? TRUE : FALSE;
+}
+
 static void gui_fill_box(APEX_SURFACE *surf, int32_t x, int32_t y, int32_t w, int32_t h, uint32_t col) {
     GDI_RECT rc;
     rc.Left   = (LONG)x;
@@ -67,8 +80,24 @@ static void gui_logo_plot_cb(void *ctx, int32_t x, int32_t y, uint32_t w, uint32
     gui_fill_box(surf, x, y, (int32_t)w, (int32_t)h, rgb & 0x00FFFFFFU);
 }
 
+static void gui_install_progress_cb(void *vctx, APEX_INSTALL_STAGE stage,
+                                    uint32_t pct, const char *detail) {
+    APEX_GUI_INSTALLER *ctx = (APEX_GUI_INSTALLER *)vctx;
+    if (!ctx) return;
+    ctx->CurrentStage = stage;
+    ctx->ProgressPct  = (pct <= 100U) ? pct : 100U;
+    ctx->StageCallbackCount++;
+    if (detail && detail[0] != '\0') {
+        gui_str_copy(ctx->StatusText, sizeof(ctx->StatusText), detail);
+    }
+    (void)GuiInstallerRender(ctx);
+}
+
 static NTSTATUS gui_execute_install(APEX_GUI_INSTALLER *ctx) {
     if (!ctx || !ctx->TargetDisk) return STATUS_INVALID_PARAMETER;
+    if (ctx->Cancelled || ctx->InstallInProgress || ctx->InstallCompleted) {
+        return STATUS_ACCESS_DENIED;
+    }
     if (!ctx->ConfirmedWipe) {
         gui_str_copy(ctx->StatusText, sizeof(ctx->StatusText),
                      "Confirm disk wipe checkbox before installing.");
@@ -76,47 +105,73 @@ static NTSTATUS gui_execute_install(APEX_GUI_INSTALLER *ctx) {
         (void)GuiInstallerRender(ctx);
         return STATUS_ACCESS_DENIED;
     }
+    if (ctx->SelectedFs == APEX_INSTALL_FS_EXFAT && !gui_exfat_allowed(ctx)) {
+        gui_str_copy(ctx->StatusText, sizeof(ctx->StatusText),
+                     "exFAT install disabled (read-only gate active).");
+        ctx->LastStatus = STATUS_MEDIA_WRITE_PROTECTED;
+        (void)GuiInstallerRender(ctx);
+        return STATUS_MEDIA_WRITE_PROTECTED;
+    }
 
-    ctx->Page        = APEX_GUI_PAGE_INSTALLING;
-    ctx->ProgressPct = 15U;
-    gui_str_copy(ctx->StatusText, sizeof(ctx->StatusText), "Partitioning & formatting target disk...");
-    (void)GuiInstallerRender(ctx);
+    ctx->InstallInProgress  = TRUE;
+    ctx->Page               = APEX_GUI_PAGE_INSTALLING;
+    ctx->CurrentStage       = APEX_INSTALL_STAGE_VALIDATE;
+    ctx->StageCallbackCount = 0U;
+    ctx->ProgressPct        = 0U;
 
     APEX_INSTALL_SPEC spec;
     gui_zero_mem(&spec, sizeof(spec));
-    spec.RootFsType = ctx->SelectedFs;
-    spec.Flags      = APEX_INSTALL_FLAG_CONFIRM_WIPE | ctx->ExtraFlags;
-    spec.Hostname   = ctx->Hostname[0] ? ctx->Hostname : "APEX-OS";
+    spec.RootFsType          = ctx->SelectedFs;
+    spec.Flags               = APEX_INSTALL_FLAG_CONFIRM_WIPE | ctx->ExtraFlags;
+    spec.Hostname            = ctx->Hostname[0] ? ctx->Hostname : "APEX-OS";
+    spec.KernelImage         = ctx->KernelImage;
+    spec.KernelSize          = ctx->KernelSize;
+    spec.ExpectedKernelFnv1a = ctx->ExpectedKernelFnv1a;
+    spec.ProgressCb          = gui_install_progress_cb;
+    spec.ProgressCtx         = ctx;
 
-    ctx->ProgressPct = 55U;
     NTSTATUS st = InstallRun(ctx->TargetDisk, &spec, &ctx->InstallRes);
     if (!NT_SUCCESS(st)) {
-        ctx->Page        = APEX_GUI_PAGE_ERROR;
-        ctx->ProgressPct = 0U;
-        ctx->LastStatus  = st;
-        gui_str_copy(ctx->StatusText, sizeof(ctx->StatusText),
-                     "Installation failed; target disk rolled back.");
+        ctx->InstallInProgress = FALSE;
+        ctx->Page              = APEX_GUI_PAGE_ERROR;
+        ctx->ProgressPct       = 0U;
+        ctx->LastStatus        = st;
+        if (ctx->InstallRes.FailureKind == APEX_INSTALL_FAIL_BEFORE_WRITES) {
+            gui_str_copy(ctx->StatusText, sizeof(ctx->StatusText),
+                         "Install refused before disk writes; target disk untouched.");
+        } else {
+            gui_str_copy(ctx->StatusText, sizeof(ctx->StatusText),
+                         "Install failed after writes; MBR inactive (disk NOT rolled back).");
+        }
         (void)GuiInstallerRender(ctx);
         return st;
     }
 
-    ctx->ProgressPct = 85U;
+    gui_install_progress_cb(ctx, APEX_INSTALL_STAGE_VERIFY, 96U,
+                            "Verifying installed payload and metadata...");
     st = InstallVerifyBootTarget(ctx->TargetDisk, &ctx->BootCheck);
     if (!NT_SUCCESS(st)) {
-        ctx->Page        = APEX_GUI_PAGE_ERROR;
-        ctx->ProgressPct = 0U;
-        ctx->LastStatus  = st;
+        ctx->InstallInProgress      = FALSE;
+        ctx->InstallRes.State       = APEX_INSTALL_STATE_FAILED;
+        ctx->InstallRes.FailureKind = APEX_INSTALL_FAIL_VERIFY;
+        ctx->InstallRes.FailedStage = APEX_INSTALL_STAGE_VERIFY;
+        ctx->Page                   = APEX_GUI_PAGE_ERROR;
+        ctx->ProgressPct            = 0U;
+        ctx->LastStatus             = st;
         gui_str_copy(ctx->StatusText, sizeof(ctx->StatusText),
-                     "Post-install boot verification failed.");
+                     "Install wrote disk, but post-install verification failed.");
         (void)GuiInstallerRender(ctx);
         return st;
     }
 
-    ctx->Page        = APEX_GUI_PAGE_COMPLETE;
-    ctx->ProgressPct = 100U;
-    ctx->LastStatus  = STATUS_SUCCESS;
+    ctx->InstallInProgress = FALSE;
+    ctx->InstallCompleted  = TRUE;
+    ctx->Page              = APEX_GUI_PAGE_COMPLETE;
+    ctx->CurrentStage      = APEX_INSTALL_STAGE_COMPLETE;
+    ctx->ProgressPct       = 100U;
+    ctx->LastStatus        = STATUS_SUCCESS;
     gui_str_copy(ctx->StatusText, sizeof(ctx->StatusText),
-                 "Ape X 0.5.0-rc1 installed and boot-verified.");
+                 "Apex OS payload installed and verified.");
     (void)GuiInstallerRender(ctx);
     return STATUS_SUCCESS;
 }
@@ -132,7 +187,7 @@ NTSTATUS GuiInstallerCreate(APEX_GUI_INSTALLER *ctx, APEX_BLOCK_DEV *target_disk
     gui_str_copy(ctx->Hostname, sizeof(ctx->Hostname),
                  (hostname && hostname[0]) ? hostname : "APEX-OS");
     gui_str_copy(ctx->StatusText, sizeof(ctx->StatusText),
-                 "Welcome to Ape X 0.5.0-rc1 Graphical Installer");
+                 "Welcome to Ape X Graphical Installer");
 
     NTSTATUS st = InstallProbeDisk(target_disk, &ctx->DiskInfo);
     if (!NT_SUCCESS(st)) {
@@ -157,6 +212,14 @@ NTSTATUS GuiInstallerCreate(APEX_GUI_INSTALLER *ctx, APEX_BLOCK_DEV *target_disk
 
     (void)UserWmSetFocus(ctx->Hwnd);
     return GuiInstallerRender(ctx);
+}
+
+void GuiInstallerSetPayload(APEX_GUI_INSTALLER *ctx, const void *kernel_image,
+                            uint32_t kernel_size, uint32_t expected_fnv1a) {
+    if (!ctx) return;
+    ctx->KernelImage         = kernel_image;
+    ctx->KernelSize          = kernel_size;
+    ctx->ExpectedKernelFnv1a = expected_fnv1a;
 }
 
 void GuiInstallerDestroy(APEX_GUI_INSTALLER *ctx) {
@@ -205,12 +268,15 @@ NTSTATUS GuiInstallerRender(APEX_GUI_INSTALLER *ctx) {
 
     /* Page-specific interactive controls */
     if (ctx->Page == APEX_GUI_PAGE_DISK_SELECT) {
-        uint32_t c_ext2  = (ctx->SelectedFs == APEX_INSTALL_FS_EXT2)  ? GUI_COL_ACCENT : GUI_COL_BTN_IDLE;
-        uint32_t c_exfat = (ctx->SelectedFs == APEX_INSTALL_FS_EXFAT) ? GUI_COL_ACCENT : GUI_COL_BTN_IDLE;
+        BOOLEAN exfat_ok = gui_exfat_allowed(ctx);
+        uint32_t c_ext2  = (ctx->SelectedFs == APEX_INSTALL_FS_EXT2) ? GUI_COL_ACCENT : GUI_COL_BTN_IDLE;
+        uint32_t c_exfat = !exfat_ok ? GUI_COL_DISABLED
+                           : ((ctx->SelectedFs == APEX_INSTALL_FS_EXFAT) ? GUI_COL_ACCENT : GUI_COL_BTN_IDLE);
+        uint32_t f_exfat = exfat_ok ? GUI_COL_WHITE : GUI_COL_BORDER;
         gui_fill_box(s, APEX_OPT_EXT2_X, APEX_OPT_EXT2_Y, APEX_OPT_EXT2_W, APEX_OPT_EXT2_H, c_ext2);
         gui_draw_frame(s, APEX_OPT_EXT2_X, APEX_OPT_EXT2_Y, APEX_OPT_EXT2_W, APEX_OPT_EXT2_H, GUI_COL_WHITE);
         gui_fill_box(s, APEX_OPT_EXFAT_X, APEX_OPT_EXFAT_Y, APEX_OPT_EXFAT_W, APEX_OPT_EXFAT_H, c_exfat);
-        gui_draw_frame(s, APEX_OPT_EXFAT_X, APEX_OPT_EXFAT_Y, APEX_OPT_EXFAT_W, APEX_OPT_EXFAT_H, GUI_COL_WHITE);
+        gui_draw_frame(s, APEX_OPT_EXFAT_X, APEX_OPT_EXFAT_Y, APEX_OPT_EXFAT_W, APEX_OPT_EXFAT_H, f_exfat);
     } else if (ctx->Page == APEX_GUI_PAGE_CONFIRM_WIPE) {
         uint32_t chk_col = ctx->ConfirmedWipe ? GUI_COL_ACCENT : GUI_COL_BTN_IDLE;
         gui_fill_box(s, APEX_CHK_WIPE_X, APEX_CHK_WIPE_Y, APEX_CHK_WIPE_W, APEX_CHK_WIPE_H, chk_col);
@@ -228,7 +294,7 @@ NTSTATUS GuiInstallerRender(APEX_GUI_INSTALLER *ctx) {
     gui_fill_box(s, APEX_BTN_BACK_X, APEX_BTN_BACK_Y, APEX_BTN_BACK_W, APEX_BTN_BACK_H, GUI_COL_BTN_IDLE);
     gui_draw_frame(s, APEX_BTN_BACK_X, APEX_BTN_BACK_Y, APEX_BTN_BACK_W, APEX_BTN_BACK_H, GUI_COL_BORDER);
 
-    uint32_t next_col = (ctx->Page == APEX_GUI_PAGE_CONFIRM_WIPE && !ctx->ConfirmedWipe)
+    uint32_t next_col = (ctx->Cancelled || (ctx->Page == APEX_GUI_PAGE_CONFIRM_WIPE && !ctx->ConfirmedWipe))
                         ? GUI_COL_TEXT_DIM : GUI_COL_ACCENT;
     gui_fill_box(s, APEX_BTN_NEXT_X, APEX_BTN_NEXT_Y, APEX_BTN_NEXT_W, APEX_BTN_NEXT_H, next_col);
     gui_draw_frame(s, APEX_BTN_NEXT_X, APEX_BTN_NEXT_Y, APEX_BTN_NEXT_W, APEX_BTN_NEXT_H, GUI_COL_WHITE);
@@ -244,9 +310,18 @@ NTSTATUS GuiInstallerRender(APEX_GUI_INSTALLER *ctx) {
 NTSTATUS GuiInstallerHandleKey(APEX_GUI_INSTALLER *ctx, uint32_t vk) {
     if (!ctx) return STATUS_INVALID_PARAMETER;
 
+    /* Once cancelled or actively installing, block all triggers (zero-write lock) */
+    if (ctx->Cancelled || ctx->InstallInProgress) {
+        ctx->LastStatus = STATUS_ACCESS_DENIED;
+        return STATUS_ACCESS_DENIED;
+    }
+
     if (vk == APEX_VK_ESCAPE) {
-        ctx->Cancelled = TRUE;
-        gui_str_copy(ctx->StatusText, sizeof(ctx->StatusText), "Installation cancelled by user.");
+        ctx->Cancelled     = TRUE;
+        ctx->ConfirmedWipe = FALSE;
+        ctx->LastStatus    = STATUS_SUCCESS;
+        gui_str_copy(ctx->StatusText, sizeof(ctx->StatusText),
+                     "Installation cancelled by user; zero writes performed.");
         return GuiInstallerRender(ctx);
     }
 
@@ -263,8 +338,14 @@ NTSTATUS GuiInstallerHandleKey(APEX_GUI_INSTALLER *ctx, uint32_t vk) {
     }
 
     if (vk == APEX_VK_TAB && ctx->Page == APEX_GUI_PAGE_DISK_SELECT) {
-        ctx->SelectedFs = (ctx->SelectedFs == APEX_INSTALL_FS_EXT2)
-                          ? APEX_INSTALL_FS_EXFAT : APEX_INSTALL_FS_EXT2;
+        if (gui_exfat_allowed(ctx)) {
+            ctx->SelectedFs = (ctx->SelectedFs == APEX_INSTALL_FS_EXT2)
+                              ? APEX_INSTALL_FS_EXFAT : APEX_INSTALL_FS_EXT2;
+        } else {
+            ctx->SelectedFs = APEX_INSTALL_FS_EXT2;
+            gui_str_copy(ctx->StatusText, sizeof(ctx->StatusText),
+                         "exFAT install disabled (read-only gate active).");
+        }
         return GuiInstallerRender(ctx);
     }
 
@@ -302,6 +383,10 @@ NTSTATUS GuiInstallerHandleKey(APEX_GUI_INSTALLER *ctx, uint32_t vk) {
 
 NTSTATUS GuiInstallerHandleClick(APEX_GUI_INSTALLER *ctx, int32_t x, int32_t y) {
     if (!ctx) return STATUS_INVALID_PARAMETER;
+    if (ctx->Cancelled || ctx->InstallInProgress) {
+        ctx->LastStatus = STATUS_ACCESS_DENIED;
+        return STATUS_ACCESS_DENIED;
+    }
 
     if (gui_hit(x, y, APEX_BTN_CANCEL_X, APEX_BTN_CANCEL_Y, APEX_BTN_CANCEL_W, APEX_BTN_CANCEL_H)) {
         return GuiInstallerHandleKey(ctx, APEX_VK_ESCAPE);
@@ -319,7 +404,13 @@ NTSTATUS GuiInstallerHandleClick(APEX_GUI_INSTALLER *ctx, int32_t x, int32_t y) 
             return GuiInstallerRender(ctx);
         }
         if (gui_hit(x, y, APEX_OPT_EXFAT_X, APEX_OPT_EXFAT_Y, APEX_OPT_EXFAT_W, APEX_OPT_EXFAT_H)) {
-            ctx->SelectedFs = APEX_INSTALL_FS_EXFAT;
+            if (gui_exfat_allowed(ctx)) {
+                ctx->SelectedFs = APEX_INSTALL_FS_EXFAT;
+            } else {
+                ctx->SelectedFs = APEX_INSTALL_FS_EXT2;
+                gui_str_copy(ctx->StatusText, sizeof(ctx->StatusText),
+                             "exFAT install disabled (read-only gate active).");
+            }
             return GuiInstallerRender(ctx);
         }
     }

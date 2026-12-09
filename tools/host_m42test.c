@@ -1,6 +1,11 @@
 /* ============================================================================
- * Apex OS Milestone 42 (0.5.0-rc1) - Host Graphical Installer & Integrated Acceptance Test
- * Covers M42-T01 through M42-T08 + external e2fsck/fsck.exfat + M38/M39 integration
+ * Apex OS Milestone 42/44 - Host Graphical Installer & Safety Acceptance Test
+ * Covers M42-T01..T08 + M44-03/M44-05 safety controls:
+ *   - Explicit payload binding & missing-payload zero-write refusal
+ *   - exFAT disabled in UI while EXFAT_LICENSE_GATE_RESOLVED == 0U
+ *   - Zero-write Escape cancellation lock & duplicate-install prevention
+ *   - Real stage progress callbacks & truthful non-rollback error text
+ *   - External e2fsck/fsck.exfat + 0-leak pool accounting
  * ============================================================================ */
 
 #include <stdio.h>
@@ -19,6 +24,14 @@
 #include "apex_gui_installer.h"
 #include "apex_wine_m38.h"
 #include "apex_qt_m39.h"
+
+/* Clearly labeled TEST-ONLY synthetic ELF fixture (production has no stub fallback) */
+static const uint8_t k_HostM42TestElf[256] = {
+    0x7FU, 'E', 'L', 'F', 2U, 1U, 1U, 0U,
+    'A', 'P', 'E', 'X', '_', 'H', 'O', 'S',
+    'T', '_', 'M', '4', '4', '_', 'T', 'E',
+    'S', 'T', '_', 'K', 'E', 'R', 'N', 'E', 'L'
+};
 
 /* --- Tracked Host Pool Allocator (0-leak verification) --- */
 typedef struct _H_ALLOC_HDR {
@@ -59,7 +72,6 @@ void ExFreePool(void *P) {
     hdr->Magic = 0U;
     free(hdr);
 }
-
 
 void *ExAllocatePoolWithTag(SIZE_T NumberOfBytes, ULONG Tag) {
     (void)Tag;
@@ -188,7 +200,7 @@ int main(void) {
      * M42-T01: GUI Installer Create + Official Ape X Logo Framebuffer Pixels
      * ======================================================================== */
     APEX_GUI_INSTALLER inst;
-    NTSTATUS st = GuiInstallerCreate(&inst, &bdev, "APEX-RC1-HOST");
+    NTSTATUS st = GuiInstallerCreate(&inst, &bdev, "APEX-M44-HOST");
     check(NT_SUCCESS(st), "M42-T01", "GuiInstallerCreate succeeds");
     check(inst.Hwnd != 0U && inst.Surface != NULL, "M42-T01", "Window + GDI surface created");
     check(inst.Page == APEX_GUI_PAGE_WELCOME, "M42-T01", "Initial page is WELCOME");
@@ -203,25 +215,23 @@ int main(void) {
     uint32_t crc_welcome = inst.LastFrameCrc32;
 
     /* ========================================================================
-     * M42-T02: Keyboard & Mouse Navigation + Filesystem Selection Toggle
+     * M42-T02 + M44-05: Navigation & exFAT Disabled While License Gate = 0
      * ======================================================================== */
     UserWmPostMessage(inst.Hwnd, APEX_WM_KEYDOWN, APEX_VK_RETURN, 0);
     GuiInstallerProcessMessages(&inst);
     check(inst.Page == APEX_GUI_PAGE_DISK_SELECT, "M42-T02", "Enter advances WELCOME -> DISK_SELECT");
     check(inst.LastFrameCrc32 != crc_welcome, "M42-T02", "Framebuffer re-renders on page change");
 
-    /* Toggle exFAT and back to ext2 via mouse click */
+    /* Clicking or Tab-selecting exFAT while EXFAT_LICENSE_GATE_RESOLVED==0 MUST NOT select exFAT */
     UserWmPostMessage(inst.Hwnd, APEX_WM_LBUTTONDOWN, 0,
                       make_lparam(APEX_OPT_EXFAT_X + 12, APEX_OPT_EXFAT_Y + 10));
     GuiInstallerProcessMessages(&inst);
-    check(inst.SelectedFs == APEX_INSTALL_FS_EXFAT, "M42-T02", "Click selects exFAT radio option");
+    check(inst.SelectedFs == APEX_INSTALL_FS_EXT2, "M44-05", "Click on exFAT ignored when license gate=0");
 
-    UserWmPostMessage(inst.Hwnd, APEX_WM_LBUTTONDOWN, 0,
-                      make_lparam(APEX_OPT_EXT2_X + 12, APEX_OPT_EXT2_Y + 10));
+    UserWmPostMessage(inst.Hwnd, APEX_WM_KEYDOWN, APEX_VK_TAB, 0);
     GuiInstallerProcessMessages(&inst);
-    check(inst.SelectedFs == APEX_INSTALL_FS_EXT2, "M42-T02", "Click selects ext2 radio option");
+    check(inst.SelectedFs == APEX_INSTALL_FS_EXT2, "M44-05", "Tab does not select exFAT when license gate=0");
 
-    /* Advance via Next button click, go Back via Backspace, advance again */
     UserWmPostMessage(inst.Hwnd, APEX_WM_LBUTTONDOWN, 0,
                       make_lparam(APEX_BTN_NEXT_X + 12, APEX_BTN_NEXT_Y + 12));
     GuiInstallerProcessMessages(&inst);
@@ -236,15 +246,29 @@ int main(void) {
     check(inst.Page == APEX_GUI_PAGE_CONFIRM_WIPE, "M42-T02", "Enter advances to CONFIRM_WIPE");
 
     /* ========================================================================
-     * M42-T03: Destructive Wipe Safety Gate Enforcement
+     * M42-T03 + M44-03: Wipe Gate & Missing Payload Refused With Zero Writes
      * ======================================================================== */
     NTSTATUS st_unconf = GuiInstallerHandleClick(&inst, APEX_BTN_NEXT_X + 12, APEX_BTN_NEXT_Y + 12);
     check(st_unconf == STATUS_ACCESS_DENIED, "M42-T03", "Install refused without wipe confirmation");
     check(bdev.WriteOps == 0ULL, "M42-T03", "Zero disk writes before confirmation");
     check(inst.Page == APEX_GUI_PAGE_CONFIRM_WIPE, "M42-T03", "Remains on CONFIRM_WIPE");
 
+    /* Confirm wipe WITHOUT setting KernelImage -> must refuse before writes */
+    GuiInstallerHandleKey(&inst, APEX_VK_SPACE);
+    NTSTATUS st_nopayload = GuiInstallerHandleKey(&inst, APEX_VK_RETURN);
+    check(!NT_SUCCESS(st_nopayload) && inst.Page == APEX_GUI_PAGE_ERROR &&
+          inst.InstallRes.FailureKind == APEX_INSTALL_FAIL_BEFORE_WRITES &&
+          bdev.WriteOps == 0ULL &&
+          strstr(inst.StatusText, "untouched") != NULL,
+          "M44-03", "Missing kernel payload refused before writes with truthful status");
+
+    /* Return from error, attach explicit test ELF payload, confirm & install */
+    GuiInstallerHandleKey(&inst, APEX_VK_RETURN);
+    check(inst.Page == APEX_GUI_PAGE_CONFIRM_WIPE, "M44-05", "Enter on ERROR returns to CONFIRM_WIPE");
+    GuiInstallerSetPayload(&inst, k_HostM42TestElf, (uint32_t)sizeof(k_HostM42TestElf), 0U);
+
     /* ========================================================================
-     * M42-T04: End-to-End GUI Install (ext2 default) + Independent Boot & e2fsck
+     * M42-T04: End-to-End GUI Install (ext2) + Real Callbacks + Duplicate Guard
      * ======================================================================== */
     UserWmPostMessage(inst.Hwnd, APEX_WM_LBUTTONDOWN, 0,
                       make_lparam(APEX_CHK_WIPE_X + 10, APEX_CHK_WIPE_Y + 10));
@@ -252,9 +276,10 @@ int main(void) {
                       make_lparam(APEX_BTN_NEXT_X + 12, APEX_BTN_NEXT_Y + 12));
     GuiInstallerProcessMessages(&inst);
     check(inst.Page == APEX_GUI_PAGE_COMPLETE, "M42-T04", "Install reaches PAGE_COMPLETE");
-    check(inst.ProgressPct == 100U, "M42-T04", "Progress reaches 100%");
+    check(inst.ProgressPct == 100U && inst.StageCallbackCount >= 6U,
+          "M44-05", "Progress driven by real InstallRun stage callbacks");
     check(inst.BootCheck.BootPartActive && inst.BootCheck.KernelVerified &&
-          inst.BootCheck.LogoVerified, "M42-T04", "Independent boot + logo verified");
+          inst.BootCheck.LogoVerified, "M42-T04", "Target metadata, kernel & logo verified");
 
     if (have_e2fsck) {
         e2fsck_ok = verify_partition_fsck(
@@ -264,8 +289,19 @@ int main(void) {
         check(e2fsck_ok, "M42-T04", "External e2fsck -fn passes on GUI-installed ext2 root");
     }
 
+    /* Duplicate install guard after completion */
+    {
+        uint64_t writes_done = bdev.WriteOps;
+        inst.Page = APEX_GUI_PAGE_CONFIRM_WIPE;
+        inst.ConfirmedWipe = TRUE;
+        NTSTATUS st_dup = GuiInstallerHandleKey(&inst, APEX_VK_RETURN);
+        check(st_dup == STATUS_ACCESS_DENIED && bdev.WriteOps == writes_done,
+              "M44-05", "Duplicate install after completion is blocked with zero extra writes");
+        inst.Page = APEX_GUI_PAGE_COMPLETE;
+    }
+
     /* ========================================================================
-     * M42-T06: Integrated Acceptance (Wine shlwapi + Qt Widgets + Native GUI on Installed ext2)
+     * M42-T06: Integrated Prototype Acceptance (M38/M39 Native Shims on ext2)
      * ======================================================================== */
     PART_SLICE root_slice;
     root_slice.Parent      = &bdev;
@@ -285,38 +321,36 @@ int main(void) {
     NTSTATUS st_mnt = Ext2Mount(&ext2_vol, &slice_dev, FALSE);
     check(NT_SUCCESS(st_mnt), "M42-T06", "Installed ext2 root mounts cleanly");
 
-    /* M38 Wine shlwapi path ops */
     char combined[128];
     char *pcomb = ApexShlwapiPathCombineA(combined, "C:\\apex", "rc1_note.txt");
     check(pcomb != NULL && strcmp(combined, "C:\\apex\\rc1_note.txt") == 0,
-          "M42-T06", "M38 Wine shlwapi PathCombineA works");
+          "M42-T06", "M38 shlwapi shim PathCombineA works");
     check(ApexShlwapiPathMatchSpecA("rc1_note.txt", "*.txt"),
-          "M42-T06", "M38 Wine shlwapi PathMatchSpecA works");
+          "M42-T06", "M38 shlwapi shim PathMatchSpecA works");
 
-    /* M39 Qt Widgets app + concurrent native GUI window on installed ext2 */
     ApexQtResetResourceStats();
     APEX_QT_PLATFORM_PLUGIN qpl;
     ApexQtGetDefaultPlugin(&qpl);
     APEX_QT_APP qt;
     char qdiag[128];
-    APEX_QT_ERROR qerr = ApexQtInitApp(&qt, &qpl, "Apex RC1 QtPad", 20, 20, 480, 320,
+    APEX_QT_ERROR qerr = ApexQtInitApp(&qt, &qpl, "Apex M44 Proto", 20, 20, 480, 320,
                                        qdiag, sizeof(qdiag));
-    check(qerr == APEX_QT_OK && qt.MainHwnd != 0U, "M42-T06", "M39 Qt app initializes on RC1 desktop");
+    check(qerr == APEX_QT_OK && qt.MainHwnd != 0U, "M42-T06", "M39 native UI prototype initializes");
 
     ULONG native_hwnd = UserWmCreateWindow(0U, "Apex Native Terminal", APEX_WS_VISIBLE, 80, 80, 320, 200, 0x001E1E1EU);
-    check(native_hwnd != 0U, "M42-T06", "Concurrent native GUI window runs alongside Qt + Installer");
+    check(native_hwnd != 0U, "M42-T06", "Concurrent native GUI window runs alongside Installer");
 
-    const char *msg = "Apex OS 0.5.0-rc1 installed!";
+    const char *msg = "Apex OS M44 verified persistence!";
     for (size_t i = 0; msg[i]; ++i) ApexQtSendKeyChar(&qt, msg[i]);
     check(ApexQtSaveToExt2(&qt, &ext2_vol, "/rc1_note.txt") == APEX_QT_OK,
-          "M42-T06", "Qt app saves file to installed ext2 root");
+          "M42-T06", "App saves file to installed ext2 root");
 
     APEX_QT_APP qt2;
-    qerr = ApexQtInitApp(&qt2, &qpl, "Apex RC1 Reader", 40, 40, 480, 320, qdiag, sizeof(qdiag));
+    qerr = ApexQtInitApp(&qt2, &qpl, "Apex M44 Reader", 40, 40, 480, 320, qdiag, sizeof(qdiag));
     check(qerr == APEX_QT_OK &&
           ApexQtOpenFromExt2(&qt2, &ext2_vol, "/rc1_note.txt") == APEX_QT_OK &&
           strcmp(qt2.DocText, msg) == 0,
-          "M42-T06", "Qt app re-opens & verifies saved file from installed ext2 root");
+          "M42-T06", "App re-opens & verifies saved file from installed ext2 root");
 
     ApexQtShutdownApp(&qt2);
     ApexQtShutdownApp(&qt);
@@ -326,19 +360,19 @@ int main(void) {
     APEX_QT_RESOURCE_STATS qstats;
     ApexQtGetResourceStats(&qstats);
     check(qstats.LeakedBytes == 0U && qstats.WindowsCreated == qstats.WindowsDestroyed,
-          "M42-T06", "Zero leaked Qt resources after integrated acceptance");
+          "M42-T06", "Zero leaked prototype resources after integrated acceptance");
 
-    /* Reboot button on Complete page */
     UserWmPostMessage(inst.Hwnd, APEX_WM_KEYDOWN, APEX_VK_RETURN, 0);
     GuiInstallerProcessMessages(&inst);
     check(inst.RebootRequested == TRUE, "M42-T04", "Finish/Reboot sets RebootRequested=TRUE");
     GuiInstallerDestroy(&inst);
 
     /* ========================================================================
-     * M42-T05: Optional exFAT Target Install via GUI + fsck.exfat
+     * M42-T05: Optional exFAT Target Install via GUI (Qualification Flag Only)
      * ======================================================================== */
     init_ram_disk(&bdev, disk, disk_bytes);
     check(NT_SUCCESS(GuiInstallerCreate(&inst, &bdev, "APEX-EXFAT")), "M42-T05", "Create installer for exFAT");
+    GuiInstallerSetPayload(&inst, k_HostM42TestElf, (uint32_t)sizeof(k_HostM42TestElf), 0U);
     inst.ExtraFlags = APEX_INSTALL_FLAG_EXFAT_QUAL;
     GuiInstallerHandleKey(&inst, APEX_VK_RETURN); /* -> DISK_SELECT */
     GuiInstallerHandleClick(&inst, APEX_OPT_EXFAT_X + 10, APEX_OPT_EXFAT_Y + 10);
@@ -348,7 +382,7 @@ int main(void) {
     check(inst.Page == APEX_GUI_PAGE_COMPLETE &&
           inst.InstallRes.RootFsType == APEX_INSTALL_FS_EXFAT &&
           inst.BootCheck.BootPartActive && inst.BootCheck.LogoVerified,
-          "M42-T05", "GUI exFAT install completes and passes boot check");
+          "M42-T05", "GUI exFAT install completes under qualification flag");
 
     if (have_fsck_exfat) {
         fsck_exfat_ok = verify_partition_fsck(
@@ -360,10 +394,11 @@ int main(void) {
     GuiInstallerDestroy(&inst);
 
     /* ========================================================================
-     * M42-T07: Fault-Injection -> PAGE_ERROR + Non-Bootable Disk + Clean Retry
+     * M42-T07 + M44-05: Fault Injection -> Truthful Non-Rollback Error + Retry
      * ======================================================================== */
     init_ram_disk(&bdev, disk, disk_bytes);
     check(NT_SUCCESS(GuiInstallerCreate(&inst, &bdev, "APEX-FAULT")), "M42-T07", "Create installer for fault test");
+    GuiInstallerSetPayload(&inst, k_HostM42TestElf, (uint32_t)sizeof(k_HostM42TestElf), 0U);
     GuiInstallerHandleKey(&inst, APEX_VK_RETURN);
     GuiInstallerHandleKey(&inst, APEX_VK_RETURN);
     GuiInstallerHandleKey(&inst, APEX_VK_SPACE);
@@ -371,8 +406,12 @@ int main(void) {
     bdev.FailAfterWrites = 8U;
     NTSTATUS st_flt = GuiInstallerHandleKey(&inst, APEX_VK_RETURN);
     bdev.FaultEnabled    = FALSE;
-    check(!NT_SUCCESS(st_flt) && inst.Page == APEX_GUI_PAGE_ERROR,
+    check(!NT_SUCCESS(st_flt) && inst.Page == APEX_GUI_PAGE_ERROR &&
+          inst.InstallRes.FailureKind == APEX_INSTALL_FAIL_AFTER_WRITES,
           "M42-T07", "Interrupted install transitions cleanly to PAGE_ERROR");
+    check(strstr(inst.StatusText, "NOT rolled back") != NULL &&
+          strstr(inst.StatusText, "target disk rolled back") == NULL,
+          "M44-05", "Fault status truthfully states disk NOT rolled back");
 
     APEX_INSTALL_BOOT_CHECK bad_chk;
     NTSTATUS st_bad = InstallVerifyBootTarget(&bdev, &bad_chk);
@@ -384,7 +423,27 @@ int main(void) {
     GuiInstallerHandleKey(&inst, APEX_VK_SPACE);
     GuiInstallerHandleKey(&inst, APEX_VK_RETURN);
     check(inst.Page == APEX_GUI_PAGE_COMPLETE && inst.BootCheck.BootPartActive,
-          "M42-T07", "Clean retry after fault succeeds and verifies boot");
+          "M42-T07", "Clean retry after fault succeeds and verifies target");
+    GuiInstallerDestroy(&inst);
+
+    /* ========================================================================
+     * M44-05: Zero-Write Cancellation Lock (Escape blocks subsequent triggers)
+     * ======================================================================== */
+    init_ram_disk(&bdev, disk, disk_bytes);
+    check(NT_SUCCESS(GuiInstallerCreate(&inst, &bdev, "APEX-CANCEL")), "M44-05", "Create installer for cancel test");
+    GuiInstallerSetPayload(&inst, k_HostM42TestElf, (uint32_t)sizeof(k_HostM42TestElf), 0U);
+    GuiInstallerHandleKey(&inst, APEX_VK_RETURN);
+    GuiInstallerHandleKey(&inst, APEX_VK_RETURN);
+    GuiInstallerHandleKey(&inst, APEX_VK_SPACE);
+    GuiInstallerHandleKey(&inst, APEX_VK_ESCAPE);
+    check(inst.Cancelled == TRUE && inst.ConfirmedWipe == FALSE && bdev.WriteOps == 0ULL,
+          "M44-05", "Escape cancels before install with zero writes");
+    NTSTATUS st_post_cancel_key = GuiInstallerHandleKey(&inst, APEX_VK_RETURN);
+    NTSTATUS st_post_cancel_clk = GuiInstallerHandleClick(&inst, APEX_BTN_NEXT_X + 10, APEX_BTN_NEXT_Y + 10);
+    check(st_post_cancel_key == STATUS_ACCESS_DENIED &&
+          st_post_cancel_clk == STATUS_ACCESS_DENIED &&
+          bdev.WriteOps == 0ULL,
+          "M44-05", "Cancelled installer blocks all later key/click install triggers with zero writes");
     GuiInstallerDestroy(&inst);
 
     /* ========================================================================
@@ -406,15 +465,16 @@ int main(void) {
     APEX_BLOCK_DEV small_bdev;
     init_ram_disk(&small_bdev, small_disk, 1024U * 1024U);
     APEX_GUI_INSTALLER kinst;
-    check(NT_SUCCESS(GuiInstallerCreate(&kinst, &small_bdev, "APEX-RC1")),
+    check(NT_SUCCESS(GuiInstallerCreate(&kinst, &small_bdev, "APEX-M44")),
           "M42-T08", "1 MiB kernel parity disk create");
+    GuiInstallerSetPayload(&kinst, k_HostM42TestElf, (uint32_t)sizeof(k_HostM42TestElf), 0U);
     GuiInstallerHandleKey(&kinst, APEX_VK_RETURN);
     GuiInstallerHandleKey(&kinst, APEX_VK_RETURN);
     GuiInstallerHandleKey(&kinst, APEX_VK_SPACE);
     GuiInstallerHandleKey(&kinst, APEX_VK_RETURN);
     check(kinst.Page == APEX_GUI_PAGE_COMPLETE && kinst.BootCheck.BootPartActive &&
           kinst.BootCheck.KernelVerified && kinst.BootCheck.LogoVerified,
-          "M42-T08", "1 MiB kernel parity disk installs & verifies boot");
+          "M42-T08", "1 MiB kernel parity disk installs & verifies target");
     GuiInstallerDestroy(&kinst);
     free(small_disk);
 
@@ -425,7 +485,7 @@ int main(void) {
           "M42-T08", "Peak pool allocation stays under 512 KiB kernel budget");
 
     if (g_fail == 0U) {
-        printf("[HOST_M42TEST] PASS (%u/%u M42-T01..T08 checks passed, e2fsck=%s fsck_exfat=%s, logo=0x%08X, leaks=%llu)\n",
+        printf("[HOST_M42TEST] PASS (%u/%u M42+M44 checks passed, e2fsck=%s fsck_exfat=%s, logo=0x%08X, leaks=%llu)\n",
                g_pass, g_pass + g_fail,
                have_e2fsck ? (e2fsck_ok ? "YES" : "FAIL") : "SKIP",
                have_fsck_exfat ? (fsck_exfat_ok ? "YES" : "FAIL") : "SKIP",

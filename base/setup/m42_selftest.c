@@ -1,5 +1,5 @@
 /* ============================================================================
- * Apex OS Milestone 42 (0.5.0-rc1) - Kernel Graphical Installer Self-Test
+ * Apex OS Milestone 42/44 - Kernel Graphical Installer Self-Test
  * Runs during APEX_BOOT_TEST regression boot and via 'm42-test' serial command.
  * Emits: [M42_GUI_INST_PASS] ui=OK logo_fb=OK nav=OK gate=OK install=OK fault=OK teardown=OK leaks=0
  * ============================================================================ */
@@ -16,6 +16,14 @@
 #define M42_SECTOR_SZ  512U
 
 extern uint8_t g_m41_ram_disk[M42_RAM_BYTES]; /* shared 1 MiB BSS disk; keeps kernel < 8 MiB */
+
+/* Clearly labeled TEST-ONLY synthetic ELF fixture (production has no stub fallback) */
+static const uint8_t k_M42TestElfFixture[128] = {
+    0x7FU, 'E', 'L', 'F', 2U, 1U, 1U, 0U,
+    'A', 'P', 'E', 'X', '_', 'T', 'E', 'S',
+    'T', '_', 'G', 'U', 'I', '_', 'M', '4',
+    '4', '_', '0', '5', '_', 'F', 'I', 'X'
+};
 
 static NTSTATUS m42_ram_read(APEX_BLOCK_DEV *dev, uint64_t lba, uint32_t count, void *buf) {
     uint8_t *base = (uint8_t *)dev->Context;
@@ -53,7 +61,7 @@ static int64_t m42_make_lparam(int32_t x, int32_t y) {
 }
 
 BOOLEAN M42RunKernelSelfTest(void) {
-    HalDisplayString("[M42] Running graphical installer & integrated acceptance self-test...\n");
+    HalDisplayString("[M42] Running graphical installer & safety self-test...\n");
     APEX_POOL_STATS pool_before;
     ExQueryPoolStats(&pool_before);
     uint64_t pages_before = Mm64GetActivePages();
@@ -80,9 +88,10 @@ BOOLEAN M42RunKernelSelfTest(void) {
     bdev.FailAfterWrites = 0U;
 
     APEX_GUI_INSTALLER inst;
-    if (NT_SUCCESS(GuiInstallerCreate(&inst, &bdev, "APEX-RC1")) &&
+    if (NT_SUCCESS(GuiInstallerCreate(&inst, &bdev, "APEX-M44")) &&
         inst.Hwnd != 0U && inst.Surface != NULL && inst.Page == APEX_GUI_PAGE_WELCOME) {
         ok_ui = TRUE;
+        GuiInstallerSetPayload(&inst, k_M42TestElfFixture, (uint32_t)sizeof(k_M42TestElfFixture), 0U);
 
         /* Verify official Ape X logo pixels directly in M33 GDI framebuffer */
         APEX_GUI_LOGO_PIXELS lpx;
@@ -96,6 +105,11 @@ BOOLEAN M42RunKernelSelfTest(void) {
         GuiInstallerProcessMessages(&inst);
         BOOLEAN at_disk = (inst.Page == APEX_GUI_PAGE_DISK_SELECT);
 
+        /* Verify exFAT stays disabled when gate=0 */
+        UserWmPostMessage(inst.Hwnd, APEX_WM_KEYDOWN, APEX_VK_TAB, 0);
+        GuiInstallerProcessMessages(&inst);
+        BOOLEAN exfat_blocked = (inst.SelectedFs == APEX_INSTALL_FS_EXT2);
+
         UserWmPostMessage(inst.Hwnd, APEX_WM_LBUTTONDOWN, 0,
                           m42_make_lparam(APEX_BTN_NEXT_X + 10, APEX_BTN_NEXT_Y + 10));
         GuiInstallerProcessMessages(&inst);
@@ -107,7 +121,8 @@ BOOLEAN M42RunKernelSelfTest(void) {
 
         UserWmPostMessage(inst.Hwnd, APEX_WM_KEYDOWN, APEX_VK_RETURN, 0);
         GuiInstallerProcessMessages(&inst);
-        if (at_disk && at_confirm && back_disk && inst.Page == APEX_GUI_PAGE_CONFIRM_WIPE) {
+        if (at_disk && exfat_blocked && at_confirm && back_disk &&
+            inst.Page == APEX_GUI_PAGE_CONFIRM_WIPE) {
             ok_nav = TRUE;
         }
 
@@ -118,32 +133,42 @@ BOOLEAN M42RunKernelSelfTest(void) {
             ok_gate = TRUE;
         }
 
-        /* Confirm wipe via Spacebar + Install via Enter -> Complete + Verified Boot */
+        /* Confirm wipe via Spacebar + Install via Enter -> Complete + Verified Target */
         if (ok_gate) {
             UserWmPostMessage(inst.Hwnd, APEX_WM_KEYDOWN, APEX_VK_SPACE, 0);
             UserWmPostMessage(inst.Hwnd, APEX_WM_KEYDOWN, APEX_VK_RETURN, 0);
             GuiInstallerProcessMessages(&inst);
             if (inst.Page == APEX_GUI_PAGE_COMPLETE && inst.ProgressPct == 100U &&
+                inst.StageCallbackCount >= 5U &&
                 inst.BootCheck.BootPartActive && inst.BootCheck.KernelVerified &&
                 inst.BootCheck.LogoVerified) {
                 ok_install = TRUE;
             }
         }
 
-        /* Fault-injection -> PAGE_ERROR with non-bootable disk */
+        GuiInstallerDestroy(&inst);
+
+        /* Fault-injection on fresh installer instance -> PAGE_ERROR with non-bootable disk */
         if (ok_install) {
-            inst.Page = APEX_GUI_PAGE_CONFIRM_WIPE;
-            inst.ConfirmedWipe = TRUE;
-            bdev.FaultEnabled = TRUE;
-            bdev.FailAfterWrites = 6U;
-            NTSTATUS st_flt = GuiInstallerHandleKey(&inst, APEX_VK_RETURN);
-            bdev.FaultEnabled = FALSE;
-            if (!NT_SUCCESS(st_flt) && inst.Page == APEX_GUI_PAGE_ERROR) {
-                ok_fault = TRUE;
+            APEX_GUI_INSTALLER finst;
+            if (NT_SUCCESS(GuiInstallerCreate(&finst, &bdev, "APEX-FLT"))) {
+                GuiInstallerSetPayload(&finst, k_M42TestElfFixture,
+                                       (uint32_t)sizeof(k_M42TestElfFixture), 0U);
+                GuiInstallerHandleKey(&finst, APEX_VK_RETURN);
+                GuiInstallerHandleKey(&finst, APEX_VK_RETURN);
+                GuiInstallerHandleKey(&finst, APEX_VK_SPACE);
+                bdev.FaultEnabled = TRUE;
+                bdev.FailAfterWrites = 6U;
+                NTSTATUS st_flt = GuiInstallerHandleKey(&finst, APEX_VK_RETURN);
+                bdev.FaultEnabled = FALSE;
+                if (!NT_SUCCESS(st_flt) && finst.Page == APEX_GUI_PAGE_ERROR &&
+                    finst.InstallRes.FailureKind == APEX_INSTALL_FAIL_AFTER_WRITES) {
+                    ok_fault = TRUE;
+                }
+                GuiInstallerDestroy(&finst);
             }
         }
 
-        GuiInstallerDestroy(&inst);
         ok_teardown = (inst.Hwnd == 0U && inst.Surface == NULL &&
                        UserWmGetWindowCount() == wnds_before);
     }

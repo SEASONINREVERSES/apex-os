@@ -1,6 +1,13 @@
 /* ============================================================================
- * Apex OS Milestone 41 (0.4.12) - Installation Engine & Independent Boot
+ * Apex OS Milestone 41/44 - Installation Engine & Safety Hardening
  * Original MIT C11 implementation over M34 APEX_BLOCK_DEV, ext2, and exFAT.
+ *
+ * M44-03 / M44-05 Fixes:
+ *   - Removed production g_DefaultKernelStub fallback; real ELF payload required.
+ *   - Removed 4096-byte kernel cap in InstallVerifyBootTarget via bounded 4 KiB
+ *     streaming chunk verification across full payload length.
+ *   - Added real stage progress callbacks and pre-write vs post-write failure
+ *     classification with checked 64-bit / MBR 32-bit LBA arithmetic.
  * ============================================================================ */
 
 #include "apex_install.h"
@@ -69,9 +76,13 @@ static void ins_wr32(uint8_t *p, uint32_t v) {
     p[3] = (uint8_t)((v >> 24) & 0xFFU);
 }
 
-uint32_t InstallFnv1a32(const void *data, uint32_t len) {
+uint32_t InstallFnv1a32Init(void) {
+    return 2166136261U;
+}
+
+uint32_t InstallFnv1a32Update(uint32_t hash, const void *data, uint32_t len) {
     const uint8_t *b = (const uint8_t *)data;
-    uint32_t h = 2166136261U;
+    uint32_t h = hash;
     for (uint32_t i = 0U; i < len; ++i) {
         h ^= (uint32_t)b[i];
         h *= 16777619U;
@@ -79,12 +90,29 @@ uint32_t InstallFnv1a32(const void *data, uint32_t len) {
     return h;
 }
 
+uint32_t InstallFnv1a32(const void *data, uint32_t len) {
+    return InstallFnv1a32Update(InstallFnv1a32Init(), data, len);
+}
+
 static uint32_t ins_boot_cfg_checksum(const APEX_BOOT_CONFIG *cfg) {
     return InstallFnv1a32(cfg, (uint32_t)(sizeof(APEX_BOOT_CONFIG) - sizeof(uint32_t)));
 }
 
+static void ins_report_progress(const APEX_INSTALL_SPEC *spec, APEX_INSTALL_STAGE stage,
+                                uint32_t pct, const char *detail) {
+    if (spec && spec->ProgressCb) {
+        spec->ProgressCb(spec->ProgressCtx, stage, pct, detail);
+    }
+}
+
+static BOOLEAN ins_valid_elf_payload(const void *data, uint32_t len) {
+    if (!data || len < APEX_INSTALL_MIN_KERNEL_BYTES) return FALSE;
+    const uint8_t *b = (const uint8_t *)data;
+    return (b[0] == 0x7FU && b[1] == 'E' && b[2] == 'L' && b[3] == 'F') ? TRUE : FALSE;
+}
+
 /* ============================================================================
- * Partition Slice Adapter over APEX_BLOCK_DEV (Zero FS Driver Forking)
+ * Partition Slice Adapter over APEX_BLOCK_DEV (Checked 64-bit Arithmetic)
  * ============================================================================ */
 typedef struct _APEX_PART_SLICE {
     APEX_BLOCK_DEV *Parent;
@@ -94,7 +122,11 @@ typedef struct _APEX_PART_SLICE {
 
 static NTSTATUS slice_read(APEX_BLOCK_DEV *dev, uint64_t lba, uint32_t count, void *buf) {
     APEX_PART_SLICE *sl = (APEX_PART_SLICE *)dev->Context;
-    if (!sl || !sl->Parent || lba + count > sl->SectorCount) return STATUS_INVALID_PARAMETER;
+    if (!sl || !sl->Parent || !sl->Parent->ReadSectors) return STATUS_INVALID_PARAMETER;
+    if ((uint64_t)count > sl->SectorCount || lba > sl->SectorCount - (uint64_t)count) {
+        return STATUS_INVALID_PARAMETER;
+    }
+    if (sl->BaseLba > UINT64_MAX - lba) return STATUS_INVALID_PARAMETER;
     NTSTATUS st = sl->Parent->ReadSectors(sl->Parent, sl->BaseLba + lba, count, buf);
     if (NT_SUCCESS(st)) dev->ReadOps++;
     return st;
@@ -102,7 +134,11 @@ static NTSTATUS slice_read(APEX_BLOCK_DEV *dev, uint64_t lba, uint32_t count, vo
 
 static NTSTATUS slice_write(APEX_BLOCK_DEV *dev, uint64_t lba, uint32_t count, const void *buf) {
     APEX_PART_SLICE *sl = (APEX_PART_SLICE *)dev->Context;
-    if (!sl || !sl->Parent || lba + count > sl->SectorCount) return STATUS_INVALID_PARAMETER;
+    if (!sl || !sl->Parent || !sl->Parent->WriteSectors) return STATUS_INVALID_PARAMETER;
+    if ((uint64_t)count > sl->SectorCount || lba > sl->SectorCount - (uint64_t)count) {
+        return STATUS_INVALID_PARAMETER;
+    }
+    if (sl->BaseLba > UINT64_MAX - lba) return STATUS_INVALID_PARAMETER;
     if (dev->ReadOnly) return STATUS_MEDIA_WRITE_PROTECTED;
     NTSTATUS st = sl->Parent->WriteSectors(sl->Parent, sl->BaseLba + lba, count, buf);
     if (NT_SUCCESS(st)) dev->WriteOps++;
@@ -119,9 +155,9 @@ static NTSTATUS slice_flush(APEX_BLOCK_DEV *dev) {
 static void init_part_slice(APEX_BLOCK_DEV *sub, APEX_PART_SLICE *sl,
                             APEX_BLOCK_DEV *parent, uint64_t base_lba, uint64_t count) {
     ins_zero(sub, sizeof(*sub));
-    sl->Parent      = parent;
-    sl->BaseLba     = base_lba;
-    sl->SectorCount = count;
+    sl->Parent        = parent;
+    sl->BaseLba       = base_lba;
+    sl->SectorCount   = count;
     sub->SectorCount  = count;
     sub->SectorSize   = parent->SectorSize;
     sub->ReadOnly     = parent->ReadOnly;
@@ -135,7 +171,8 @@ static void init_part_slice(APEX_BLOCK_DEV *sub, APEX_PART_SLICE *sl,
  * MBR Parsing & Writing
  * ============================================================================ */
 NTSTATUS InstallParseMbr(APEX_BLOCK_DEV *bdev, APEX_MBR_LAYOUT *out_layout) {
-    if (!bdev || !out_layout || bdev->SectorSize != 512U || bdev->SectorCount < 64ULL) {
+    if (!bdev || !out_layout || !bdev->ReadSectors ||
+        bdev->SectorSize != 512U || bdev->SectorCount < 64ULL) {
         return STATUS_INVALID_PARAMETER;
     }
     ins_zero(out_layout, sizeof(*out_layout));
@@ -193,6 +230,7 @@ static NTSTATUS ins_write_mbr(APEX_BLOCK_DEV *bdev, BOOLEAN mark_active,
  * Boot Partition (FAT32 LBA BPB + APEX_BOOT_CONFIG at Partition Sector 8)
  * ============================================================================ */
 static NTSTATUS ins_read_boot_cfg(APEX_BLOCK_DEV *bdev, uint32_t boot_lba, APEX_BOOT_CONFIG *out_cfg) {
+    if ((uint64_t)boot_lba + 9ULL > bdev->SectorCount) return STATUS_INVALID_PARAMETER;
     uint8_t *sec = (uint8_t *)ExAllocatePoolWithTag(512U, M41_POOL_TAG);
     if (!sec) return STATUS_INSUFFICIENT_RESOURCES;
     NTSTATUS st = bdev->ReadSectors(bdev, (uint64_t)boot_lba + 8ULL, 1U, sec);
@@ -254,8 +292,12 @@ NTSTATUS InstallProbeDisk(APEX_BLOCK_DEV *bdev, APEX_INSTALL_DISK_INFO *out_info
     ins_zero(out_info, sizeof(*out_info));
     out_info->SectorCount = bdev->SectorCount;
     out_info->SectorSize  = bdev->SectorSize;
-    out_info->TotalBytes  = bdev->SectorCount * (uint64_t)bdev->SectorSize;
-    out_info->ReadOnly    = bdev->ReadOnly;
+    if (bdev->SectorCount <= UINT64_MAX / (uint64_t)bdev->SectorSize) {
+        out_info->TotalBytes = bdev->SectorCount * (uint64_t)bdev->SectorSize;
+    } else {
+        out_info->TotalBytes = UINT64_MAX;
+    }
+    out_info->ReadOnly = bdev->ReadOnly;
 
     if (bdev->SectorCount >= 64ULL) {
         APEX_MBR_LAYOUT mbr;
@@ -276,11 +318,8 @@ NTSTATUS InstallProbeDisk(APEX_BLOCK_DEV *bdev, APEX_INSTALL_DISK_INFO *out_info
 }
 
 /* ============================================================================
- * Payload Deployment Helpers (ext2 and optional exFAT)
+ * Bounded Chunked Payload Deployment & Streaming Verification Helpers
  * ============================================================================ */
-static const uint8_t g_DefaultKernelStub[] =
-    "\x7F" "ELF\x02\x01\x01\x00APEX_OS_AMD64_INSTALLED_KERNEL_V0_4_12_M41";
-
 static uint32_t ins_build_install_cfg(char *buf, uint32_t cap, const char *host,
                                       uint32_t fs_type, uint32_t gen) {
     const char *fs_name = (fs_type == APEX_INSTALL_FS_EXFAT) ? "exfat" : "ext2";
@@ -308,6 +347,49 @@ static uint32_t ins_build_install_cfg(char *buf, uint32_t cap, const char *host,
     return o;
 }
 
+static NTSTATUS ins_ext2_verify_hash(EXT2_VOLUME *vol, uint32_t ino, uint32_t expected_len,
+                                     uint32_t expected_fnv1a, uint8_t *chunk_buf) {
+    if (expected_len == 0U) return STATUS_DATA_ERROR;
+    uint32_t hash = InstallFnv1a32Init();
+    uint32_t off  = 0U;
+    while (off < expected_len) {
+        uint32_t want = expected_len - off;
+        if (want > APEX_INSTALL_VERIFY_CHUNK) want = APEX_INSTALL_VERIFY_CHUNK;
+        uint32_t nr = 0U;
+        NTSTATUS st = Ext2Read(vol, ino, (uint64_t)off, chunk_buf, want, &nr);
+        if (!NT_SUCCESS(st)) return st;
+        if (nr != want) return STATUS_DATA_ERROR;
+        hash = InstallFnv1a32Update(hash, chunk_buf, nr);
+        off += nr;
+    }
+    /* Ensure file is not unexpectedly longer than expected_len */
+    uint32_t extra = 0U;
+    NTSTATUS tail_st = Ext2Read(vol, ino, (uint64_t)expected_len, chunk_buf, 1U, &extra);
+    if (NT_SUCCESS(tail_st) && extra != 0U) return STATUS_DATA_ERROR;
+    return (hash == expected_fnv1a) ? STATUS_SUCCESS : STATUS_DATA_ERROR;
+}
+
+static NTSTATUS ins_exfat_verify_hash(EXFAT_VOLUME *vol, const char *path, uint32_t expected_len,
+                                      uint32_t expected_fnv1a, uint8_t *chunk_buf) {
+    if (expected_len == 0U) return STATUS_DATA_ERROR;
+    uint32_t hash = InstallFnv1a32Init();
+    uint32_t off  = 0U;
+    while (off < expected_len) {
+        uint32_t want = expected_len - off;
+        if (want > APEX_INSTALL_VERIFY_CHUNK) want = APEX_INSTALL_VERIFY_CHUNK;
+        uint32_t nr = 0U;
+        NTSTATUS st = ExfatRead(vol, path, (uint64_t)off, chunk_buf, want, &nr);
+        if (!NT_SUCCESS(st)) return st;
+        if (nr != want) return STATUS_DATA_ERROR;
+        hash = InstallFnv1a32Update(hash, chunk_buf, nr);
+        off += nr;
+    }
+    uint32_t extra = 0U;
+    NTSTATUS tail_st = ExfatRead(vol, path, (uint64_t)expected_len, chunk_buf, 1U, &extra);
+    if (NT_SUCCESS(tail_st) && extra != 0U) return STATUS_DATA_ERROR;
+    return (hash == expected_fnv1a) ? STATUS_SUCCESS : STATUS_DATA_ERROR;
+}
+
 static NTSTATUS ins_ext2_write_file(EXT2_VOLUME *vol, const char *path,
                                     const void *data, uint32_t len, uint32_t mode) {
     uint32_t ino = 0U;
@@ -316,15 +398,12 @@ static NTSTATUS ins_ext2_write_file(EXT2_VOLUME *vol, const char *path,
     uint32_t nw = 0U;
     st = Ext2Write(vol, ino, 0ULL, data, len, &nw);
     if (!NT_SUCCESS(st) || nw != len) return NT_SUCCESS(st) ? STATUS_DATA_ERROR : st;
-    /* Read back and verify FNV-1a checksum */
-    uint8_t *rb = (uint8_t *)ExAllocatePoolWithTag(len, M41_POOL_TAG);
-    if (!rb) return STATUS_INSUFFICIENT_RESOURCES;
-    uint32_t nr = 0U;
-    st = Ext2Read(vol, ino, 0ULL, rb, len, &nr);
-    if (NT_SUCCESS(st) && (nr != len || InstallFnv1a32(rb, nr) != InstallFnv1a32(data, len))) {
-        st = STATUS_DATA_ERROR;
-    }
-    ExFreePoolWithTag(rb, M41_POOL_TAG);
+
+    uint8_t *chunk = (uint8_t *)ExAllocatePoolWithTag(APEX_INSTALL_VERIFY_CHUNK, M41_POOL_TAG);
+    if (!chunk) return STATUS_INSUFFICIENT_RESOURCES;
+    uint32_t expected_hash = InstallFnv1a32(data, len);
+    st = ins_ext2_verify_hash(vol, ino, len, expected_hash, chunk);
+    ExFreePoolWithTag(chunk, M41_POOL_TAG);
     return st;
 }
 
@@ -335,29 +414,41 @@ static NTSTATUS ins_exfat_write_file(EXFAT_VOLUME *vol, const char *path,
     uint32_t nw = 0U;
     st = ExfatWrite(vol, path, 0ULL, data, len, &nw);
     if (!NT_SUCCESS(st) || nw != len) return NT_SUCCESS(st) ? STATUS_DATA_ERROR : st;
-    uint8_t *rb = (uint8_t *)ExAllocatePoolWithTag(len, M41_POOL_TAG);
-    if (!rb) return STATUS_INSUFFICIENT_RESOURCES;
-    uint32_t nr = 0U;
-    st = ExfatRead(vol, path, 0ULL, rb, len, &nr);
-    if (NT_SUCCESS(st) && (nr != len || InstallFnv1a32(rb, nr) != InstallFnv1a32(data, len))) {
-        st = STATUS_DATA_ERROR;
-    }
-    ExFreePoolWithTag(rb, M41_POOL_TAG);
+
+    uint8_t *chunk = (uint8_t *)ExAllocatePoolWithTag(APEX_INSTALL_VERIFY_CHUNK, M41_POOL_TAG);
+    if (!chunk) return STATUS_INSUFFICIENT_RESOURCES;
+    uint32_t expected_hash = InstallFnv1a32(data, len);
+    st = ins_exfat_verify_hash(vol, path, len, expected_hash, chunk);
+    ExFreePoolWithTag(chunk, M41_POOL_TAG);
     return st;
 }
 
 /* ============================================================================
- * Main Installation Engine (Atomic Boot-Activation Commit)
+ * Main Installation Engine (Pre-Write Validation + Atomic Boot-Activation)
  * ============================================================================ */
 NTSTATUS InstallRun(APEX_BLOCK_DEV *bdev, const APEX_INSTALL_SPEC *spec, APEX_INSTALL_RESULT *out_res) {
     if (!bdev || !spec || !out_res) return STATUS_INVALID_PARAMETER;
     ins_zero(out_res, sizeof(*out_res));
-    out_res->State = APEX_INSTALL_STATE_FAILED;
+    out_res->State          = APEX_INSTALL_STATE_FAILED;
+    out_res->FailureKind    = APEX_INSTALL_FAIL_BEFORE_WRITES;
+    out_res->FailedStage    = APEX_INSTALL_STAGE_VALIDATE;
+    out_res->TargetModified = FALSE;
 
-    if (bdev->SectorSize != 512U || bdev->SectorCount < APEX_INSTALL_MIN_SECTORS) {
+    ins_report_progress(spec, APEX_INSTALL_STAGE_VALIDATE, 5U, "Validating payload and target disk...");
+
+    /* Pre-write device & geometry validation (ZERO disk writes on failure) */
+    if (!bdev->ReadSectors || !bdev->WriteSectors || bdev->SectorSize != 512U) {
+        return STATUS_INVALID_PARAMETER;
+    }
+    if (bdev->SectorCount < APEX_INSTALL_MIN_SECTORS) {
         return STATUS_DISK_FULL;
     }
-    if (bdev->ReadOnly) return STATUS_MEDIA_WRITE_PROTECTED;
+    if (bdev->SectorCount > APEX_INSTALL_MAX_SECTORS_MBR) {
+        return STATUS_INVALID_PARAMETER;
+    }
+    if (bdev->ReadOnly) {
+        return STATUS_MEDIA_WRITE_PROTECTED;
+    }
     if ((spec->Flags & APEX_INSTALL_FLAG_CONFIRM_WIPE) == 0U) {
         return STATUS_ACCESS_DENIED;
     }
@@ -371,30 +462,55 @@ NTSTATUS InstallRun(APEX_BLOCK_DEV *bdev, const APEX_INSTALL_SPEC *spec, APEX_IN
         return STATUS_MEDIA_WRITE_PROTECTED;
     }
 
+    /* M44-03: Production installation REQUIRES an explicit valid ELF kernel payload */
+    if (!ins_valid_elf_payload(spec->KernelImage, spec->KernelSize)) {
+        return STATUS_INVALID_PARAMETER;
+    }
+    uint32_t krnl_fnv = InstallFnv1a32(spec->KernelImage, spec->KernelSize);
+    if (spec->ExpectedKernelFnv1a != 0U && krnl_fnv != spec->ExpectedKernelFnv1a) {
+        return STATUS_DATA_ERROR;
+    }
+
+    /* Checked partition geometry and payload capacity arithmetic before any writes */
+    uint32_t boot_lba  = APEX_BOOT_PART_START_LBA;
+    uint32_t boot_secs = APEX_BOOT_PART_SECTORS;
+    uint32_t root_lba  = APEX_ROOT_PART_START_LBA;
+    if ((uint64_t)boot_lba + (uint64_t)boot_secs > (uint64_t)root_lba ||
+        bdev->SectorCount <= (uint64_t)root_lba) {
+        return STATUS_INVALID_PARAMETER;
+    }
+    uint64_t root_secs_64 = bdev->SectorCount - (uint64_t)root_lba;
+    if (root_secs_64 < 512ULL || root_secs_64 > APEX_INSTALL_MAX_SECTORS_MBR) {
+        return STATUS_DISK_FULL;
+    }
+    uint64_t required_bytes = (uint64_t)spec->KernelSize +
+                              (uint64_t)APEX_INSTALLER_LOGO_RLE_LEN + 65536ULL;
+    if (required_bytes > root_secs_64 * 512ULL) {
+        return STATUS_DISK_FULL;
+    }
+    uint32_t root_secs = (uint32_t)root_secs_64;
+    uint8_t  root_type = (spec->RootFsType == APEX_INSTALL_FS_EXFAT)
+                         ? APEX_MBR_PART_TYPE_EXFAT : APEX_MBR_PART_TYPE_EXT2;
+
     APEX_INSTALL_DISK_INFO dinfo;
     NTSTATUS st = InstallProbeDisk(bdev, &dinfo);
     if (!NT_SUCCESS(st)) return st;
     uint32_t next_gen = dinfo.HasExistingApexInstall ? (dinfo.ExistingGeneration + 1U) : 1U;
 
-    uint32_t boot_lba  = APEX_BOOT_PART_START_LBA;
-    uint32_t boot_secs = APEX_BOOT_PART_SECTORS;
-    uint32_t root_lba  = APEX_ROOT_PART_START_LBA;
-    uint32_t root_secs = (uint32_t)(bdev->SectorCount - (uint64_t)root_lba);
-    uint8_t  root_type = (spec->RootFsType == APEX_INSTALL_FS_EXFAT)
-                         ? APEX_MBR_PART_TYPE_EXFAT : APEX_MBR_PART_TYPE_EXT2;
-
     const char *host = (spec->Hostname && spec->Hostname[0] != '\0') ? spec->Hostname : "APEX-HOST";
-    const void *krnl = (spec->KernelImage && spec->KernelSize > 0U)
-                       ? spec->KernelImage : (const void *)g_DefaultKernelStub;
-    uint32_t krnl_sz = (spec->KernelImage && spec->KernelSize > 0U)
-                       ? spec->KernelSize : (uint32_t)(sizeof(g_DefaultKernelStub) - 1U);
+    const void *krnl = spec->KernelImage;
+    uint32_t krnl_sz = spec->KernelSize;
 
     char cfg_text[256];
     uint32_t cfg_len = ins_build_install_cfg(cfg_text, sizeof(cfg_text), host, spec->RootFsType, next_gen);
-    static const char log_text[] = "[M41_INSTALL] Apex OS installed cleanly; Ape X logo verified.\n";
+    static const char log_text[] = "[M44_INSTALL] Apex OS payload written and chunk-verified.\n";
     uint32_t log_len = ins_strlen(log_text);
 
-    /* Step 1: Write INACTIVE MBR first so an interrupted install is NEVER bootable */
+    /* Step 1: Write INACTIVE MBR first so an interrupted install is NEVER marked active */
+    out_res->FailedStage    = APEX_INSTALL_STAGE_PREPARE_MBR;
+    out_res->FailureKind    = APEX_INSTALL_FAIL_AFTER_WRITES;
+    out_res->TargetModified = TRUE;
+    ins_report_progress(spec, APEX_INSTALL_STAGE_PREPARE_MBR, 15U, "Writing inactive partition table...");
     st = ins_write_mbr(bdev, FALSE, boot_lba, boot_secs, root_lba, root_secs, root_type);
     if (!NT_SUCCESS(st)) return st;
 
@@ -403,9 +519,15 @@ NTSTATUS InstallRun(APEX_BLOCK_DEV *bdev, const APEX_INSTALL_SPEC *spec, APEX_IN
     APEX_BLOCK_DEV  root_bdev;
     init_part_slice(&root_bdev, &root_sl, bdev, (uint64_t)root_lba, (uint64_t)root_secs);
 
+    out_res->FailedStage = APEX_INSTALL_STAGE_FORMAT_ROOT;
+    ins_report_progress(spec, APEX_INSTALL_STAGE_FORMAT_ROOT, 35U, "Formatting root filesystem...");
+
     if (spec->RootFsType == APEX_INSTALL_FS_EXT2) {
         st = Ext2Format(&root_bdev, 4096U, "APEX_SYS");
         if (!NT_SUCCESS(st)) return st;
+
+        out_res->FailedStage = APEX_INSTALL_STAGE_COPY_PAYLOAD;
+        ins_report_progress(spec, APEX_INSTALL_STAGE_COPY_PAYLOAD, 55U, "Deploying & verifying kernel payload...");
 
         EXT2_VOLUME *vol = (EXT2_VOLUME *)ExAllocatePoolWithTag(sizeof(EXT2_VOLUME), M41_POOL_TAG);
         if (!vol) return STATUS_INSUFFICIENT_RESOURCES;
@@ -433,6 +555,9 @@ NTSTATUS InstallRun(APEX_BLOCK_DEV *bdev, const APEX_INSTALL_SPEC *spec, APEX_IN
         st = ExfatFormat(&root_bdev, 4096U, "APEX_DATA");
         if (!NT_SUCCESS(st)) return st;
 
+        out_res->FailedStage = APEX_INSTALL_STAGE_COPY_PAYLOAD;
+        ins_report_progress(spec, APEX_INSTALL_STAGE_COPY_PAYLOAD, 55U, "Deploying & verifying kernel payload...");
+
         EXFAT_VOLUME *vol = (EXFAT_VOLUME *)ExAllocatePoolWithTag(sizeof(EXFAT_VOLUME), M41_POOL_TAG);
         if (!vol) return STATUS_INSUFFICIENT_RESOURCES;
         uint32_t mflags = (spec->Flags & APEX_INSTALL_FLAG_EXFAT_QUAL) ? EXFAT_MOUNT_RW_QUAL_TEST : 0U;
@@ -457,7 +582,12 @@ NTSTATUS InstallRun(APEX_BLOCK_DEV *bdev, const APEX_INSTALL_SPEC *spec, APEX_IN
         if (!NT_SUCCESS(st)) return st;
     }
 
+    ins_report_progress(spec, APEX_INSTALL_STAGE_COPY_PAYLOAD, 75U, "Payload deployed and verified.");
+
     /* Step 3: Write FAT32 Boot Partition + Signed APEX_BOOT_CONFIG */
+    out_res->FailedStage = APEX_INSTALL_STAGE_WRITE_BOOT;
+    ins_report_progress(spec, APEX_INSTALL_STAGE_WRITE_BOOT, 85U, "Writing boot partition metadata...");
+
     APEX_BOOT_CONFIG bcfg;
     ins_zero(&bcfg, sizeof(bcfg));
     bcfg.Magic           = APEX_BOOT_CFG_MAGIC;
@@ -468,7 +598,7 @@ NTSTATUS InstallRun(APEX_BLOCK_DEV *bdev, const APEX_INSTALL_SPEC *spec, APEX_IN
     bcfg.RootPartLba     = root_lba;
     bcfg.RootPartSectors = root_secs;
     bcfg.RootFsType      = spec->RootFsType;
-    bcfg.KernelFnv1a     = InstallFnv1a32(krnl, krnl_sz);
+    bcfg.KernelFnv1a     = krnl_fnv;
     bcfg.ConfigFnv1a     = InstallFnv1a32(cfg_text, cfg_len);
     bcfg.LogoFnv1a       = ApexInstallerLogoChecksum();
     bcfg.KernelSize      = krnl_sz;
@@ -480,10 +610,14 @@ NTSTATUS InstallRun(APEX_BLOCK_DEV *bdev, const APEX_INSTALL_SPEC *spec, APEX_IN
     if (!NT_SUCCESS(st)) return st;
 
     /* Step 4: Atomic Boot Activation — mark Partition 1 active (0x80) only after all checks pass */
+    out_res->FailedStage = APEX_INSTALL_STAGE_ACTIVATE;
+    ins_report_progress(spec, APEX_INSTALL_STAGE_ACTIVATE, 92U, "Activating boot partition...");
     st = ins_write_mbr(bdev, TRUE, boot_lba, boot_secs, root_lba, root_secs, root_type);
     if (!NT_SUCCESS(st)) return st;
 
     out_res->State           = APEX_INSTALL_STATE_COMPLETE;
+    out_res->FailureKind     = APEX_INSTALL_FAIL_NONE;
+    out_res->FailedStage     = APEX_INSTALL_STAGE_COMPLETE;
     out_res->Generation      = next_gen;
     out_res->BootPartLba     = boot_lba;
     out_res->BootPartSectors = boot_secs;
@@ -497,7 +631,10 @@ NTSTATUS InstallRun(APEX_BLOCK_DEV *bdev, const APEX_INSTALL_SPEC *spec, APEX_IN
 }
 
 /* ============================================================================
- * Independent Installed Boot Verification (Detached from Install Media)
+ * Installed Target Content Verification (Bounded Streaming Chunk Verification)
+ * Note: Verifies on-disk MBR, BootConfig, and full payload integrity.
+ * Independent boot proof additionally requires booting the installed disk in a
+ * fresh VM with installer media detached (M44-04).
  * ============================================================================ */
 NTSTATUS InstallVerifyBootTarget(APEX_BLOCK_DEV *bdev, APEX_INSTALL_BOOT_CHECK *out_check) {
     if (!bdev || !out_check) return STATUS_INVALID_PARAMETER;
@@ -512,6 +649,11 @@ NTSTATUS InstallVerifyBootTarget(APEX_BLOCK_DEV *bdev, APEX_INSTALL_BOOT_CHECK *
         mbr.Part[0].PartitionType != APEX_MBR_PART_TYPE_FAT32_LBA) {
         return STATUS_DATA_ERROR;
     }
+    if ((uint64_t)mbr.Part[0].StartLba + (uint64_t)mbr.Part[0].SectorCount > bdev->SectorCount ||
+        (uint64_t)mbr.Part[1].StartLba + (uint64_t)mbr.Part[1].SectorCount > bdev->SectorCount ||
+        (uint64_t)mbr.Part[0].StartLba + (uint64_t)mbr.Part[0].SectorCount > (uint64_t)mbr.Part[1].StartLba) {
+        return STATUS_DATA_ERROR;
+    }
     out_check->BootPartActive = TRUE;
 
     APEX_BOOT_CONFIG bcfg;
@@ -523,7 +665,8 @@ NTSTATUS InstallVerifyBootTarget(APEX_BLOCK_DEV *bdev, APEX_INSTALL_BOOT_CHECK *
     ins_strcpy_cap(out_check->Hostname, bcfg.Hostname, sizeof(out_check->Hostname));
 
     if (mbr.Part[1].StartLba != bcfg.RootPartLba ||
-        mbr.Part[1].SectorCount != bcfg.RootPartSectors) {
+        mbr.Part[1].SectorCount != bcfg.RootPartSectors ||
+        bcfg.KernelSize < APEX_INSTALL_MIN_KERNEL_BYTES) {
         return STATUS_DATA_ERROR;
     }
 
@@ -532,7 +675,7 @@ NTSTATUS InstallVerifyBootTarget(APEX_BLOCK_DEV *bdev, APEX_INSTALL_BOOT_CHECK *
     init_part_slice(&root_bdev, &root_sl, bdev,
                     (uint64_t)bcfg.RootPartLba, (uint64_t)bcfg.RootPartSectors);
 
-    uint8_t *buf = (uint8_t *)ExAllocatePoolWithTag(4096U, M41_POOL_TAG);
+    uint8_t *buf = (uint8_t *)ExAllocatePoolWithTag(APEX_INSTALL_VERIFY_CHUNK, M41_POOL_TAG);
     if (!buf) return STATUS_INSUFFICIENT_RESOURCES;
 
     if (bcfg.RootFsType == APEX_INSTALL_FS_EXT2) {
@@ -543,21 +686,18 @@ NTSTATUS InstallVerifyBootTarget(APEX_BLOCK_DEV *bdev, APEX_INSTALL_BOOT_CHECK *
             out_check->RootMounted = TRUE;
             uint32_t ino = 0U, nr = 0U;
             if (NT_SUCCESS(Ext2Lookup(vol, bcfg.KernelPath, &ino)) &&
-                bcfg.KernelSize <= 4096U &&
-                NT_SUCCESS(Ext2Read(vol, ino, 0ULL, buf, bcfg.KernelSize, &nr)) &&
-                nr == bcfg.KernelSize && InstallFnv1a32(buf, nr) == bcfg.KernelFnv1a) {
+                NT_SUCCESS(ins_ext2_verify_hash(vol, ino, bcfg.KernelSize, bcfg.KernelFnv1a, buf))) {
                 out_check->KernelVerified = TRUE;
             }
             if (NT_SUCCESS(Ext2Lookup(vol, "/apex/etc/install.cfg", &ino)) &&
-                NT_SUCCESS(Ext2Read(vol, ino, 0ULL, buf, 4096U, &nr)) &&
+                NT_SUCCESS(Ext2Read(vol, ino, 0ULL, buf, APEX_INSTALL_VERIFY_CHUNK, &nr)) &&
                 nr > 0U && InstallFnv1a32(buf, nr) == bcfg.ConfigFnv1a) {
                 out_check->ConfigVerified = TRUE;
             }
             if (NT_SUCCESS(Ext2Lookup(vol, "/apex/brand/apex_logo.rle", &ino)) &&
-                NT_SUCCESS(Ext2Read(vol, ino, 0ULL, buf, APEX_INSTALLER_LOGO_RLE_LEN, &nr)) &&
-                nr == APEX_INSTALLER_LOGO_RLE_LEN &&
-                InstallFnv1a32(buf, nr) == bcfg.LogoFnv1a &&
-                bcfg.LogoFnv1a == APEX_INSTALLER_LOGO_FNV1A) {
+                bcfg.LogoFnv1a == APEX_INSTALLER_LOGO_FNV1A &&
+                NT_SUCCESS(ins_ext2_verify_hash(vol, ino, APEX_INSTALLER_LOGO_RLE_LEN,
+                                                bcfg.LogoFnv1a, buf))) {
                 out_check->LogoVerified = TRUE;
             }
             Ext2Unmount(vol);
@@ -570,19 +710,19 @@ NTSTATUS InstallVerifyBootTarget(APEX_BLOCK_DEV *bdev, APEX_INSTALL_BOOT_CHECK *
         if (NT_SUCCESS(st)) {
             out_check->RootMounted = TRUE;
             uint32_t nr = 0U;
-            if (bcfg.KernelSize <= 4096U &&
-                NT_SUCCESS(ExfatRead(vol, bcfg.KernelPath, 0ULL, buf, bcfg.KernelSize, &nr)) &&
-                nr == bcfg.KernelSize && InstallFnv1a32(buf, nr) == bcfg.KernelFnv1a) {
+            if (NT_SUCCESS(ins_exfat_verify_hash(vol, bcfg.KernelPath, bcfg.KernelSize,
+                                                 bcfg.KernelFnv1a, buf))) {
                 out_check->KernelVerified = TRUE;
             }
-            if (NT_SUCCESS(ExfatRead(vol, "/apex/etc/install.cfg", 0ULL, buf, 4096U, &nr)) &&
+            if (NT_SUCCESS(ExfatRead(vol, "/apex/etc/install.cfg", 0ULL, buf,
+                                     APEX_INSTALL_VERIFY_CHUNK, &nr)) &&
                 nr > 0U && InstallFnv1a32(buf, nr) == bcfg.ConfigFnv1a) {
                 out_check->ConfigVerified = TRUE;
             }
-            if (NT_SUCCESS(ExfatRead(vol, "/apex/brand/apex_logo.rle", 0ULL, buf, APEX_INSTALLER_LOGO_RLE_LEN, &nr)) &&
-                nr == APEX_INSTALLER_LOGO_RLE_LEN &&
-                InstallFnv1a32(buf, nr) == bcfg.LogoFnv1a &&
-                bcfg.LogoFnv1a == APEX_INSTALLER_LOGO_FNV1A) {
+            if (bcfg.LogoFnv1a == APEX_INSTALLER_LOGO_FNV1A &&
+                NT_SUCCESS(ins_exfat_verify_hash(vol, "/apex/brand/apex_logo.rle",
+                                                 APEX_INSTALLER_LOGO_RLE_LEN,
+                                                 bcfg.LogoFnv1a, buf))) {
                 out_check->LogoVerified = TRUE;
             }
             ExfatUnmount(vol);
