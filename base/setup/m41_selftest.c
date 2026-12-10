@@ -21,6 +21,13 @@ uint8_t g_m41_ram_disk[M41_RAM_BYTES];
 /* Clearly labeled TEST-ONLY synthetic ELF fixture (production has no stub fallback) */
 static const uint8_t k_M41TestElfFixture[128] = {
     0x7FU, 'E', 'L', 'F', 2U, 1U, 1U, 0U,
+    0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U,
+    2U, 0U, 0x3EU, 0U, 1U, 0U, 0U, 0U,
+    0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U,
+    0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U,
+    0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U,
+    0U, 0U, 0U, 0U, 64U, 0U, 0U, 0U,
+    0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U,
     'A', 'P', 'E', 'X', '_', 'T', 'E', 'S',
     'T', '_', 'F', 'I', 'X', 'T', 'U', 'R',
     'E', '_', 'M', '4', '4', '_', '0', '3'
@@ -135,9 +142,15 @@ BOOLEAN M41RunKernelSelfTest(void) {
         ok_probe = TRUE;
     }
 
-    /* 2. Full ext2 installation with explicit test ELF payload + target content verification */
-    spec.KernelImage = k_M41TestElfFixture;
-    spec.KernelSize  = (uint32_t)sizeof(k_M41TestElfFixture);
+    /* 2. Zero-hash refusal check + full ext2 installation with explicit test ELF payload */
+    spec.KernelImage         = k_M41TestElfFixture;
+    spec.KernelSize          = (uint32_t)sizeof(k_M41TestElfFixture);
+    spec.ExpectedKernelFnv1a = 0U;
+    NTSTATUS st_nohash = InstallRun(&bdev, &spec, &res);
+    if (st_nohash != STATUS_INVALID_PARAMETER || bdev.WriteOps != 0ULL) {
+        ok_probe = FALSE;
+    }
+    spec.ExpectedKernelFnv1a = InstallFnv1a32(k_M41TestElfFixture, (uint32_t)sizeof(k_M41TestElfFixture));
     if (ok_probe && NT_SUCCESS(InstallRun(&bdev, &spec, &res)) &&
         res.State == APEX_INSTALL_STATE_COMPLETE && res.Generation == 1U &&
         res.FilesDeployed == 4U && res.FailureKind == APEX_INSTALL_FAIL_NONE) {
@@ -175,7 +188,7 @@ BOOLEAN M41RunKernelSelfTest(void) {
         ex_spec.Hostname            = "APEX-EXFAT";
         ex_spec.KernelImage         = k_M41TestElfFixture;
         ex_spec.KernelSize          = (uint32_t)sizeof(k_M41TestElfFixture);
-        ex_spec.ExpectedKernelFnv1a = 0U;
+        ex_spec.ExpectedKernelFnv1a = InstallFnv1a32(k_M41TestElfFixture, (uint32_t)sizeof(k_M41TestElfFixture));
         ex_spec.ProgressCb          = NULL;
         ex_spec.ProgressCtx         = NULL;
         NTSTATUS st_gated = InstallRun(&bdev, &ex_spec, &res);

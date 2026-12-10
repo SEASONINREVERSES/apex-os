@@ -28,6 +28,13 @@
 /* Clearly labeled TEST-ONLY synthetic ELF fixture (production has no stub fallback) */
 static const uint8_t k_HostM42TestElf[256] = {
     0x7FU, 'E', 'L', 'F', 2U, 1U, 1U, 0U,
+    0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U,
+    2U, 0U, 0x3EU, 0U, 1U, 0U, 0U, 0U,
+    0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U,
+    0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U,
+    0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U,
+    0U, 0U, 0U, 0U, 64U, 0U, 0U, 0U,
+    0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U,
     'A', 'P', 'E', 'X', '_', 'H', 'O', 'S',
     'T', '_', 'M', '4', '4', '_', 'T', 'E',
     'S', 'T', '_', 'K', 'E', 'R', 'N', 'E', 'L'
@@ -262,10 +269,21 @@ int main(void) {
           strstr(inst.StatusText, "untouched") != NULL,
           "M44-03", "Missing kernel payload refused before writes with truthful status");
 
-    /* Return from error, attach explicit test ELF payload, confirm & install */
+    /* M44-03b Negative: Zero ExpectedKernelFnv1a refused before writes */
+    uint32_t host_elf_fnv = InstallFnv1a32(k_HostM42TestElf, (uint32_t)sizeof(k_HostM42TestElf));
     GuiInstallerHandleKey(&inst, APEX_VK_RETURN);
     check(inst.Page == APEX_GUI_PAGE_CONFIRM_WIPE, "M44-05", "Enter on ERROR returns to CONFIRM_WIPE");
     GuiInstallerSetPayload(&inst, k_HostM42TestElf, (uint32_t)sizeof(k_HostM42TestElf), 0U);
+    GuiInstallerHandleKey(&inst, APEX_VK_SPACE);
+    NTSTATUS st_zhash = GuiInstallerHandleKey(&inst, APEX_VK_RETURN);
+    check(!NT_SUCCESS(st_zhash) && inst.Page == APEX_GUI_PAGE_ERROR &&
+          inst.InstallRes.FailureKind == APEX_INSTALL_FAIL_BEFORE_WRITES &&
+          bdev.WriteOps == 0ULL,
+          "M44-03b", "GUI installer refuses zero ExpectedKernelFnv1a with zero writes");
+
+    /* Return from error, attach explicit test ELF payload + nonzero hash, confirm & install */
+    GuiInstallerHandleKey(&inst, APEX_VK_RETURN);
+    GuiInstallerSetPayload(&inst, k_HostM42TestElf, (uint32_t)sizeof(k_HostM42TestElf), host_elf_fnv);
 
     /* ========================================================================
      * M42-T04: End-to-End GUI Install (ext2) + Real Callbacks + Duplicate Guard
@@ -372,7 +390,7 @@ int main(void) {
      * ======================================================================== */
     init_ram_disk(&bdev, disk, disk_bytes);
     check(NT_SUCCESS(GuiInstallerCreate(&inst, &bdev, "APEX-EXFAT")), "M42-T05", "Create installer for exFAT");
-    GuiInstallerSetPayload(&inst, k_HostM42TestElf, (uint32_t)sizeof(k_HostM42TestElf), 0U);
+    GuiInstallerSetPayload(&inst, k_HostM42TestElf, (uint32_t)sizeof(k_HostM42TestElf), host_elf_fnv);
     inst.ExtraFlags = APEX_INSTALL_FLAG_EXFAT_QUAL;
     GuiInstallerHandleKey(&inst, APEX_VK_RETURN); /* -> DISK_SELECT */
     GuiInstallerHandleClick(&inst, APEX_OPT_EXFAT_X + 10, APEX_OPT_EXFAT_Y + 10);
@@ -398,7 +416,7 @@ int main(void) {
      * ======================================================================== */
     init_ram_disk(&bdev, disk, disk_bytes);
     check(NT_SUCCESS(GuiInstallerCreate(&inst, &bdev, "APEX-FAULT")), "M42-T07", "Create installer for fault test");
-    GuiInstallerSetPayload(&inst, k_HostM42TestElf, (uint32_t)sizeof(k_HostM42TestElf), 0U);
+    GuiInstallerSetPayload(&inst, k_HostM42TestElf, (uint32_t)sizeof(k_HostM42TestElf), host_elf_fnv);
     GuiInstallerHandleKey(&inst, APEX_VK_RETURN);
     GuiInstallerHandleKey(&inst, APEX_VK_RETURN);
     GuiInstallerHandleKey(&inst, APEX_VK_SPACE);
@@ -412,6 +430,15 @@ int main(void) {
     check(strstr(inst.StatusText, "NOT rolled back") != NULL &&
           strstr(inst.StatusText, "target disk rolled back") == NULL,
           "M44-05", "Fault status truthfully states disk NOT rolled back");
+
+    /* M44-05b: Escape on ERROR after disk writes must NOT claim zero writes */
+    GuiInstallerHandleKey(&inst, APEX_VK_ESCAPE);
+    check(inst.Cancelled == TRUE &&
+          strstr(inst.StatusText, "zero writes") == NULL &&
+          strstr(inst.StatusText, "modified") != NULL,
+          "M44-05b", "Escape on post-write ERROR reports disk modified (not zero writes)");
+    inst.Cancelled = FALSE;
+    inst.Page = APEX_GUI_PAGE_ERROR;
 
     APEX_INSTALL_BOOT_CHECK bad_chk;
     NTSTATUS st_bad = InstallVerifyBootTarget(&bdev, &bad_chk);
@@ -431,7 +458,7 @@ int main(void) {
      * ======================================================================== */
     init_ram_disk(&bdev, disk, disk_bytes);
     check(NT_SUCCESS(GuiInstallerCreate(&inst, &bdev, "APEX-CANCEL")), "M44-05", "Create installer for cancel test");
-    GuiInstallerSetPayload(&inst, k_HostM42TestElf, (uint32_t)sizeof(k_HostM42TestElf), 0U);
+    GuiInstallerSetPayload(&inst, k_HostM42TestElf, (uint32_t)sizeof(k_HostM42TestElf), host_elf_fnv);
     GuiInstallerHandleKey(&inst, APEX_VK_RETURN);
     GuiInstallerHandleKey(&inst, APEX_VK_RETURN);
     GuiInstallerHandleKey(&inst, APEX_VK_SPACE);
@@ -467,7 +494,7 @@ int main(void) {
     APEX_GUI_INSTALLER kinst;
     check(NT_SUCCESS(GuiInstallerCreate(&kinst, &small_bdev, "APEX-M44")),
           "M42-T08", "1 MiB kernel parity disk create");
-    GuiInstallerSetPayload(&kinst, k_HostM42TestElf, (uint32_t)sizeof(k_HostM42TestElf), 0U);
+    GuiInstallerSetPayload(&kinst, k_HostM42TestElf, (uint32_t)sizeof(k_HostM42TestElf), host_elf_fnv);
     GuiInstallerHandleKey(&kinst, APEX_VK_RETURN);
     GuiInstallerHandleKey(&kinst, APEX_VK_RETURN);
     GuiInstallerHandleKey(&kinst, APEX_VK_SPACE);
@@ -475,7 +502,46 @@ int main(void) {
     check(kinst.Page == APEX_GUI_PAGE_COMPLETE && kinst.BootCheck.BootPartActive &&
           kinst.BootCheck.KernelVerified && kinst.BootCheck.LogoVerified,
           "M42-T08", "1 MiB kernel parity disk installs & verifies target");
+
+    /* M44-05b: Escape on COMPLETE page must NOT claim zero writes */
+    GuiInstallerHandleKey(&kinst, APEX_VK_ESCAPE);
+    check(kinst.Cancelled == TRUE &&
+          strstr(kinst.StatusText, "zero writes") == NULL &&
+          strstr(kinst.StatusText, "modified") != NULL,
+          "M44-05b", "Escape on COMPLETE page reports disk modified (not zero writes)");
     GuiInstallerDestroy(&kinst);
+
+    /* M44-05b: Fault during ACTIVATE stage reports unknown partition table state */
+    uint64_t total_writes_needed = 0ULL;
+    {
+        APEX_GUI_INSTALLER probe;
+        init_ram_disk(&bdev, disk, disk_bytes);
+        GuiInstallerCreate(&probe, &bdev, "APEX-PRB");
+        GuiInstallerSetPayload(&probe, k_HostM42TestElf, (uint32_t)sizeof(k_HostM42TestElf), host_elf_fnv);
+        GuiInstallerHandleKey(&probe, APEX_VK_RETURN);
+        GuiInstallerHandleKey(&probe, APEX_VK_RETURN);
+        GuiInstallerHandleKey(&probe, APEX_VK_SPACE);
+        GuiInstallerHandleKey(&probe, APEX_VK_RETURN);
+        total_writes_needed = bdev.WriteOps;
+        GuiInstallerDestroy(&probe);
+    }
+    init_ram_disk(&bdev, disk, disk_bytes);
+    check(NT_SUCCESS(GuiInstallerCreate(&inst, &bdev, "APEX-ACT")), "M44-05b", "Create installer for activate-fault test");
+    GuiInstallerSetPayload(&inst, k_HostM42TestElf, (uint32_t)sizeof(k_HostM42TestElf), host_elf_fnv);
+    GuiInstallerHandleKey(&inst, APEX_VK_RETURN);
+    GuiInstallerHandleKey(&inst, APEX_VK_RETURN);
+    GuiInstallerHandleKey(&inst, APEX_VK_SPACE);
+    bdev.FaultEnabled    = TRUE;
+    bdev.FailAfterWrites = (uint32_t)(total_writes_needed - 1ULL);
+    NTSTATUS st_act_flt  = GuiInstallerHandleKey(&inst, APEX_VK_RETURN);
+    bdev.FaultEnabled    = FALSE;
+    check(!NT_SUCCESS(st_act_flt) &&
+          inst.Page == APEX_GUI_PAGE_ERROR &&
+          inst.InstallRes.FailedStage == APEX_INSTALL_STAGE_ACTIVATE &&
+          strstr(inst.StatusText, "partition table state is unknown") != NULL &&
+          strstr(inst.StatusText, "NOT rolled back") != NULL,
+          "M44-05b", "ACTIVATE-stage fault reports unknown partition table state");
+    GuiInstallerDestroy(&inst);
     free(small_disk);
 
     free(disk);

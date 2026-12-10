@@ -187,9 +187,11 @@ int main(void) {
     const uint32_t big_krnl_sz = 512U * 1024U;
     uint8_t *big_krnl = (uint8_t *)malloc(big_krnl_sz);
     M41_CHECK(big_krnl != NULL, "M44-03: allocate 512 KiB test ELF payload");
+    memset(big_krnl, 0, 64U);
     big_krnl[0] = 0x7FU; big_krnl[1] = 'E'; big_krnl[2] = 'L'; big_krnl[3] = 'F';
     big_krnl[4] = 2U;    big_krnl[5] = 1U;  big_krnl[6] = 1U;  big_krnl[7] = 0U;
-    for (uint32_t i = 8U; i < big_krnl_sz; ++i) {
+    big_krnl[16] = 2U;   big_krnl[18] = 0x3EU; big_krnl[20] = 1U; big_krnl[52] = 64U;
+    for (uint32_t i = 64U; i < big_krnl_sz; ++i) {
         big_krnl[i] = (uint8_t)((i * 37U + 13U) & 0xFFU);
     }
     uint32_t big_krnl_fnv = InstallFnv1a32(big_krnl, big_krnl_sz);
@@ -279,9 +281,26 @@ int main(void) {
               bdev.WriteOps == 0ULL && res.FailureKind == APEX_INSTALL_FAIL_BEFORE_WRITES,
               "M44-03: non-ELF payload refused with zero writes");
 
-    /* M44-03 Negative: Corrupted payload (hash mismatch) refused with 0 writes */
+    /* M44-03b Negative: Wrong-arch ELF header (non-x86_64) refused with 0 writes */
+    uint8_t bad_arch_elf[128];
+    memcpy(bad_arch_elf, big_krnl, sizeof(bad_arch_elf));
+    bad_arch_elf[18] = 0xB7U; /* EM_AARCH64 != EM_X86_64 */
+    spec.KernelImage         = bad_arch_elf;
+    spec.KernelSize          = sizeof(bad_arch_elf);
+    spec.ExpectedKernelFnv1a = InstallFnv1a32(bad_arch_elf, sizeof(bad_arch_elf));
+    M41_CHECK(InstallRun(&bdev, &spec, &res) == STATUS_INVALID_PARAMETER &&
+              bdev.WriteOps == 0ULL && res.FailureKind == APEX_INSTALL_FAIL_BEFORE_WRITES,
+              "M44-03b: non-x86_64 ELF64 payload refused with zero writes");
+
+    /* M44-03b Negative: Zero ExpectedKernelFnv1a refused with 0 writes (no silent skip) */
     spec.KernelImage         = big_krnl;
     spec.KernelSize          = big_krnl_sz;
+    spec.ExpectedKernelFnv1a = 0U;
+    M41_CHECK(InstallRun(&bdev, &spec, &res) == STATUS_INVALID_PARAMETER &&
+              bdev.WriteOps == 0ULL && res.FailureKind == APEX_INSTALL_FAIL_BEFORE_WRITES,
+              "M44-03b: zero ExpectedKernelFnv1a refused before writes");
+
+    /* M44-03 Negative: Corrupted payload (hash mismatch) refused with 0 writes */
     spec.ExpectedKernelFnv1a = big_krnl_fnv ^ 0x12345678U;
     M41_CHECK(InstallRun(&bdev, &spec, &res) == STATUS_DATA_ERROR &&
               bdev.WriteOps == 0ULL && res.FailureKind == APEX_INSTALL_FAIL_BEFORE_WRITES,
@@ -410,8 +429,9 @@ int main(void) {
         ex_spec.RootFsType  = APEX_INSTALL_FS_EXFAT;
         ex_spec.Flags       = APEX_INSTALL_FLAG_CONFIRM_WIPE;
         ex_spec.Hostname    = "APEX-EXFAT";
-        ex_spec.KernelImage = big_krnl;
-        ex_spec.KernelSize  = big_krnl_sz;
+        ex_spec.KernelImage         = big_krnl;
+        ex_spec.KernelSize          = big_krnl_sz;
+        ex_spec.ExpectedKernelFnv1a = big_krnl_fnv;
         M41_CHECK(InstallRun(&bdev, &ex_spec, &res) == STATUS_MEDIA_WRITE_PROTECTED &&
                   res.FailureKind == APEX_INSTALL_FAIL_BEFORE_WRITES,
                   "M41-T04: optional exFAT install respects unresolved M40 license gate");

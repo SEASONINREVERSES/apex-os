@@ -20,6 +20,13 @@ extern uint8_t g_m41_ram_disk[M42_RAM_BYTES]; /* shared 1 MiB BSS disk; keeps ke
 /* Clearly labeled TEST-ONLY synthetic ELF fixture (production has no stub fallback) */
 static const uint8_t k_M42TestElfFixture[128] = {
     0x7FU, 'E', 'L', 'F', 2U, 1U, 1U, 0U,
+    0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U,
+    2U, 0U, 0x3EU, 0U, 1U, 0U, 0U, 0U,
+    0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U,
+    0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U,
+    0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U,
+    0U, 0U, 0U, 0U, 64U, 0U, 0U, 0U,
+    0U, 0U, 0U, 0U, 0U, 0U, 0U, 0U,
     'A', 'P', 'E', 'X', '_', 'T', 'E', 'S',
     'T', '_', 'G', 'U', 'I', '_', 'M', '4',
     '4', '_', '0', '5', '_', 'F', 'I', 'X'
@@ -91,7 +98,8 @@ BOOLEAN M42RunKernelSelfTest(void) {
     if (NT_SUCCESS(GuiInstallerCreate(&inst, &bdev, "APEX-M44")) &&
         inst.Hwnd != 0U && inst.Surface != NULL && inst.Page == APEX_GUI_PAGE_WELCOME) {
         ok_ui = TRUE;
-        GuiInstallerSetPayload(&inst, k_M42TestElfFixture, (uint32_t)sizeof(k_M42TestElfFixture), 0U);
+        uint32_t m42_fnv = InstallFnv1a32(k_M42TestElfFixture, (uint32_t)sizeof(k_M42TestElfFixture));
+        GuiInstallerSetPayload(&inst, k_M42TestElfFixture, (uint32_t)sizeof(k_M42TestElfFixture), m42_fnv);
 
         /* Verify official Ape X logo pixels directly in M33 GDI framebuffer */
         APEX_GUI_LOGO_PIXELS lpx;
@@ -153,7 +161,7 @@ BOOLEAN M42RunKernelSelfTest(void) {
             APEX_GUI_INSTALLER finst;
             if (NT_SUCCESS(GuiInstallerCreate(&finst, &bdev, "APEX-FLT"))) {
                 GuiInstallerSetPayload(&finst, k_M42TestElfFixture,
-                                       (uint32_t)sizeof(k_M42TestElfFixture), 0U);
+                                       (uint32_t)sizeof(k_M42TestElfFixture), m42_fnv);
                 GuiInstallerHandleKey(&finst, APEX_VK_RETURN);
                 GuiInstallerHandleKey(&finst, APEX_VK_RETURN);
                 GuiInstallerHandleKey(&finst, APEX_VK_SPACE);

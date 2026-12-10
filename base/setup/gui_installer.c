@@ -139,6 +139,9 @@ static NTSTATUS gui_execute_install(APEX_GUI_INSTALLER *ctx) {
         if (ctx->InstallRes.FailureKind == APEX_INSTALL_FAIL_BEFORE_WRITES) {
             gui_str_copy(ctx->StatusText, sizeof(ctx->StatusText),
                          "Install refused before disk writes; target disk untouched.");
+        } else if (ctx->InstallRes.FailedStage == APEX_INSTALL_STAGE_ACTIVATE) {
+            gui_str_copy(ctx->StatusText, sizeof(ctx->StatusText),
+                         "Install failed during MBR activation; partition table state is unknown (NOT rolled back).");
         } else {
             gui_str_copy(ctx->StatusText, sizeof(ctx->StatusText),
                          "Install failed after writes; MBR inactive (disk NOT rolled back).");
@@ -320,8 +323,13 @@ NTSTATUS GuiInstallerHandleKey(APEX_GUI_INSTALLER *ctx, uint32_t vk) {
         ctx->Cancelled     = TRUE;
         ctx->ConfirmedWipe = FALSE;
         ctx->LastStatus    = STATUS_SUCCESS;
-        gui_str_copy(ctx->StatusText, sizeof(ctx->StatusText),
-                     "Installation cancelled by user; zero writes performed.");
+        if (!ctx->InstallRes.TargetModified && !ctx->InstallCompleted) {
+            gui_str_copy(ctx->StatusText, sizeof(ctx->StatusText),
+                         "Installation cancelled by user; zero writes performed.");
+        } else {
+            gui_str_copy(ctx->StatusText, sizeof(ctx->StatusText),
+                         "Installer exited after disk writes; target disk was modified.");
+        }
         return GuiInstallerRender(ctx);
     }
 

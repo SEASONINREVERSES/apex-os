@@ -108,7 +108,24 @@ static void ins_report_progress(const APEX_INSTALL_SPEC *spec, APEX_INSTALL_STAG
 static BOOLEAN ins_valid_elf_payload(const void *data, uint32_t len) {
     if (!data || len < APEX_INSTALL_MIN_KERNEL_BYTES) return FALSE;
     const uint8_t *b = (const uint8_t *)data;
-    return (b[0] == 0x7FU && b[1] == 'E' && b[2] == 'L' && b[3] == 'F') ? TRUE : FALSE;
+    if (b[0] != 0x7FU || b[1] != 'E' || b[2] != 'L' || b[3] != 'F') return FALSE;
+    if (b[4] != 2U || b[5] != 1U || b[6] != 1U) return FALSE;
+    uint16_t e_type    = ins_rd16(b + 16);
+    uint16_t e_machine = ins_rd16(b + 18);
+    uint16_t e_ehsize  = ins_rd16(b + 52);
+    uint16_t e_phentsz = ins_rd16(b + 54);
+    uint16_t e_phnum   = ins_rd16(b + 56);
+    if (e_type != 2U && e_type != 3U) return FALSE;
+    if (e_machine != 0x3EU) return FALSE;
+    if (e_ehsize < 64U) return FALSE;
+    if (e_phnum > 0U) {
+        uint64_t phoff = (uint64_t)ins_rd32(b + 32) | ((uint64_t)ins_rd32(b + 36) << 32);
+        uint64_t ph_bytes = (uint64_t)e_phentsz * (uint64_t)e_phnum;
+        if (e_phentsz < 56U || phoff > (uint64_t)len || ph_bytes > (uint64_t)len - phoff) {
+            return FALSE;
+        }
+    }
+    return TRUE;
 }
 
 /* ============================================================================
@@ -466,8 +483,12 @@ NTSTATUS InstallRun(APEX_BLOCK_DEV *bdev, const APEX_INSTALL_SPEC *spec, APEX_IN
     if (!ins_valid_elf_payload(spec->KernelImage, spec->KernelSize)) {
         return STATUS_INVALID_PARAMETER;
     }
+    /* M44-03b: Nonzero expected kernel hash is REQUIRED (0 never skips verification) */
+    if (spec->ExpectedKernelFnv1a == 0U) {
+        return STATUS_INVALID_PARAMETER;
+    }
     uint32_t krnl_fnv = InstallFnv1a32(spec->KernelImage, spec->KernelSize);
-    if (spec->ExpectedKernelFnv1a != 0U && krnl_fnv != spec->ExpectedKernelFnv1a) {
+    if (krnl_fnv != spec->ExpectedKernelFnv1a) {
         return STATUS_DATA_ERROR;
     }
 
