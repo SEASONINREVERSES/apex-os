@@ -2908,7 +2908,7 @@ verify_m41_log() {
     done
     local m
     for m in \
-        '[M41] Running installation engine & independent installed boot self-test...' \
+        '[M41] Running installation engine & target verification self-test...' \
         '[M41_INSTALL_PASS] probe=OK mbr=OK bootcfg=OK ext2=OK exfat_opt=OK boot_indep=OK fault=OK reinstall=OK logo=OK leaks=0'
     do
         if ! grep -Fq "${m}" "${log_file}"; then
@@ -2928,7 +2928,7 @@ run_m41_self_test() {
     if [ -z "${good_log}" ] || [ ! -f "${good_log}" ]; then
         good_log="${tmpdir}/good_m41.log"
         cat > "${good_log}" << 'M41_EOF'
-[M41] Running installation engine & independent installed boot self-test...
+[M41] Running installation engine & target verification self-test...
 [M41_INSTALL_PASS] probe=OK mbr=OK bootcfg=OK ext2=OK exfat_opt=OK boot_indep=OK fault=OK reinstall=OK logo=OK leaks=0
 M41_EOF
     fi
@@ -2977,7 +2977,7 @@ verify_m42_log() {
     done
     local m
     for m in \
-        '[M42] Running graphical installer & integrated acceptance self-test...' \
+        '[M42] Running graphical installer & safety self-test...' \
         '[M42_GUI_INST_PASS] ui=OK logo_fb=OK nav=OK gate=OK install=OK fault=OK teardown=OK leaks=0'
     do
         if ! grep -Fq "${m}" "${log_file}"; then
@@ -2997,7 +2997,7 @@ run_m42_self_test() {
     if [ -z "${good_log}" ] || [ ! -f "${good_log}" ]; then
         good_log="${tmpdir}/good_m42.log"
         cat > "${good_log}" << 'M42_EOF'
-[M42] Running graphical installer & integrated acceptance self-test...
+[M42] Running graphical installer & safety self-test...
 [M42_GUI_INST_PASS] ui=OK logo_fb=OK nav=OK gate=OK install=OK fault=OK teardown=OK leaks=0
 M42_EOF
     fi
