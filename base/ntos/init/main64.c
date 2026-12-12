@@ -1870,6 +1870,30 @@ static void run_prompt64(void) {
             M41RunKernelSelfTest();
         } else if (str_eq(line, "m42-test")) {
             M42RunKernelSelfTest();
+        } else if (str_eq(line, "inst-gui")) {
+            M44RunInteractiveInstaller(0U, 0U);
+        } else if (str_eq(line, "inst-gui hold")) {
+            M44RunInteractiveInstaller(M44_INST_MODE_HOLD_PROGRESS, 0U);
+        } else if (str_eq(line, "inst-gui nopayload")) {
+            M44RunInteractiveInstaller(M44_INST_MODE_NO_PAYLOAD, 0U);
+        } else if (line[0]=='i' && line[1]=='n' && line[2]=='s' && line[3]=='t' &&
+                   line[4]=='-' && line[5]=='g' && line[6]=='u' && line[7]=='i' &&
+                   line[8]==' ' && line[9]=='f' && line[10]=='a' && line[11]=='u' &&
+                   line[12]=='l' && line[13]=='t' && line[14]==' ') {
+            const char *np = line + 15;
+            uint32_t fail_n = 0U;
+            BOOLEAN valid = (*np >= '0' && *np <= '9') ? TRUE : FALSE;
+            while (*np >= '0' && *np <= '9') {
+                uint32_t d = (uint32_t)(*np - '0');
+                if (fail_n > (0xFFFFFFFFU - d) / 10U) { valid = FALSE; break; }
+                fail_n = fail_n * 10U + d;
+                np++;
+            }
+            if (!valid || *np != '\0') {
+                Hal64Puts("[M44_INST_FAIL] reason=bad_fault_arg\n");
+            } else {
+                M44RunInteractiveInstaller(M44_INST_MODE_FAULT_INJECT, fail_n);
+            }
         } else if (str_eq(line, "disk")) {
             AtaDumpDiskInfo();
         } else if (str_eq(line, "ls")) {

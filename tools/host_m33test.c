@@ -234,6 +234,64 @@ int main(void) {
     CHECK(fb->Pixels[50U * 64U + 50U] == 0xFF11AA22U, "M33-T11: WinB visible band composited");
     CHECK(fb->Pixels[2U  * 64U + 2U]  == 0xFF101820U, "M33-T11: Desktop background preserved");
 
+    /* M33-T13: Non-destructive per-HWND filtered PeekMessage (interleaved + wraparound + no-match) */
+    while (UserWmGetQueueCount() > 0U && UserWmPeekMessage(&msg, TRUE)) {}
+    while (UserWmPeekMessage(&msg, TRUE)) {
+        if (msg.Message == APEX_WM_PAINT) {
+            USER_PAINTSTRUCT dps;
+            if (UserWmBeginPaint(msg.Hwnd, &dps)) (void)UserWmEndPaint(msg.Hwnd);
+        }
+    }
+    /* Advance ring-buffer head near wraparound boundary (61 of 64) */
+    for (ULONG k = 0U; k < APEX_USER_MSG_QUEUE_CAP - 3U; ++k) {
+        (void)UserWmPostMessage(w_a, APEX_WM_KEYDOWN, (uint64_t)k, 0LL);
+        (void)UserWmPeekMessage(&msg, TRUE);
+    }
+    CHECK(UserWmGetQueueCount() == 0U, "M33-T13: queue drained at wrap boundary");
+    /* Enqueue interleaved messages across indices 61,62,63,0,1,2 */
+    CHECK(UserWmPostMessage(w_a, APEX_WM_KEYDOWN, 10ULL, 0LL) &&
+          UserWmPostMessage(w_b, APEX_WM_KEYDOWN, 20ULL, 0LL) &&
+          UserWmPostMessage(w_a, APEX_WM_KEYDOWN, 11ULL, 0LL) &&
+          UserWmPostMessage(w_b, APEX_WM_KEYDOWN, 21ULL, 0LL) &&
+          UserWmPostMessage(w_b, APEX_WM_KEYDOWN, 22ULL, 0LL) &&
+          UserWmPostMessage(w_a, APEX_WM_KEYDOWN, 12ULL, 0LL),
+          "M33-T13: post interleaved wrapped messages");
+    /* Non-destructive peek (remove_msg=FALSE) leaves queue untouched */
+    CHECK(UserWmPeekMessageForHwnd(w_b, &msg, FALSE) && msg.Hwnd == w_b && msg.WParam == 20ULL &&
+          UserWmGetQueueCount() == 6U,
+          "M33-T13: peek without remove keeps queue count intact");
+    /* No-match poll for w_c leaves queue completely unchanged */
+    CHECK(!UserWmPeekMessageForHwnd(w_c, &msg, TRUE) && UserWmGetQueueCount() == 6U,
+          "M33-T13: no-match filtered poll leaves queue unchanged");
+    /* Drain w_b only; must arrive once in original FIFO order */
+    uint64_t exp_b[3] = { 20ULL, 21ULL, 22ULL };
+    BOOLEAN ok_b = TRUE;
+    for (int i = 0; i < 3; ++i) {
+        if (!UserWmPeekMessageForHwnd(w_b, &msg, TRUE) || msg.Hwnd != w_b || msg.WParam != exp_b[i]) {
+            ok_b = FALSE;
+        }
+    }
+    CHECK(ok_b && !UserWmPeekMessageForHwnd(w_b, &msg, TRUE) && UserWmGetQueueCount() == 3U,
+          "M33-T13: filtered dequeue returns all WinB messages in FIFO order");
+    /* Verify w_a kept all 3 messages intact across circular compaction */
+    uint64_t exp_a[3] = { 10ULL, 11ULL, 12ULL };
+    BOOLEAN ok_a = TRUE;
+    for (int i = 0; i < 3; ++i) {
+        if (!UserWmPeekMessageForHwnd(w_a, &msg, TRUE) || msg.Hwnd != w_a || msg.WParam != exp_a[i]) {
+            ok_a = FALSE;
+        }
+    }
+    CHECK(ok_a && UserWmGetQueueCount() == 0U,
+          "M33-T13: WinA messages preserved verbatim in FIFO order across wraparound");
+    /* Verify dirty synthesis honors hwnd_filter without clearing another window */
+    ULONG w_dirty = UserWmCreateWindow(0U, "DirtyCheck", APEX_WS_VISIBLE, 0, 0, 16, 16, 0U);
+    while (UserWmGetQueueCount() > 0U && UserWmPeekMessageForHwnd(w_dirty, &msg, TRUE)) {}
+    CHECK(w_dirty != 0U && !UserWmPeekMessageForHwnd(w_c, &msg, TRUE) &&
+          UserWmGetWindow(w_dirty)->HasDirty == TRUE &&
+          UserWmPeekMessageForHwnd(w_dirty, &msg, TRUE) && msg.Message == APEX_WM_PAINT && msg.Hwnd == w_dirty,
+          "M33-T13: synthesized WM_PAINT respects hwnd_filter");
+    UserWmDestroyWindow(w_dirty);
+
     CHECK(UserWmDestroyWindow(w_a), "M33-T11: destroy WinA");
     CHECK(UserWmGetWindow(w_c) == NULL && UserWmGetWindowCount() == 2U, "M33-T11: ChildA recursively destroyed");
     UserWmDestroyWindow(w_b);

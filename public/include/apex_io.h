@@ -260,6 +260,10 @@ void     IoDumpDriversAndDevices(void);
 /* Phase-3 Drivers */
 NTSTATUS AtaDriverEntry(void);
 void     AtaDumpDiskInfo(void);
+BOOLEAN  AtaSlaveProbe(PDISK_GEOMETRY out_geom);
+NTSTATUS AtaSlaveReadSectors(ULONG lba, ULONG count, void *buf);
+NTSTATUS AtaSlaveWriteSectors(ULONG lba, ULONG count, const void *buf);
+NTSTATUS AtaSlaveFlush(void);
 
 NTSTATUS Fat32DriverEntry(void);
 BOOLEAN  Fat32IsMounted(void);

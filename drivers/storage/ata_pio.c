@@ -302,3 +302,157 @@ void AtaDumpDiskInfo(void) {
     HalDisplayString("  Partition 1 LBA  : "); HalPrintDec(g_Disk0Geom.PartitionStartLba);
     HalDisplayString(" ("); HalPrintDec(g_Disk0Geom.PartitionSectorCount); HalDisplayString(" sectors)\n");
 }
+
+static DISK_GEOMETRY g_Disk1Geom;
+static BOOLEAN       g_Disk1Present = FALSE;
+
+#define ATA_SR_DF    0x20U
+#define ATA_LBA28_MAX 0x0FFFFFFFUL
+
+static void ata_400ns_delay(void) {
+    for (int i = 0; i < 4; ++i) {
+        (void)HalInByte(ATA_PRIMARY_CTRL);
+    }
+}
+
+BOOLEAN AtaSlaveProbe(PDISK_GEOMETRY out_geom) {
+    g_Disk1Present = FALSE;
+    HalOutByte(ATA_PRIMARY_CTRL, 0x02);
+    HalOutByte(ATA_REG_HDDEVSEL, 0xB0);
+    ata_400ns_delay();
+    HalOutByte(ATA_REG_SECCOUNT, 0);
+    HalOutByte(ATA_REG_LBA0, 0);
+    HalOutByte(ATA_REG_LBA1, 0);
+    HalOutByte(ATA_REG_LBA2, 0);
+    HalOutByte(ATA_REG_COMMAND, ATA_CMD_IDENTIFY);
+    ata_400ns_delay();
+
+    uint8_t status = HalInByte(ATA_REG_STATUS);
+    if (status == 0U || status == 0xFFU) {
+        return FALSE;
+    }
+    if (!ata_wait_not_busy()) {
+        return FALSE;
+    }
+    /* Reject ATAPI / SATA signature drives on Primary Slave */
+    if (HalInByte(ATA_REG_LBA1) != 0U || HalInByte(ATA_REG_LBA2) != 0U) {
+        return FALSE;
+    }
+    if (!ata_wait_drq()) {
+        return FALSE;
+    }
+
+    uint16_t id_data[256];
+    for (int i = 0; i < 256; ++i) {
+        id_data[i] = inw(ATA_REG_DATA);
+    }
+
+    ULONG total = ((ULONG)id_data[61] << 16) | (ULONG)id_data[60];
+    if (total == 0U) {
+        return FALSE;
+    }
+    g_Disk1Geom.BytesPerSector       = 512U;
+    g_Disk1Geom.TotalSectors         = total;
+    g_Disk1Geom.PartitionStartLba    = 0U;
+    g_Disk1Geom.PartitionSectorCount = 0U;
+    for (int i = 0; i < 20; ++i) {
+        g_Disk1Geom.Model[i * 2]     = (char)(id_data[27 + i] >> 8);
+        g_Disk1Geom.Model[i * 2 + 1] = (char)(id_data[27 + i] & 0xFFU);
+    }
+    int end = 40;
+    while (end > 0 && (g_Disk1Geom.Model[end - 1] == ' ' || g_Disk1Geom.Model[end - 1] == '\0')) {
+        end--;
+    }
+    g_Disk1Geom.Model[end] = '\0';
+    g_Disk1Present = TRUE;
+    if (out_geom) {
+        *out_geom = g_Disk1Geom;
+    }
+    return TRUE;
+}
+
+NTSTATUS AtaSlaveReadSectors(ULONG lba, ULONG count, void *buf) {
+    if (!g_Disk1Present || !buf) return STATUS_INVALID_PARAMETER;
+    if (count == 0U) return STATUS_SUCCESS;
+    if (count > g_Disk1Geom.TotalSectors || lba > g_Disk1Geom.TotalSectors - count) {
+        return STATUS_INVALID_PARAMETER;
+    }
+    if (lba > ATA_LBA28_MAX || count > ATA_LBA28_MAX - lba) {
+        return STATUS_INVALID_PARAMETER;
+    }
+    uint8_t *dst = (uint8_t *)buf;
+    uint16_t sec[256];
+    for (ULONG s = 0U; s < count; ++s) {
+        ULONG cur = lba + s;
+        if (!ata_wait_not_busy()) return STATUS_UNSUCCESSFUL;
+        HalOutByte(ATA_REG_HDDEVSEL, (uint8_t)(0xF0U | ((cur >> 24) & 0x0FU)));
+        ata_400ns_delay();
+        HalOutByte(ATA_REG_SECCOUNT, 1U);
+        HalOutByte(ATA_REG_LBA0, (uint8_t)(cur & 0xFFU));
+        HalOutByte(ATA_REG_LBA1, (uint8_t)((cur >> 8) & 0xFFU));
+        HalOutByte(ATA_REG_LBA2, (uint8_t)((cur >> 16) & 0xFFU));
+        HalOutByte(ATA_REG_COMMAND, ATA_CMD_READ_PIO);
+        if (!ata_wait_drq()) return STATUS_UNSUCCESSFUL;
+        if ((HalInByte(ATA_REG_STATUS) & (ATA_SR_ERR | ATA_SR_DF)) != 0U) {
+            return STATUS_UNSUCCESSFUL;
+        }
+        for (int i = 0; i < 256; ++i) {
+            sec[i] = inw(ATA_REG_DATA);
+        }
+        const uint8_t *sb = (const uint8_t *)sec;
+        for (int b = 0; b < 512; ++b) {
+            dst[s * 512U + (ULONG)b] = sb[b];
+        }
+    }
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS AtaSlaveWriteSectors(ULONG lba, ULONG count, const void *buf) {
+    if (!g_Disk1Present || !buf) return STATUS_INVALID_PARAMETER;
+    if (count == 0U) return STATUS_SUCCESS;
+    if (count > g_Disk1Geom.TotalSectors || lba > g_Disk1Geom.TotalSectors - count) {
+        return STATUS_INVALID_PARAMETER;
+    }
+    if (lba > ATA_LBA28_MAX || count > ATA_LBA28_MAX - lba) {
+        return STATUS_INVALID_PARAMETER;
+    }
+    const uint8_t *src = (const uint8_t *)buf;
+    uint16_t sec[256];
+    for (ULONG s = 0U; s < count; ++s) {
+        ULONG cur = lba + s;
+        uint8_t *sb = (uint8_t *)sec;
+        for (int b = 0; b < 512; ++b) {
+            sb[b] = src[s * 512U + (ULONG)b];
+        }
+        if (!ata_wait_not_busy()) return STATUS_UNSUCCESSFUL;
+        HalOutByte(ATA_REG_HDDEVSEL, (uint8_t)(0xF0U | ((cur >> 24) & 0x0FU)));
+        ata_400ns_delay();
+        HalOutByte(ATA_REG_SECCOUNT, 1U);
+        HalOutByte(ATA_REG_LBA0, (uint8_t)(cur & 0xFFU));
+        HalOutByte(ATA_REG_LBA1, (uint8_t)((cur >> 8) & 0xFFU));
+        HalOutByte(ATA_REG_LBA2, (uint8_t)((cur >> 16) & 0xFFU));
+        HalOutByte(ATA_REG_COMMAND, ATA_CMD_WRITE_PIO);
+        if (!ata_wait_drq()) return STATUS_UNSUCCESSFUL;
+        for (int i = 0; i < 256; ++i) {
+            outw(ATA_REG_DATA, sec[i]);
+        }
+        if (!ata_wait_not_busy()) return STATUS_UNSUCCESSFUL;
+        if ((HalInByte(ATA_REG_STATUS) & (ATA_SR_ERR | ATA_SR_DF)) != 0U) {
+            return STATUS_UNSUCCESSFUL;
+        }
+    }
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS AtaSlaveFlush(void) {
+    if (!g_Disk1Present) return STATUS_INVALID_PARAMETER;
+    if (!ata_wait_not_busy()) return STATUS_UNSUCCESSFUL;
+    HalOutByte(ATA_REG_HDDEVSEL, 0xF0U);
+    ata_400ns_delay();
+    HalOutByte(ATA_REG_COMMAND, 0xE7U);
+    if (!ata_wait_not_busy()) return STATUS_UNSUCCESSFUL;
+    if ((HalInByte(ATA_REG_STATUS) & (ATA_SR_ERR | ATA_SR_DF)) != 0U) {
+        return STATUS_UNSUCCESSFUL;
+    }
+    return STATUS_SUCCESS;
+}

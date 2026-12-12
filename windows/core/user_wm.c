@@ -339,17 +339,42 @@ BOOLEAN UserWmPostMessage(ULONG hwnd, ULONG msg, uint64_t wparam, int64_t lparam
     return TRUE;
 }
 
-BOOLEAN UserWmPeekMessage(APEX_USER_MSG *out_msg, BOOLEAN remove_msg) {
+BOOLEAN UserWmPeekMessageForHwnd(ULONG hwnd_filter, APEX_USER_MSG *out_msg, BOOLEAN remove_msg) {
     if (!out_msg) return FALSE;
-    if (g_WmQCount > 0U) {
-        *out_msg = g_WmQueue[g_WmQHead];
+    for (ULONG i = 0U; i < g_WmQCount; ++i) {
+        ULONG idx = (g_WmQHead + i) % APEX_USER_MSG_QUEUE_CAP;
+        if (hwnd_filter != 0U && g_WmQueue[idx].Hwnd != hwnd_filter) {
+            continue;
+        }
+        *out_msg = g_WmQueue[idx];
         if (remove_msg) {
-            g_WmQHead = (g_WmQHead + 1U) % APEX_USER_MSG_QUEUE_CAP;
+            if (i == 0U) {
+                g_WmQHead = (g_WmQHead + 1U) % APEX_USER_MSG_QUEUE_CAP;
+            } else {
+                for (ULONG j = i; j + 1U < g_WmQCount; ++j) {
+                    ULONG dst = (g_WmQHead + j) % APEX_USER_MSG_QUEUE_CAP;
+                    ULONG src = (g_WmQHead + j + 1U) % APEX_USER_MSG_QUEUE_CAP;
+                    g_WmQueue[dst] = g_WmQueue[src];
+                }
+            }
             g_WmQCount--;
+            g_WmQTail = (g_WmQHead + g_WmQCount) % APEX_USER_MSG_QUEUE_CAP;
         }
         return TRUE;
     }
-    /* Synthesize WM_PAINT only when queue is empty and a visible window is dirty */
+    /* Synthesize WM_PAINT only when no matching message is queued and target is dirty */
+    if (hwnd_filter != 0U) {
+        APEX_USER_WND *w = find_wnd(hwnd_filter);
+        if (w && w->HasDirty && is_effectively_visible(w)) {
+            out_msg->Hwnd    = w->Hwnd;
+            out_msg->Message = APEX_WM_PAINT;
+            out_msg->WParam  = 0ULL;
+            out_msg->LParam  = 0LL;
+            out_msg->Time    = g_WmTick++;
+            return TRUE;
+        }
+        return FALSE;
+    }
     for (ULONG i = 0U; i < APEX_USER_MAX_WINDOWS; ++i) {
         if (g_WmWnds[i].InUse && g_WmWnds[i].HasDirty && is_effectively_visible(&g_WmWnds[i])) {
             out_msg->Hwnd    = g_WmWnds[i].Hwnd;
@@ -361,6 +386,10 @@ BOOLEAN UserWmPeekMessage(APEX_USER_MSG *out_msg, BOOLEAN remove_msg) {
         }
     }
     return FALSE;
+}
+
+BOOLEAN UserWmPeekMessage(APEX_USER_MSG *out_msg, BOOLEAN remove_msg) {
+    return UserWmPeekMessageForHwnd(0U, out_msg, remove_msg);
 }
 
 ULONG UserWmGetQueueCount(void) {

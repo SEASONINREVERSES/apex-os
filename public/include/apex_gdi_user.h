@@ -184,6 +184,7 @@ BOOLEAN  UserWmEndPaint(ULONG hwnd);
 
 BOOLEAN  UserWmPostMessage(ULONG hwnd, ULONG msg, uint64_t wparam, int64_t lparam);
 BOOLEAN  UserWmPeekMessage(APEX_USER_MSG *out_msg, BOOLEAN remove_msg);
+BOOLEAN  UserWmPeekMessageForHwnd(ULONG hwnd_filter, APEX_USER_MSG *out_msg, BOOLEAN remove_msg);
 ULONG    UserWmGetQueueCount(void);
 ULONG    UserWmDispatchMouse(ULONG msg, LONG x, LONG y);
 ULONG    UserWmCompositeToSurface(APEX_SURFACE *target, APEX_DIRTY_TRACKER *dirty);

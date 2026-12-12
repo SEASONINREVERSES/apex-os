@@ -964,13 +964,17 @@ jobs:
         run: |
           set -euo pipefail
           bash tools/verify_qemu_log.sh --m42-self-test
-          mkdir -p build/host
-          gcc -O1 -g -Wall -Wextra -Werror -DAPEX_HOST_BUILD -Ipublic/include \
+          mkdir -p build/host build/amd64/generated
+          if [ ! -f build/amd64/generated/apex_fonts_data.h ]; then
+            python3 tools/mkfontpack.py build/amd64/FONTS.PAK build/amd64/generated/apex_fonts_data.h
+          fi
+          gcc -O1 -g -Wall -Wextra -Werror -DAPEX_HOST_BUILD -Ipublic/include -Ibuild/amd64/generated \
             -fsanitize=address,undefined -fno-omit-frame-pointer \
             tools/host_m42test.c base/setup/gui_installer.c base/setup/install_engine.c \
             base/setup/installer_logo.c windows/core/gdi_surf.c windows/core/user_wm.c \
-            drivers/fs/ext2.c drivers/fs/exfat.c lib/apex_compat/wine_dll_m38.c \
-            lib/apex_compat/qt_widgets_m39.c -o build/host/host_m42test_asan
+            windows/core/font.c drivers/fs/ext2.c drivers/fs/exfat.c \
+            lib/apex_compat/wine_dll_m38.c lib/apex_compat/qt_widgets_m39.c \
+            -o build/host/host_m42test_asan
           ./build/host/host_m42test_asan
           M42_LOG=""
           for cand in build/amd64/qemu*.log build/qemu*.log qemu*.log; do
@@ -986,6 +990,52 @@ jobs:
           echo "[M42_CI] Verifying live QEMU log: $M42_LOG"
           bash tools/verify_qemu_log.sh --m42 "$M42_LOG"
           bash tools/verify_qemu_log.sh --m42-self-test "$M42_LOG"
+
+      - name: Run Milestone 44-06 interactive GUI installer QMP verification
+        run: |
+          set -euo pipefail
+          test -f build/amd64/apex_krnl64.elf
+          test -f build/amd64/apex_disk64.img
+          M44_ISO=""
+          for cand in build/amd64/apex_os64.iso build/amd64/*.iso build/*amd64*.iso; do
+            if [ -f "$cand" ]; then
+              M44_ISO="$cand"
+              break
+            fi
+          done
+          if [ -z "$M44_ISO" ]; then
+            mkdir -p build/amd64/m44_isodir/boot/grub
+            cp build/amd64/apex_krnl64.elf build/amd64/m44_isodir/boot/apex_krnl64.elf
+            cat << 'GRUB_EOF' > build/amd64/m44_isodir/boot/grub/grub.cfg
+          set timeout=0
+          set default=0
+          menuentry "Apex OS M44-06" {
+              multiboot /boot/apex_krnl64.elf
+              boot
+          }
+          GRUB_EOF
+            M44_ISO="build/amd64/apex_m44_amd64.iso"
+            grub-mkrescue -o "$M44_ISO" build/amd64/m44_isodir >/dev/null 2>&1
+          fi
+          cp build/amd64/apex_disk64.img build/amd64/apex_disk64_m44_src.img
+          mcopy -o -i build/amd64/apex_disk64_m44_src.img@@1048576 build/amd64/apex_krnl64.elf ::/APEX/APEX64.ELF
+          echo "[M44_CI] Using ISO: $M44_ISO (payload=$(stat -c%s build/amd64/apex_krnl64.elf) bytes)"
+          python3 -B tools/run_m44_qmp.py --self-test
+          rm -rf build/amd64/m44_qmp_artifacts
+          python3 -B tools/run_m44_qmp.py \
+            --iso "$M44_ISO" \
+            --disk build/amd64/apex_disk64_m44_src.img \
+            --kernel build/amd64/apex_krnl64.elf \
+            --out-dir build/amd64/m44_qmp_artifacts \
+            --timeout 150
+
+      - name: Upload Milestone 44-06 interactive GUI installer artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: m44-gui-installer-qmp-artifacts
+          if-no-files-found: ignore
+          path: build/amd64/m44_qmp_artifacts/
 
       - name: Verify M43 hardening, provenance & ELF <8 MiB bound
         run: |

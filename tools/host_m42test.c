@@ -186,7 +186,89 @@ static void check(int cond, const char *id, const char *desc) {
     }
 }
 
-int main(void) {
+
+static const char *g_dump_dir = NULL;
+
+static void dump_surface_ppm(const APEX_SURFACE *surf, const char *name) {
+    if (!g_dump_dir || !surf || !surf->Pixels || !name) return;
+    char path[512];
+    int n = snprintf(path, sizeof(path), "%s/%s.ppm", g_dump_dir, name);
+    if (n <= 0 || (size_t)n >= sizeof(path)) return;
+    FILE *f = fopen(path, "wb");
+    if (!f) return;
+    fprintf(f, "P6\n%lu %lu\n255\n", (unsigned long)surf->Width, (unsigned long)surf->Height);
+    for (ULONG y = 0U; y < surf->Height; ++y) {
+        const uint32_t *row = surf->Pixels + y * surf->StridePixels;
+        for (ULONG x = 0U; x < surf->Width; ++x) {
+            uint32_t px = row[x];
+            uint8_t rgb[3] = {
+                (uint8_t)((px >> 16) & 0xFFU),
+                (uint8_t)((px >> 8) & 0xFFU),
+                (uint8_t)(px & 0xFFU)
+            };
+            (void)fwrite(rgb, 1U, 3U, f);
+        }
+    }
+    fclose(f);
+}
+
+static uint32_t count_non_bg_pixels(const APEX_SURFACE *surf, int x0, int y0, int x1, int y1, uint32_t bg_rgb) {
+    if (!surf || !surf->Pixels) return 0U;
+    uint32_t cnt = 0U;
+    for (int y = y0; y < y1; ++y) {
+        if (y < 0 || (ULONG)y >= surf->Height) continue;
+        const uint32_t *row = surf->Pixels + (ULONG)y * surf->StridePixels;
+        for (int x = x0; x < x1; ++x) {
+            if (x < 0 || (ULONG)x >= surf->Width) continue;
+            if ((row[x] & 0x00FFFFFFU) != (bg_rgb & 0x00FFFFFFU)) cnt++;
+        }
+    }
+    return cnt;
+}
+
+static uint32_t count_border_color(const APEX_SURFACE *surf, int rx, int ry, int rw, int rh, uint32_t rgb) {
+    if (!surf || !surf->Pixels) return 0U;
+    uint32_t cnt = 0U;
+    for (int y = ry - 2; y < ry + rh + 2; ++y) {
+        if (y < 0 || (ULONG)y >= surf->Height) continue;
+        const uint32_t *row = surf->Pixels + (ULONG)y * surf->StridePixels;
+        for (int x = rx - 2; x < rx + rw + 2; ++x) {
+            if (x < 0 || (ULONG)x >= surf->Width) continue;
+            if (x >= rx && x < rx + rw && y >= ry && y < ry + rh) continue;
+            if ((row[x] & 0x00FFFFFFU) == (rgb & 0x00FFFFFFU)) cnt++;
+        }
+    }
+    return cnt;
+}
+
+typedef struct _HOST_PRESENT_REC {
+    uint32_t Calls;
+    uint32_t StageCalls;
+    BOOLEAN  SawCopy55;
+    BOOLEAN  AnyOverflow;
+} HOST_PRESENT_REC;
+
+static void host_present_cb(void *vctx, const APEX_GUI_INSTALLER *inst) {
+    HOST_PRESENT_REC *rec = (HOST_PRESENT_REC *)vctx;
+    if (!rec || !inst) return;
+    rec->Calls++;
+    if (inst->TextOverflowed) rec->AnyOverflow = TRUE;
+    if (inst->Page == APEX_GUI_PAGE_INSTALLING) {
+        rec->StageCalls++;
+        if (inst->CurrentStage == APEX_INSTALL_STAGE_COPY_PAYLOAD &&
+            inst->ProgressPct == 55U && !rec->SawCopy55) {
+            rec->SawCopy55 = TRUE;
+            dump_surface_ppm(inst->Surface, "07_installing_55");
+        }
+    }
+}
+
+int main(int argc, char **argv) {
+    for (int i = 1; i + 1 < argc; ++i) {
+        if (strcmp(argv[i], "--dump-pages") == 0) {
+            g_dump_dir = argv[i + 1];
+        }
+    }
     UserWmInit(1024U, 768U);
 
     const size_t disk_bytes = 8U * 1024U * 1024U; /* 8 MiB */
@@ -543,6 +625,200 @@ int main(void) {
           "M44-05b", "ACTIVATE-stage fault reports unknown partition table state");
     GuiInstallerDestroy(&inst);
     free(small_disk);
+
+
+    /* ========================================================================
+     * M44-06: Bitmap-Font Text, Overflow, Focus Halo, PresentCb & Filtered Queue
+     * ======================================================================== */
+    {
+        init_ram_disk(&bdev, disk, disk_bytes);
+        UserWmInit(800U, 600U);
+        APEX_GUI_INSTALLER g;
+        HOST_PRESENT_REC prec;
+        memset(&prec, 0, sizeof(prec));
+
+        check(NT_SUCCESS(GuiInstallerCreate(&g, &bdev, "APEX-QEMU")), "M44-06", "Create installer for UI/queue checks");
+        GuiInstallerSetDiskLabel(&g, "ATA1: QEMU HARDDISK");
+        GuiInstallerSetPayload(&g, k_HostM42TestElf, (uint32_t)sizeof(k_HostM42TestElf), host_elf_fnv);
+        GuiInstallerSetPresentCallback(&g, host_present_cb, &prec);
+        (void)GuiInstallerRender(&g);
+        dump_surface_ppm(g.Surface, "01_welcome");
+
+        check(!g.TextOverflowed, "M44-06", "WELCOME page has zero bitmap-font text overflow");
+        check(count_non_bg_pixels(g.Surface, 170, 12, 360, 30, 0x0010713BU) > 100U,
+              "M44-06", "WELCOME header contains rendered bitmap-font glyph pixels");
+        check(count_non_bg_pixels(g.Surface, 170, 40, 380, 184, 0x001A221DU) > 400U,
+              "M44-06", "WELCOME body contains rendered bitmap-font glyph pixels");
+        check(count_non_bg_pixels(g.Surface, APEX_BTN_NEXT_X + 4, APEX_BTN_NEXT_Y + 4,
+                                  APEX_BTN_NEXT_X + APEX_BTN_NEXT_W - 4,
+                                  APEX_BTN_NEXT_Y + APEX_BTN_NEXT_H - 4, 0x0022A058U) > 30U,
+              "M44-06", "WELCOME Next button contains rendered bitmap-font glyph pixels");
+        check(g.FocusControl == APEX_GUI_FOCUS_NEXT &&
+              count_border_color(g.Surface, APEX_BTN_NEXT_X, APEX_BTN_NEXT_Y, APEX_BTN_NEXT_W, APEX_BTN_NEXT_H, 0x00FFD166U) > 200U &&
+              count_border_color(g.Surface, APEX_BTN_CANCEL_X, APEX_BTN_CANCEL_Y, APEX_BTN_CANCEL_W, APEX_BTN_CANCEL_H, 0x00FFD166U) == 0U,
+              "M44-06", "WELCOME focus halo starts on Next button");
+
+        /* Tab shifts focus Next -> Cancel -> Next */
+        (void)GuiInstallerHandleKey(&g, APEX_VK_TAB);
+        dump_surface_ppm(g.Surface, "01b_welcome_focus_cancel");
+        check(g.FocusControl == APEX_GUI_FOCUS_CANCEL &&
+              count_border_color(g.Surface, APEX_BTN_CANCEL_X, APEX_BTN_CANCEL_Y, APEX_BTN_CANCEL_W, APEX_BTN_CANCEL_H, 0x00FFD166U) > 200U &&
+              count_border_color(g.Surface, APEX_BTN_NEXT_X, APEX_BTN_NEXT_Y, APEX_BTN_NEXT_W, APEX_BTN_NEXT_H, 0x00FFD166U) == 0U,
+              "M44-06", "WELCOME Tab moves focus halo to Cancel button");
+        (void)GuiInstallerHandleKey(&g, APEX_VK_TAB);
+        check(g.FocusControl == APEX_GUI_FOCUS_NEXT, "M44-06", "WELCOME second Tab wraps focus back to Next");
+
+        /* Non-destructive filtered queue routing across ring-buffer wraparound (cap=64) */
+        (void)GuiInstallerProcessMessages(&g);
+        ULONG sib = UserWmCreateWindow(0U, "SiblingApp", APEX_WS_VISIBLE, 0, 0, 48, 48, 0U);
+        check(sib != 0U, "M44-06", "Sibling window created for filtered-queue regression");
+        APEX_USER_MSG dm;
+        while (UserWmGetQueueCount() > 0U && UserWmPeekMessageForHwnd(sib, &dm, TRUE)) {}
+        USER_PAINTSTRUCT sps;
+        if (UserWmBeginPaint(sib, &sps)) (void)UserWmEndPaint(sib);
+        for (ULONG k = 0U; k < APEX_USER_MSG_QUEUE_CAP - 3U; ++k) {
+            (void)UserWmPostMessage(sib, APEX_WM_KEYDOWN, (uint64_t)k, 0LL);
+            (void)UserWmPeekMessage(&dm, TRUE);
+        }
+        /* No-match poll leaves sibling queue unchanged */
+        (void)UserWmPostMessage(sib, APEX_WM_KEYDOWN, 1001ULL, 0LL);
+        (void)UserWmPostMessage(sib, APEX_WM_KEYDOWN, 1002ULL, 0LL);
+        (void)GuiInstallerProcessMessages(&g);
+        check(UserWmGetQueueCount() == 2U && g.Page == APEX_GUI_PAGE_WELCOME,
+              "M44-06", "Polling installer with no pending message leaves sibling queue unchanged");
+        /* Interleave RETURN (WELCOME -> DISK_SELECT) and TAB (blocked exFAT) with sibling messages across wrap */
+        (void)UserWmPostMessage(g.Hwnd, APEX_WM_KEYDOWN, APEX_VK_RETURN, 0LL);
+        (void)UserWmPostMessage(sib, APEX_WM_KEYDOWN, 1003ULL, 0LL);
+        (void)UserWmPostMessage(g.Hwnd, APEX_WM_KEYDOWN, APEX_VK_TAB, 0LL);
+        (void)UserWmPostMessage(sib, APEX_WM_KEYDOWN, 1004ULL, 0LL);
+        (void)GuiInstallerProcessMessages(&g);
+        check(g.Page == APEX_GUI_PAGE_DISK_SELECT && g.SelectedFs == APEX_INSTALL_FS_EXT2 &&
+              g.LastStatus == STATUS_MEDIA_WRITE_PROTECTED && UserWmGetQueueCount() == 4U,
+              "M44-06", "Installer consumes only its own interleaved wrapped messages");
+        uint64_t exp_sib[4] = { 1001ULL, 1002ULL, 1003ULL, 1004ULL };
+        int sib_fifo_ok = 1;
+        for (int i = 0; i < 4; ++i) {
+            if (!UserWmPeekMessageForHwnd(sib, &dm, TRUE) || dm.Hwnd != sib || dm.WParam != exp_sib[i]) {
+                sib_fifo_ok = 0;
+            }
+        }
+        check(sib_fifo_ok && UserWmGetQueueCount() == 0U,
+              "M44-06", "Sibling window receives every message once in original FIFO order across wrap");
+        dump_surface_ppm(g.Surface, "03_disk_exfat_blocked");
+
+        /* Verify dirty sibling window stays dirty when installer polls */
+        UserWmDestroyWindow(sib);
+        ULONG sib_dirty = UserWmCreateWindow(0U, "SiblingDirty", APEX_WS_VISIBLE, 0, 0, 32, 32, 0U);
+        (void)GuiInstallerProcessMessages(&g);
+        check(sib_dirty != 0U && UserWmGetWindow(sib_dirty) != NULL && UserWmGetWindow(sib_dirty)->HasDirty == TRUE,
+              "M44-06", "Installer poll does not clear sibling window HasDirty flag");
+        UserWmDestroyWindow(sib_dirty);
+
+        /* Clean DISK_SELECT screenshot + arrow-key focus skips disabled exFAT */
+        (void)GuiInstallerHandleKey(&g, APEX_VK_BACK);
+        (void)GuiInstallerHandleKey(&g, APEX_VK_RETURN);
+        dump_surface_ppm(g.Surface, "02_disk_select");
+        check(g.FocusControl == APEX_GUI_FOCUS_FS_EXT2 && !g.TextOverflowed,
+              "M44-06", "DISK_SELECT focuses ext2 with zero overflow");
+        (void)GuiInstallerHandleKey(&g, APEX_VK_RIGHT);
+        check(g.FocusControl == APEX_GUI_FOCUS_BACK,
+              "M44-06", "DISK_SELECT Right arrow skips disabled exFAT to Back");
+        (void)GuiInstallerHandleKey(&g, APEX_VK_RIGHT);
+        check(g.FocusControl == APEX_GUI_FOCUS_NEXT,
+              "M44-06", "DISK_SELECT Right arrow advances focus to Next");
+
+        /* CONFIRM_WIPE initial, unconfirmed refusal, confirmed checked */
+        (void)GuiInstallerHandleKey(&g, APEX_VK_RETURN);
+        dump_surface_ppm(g.Surface, "04_confirm_wipe");
+        check(g.Page == APEX_GUI_PAGE_CONFIRM_WIPE && g.FocusControl == APEX_GUI_FOCUS_CHK_WIPE && !g.TextOverflowed,
+              "M44-06", "CONFIRM_WIPE starts focused on wipe checkbox with zero overflow");
+        (void)GuiInstallerHandleClick(&g, APEX_BTN_NEXT_X + 10, APEX_BTN_NEXT_Y + 10);
+        dump_surface_ppm(g.Surface, "05_confirm_wipe_refused");
+        check(!g.TextOverflowed && g.LastStatus == STATUS_ACCESS_DENIED,
+              "M44-06", "CONFIRM_WIPE refusal note fits with zero overflow");
+        (void)GuiInstallerHandleKey(&g, APEX_VK_SPACE);
+        dump_surface_ppm(g.Surface, "05b_confirm_wipe_checked");
+        check(g.ConfirmedWipe && g.FocusControl == APEX_GUI_FOCUS_NEXT && !g.TextOverflowed,
+              "M44-06", "CONFIRM_WIPE Space checks wipe and shifts focus to Install");
+
+        /* Execute install and verify synchronous PresentCb + stage 55% + COMPLETE */
+        uint32_t pres_before = prec.Calls;
+        (void)GuiInstallerHandleKey(&g, APEX_VK_RETURN);
+        dump_surface_ppm(g.Surface, "08_complete");
+        check(g.Page == APEX_GUI_PAGE_COMPLETE && prec.SawCopy55 && prec.StageCalls >= 6U &&
+              prec.Calls >= pres_before + 7U && g.PresentCount == prec.Calls,
+              "M44-06", "PresentCb fires synchronously for every install stage including COPY_PAYLOAD 55%");
+        check(strstr(g.StatusText, "bootable") == NULL && !g.TextOverflowed,
+              "M44-06", "COMPLETE text avoids bootable claim and has zero overflow");
+
+        /* Post-write exit screenshot */
+        (void)GuiInstallerHandleKey(&g, APEX_VK_ESCAPE);
+        dump_surface_ppm(g.Surface, "09_post_write_exit");
+        check(g.Cancelled && !g.TextOverflowed, "M44-06", "Post-write exit screen fits with zero overflow");
+        check(!prec.AnyOverflow, "M44-06", "Zero text overflow across entire primary install & exit flow");
+        GuiInstallerDestroy(&g);
+
+        /* Pre-write cancel screenshot */
+        init_ram_disk(&bdev, disk, disk_bytes);
+        (void)GuiInstallerCreate(&g, &bdev, "APEX-QEMU");
+        GuiInstallerSetDiskLabel(&g, "ATA1: QEMU HARDDISK");
+        GuiInstallerSetPayload(&g, k_HostM42TestElf, (uint32_t)sizeof(k_HostM42TestElf), host_elf_fnv);
+        (void)GuiInstallerHandleKey(&g, APEX_VK_RETURN);
+        (void)GuiInstallerHandleKey(&g, APEX_VK_RETURN);
+        (void)GuiInstallerHandleKey(&g, APEX_VK_ESCAPE);
+        dump_surface_ppm(g.Surface, "06_cancel_prewrite");
+        check(!g.TextOverflowed, "M44-06", "Pre-write cancel screen fits with zero overflow");
+        GuiInstallerDestroy(&g);
+
+        /* Pre-write missing-payload error screenshot */
+        init_ram_disk(&bdev, disk, disk_bytes);
+        (void)GuiInstallerCreate(&g, &bdev, "APEX-QEMU");
+        GuiInstallerSetDiskLabel(&g, "ATA1: QEMU HARDDISK");
+        (void)GuiInstallerHandleKey(&g, APEX_VK_RETURN);
+        (void)GuiInstallerHandleKey(&g, APEX_VK_RETURN);
+        (void)GuiInstallerHandleKey(&g, APEX_VK_SPACE);
+        (void)GuiInstallerHandleKey(&g, APEX_VK_RETURN);
+        dump_surface_ppm(g.Surface, "13_error_prewrite_nopayload");
+        check(!g.TextOverflowed && g.Page == APEX_GUI_PAGE_ERROR && bdev.WriteOps == 0ULL,
+              "M44-06", "Pre-write missing-payload error fits with zero overflow");
+        GuiInstallerDestroy(&g);
+
+        /* Mid-write fault error screenshot */
+        init_ram_disk(&bdev, disk, disk_bytes);
+        (void)GuiInstallerCreate(&g, &bdev, "APEX-QEMU");
+        GuiInstallerSetDiskLabel(&g, "ATA1: QEMU HARDDISK");
+        GuiInstallerSetPayload(&g, k_HostM42TestElf, (uint32_t)sizeof(k_HostM42TestElf), host_elf_fnv);
+        (void)GuiInstallerHandleKey(&g, APEX_VK_RETURN);
+        (void)GuiInstallerHandleKey(&g, APEX_VK_RETURN);
+        (void)GuiInstallerHandleKey(&g, APEX_VK_SPACE);
+        bdev.FaultEnabled = TRUE;
+        bdev.FailAfterWrites = 8U;
+        (void)GuiInstallerHandleKey(&g, APEX_VK_RETURN);
+        bdev.FaultEnabled = FALSE;
+        dump_surface_ppm(g.Surface, "10_error_midwrite");
+        check(!g.TextOverflowed && g.Page == APEX_GUI_PAGE_ERROR,
+              "M44-06", "Mid-write error screen fits with zero overflow");
+        GuiInstallerDestroy(&g);
+
+        /* Longest 89-char ACTIVATE-stage error screenshot */
+        init_ram_disk(&bdev, disk, disk_bytes);
+        (void)GuiInstallerCreate(&g, &bdev, "APEX-QEMU");
+        GuiInstallerSetDiskLabel(&g, "ATA1: QEMU HARDDISK");
+        GuiInstallerSetPayload(&g, k_HostM42TestElf, (uint32_t)sizeof(k_HostM42TestElf), host_elf_fnv);
+        (void)GuiInstallerHandleKey(&g, APEX_VK_RETURN);
+        (void)GuiInstallerHandleKey(&g, APEX_VK_RETURN);
+        (void)GuiInstallerHandleKey(&g, APEX_VK_SPACE);
+        bdev.FaultEnabled = TRUE;
+        bdev.FailAfterWrites = (uint32_t)(total_writes_needed - 1ULL);
+        (void)GuiInstallerHandleKey(&g, APEX_VK_RETURN);
+        bdev.FaultEnabled = FALSE;
+        dump_surface_ppm(g.Surface, "12_error_activate_89char");
+        check(!g.TextOverflowed && g.Page == APEX_GUI_PAGE_ERROR &&
+              g.InstallRes.FailedStage == APEX_INSTALL_STAGE_ACTIVATE &&
+              strlen(g.StatusText) == 89U,
+              "M44-06", "89-char ACTIVATE error text wraps cleanly with zero overflow");
+        GuiInstallerDestroy(&g);
+    }
 
     free(disk);
     check(g_alloc_bytes == 0ULL && g_alloc_count == g_free_count,
