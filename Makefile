@@ -153,7 +153,7 @@ $(HOST_M41TEST): tools/host_m41test.c base/setup/install_engine.c base/setup/ins
 	$(HOST_CC) $(HOST_CFLAGS) -DAPEX_HOST_BUILD tools/host_m41test.c base/setup/install_engine.c base/setup/installer_logo.c drivers/fs/ext2.c drivers/fs/exfat.c -o $@
 	@echo "[HOST STAGE 1 OK] Built native host_m41test (M41 Installation Engine & Independent Boot)"
 
-$(HOST_M42TEST): tools/host_m42test.c base/setup/gui_installer.c base/setup/install_engine.c base/setup/installer_logo.c windows/core/gdi_surf.c windows/core/user_wm.c windows/core/font.c drivers/fs/ext2.c drivers/fs/exfat.c lib/apex_compat/wine_dll_m38.c lib/apex_compat/qt_widgets_m39.c public/include/apex_gui_installer.h $(FONTS_HDR)
+$(HOST_M42TEST): tools/host_m42test.c base/setup/gui_installer.c base/setup/install_engine.c base/setup/installer_logo.c windows/core/gdi_surf.c windows/core/user_wm.c windows/core/font.c drivers/fs/ext2.c drivers/fs/exfat.c lib/apex_compat/wine_dll_m38.c lib/apex_compat/qt_widgets_m39.c public/include/apex_gui_installer.h
 	@mkdir -p $(HOST_DIR)
 	$(HOST_CC) $(HOST_CFLAGS) -I$(GEN_DIR) -DAPEX_HOST_BUILD tools/host_m42test.c base/setup/gui_installer.c base/setup/install_engine.c base/setup/installer_logo.c windows/core/gdi_surf.c windows/core/user_wm.c windows/core/font.c drivers/fs/ext2.c drivers/fs/exfat.c lib/apex_compat/wine_dll_m38.c lib/apex_compat/qt_widgets_m39.c -o $@
 	@echo "[HOST STAGE 1 OK] Built native host_m42test (M42 Graphical Installer & Integrated Acceptance)"
@@ -213,6 +213,7 @@ WS2_STUB_O := $(BUILD_DIR)/ws2_32_stubs.o
 SPEC_ARTIFACTS := $(NTDLL_DEF) $(NTDLL_STUB_O) $(USER32_DEF) $(USER32_STUB_O) $(KERNEL32_DEF) $(KERNEL32_STUB_O) $(GDI32_DEF) $(GDI32_STUB_O) $(ADVAPI32_DEF) $(ADVAPI32_STUB_O) $(WS2_DEF) $(WS2_STUB_O)
 FONTS_PAK    := $(BUILD_DIR)/FONTS.PAK
 FONTS_HDR    := $(GEN_DIR)/apex_fonts_data.h
+$(HOST_M42TEST): $(FONTS_HDR)
 
 $(FONTS_PAK) $(FONTS_HDR): tools/mkfontpack.py
 	@mkdir -p $(GEN_DIR)
