@@ -617,7 +617,7 @@ void M44RunInteractiveInstaller(uint32_t mode_flags, uint32_t fail_after_writes)
                     /* Disarm one-shot fault injection so interactive Retry completes unpaused */
                     bdev.FaultEnabled = FALSE;
                 }
-                m44_emit_state("key", &inst, &bdev, st);
+                m44_emit_state("key", &inst, &bdev, (st != STATUS_SUCCESS) ? st : inst.LastStatus);
                 if (inst.Cancelled && !wait_close_emitted) {
                     wait_close_emitted = TRUE;
                     Hal64Puts("[M44_INST_WAIT_CLOSE]\n");
@@ -655,7 +655,7 @@ void M44RunInteractiveInstaller(uint32_t mode_flags, uint32_t fail_after_writes)
                         if (bdev.FaultEnabled && inst.Page == APEX_GUI_PAGE_ERROR) {
                             bdev.FaultEnabled = FALSE;
                         }
-                        m44_emit_state("click", &inst, &bdev, st);
+                        m44_emit_state("click", &inst, &bdev, (st != STATUS_SUCCESS) ? st : inst.LastStatus);
                         if (inst.Cancelled && !wait_close_emitted) {
                             wait_close_emitted = TRUE;
                             Hal64Puts("[M44_INST_WAIT_CLOSE]\n");
