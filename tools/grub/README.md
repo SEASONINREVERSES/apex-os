@@ -32,3 +32,7 @@ These files pin and verify unmodified upstream **GNU GRUB 2.14** (`GPL-3.0-or-la
 ## Embedded Early Config Design Note
 
 In upstream GRUB 2.14 (`grub-core/kern/main.c`), `-p '(,msdos2)/boot/grub'` resolves the BIOS boot drive (`fwdevice`) once via `grub_set_prefix_and_root()`, setting `root=<bootdisk>,msdos2` and `prefix=(<bootdisk>,msdos2)/boot/grub`. Because the `-c` embedded config executes through `grub_rescue_parse_line()` (`grub-core/kern/parser.c`), `early_rescue.cfg` hands straight off to `normal (memdisk)/early_installed.cfg`, packed in a deterministic POSIX ustar memdisk (`SOURCE_DATE_EPOCH=1768417353`). No cross-disk `search` command is used; if `($root)/boot/grub/grub.cfg` is absent, GRUB logs `[GRUB_APEX] ERR_MISSING_CFG root=$root` and executes `halt`.
+
+### Binutils 2.46 `i386-pc` Configure Flag (Unmodified Upstream Source)
+
+On GNU Binutils 2.46, upstream GRUB 2.14's `configure` check (introduced by upstream commit `1a5417f39`) selects `-Wl,--image-base` for `TARGET_IMG_BASE_LDOPT`, which places the 52-byte ELF32 header and two 32-byte program headers (`0x74` bytes) at `0x9000` and shifts `i386-pc/kernel.img`'s entry point to `0x9074` (causing `grub-mkimage` to reject it). `tools/fetch_m44_grub.sh` passes `ax_cv_check_ldflags___Wl___image_base_0x400000=no` to `configure` so upstream selects its own `-Wl,-Ttext` fallback while leaving `grub-2.14.tar.xz` completely unmodified (`modified_upstream_source: false`).

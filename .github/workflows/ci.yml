@@ -66,7 +66,7 @@ jobs:
           path: |
             third_party/grub-2.14-dist
             third_party/grub-2.14-prefix
-          key: ${{ runner.os }}-grub-2.14-bc8d3c73535b-i386-pc-v1
+          key: ${{ runner.os }}-grub-2.14-bc8d3c73535b-i386-pc-ttext-v2
 
       - name: Task D Checkpoint 1 — Verify, build & extract upstream GNU GRUB 2.14 stages + transplant test
         run: |

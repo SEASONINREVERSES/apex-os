@@ -144,7 +144,7 @@ if [ "$VERIFY_ONLY" -eq 1 ]; then
 fi
 
 STAMP_FILE="${PREFIX}/.m44_grub_${GRUB_VERSION}_stamp"
-EXPECTED_STAMP="${GRUB_VERSION}:${TARBALL_SHA256}:i386-pc:${SOURCE_DATE_EPOCH_VAL}"
+EXPECTED_STAMP="${GRUB_VERSION}:${TARBALL_SHA256}:i386-pc:ttext:${SOURCE_DATE_EPOCH_VAL}"
 CONFIGURE_FLAGS=(
     "--target=i386"
     "--with-platform=pc"
@@ -155,6 +155,11 @@ CONFIGURE_FLAGS=(
     "--disable-grub-mkfont"
     "--disable-nls"
     "--disable-werror"
+    # Upstream GRUB 2.14 configure check (commit 1a5417f39) selects -Wl,--image-base
+    # on GNU ld 2.46, placing ELF32 headers+phdrs (52+2*32=0x74 bytes) at 0x9000 and
+    # shifting i386-pc kernel.img entry to 0x9074. Force GRUB's built-in -Wl,-Ttext
+    # branch via its autoconf cache variable so grub-2.14.tar.xz stays unmodified.
+    "ax_cv_check_ldflags___Wl___image_base_0x400000=no"
 )
 
 BUILD_CACHE_HIT="false"
