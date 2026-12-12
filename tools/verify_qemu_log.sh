@@ -2840,7 +2840,7 @@ verify_m40_log() {
     local m
     for m in \
         '[M40] Running exFAT volume & safety gate self-test...' \
-        '[M40_EXFAT_PASS] mount=OK upcase=OK rw=OK nofatchain=OK dirty=OK neg=OK gate=RO leaks=0'
+        '[M40_EXFAT_PASS] mount=OK upcase=OK rw=OK nofatchain=OK dirty=OK neg=OK gate=RESOLVED_EXP leaks=0'
     do
         if ! grep -Fq "${m}" "${log_file}"; then
             echo "[VERIFY_QEMU_M40] FAIL: missing required marker: ${m}" >&2
@@ -2860,7 +2860,7 @@ run_m40_self_test() {
         good_log="${tmpdir}/good_m40.log"
         cat > "${good_log}" << 'M40_EOF'
 [M40] Running exFAT volume & safety gate self-test...
-[M40_EXFAT_PASS] mount=OK upcase=OK rw=OK nofatchain=OK dirty=OK neg=OK gate=RO leaks=0
+[M40_EXFAT_PASS] mount=OK upcase=OK rw=OK nofatchain=OK dirty=OK neg=OK gate=RESOLVED_EXP leaks=0
 M40_EOF
     fi
     if ! verify_m40_log "${good_log}"; then
@@ -2880,9 +2880,9 @@ M40_EOF
     if verify_m40_log "${tmpdir}/m3.log" 2>/dev/null; then
         echo "[HARNESS_SELF_TEST_M40] FAIL: leaks=1 not rejected" >&2; return 1
     fi
-    sed 's/gate=RO/gate=RW/' "${good_log}" > "${tmpdir}/m4.log"
+    sed 's/gate=RESOLVED_EXP/gate=INVALID/' "${good_log}" > "${tmpdir}/m4.log"
     if verify_m40_log "${tmpdir}/m4.log" 2>/dev/null; then
-        echo "[HARNESS_SELF_TEST_M40] FAIL: gate=RW not rejected" >&2; return 1
+        echo "[HARNESS_SELF_TEST_M40] FAIL: gate=INVALID not rejected" >&2; return 1
     fi
     sed 's/dirty=OK/dirty=FAIL/' "${good_log}" > "${tmpdir}/m5.log"
     if verify_m40_log "${tmpdir}/m5.log" 2>/dev/null; then

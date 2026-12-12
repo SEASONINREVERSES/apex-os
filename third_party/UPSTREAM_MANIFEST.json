@@ -394,15 +394,15 @@
         "exfat-specification"
       ],
       "original_provenance": "Microsoft Corporation (published specification; Linux fs/exfat/ GPL-2.0 NOT read and NOT imported)",
-      "preliminary_license": "Microsoft Open Specification / Patent Notice (UNRESOLVED until maintainer confirms distribution terms)",
-      "license_conflict_flag": "PATENT_GATE_UNRESOLVED: EXFAT_LICENSE_GATE_RESOLVED=0 ships default RW disabled (read-only mount only) until maintainer personally confirms patent/licensing posture.",
-      "license_audit_status": "UNRESOLVED",
+      "preliminary_license": "Microsoft Open Specification / Patent Notice (gate marked resolved by project owner JW on 2026-12-12; labeled Experimental)",
+      "license_conflict_flag": "NONE_OWNER_RESOLVED: Project owner (JW) marked the exFAT licensing gate resolved on 2026-12-12; EXFAT_LICENSE_GATE_RESOLVED=1U, labeled Experimental until further notice (project-level owner decision, not legal advice).",
+      "license_audit_status": "OWNER_RESOLVED",
       "decision": "reference",
       "imported": false,
       "modified": false,
       "notice_files": [],
       "delta_doc": null,
-      "notes": "M40.0 gate recorded: implemented originally in MIT C11 (drivers/fs/exfat.c) solely from the published Microsoft exFAT specification. Linux fs/exfat/ (GPL-2.0) was NOT read and NOT imported. Ships RW-disabled by default (EXFAT_LICENSE_GATE_RESOLVED=0) until patent/licensing status is personally confirmed by the maintainer."
+      "notes": "M40.0 gate marked resolved by project owner (JW) on 2026-12-12 in shared M44 coordination doc. Implemented originally in MIT C11 (drivers/fs/exfat.c) from the published August 2019 Microsoft exFAT specification. Linux fs/exfat/ (GPL-2.0) was NOT read and NOT imported. EXFAT_LICENSE_GATE_RESOLVED=1U; support proceeds labeled Experimental until further notice and is not part of Task D's approved FAT32/ext2 independent boot chain."
     }
   ]
 }

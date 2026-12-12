@@ -1,7 +1,7 @@
 /* ============================================================================
  * Apex OS Milestone 40 (0.4.11) - Kernel-Mode exFAT Volume & Safety Gate Self-Test
  * Runs during APEX_BOOT_TEST regression boot and via 'm40-test' serial command.
- * Emits: [M40_EXFAT_PASS] mount=OK upcase=OK rw=OK nofatchain=OK dirty=OK neg=OK gate=RO leaks=0
+ * Emits: [M40_EXFAT_PASS] mount=OK upcase=OK rw=OK nofatchain=OK dirty=OK neg=OK gate=RESOLVED_EXP leaks=0
  * ============================================================================ */
 
 #include "apex_types.h"
@@ -79,13 +79,19 @@ BOOLEAN M40RunKernelSelfTest(void) {
 
     EXFAT_VOLUME vol;
     if (NT_SUCCESS(ExfatFormat(&bdev, 4096U, "APEX_EXFAT"))) {
-        /* M40-T12: Default RW mount must be refused while EXFAT_LICENSE_GATE_RESOLVED == 0 */
+        /* M40-T12: Owner-resolved gate (1U, Experimental): default RW allowed; explicit RO enforced */
         NTSTATUS st_gate_rw = ExfatMount(&vol, &bdev, FALSE);
+        BOOLEAN rw_ok = (NT_SUCCESS(st_gate_rw) && !vol.ReadOnly);
+        if (NT_SUCCESS(st_gate_rw)) {
+            ExfatUnmount(&vol);
+        }
         NTSTATUS st_gate_ro = ExfatMount(&vol, &bdev, TRUE);
-        if (EXFAT_LICENSE_GATE_RESOLVED == 0U &&
-            st_gate_rw == STATUS_MEDIA_WRITE_PROTECTED &&
-            NT_SUCCESS(st_gate_ro) && vol.ReadOnly) {
+        if (EXFAT_LICENSE_GATE_RESOLVED == 1U && rw_ok &&
+            NT_SUCCESS(st_gate_ro) && vol.ReadOnly &&
+            ExfatCreateFile(&vol, "/ro_block.txt") == STATUS_MEDIA_WRITE_PROTECTED) {
             ok_gate = TRUE;
+        }
+        if (NT_SUCCESS(st_gate_ro)) {
             ExfatUnmount(&vol);
         }
 
@@ -198,7 +204,7 @@ BOOLEAN M40RunKernelSelfTest(void) {
     BOOLEAN all_ok = (ok_mount && ok_upcase && ok_rw && ok_nfc &&
                       ok_dirty && ok_neg && ok_gate && no_leaks);
     if (all_ok) {
-        HalDisplayString("[M40_EXFAT_PASS] mount=OK upcase=OK rw=OK nofatchain=OK dirty=OK neg=OK gate=RO leaks=0\n");
+        HalDisplayString("[M40_EXFAT_PASS] mount=OK upcase=OK rw=OK nofatchain=OK dirty=OK neg=OK gate=RESOLVED_EXP leaks=0\n");
     } else {
         HalDisplayString("[M40_EXFAT_FAIL] self-test failed\n");
     }

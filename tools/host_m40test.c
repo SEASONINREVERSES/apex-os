@@ -227,9 +227,10 @@ int main(void) {
     int has_fsck = tool_available("fsck.exfat");
 
     /* --------------------------------------------------------------------
-     * M40-T01 & M40-T12: Licensing Gate Unresolved => Default RW Refused
+     * M40-T01 & M40-T12: Owner-Resolved Licensing Gate (1U, Experimental)
      * -------------------------------------------------------------------- */
-    M40_CHECK(EXFAT_LICENSE_GATE_RESOLVED == 0U, "M40-T01: EXFAT_LICENSE_GATE_RESOLVED must be 0 (UNRESOLVED)");
+    M40_CHECK(EXFAT_LICENSE_GATE_RESOLVED == 1U, "M40-T01: EXFAT_LICENSE_GATE_RESOLVED must be 1 (OWNER_RESOLVED, Experimental)");
+    M40_CHECK(strcmp(APEX_EXFAT_STATUS_LABEL, "Experimental") == 0, "M40-T01: exFAT status label is Experimental");
 
     const size_t img_bytes = 2U * 1024U * 1024U; /* 2 MiB */
     uint8_t *img = (uint8_t *)calloc(1, img_bytes);
@@ -242,12 +243,16 @@ int main(void) {
     M40_CHECK(NT_SUCCESS(ExfatFormat(&bdev, 4096U, "APEX_EXFAT")), "M40-T05: ExfatFormat(2 MiB, 4 KiB clusters)");
 
     EXFAT_VOLUME vol;
-    M40_CHECK(ExfatMount(&vol, &bdev, FALSE) == STATUS_MEDIA_WRITE_PROTECTED,
-              "M40-T12: default ExfatMount(..., FALSE) refused while license gate is unresolved");
+    M40_CHECK(NT_SUCCESS(ExfatMount(&vol, &bdev, FALSE)) && !vol.ReadOnly,
+              "M40-T12: default ExfatMount(..., FALSE) succeeds RW (owner-resolved gate, Experimental)");
+    M40_CHECK(NT_SUCCESS(ExfatCreateFile(&vol, "/rw_probe.txt")) &&
+              NT_SUCCESS(ExfatUnlink(&vol, "/rw_probe.txt")),
+              "M40-T12: default RW mount permits create/unlink without qual test flag");
+    M40_CHECK(NT_SUCCESS(ExfatUnmount(&vol)), "M40-T12: clean default RW unmount");
     M40_CHECK(NT_SUCCESS(ExfatMount(&vol, &bdev, TRUE)) && vol.ReadOnly,
-              "M40-T12: default ExfatMount(..., TRUE) succeeds read-only");
+              "M40-T12: explicit ExfatMount(..., TRUE) succeeds read-only");
     M40_CHECK(ExfatCreateFile(&vol, "/blocked.txt") == STATUS_MEDIA_WRITE_PROTECTED,
-              "M40-T12: write refused on read-only mount");
+              "M40-T12: write refused on explicit read-only mount");
     M40_CHECK(NT_SUCCESS(ExfatUnmount(&vol)), "M40-T12: clean RO unmount");
 
     /* --------------------------------------------------------------------

@@ -10,7 +10,7 @@
  *   - Synchronous PresentCb hook called at the end of every GuiInstallerRender.
  *   - Truthful failure status messages (no false rollback or bootable claims).
  *   - Zero-write cancel lock & duplicate-install prevention.
- *   - exFAT visually disabled while EXFAT_LICENSE_GATE_RESOLVED == 0U.
+ *   - exFAT disabled while EXFAT_LICENSE_GATE_RESOLVED == 0U; when 1U, labeled Experimental.
  *   - Readable wrapped bitmap-font text with overflow detection.
  *   - Unmistakable keyboard focus halo & non-destructive per-HWND PeekMessage.
  * ============================================================================ */
@@ -115,7 +115,7 @@ static BOOLEAN gui_target_modified(const APEX_GUI_INSTALLER *ctx) {
 }
 
 static const char *gui_fs_name(uint32_t fs_type) {
-    return (fs_type == APEX_INSTALL_FS_EXFAT) ? "exFAT" : "ext2";
+    return (fs_type == APEX_INSTALL_FS_EXFAT) ? "exFAT (Exp)" : "ext2";
 }
 
 static const char *gui_stage_label(APEX_INSTALL_STAGE stage) {
@@ -744,7 +744,7 @@ NTSTATUS GuiInstallerRender(APEX_GUI_INSTALLER *ctx) {
             gui_draw_dashed_frame(s, APEX_OPT_EXFAT_X, APEX_OPT_EXFAT_Y, APEX_OPT_EXFAT_W, APEX_OPT_EXFAT_H, f_exfat);
         }
         gui_draw_text_centered(ctx, APEX_OPT_EXFAT_X, APEX_OPT_EXFAT_Y, APEX_OPT_EXFAT_W, APEX_OPT_EXFAT_H,
-                               exfat_ok ? (exfat_sel ? "(*) exFAT" : "( ) exFAT") : "exFAT (RO)",
+                               exfat_ok ? (exfat_sel ? "(*) exFAT*" : "( ) exFAT*") : "exFAT (RO)",
                                exfat_sel ? ApexFontUiBold : ApexFontUiRegular,
                                t_exfat, exfat_ok ? FALSE : TRUE);
 
@@ -754,8 +754,11 @@ NTSTATUS GuiInstallerRender(APEX_GUI_INSTALLER *ctx) {
             note_col = GUI_COL_TEXT_WARN;
         } else if (!exfat_ok) {
             note = "exFAT is read-only and disabled for install.";
+        } else if (exfat_sel) {
+            note_col = GUI_COL_TEXT_WARN;
+            note = "*exFAT is Experimental (not stable; boot uses ext2).";
         } else {
-            note = "Choose ext2 or exFAT, then Next.";
+            note = "ext2 is default. *exFAT is Experimental.";
         }
         (void)gui_draw_wrapped(ctx, GUI_BODY_X0, 127, GUI_BODY_W, 169, 15,
                                note, ApexFontUiRegular, note_col);

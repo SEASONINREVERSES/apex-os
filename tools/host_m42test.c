@@ -2,7 +2,7 @@
  * Apex OS Milestone 42/44 - Host Graphical Installer & Safety Acceptance Test
  * Covers M42-T01..T08 + M44-03/M44-05 safety controls:
  *   - Explicit payload binding & missing-payload zero-write refusal
- *   - exFAT disabled in UI while EXFAT_LICENSE_GATE_RESOLVED == 0U
+ *   - exFAT selectable and labeled Experimental when EXFAT_LICENSE_GATE_RESOLVED == 1U
  *   - Zero-write Escape cancellation lock & duplicate-install prevention
  *   - Real stage progress callbacks & truthful non-rollback error text
  *   - External e2fsck/fsck.exfat + 0-leak pool accounting
@@ -311,15 +311,17 @@ int main(int argc, char **argv) {
     check(inst.Page == APEX_GUI_PAGE_DISK_SELECT, "M42-T02", "Enter advances WELCOME -> DISK_SELECT");
     check(inst.LastFrameCrc32 != crc_welcome, "M42-T02", "Framebuffer re-renders on page change");
 
-    /* Clicking or Tab-selecting exFAT while EXFAT_LICENSE_GATE_RESOLVED==0 MUST NOT select exFAT */
+    /* Clicking selects exFAT (Experimental) when EXFAT_LICENSE_GATE_RESOLVED==1; Tab toggles back to ext2 */
     UserWmPostMessage(inst.Hwnd, APEX_WM_LBUTTONDOWN, 0,
                       make_lparam(APEX_OPT_EXFAT_X + 12, APEX_OPT_EXFAT_Y + 10));
     GuiInstallerProcessMessages(&inst);
-    check(inst.SelectedFs == APEX_INSTALL_FS_EXT2, "M44-05", "Click on exFAT ignored when license gate=0");
+    check(inst.SelectedFs == APEX_INSTALL_FS_EXFAT && !inst.TextOverflowed,
+          "M44-05", "Click selects exFAT (Experimental) with zero overflow when license gate=1");
 
     UserWmPostMessage(inst.Hwnd, APEX_WM_KEYDOWN, APEX_VK_TAB, 0);
     GuiInstallerProcessMessages(&inst);
-    check(inst.SelectedFs == APEX_INSTALL_FS_EXT2, "M44-05", "Tab does not select exFAT when license gate=0");
+    check(inst.SelectedFs == APEX_INSTALL_FS_EXT2 && !inst.TextOverflowed,
+          "M44-05", "Tab toggles exFAT (Experimental) back to ext2 default");
 
     UserWmPostMessage(inst.Hwnd, APEX_WM_LBUTTONDOWN, 0,
                       make_lparam(APEX_BTN_NEXT_X + 12, APEX_BTN_NEXT_Y + 12));
@@ -468,21 +470,23 @@ int main(int argc, char **argv) {
     GuiInstallerDestroy(&inst);
 
     /* ========================================================================
-     * M42-T05: Optional exFAT Target Install via GUI (Qualification Flag Only)
+     * M42-T05: Optional exFAT (Experimental) Target Install via GUI
      * ======================================================================== */
     init_ram_disk(&bdev, disk, disk_bytes);
     check(NT_SUCCESS(GuiInstallerCreate(&inst, &bdev, "APEX-EXFAT")), "M42-T05", "Create installer for exFAT");
     GuiInstallerSetPayload(&inst, k_HostM42TestElf, (uint32_t)sizeof(k_HostM42TestElf), host_elf_fnv);
-    inst.ExtraFlags = APEX_INSTALL_FLAG_EXFAT_QUAL;
     GuiInstallerHandleKey(&inst, APEX_VK_RETURN); /* -> DISK_SELECT */
     GuiInstallerHandleClick(&inst, APEX_OPT_EXFAT_X + 10, APEX_OPT_EXFAT_Y + 10);
+    check(!inst.TextOverflowed, "M42-T05", "DISK_SELECT with exFAT (Experimental) has zero overflow");
     GuiInstallerHandleKey(&inst, APEX_VK_RETURN); /* -> CONFIRM_WIPE */
+    check(!inst.TextOverflowed, "M42-T05", "CONFIRM_WIPE with exFAT (Experimental) has zero overflow");
     GuiInstallerHandleKey(&inst, APEX_VK_SPACE);  /* confirm wipe */
     GuiInstallerHandleKey(&inst, APEX_VK_RETURN); /* install */
     check(inst.Page == APEX_GUI_PAGE_COMPLETE &&
+          !inst.TextOverflowed &&
           inst.InstallRes.RootFsType == APEX_INSTALL_FS_EXFAT &&
           inst.BootCheck.BootPartActive && inst.BootCheck.LogoVerified,
-          "M42-T05", "GUI exFAT install completes under qualification flag");
+          "M42-T05", "GUI exFAT (Experimental) install completes with zero overflow under resolved gate");
 
     if (have_fsck_exfat) {
         fsck_exfat_ok = verify_partition_fsck(
@@ -686,14 +690,14 @@ int main(int argc, char **argv) {
         (void)GuiInstallerProcessMessages(&g);
         check(UserWmGetQueueCount() == 2U && g.Page == APEX_GUI_PAGE_WELCOME,
               "M44-06", "Polling installer with no pending message leaves sibling queue unchanged");
-        /* Interleave RETURN (WELCOME -> DISK_SELECT) and TAB (blocked exFAT) with sibling messages across wrap */
+        /* Interleave RETURN (WELCOME -> DISK_SELECT) and TAB (select exFAT Experimental) with sibling msgs */
         (void)UserWmPostMessage(g.Hwnd, APEX_WM_KEYDOWN, APEX_VK_RETURN, 0LL);
         (void)UserWmPostMessage(sib, APEX_WM_KEYDOWN, 1003ULL, 0LL);
         (void)UserWmPostMessage(g.Hwnd, APEX_WM_KEYDOWN, APEX_VK_TAB, 0LL);
         (void)UserWmPostMessage(sib, APEX_WM_KEYDOWN, 1004ULL, 0LL);
         (void)GuiInstallerProcessMessages(&g);
-        check(g.Page == APEX_GUI_PAGE_DISK_SELECT && g.SelectedFs == APEX_INSTALL_FS_EXT2 &&
-              g.LastStatus == STATUS_MEDIA_WRITE_PROTECTED && UserWmGetQueueCount() == 4U,
+        check(g.Page == APEX_GUI_PAGE_DISK_SELECT && g.SelectedFs == APEX_INSTALL_FS_EXFAT &&
+              g.LastStatus == STATUS_SUCCESS && !g.TextOverflowed && UserWmGetQueueCount() == 4U,
               "M44-06", "Installer consumes only its own interleaved wrapped messages");
         uint64_t exp_sib[4] = { 1001ULL, 1002ULL, 1003ULL, 1004ULL };
         int sib_fifo_ok = 1;
@@ -704,7 +708,7 @@ int main(int argc, char **argv) {
         }
         check(sib_fifo_ok && UserWmGetQueueCount() == 0U,
               "M44-06", "Sibling window receives every message once in original FIFO order across wrap");
-        dump_surface_ppm(g.Surface, "03_disk_exfat_blocked");
+        dump_surface_ppm(g.Surface, "03_disk_exfat_selected");
 
         /* Verify dirty sibling window stays dirty when installer polls */
         UserWmDestroyWindow(sib);
@@ -714,15 +718,19 @@ int main(int argc, char **argv) {
               "M44-06", "Installer poll does not clear sibling window HasDirty flag");
         UserWmDestroyWindow(sib_dirty);
 
-        /* Clean DISK_SELECT screenshot + arrow-key focus skips disabled exFAT */
+        /* Reset to ext2 default + clean DISK_SELECT screenshot + arrow-key focus cycles through exFAT */
+        (void)GuiInstallerHandleKey(&g, APEX_VK_TAB);
         (void)GuiInstallerHandleKey(&g, APEX_VK_BACK);
         (void)GuiInstallerHandleKey(&g, APEX_VK_RETURN);
         dump_surface_ppm(g.Surface, "02_disk_select");
-        check(g.FocusControl == APEX_GUI_FOCUS_FS_EXT2 && !g.TextOverflowed,
+        check(g.FocusControl == APEX_GUI_FOCUS_FS_EXT2 && g.SelectedFs == APEX_INSTALL_FS_EXT2 && !g.TextOverflowed,
               "M44-06", "DISK_SELECT focuses ext2 with zero overflow");
         (void)GuiInstallerHandleKey(&g, APEX_VK_RIGHT);
+        check(g.FocusControl == APEX_GUI_FOCUS_FS_EXFAT,
+              "M44-06", "DISK_SELECT Right arrow advances focus to exFAT (Experimental)");
+        (void)GuiInstallerHandleKey(&g, APEX_VK_RIGHT);
         check(g.FocusControl == APEX_GUI_FOCUS_BACK,
-              "M44-06", "DISK_SELECT Right arrow skips disabled exFAT to Back");
+              "M44-06", "DISK_SELECT Right arrow advances focus from exFAT to Back");
         (void)GuiInstallerHandleKey(&g, APEX_VK_RIGHT);
         check(g.FocusControl == APEX_GUI_FOCUS_NEXT,
               "M44-06", "DISK_SELECT Right arrow advances focus to Next");

@@ -182,10 +182,13 @@ BOOLEAN M42RunKernelSelfTest(void) {
         BOOLEAN queue_ok = m42_test_filtered_queue(&inst);
         BOOLEAN at_disk = (queue_ok && inst.Page == APEX_GUI_PAGE_DISK_SELECT && !inst.TextOverflowed);
 
-        /* Verify exFAT stays disabled when gate=0 */
+        /* Verify Tab toggles ext2 <-> exFAT (Experimental) when gate=1 with no overflow */
         UserWmPostMessage(inst.Hwnd, APEX_WM_KEYDOWN, APEX_VK_TAB, 0);
         GuiInstallerProcessMessages(&inst);
-        BOOLEAN exfat_blocked = (inst.SelectedFs == APEX_INSTALL_FS_EXT2 && !inst.TextOverflowed);
+        BOOLEAN exfat_sel_ok = (inst.SelectedFs == APEX_INSTALL_FS_EXFAT && !inst.TextOverflowed);
+        UserWmPostMessage(inst.Hwnd, APEX_WM_KEYDOWN, APEX_VK_TAB, 0);
+        GuiInstallerProcessMessages(&inst);
+        BOOLEAN exfat_blocked = (exfat_sel_ok && inst.SelectedFs == APEX_INSTALL_FS_EXT2 && !inst.TextOverflowed);
 
         UserWmPostMessage(inst.Hwnd, APEX_WM_LBUTTONDOWN, 0,
                           m42_make_lparam(APEX_BTN_NEXT_X + 10, APEX_BTN_NEXT_Y + 10));

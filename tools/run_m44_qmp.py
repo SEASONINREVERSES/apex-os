@@ -11,7 +11,7 @@ Primary Slave IDE (`if=ide,index=1,cache=writeback`). Never uses Primary Master
 Scenarios executed with real guest PS/2 keyboard and mouse events via QMP:
   1. prewrite_cancel  (`inst-gui`):
        Welcome, Tab focus ring shift (Next -> Cancel -> Next), Disk Select,
-       click & Tab on visibly disabled exFAT (RO), click Next -> Confirm Wipe,
+       click to select exFAT (Experimental) & Tab back to ext2 default, click Next -> Confirm Wipe,
        click Install unconfirmed (refused, 0 writes), Space checks wipe & moves
        focus to Install, Esc pre-write cancel, post-cancel Enter + click both
        return STATUS_ACCESS_DENIED (0xC0000022), host confirms all-zero disk.
@@ -82,6 +82,7 @@ PT_BTN_CANCEL = surf_pt(324 + 33, 200 + 14) # (714, 488)
 
 RECT_LOGO       = surf_rect(12, 16, 128, 128)
 RECT_OPT_EXT2   = surf_rect(172, 94, 98, 26)
+RECT_OPT_EXFAT  = surf_rect(280, 94, 100, 26)
 RECT_CHK_WIPE   = surf_rect(172, 122, 208, 26)
 RECT_BTN_NEXT   = surf_rect(238, 200, 78, 28)
 RECT_BTN_CANCEL = surf_rect(324, 200, 66, 28)
@@ -583,7 +584,7 @@ def run_live(args: argparse.Namespace) -> int:
     def record_shot(stem: str) -> None:
         summary["screenshots"].append(f"{stem}.png")
 
-    # Scenario 1: Pre-write cancel, Tab focus ring, disabled exFAT click/Tab, wipe gate refusal, post-cancel lock
+    # Scenario 1: Pre-write cancel, Tab focus ring, exFAT (Experimental) click/Tab toggle, wipe gate refusal, post-cancel lock
     with tempfile.TemporaryDirectory(prefix="apex_m44_s1_") as td:
         with QemuSession("s1_prewrite_cancel", args, td) as q:
             q.send_serial("inst-gui\n")
@@ -620,18 +621,18 @@ def run_live(args: argparse.Namespace) -> int:
             if count_focus_halo(px_ds, EXPECTED_W, RECT_OPT_EXT2) < 500:
                 raise AssertionError("02_disk_select: missing focus halo on ext2")
 
-            # Click disabled exFAT (RO) via real mouse input
+            # Click exFAT (Experimental) via real mouse input (gate resolved 2026-12-12)
             st = q.click(PT_OPT_EXFAT)
-            check_state(st, "s1.exfat_click", page="1", fs="1", writes="0")
-            if "c00000a2" not in st.get("st", "").lower():
-                raise AssertionError(f"s1.exfat_click: expected STATUS_MEDIA_WRITE_PROTECTED, got {st}")
-            px_ex = q.capture("03_disk_exfat_blocked")
-            record_shot("03_disk_exfat_blocked")
-            assert_distinct(px_ds, px_ex, "s1.exfat_blocked_note")
+            check_state(st, "s1.exfat_click", page="1", focus="2", fs="2", writes="0")
+            px_ex = q.capture("03_disk_exfat_selected")
+            record_shot("03_disk_exfat_selected")
+            assert_distinct(px_ds, px_ex, "s1.exfat_selected_note")
+            if count_focus_halo(px_ex, EXPECTED_W, RECT_OPT_EXFAT) < 500:
+                raise AssertionError("03_disk_exfat_selected: missing focus halo on exFAT")
 
-            # Tab also refuses exFAT while license gate == 0
+            # Tab toggles cleanly back to ext2 default
             st = q.send_key("tab")
-            check_state(st, "s1.exfat_tab", page="1", fs="1", writes="0")
+            check_state(st, "s1.exfat_tab_back", page="1", focus="1", fs="1", writes="0")
 
             # Mouse click Next -> Confirm Wipe
             st = q.click(PT_BTN_NEXT)
@@ -695,7 +696,7 @@ def run_live(args: argparse.Namespace) -> int:
                 "leaks": 0,
                 "qemu_rc": rc,
             }
-            print("[M44_QMP] Scenario 1 PASS: pre-write cancel, focus halo, disabled exFAT, wipe gate, 0 writes")
+            print("[M44_QMP] Scenario 1 PASS: pre-write cancel, focus halo, exFAT (Experimental) toggle, wipe gate, 0 writes")
 
     # Scenario 2: Full interactive install + single post-blit hold on COPY_PAYLOAD (55%) + post-write exit
     n_total_writes = 0

@@ -17,7 +17,7 @@
  *   - Synchronous presentation callback (PresentCb) on every render pass.
  *   - Truthful pre-write vs post-write vs verify failure states (no false rollback).
  *   - Zero-write cancellation lock & duplicate-install prevention.
- *   - exFAT selection disabled in UI while EXFAT_LICENSE_GATE_RESOLVED == 0U.
+ *   - exFAT disabled while EXFAT_LICENSE_GATE_RESOLVED == 0U; when 1U, labeled Experimental.
  *   - Readable bitmap-font text with word wrapping and overflow detection.
  *   - Keyboard focus indicator & non-destructive per-HWND message routing.
  * ============================================================================ */

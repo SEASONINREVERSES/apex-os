@@ -60,16 +60,26 @@ def check_exfat_gate(manifest: dict, exfat_h_text: str) -> list[str]:
         return ["Missing exfat-spec-reference entry in third_party/UPSTREAM_MANIFEST.json"]
     if exf.get("imported", True) is not False:
         errs.append("exfat-spec-reference must have imported=false")
-    lic_status = str(exf.get("license_status", "") or exf.get("license", "")).upper()
-    unresolved = ("UNRESOLVED" in lic_status) or ("UNRESOLVED" in json.dumps(exf).upper())
+    lic_status = str(
+        exf.get("license_audit_status", "")
+        or exf.get("license_status", "")
+        or exf.get("license", "")
+    ).upper()
+    blob = json.dumps(exf).upper()
+    unresolved = ("UNRESOLVED" in lic_status) or ("UNRESOLVED" in blob)
+    blocked = lic_status in ("BLOCKED", "PENDING_EXACT_COMMIT_FILE_AUDIT")
     m = re.search(r"#define\s+EXFAT_LICENSE_GATE_RESOLVED\s+(\d+)U?", exfat_h_text)
     if not m:
         errs.append("Missing EXFAT_LICENSE_GATE_RESOLVED macro in public/include/apex_exfat.h")
     else:
         val = int(m.group(1))
-        if unresolved and val != 0:
+        if (unresolved or blocked) and val != 0:
             errs.append(
-                f"EXFAT_LICENSE_GATE_RESOLVED={val} while exfat-spec-reference is UNRESOLVED"
+                f"EXFAT_LICENSE_GATE_RESOLVED={val} while exfat-spec-reference is {lic_status or 'UNRESOLVED'}"
+            )
+        elif val != 0 and lic_status not in ("OWNER_RESOLVED", "VERIFIED"):
+            errs.append(
+                f"EXFAT_LICENSE_GATE_RESOLVED={val} requires OWNER_RESOLVED or VERIFIED status, got {lic_status!r}"
             )
     return errs
 
@@ -126,7 +136,10 @@ def audit_repo(repo: Path, elf_path: Path | None) -> tuple[list[str], dict]:
         pin = str(manifest.get("reactos_upstream_pin", "") or manifest.get("reactos_pin", ""))
         if pin != REACTOS_PIN and REACTOS_PIN not in json.dumps(manifest):
             errs.append(f"ReactOS upstream pin {REACTOS_PIN} not found in UPSTREAM_MANIFEST.json")
-        errs.extend(check_exfat_gate(manifest, exf_p.read_text(encoding="utf-8")))
+        exf_txt = exf_p.read_text(encoding="utf-8")
+        errs.extend(check_exfat_gate(manifest, exf_txt))
+        gm = re.search(r"#define\s+EXFAT_LICENSE_GATE_RESOLVED\s+(\d+)U?", exf_txt)
+        info["exfat_gate"] = "RESOLVED_EXPERIMENTAL" if (gm and int(gm.group(1)) != 0) else "RO_UNRESOLVED"
 
     lic_p = repo / "THIRD_PARTY_LICENSES.md"
     if not lic_p.is_file():
@@ -232,7 +245,7 @@ def main() -> int:
         return 1
     print(
         f"[M43_AUDIT] PASS (version={info.get('version')}, elf_phys_end={info.get('elf_phys_end')}, "
-        f"c_scanned={info.get('c_files_scanned')}, exfat_gate=RO_UNRESOLVED, logo=0x9C3D7EE6, ke_cb=0)"
+        f"c_scanned={info.get('c_files_scanned')}, exfat_gate={info.get('exfat_gate', 'UNKNOWN')}, logo=0x9C3D7EE6, ke_cb=0)"
     )
     return 0
 

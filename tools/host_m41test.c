@@ -427,19 +427,21 @@ int main(void) {
         APEX_INSTALL_SPEC ex_spec;
         memset(&ex_spec, 0, sizeof(ex_spec));
         ex_spec.RootFsType  = APEX_INSTALL_FS_EXFAT;
-        ex_spec.Flags       = APEX_INSTALL_FLAG_CONFIRM_WIPE;
+        ex_spec.Flags       = 0U;
         ex_spec.Hostname    = "APEX-EXFAT";
         ex_spec.KernelImage         = big_krnl;
         ex_spec.KernelSize          = big_krnl_sz;
         ex_spec.ExpectedKernelFnv1a = big_krnl_fnv;
-        M41_CHECK(InstallRun(&bdev, &ex_spec, &res) == STATUS_MEDIA_WRITE_PROTECTED &&
+        M41_CHECK(EXFAT_LICENSE_GATE_RESOLVED == 1U,
+                  "M41-T04: EXFAT_LICENSE_GATE_RESOLVED is 1 (owner-resolved, Experimental)");
+        M41_CHECK(InstallRun(&bdev, &ex_spec, &res) == STATUS_ACCESS_DENIED &&
                   res.FailureKind == APEX_INSTALL_FAIL_BEFORE_WRITES,
-                  "M41-T04: optional exFAT install respects unresolved M40 license gate");
+                  "M41-T04: optional exFAT (Experimental) install still requires wipe confirmation");
 
-        ex_spec.Flags = APEX_INSTALL_FLAG_CONFIRM_WIPE | APEX_INSTALL_FLAG_EXFAT_QUAL;
+        ex_spec.Flags = APEX_INSTALL_FLAG_CONFIRM_WIPE;
         M41_CHECK(NT_SUCCESS(InstallRun(&bdev, &ex_spec, &res)) &&
                   res.RootFsType == APEX_INSTALL_FS_EXFAT && res.Generation == 3U,
-                  "M41-T04: optional exFAT install succeeds under qualification flag");
+                  "M41-T04: optional exFAT (Experimental) install succeeds without qual flag");
         M41_CHECK(NT_SUCCESS(InstallVerifyBootTarget(&boot_bdev, &chk)) &&
                   chk.RootFsType == APEX_INSTALL_FS_EXFAT && chk.KernelVerified && chk.LogoVerified,
                   "M41-T06: chunked target verification succeeds on FAT32+exFAT 512 KiB layout");

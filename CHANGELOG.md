@@ -12,6 +12,15 @@
 - Hardened same-thread recursion during `UNLOADING` in `vmm64.c`/`ldr.c` (`OwnerTid` check returns `STATUS_DLL_INIT_FAILED` immediately instead of spinning on `STATUS_PENDING`).
 - Reconciled `VERSION`, `docs/STATUS.md`, `README.md`, and `CHANGELOG.md`, and published `docs/ROADMAP_M18_M21.md` incorporating rootless `dosfstools`/`mtools` FAT32 CI inspection, dual-CR3/PFN-baseline M19 criteria, serial-synced QMP `screendump`/`send-key` Ring 3 `DispatchMessageW` M20 architecture, and unmodified `XXD.EXE` integration in M21.
 
+## [Unreleased] - M44 exFAT Gate Resolution (Experimental)
+
+### Changed
+- Per project owner (JW) direction on `2026-12-12` in the shared M44 coordination doc, marked `exfat-spec-reference` as `OWNER_RESOLVED` in `third_party/UPSTREAM_MANIFEST.json` (`imported: false`, `decision: "reference"`, `THIRD_PARTY_LICENSES.md` Section 9), set `EXFAT_LICENSE_GATE_RESOLVED` to `1U` with `APEX_EXFAT_STATUS_LABEL = "Experimental"` in `public/include/apex_exfat.h`, and labeled exFAT **`Experimental`** until further notice (not stable).
+- Default `ExfatMount(..., FALSE)` now permits read-write mounts on clean volumes without `EXFAT_MOUNT_RW_QUAL_TEST`; explicit read-only mounts (`EXFAT_MOUNT_READ_ONLY` / `read_only = TRUE`) and `VolumeDirty` / `VolumeMediaFail` read-write refusals remain enforced.
+- Updated `base/setup/gui_installer.c` so `exFAT` is selectable alongside default `ext2` when `EXFAT_LICENSE_GATE_RESOLVED == 1U` and visibly labeled `Experimental` (`*exFAT*` radio toggle + `"*exFAT is Experimental (not stable; boot uses ext2)."` note, `"exFAT (Exp)"` on confirmation summary and single-line progress bar). Task D's approved FAT32/ext2 independent boot design is unchanged (exFAT is not a boot-qualified root target).
+- Updated `tools/verify_m31_reuse_controls.py` (added `OWNER_RESOLVED` for non-imported entries while retaining strict `VERIFIED` gating for `import`/`adapt`), `tools/verify_m43_release_audit.py` (retains unresolved/blocked gate refusal self-test; reports dynamic `exfat_gate=RESOLVED_EXPERIMENTAL`), `drivers/fs/m40_selftest.c` (`gate=RESOLVED_EXP`), `tools/verify_qemu_log.sh`, `tools/host_m40test.c`, `tools/host_m41test.c`, `base/setup/m42_selftest.c`, `tools/host_m42test.c`, `tools/run_m44_qmp.py`, `docs/STATUS.md`, `docs/ROADMAP.md`, and `docs/FILESYSTEM_NAMESPACE_POLICY.md`.
+- Implemented & tested scope: format, clean RW and explicit RO mounts, UTF-16LE BMP on-disk upcase lookup, CRUD, `NoFatChain`->FAT transition, `>4 GiB` sparse host fixture (`5 GiB`), dirty-volume RO fallback, `mkfs.exfat`/`fsck.exfat -n` CI checks, and optional non-boot installer Partition 2 target (no POSIX permissions, ACLs, symlinks, hard links, journaling, or crash safety).
+
 ## [Unreleased] - Milestone 43 (0.5.0 Hardening, Provenance & Exact-Media Qualification)
 
 ### Added

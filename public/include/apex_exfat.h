@@ -11,13 +11,16 @@
  * Linux fs/exfat/ (GPL-2.0) was NOT read and NOT imported.
  *
  * M40.0 Patent & Licensing Gate:
- *   EXFAT_LICENSE_GATE_RESOLVED is 0 (UNRESOLVED) until personally confirmed
- *   by the project maintainer. While 0, production default ExfatMount(..., FALSE)
- *   refuses read-write mounts (ships read-only / gated). Qualification tests
- *   explicitly opt into RW testing via ExfatMountEx(..., EXFAT_MOUNT_RW_QUAL_TEST).
+ *   Marked RESOLVED by project owner (JW) on 2026-12-12 (superseding the prior
+ *   0U hold). exFAT support is classified as Experimental until further notice
+ *   and must not be presented as stable. While 1U, default ExfatMount(..., FALSE)
+ *   permits read-write mounts on clean volumes; explicit EXFAT_MOUNT_READ_ONLY
+ *   (read_only = TRUE) and VolumeDirty / VolumeMediaFail RW refusals remain
+ *   enforced.
  * ============================================================================ */
 
-#define EXFAT_LICENSE_GATE_RESOLVED    0U
+#define EXFAT_LICENSE_GATE_RESOLVED    1U
+#define APEX_EXFAT_STATUS_LABEL        "Experimental"
 
 #define EXFAT_MOUNT_READ_ONLY          0x00000001U
 #define EXFAT_MOUNT_RW_QUAL_TEST       0x00000002U /* For M40-T05..T10 CI qualification only */
