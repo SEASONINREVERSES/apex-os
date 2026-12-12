@@ -28,7 +28,7 @@ jobs:
       - name: Install cross-build & QEMU boot test dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y gcc-multilib gcc-mingw-w64-x86-64 nasm mtools grub-pc-bin xorriso qemu-system-x86 python3 python3-pil fonts-dejavu-core dosfstools mtools
+          sudo apt-get install -y gcc-multilib gcc-mingw-w64-x86-64 nasm mtools grub-pc-bin xorriso qemu-system-x86 python3 python3-pil fonts-dejavu-core dosfstools bison flex gawk pkg-config gnupg curl xz-utils
 
       - name: Run host unit & compatibility test harnesses
         run: |
@@ -60,6 +60,52 @@ jobs:
           make ARCH=amd64 clean
           make ARCH=amd64
 
+      - name: Cache verified upstream GNU GRUB 2.14 tarball and i386-pc prefix
+        uses: actions/cache@v4
+        with:
+          path: |
+            third_party/grub-2.14-dist
+            third_party/grub-2.14-prefix
+          key: ${{ runner.os }}-grub-2.14-bc8d3c73535b-i386-pc-v1
+
+      - name: Task D Checkpoint 1 — Verify, build & extract upstream GNU GRUB 2.14 stages + transplant test
+        run: |
+          set -euo pipefail
+          bash -n tools/fetch_m44_grub.sh tools/build_m44_grub_stages.sh
+          bash tools/fetch_m44_grub.sh --self-test
+          python3 -B tools/verify_m44_grub_transplant.py --self-test
+          bash tools/fetch_m44_grub.sh \
+            --prefix "$PWD/third_party/grub-2.14-prefix" \
+            --cache-dir "$PWD/third_party/grub-2.14-dist"
+          bash tools/build_m44_grub_stages.sh \
+            --prefix "$PWD/third_party/grub-2.14-prefix" \
+            --out-dir build/amd64
+          rm -rf build/amd64/m44_grub_checkpoint1
+          mkdir -p build/amd64/m44_grub_checkpoint1
+          python3 -B tools/verify_m44_grub_transplant.py \
+            --boot-bin build/amd64/grub_boot.bin \
+            --core-img build/amd64/grub_core.img \
+            --kernel build/amd64/apex_krnl64.elf \
+            --out-dir build/amd64/m44_grub_checkpoint1 \
+            --timeout 45
+
+      - name: Upload Task D Checkpoint 1 GRUB 2.14 verification artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: m44-grub-checkpoint1-artifacts
+          if-no-files-found: ignore
+          path: |
+            third_party/grub-2.14-prefix/grub_verify_report.json
+            third_party/grub-2.14-dist/grub_gpg_proof.json
+            build/amd64/grub_byte_ownership.json
+            build/amd64/grub_stages.json
+            build/amd64/grub_boot.bin
+            build/amd64/grub_core.img
+            tools/grub/early_rescue.cfg
+            tools/grub/early_installed.cfg
+            build/amd64/m44_grub_checkpoint1/
+
       - name: Build i386 kernel and FAT32 disk
         run: make ARCH=i386
 
@@ -77,7 +123,8 @@ jobs:
               boot
           }
           GRUBEOF
-          grub-mkrescue -o build/amd64/apex_os64.iso iso_ci
+          "$PWD/third_party/grub-2.14-prefix/bin/grub-mkrescue" --version
+          "$PWD/third_party/grub-2.14-prefix/bin/grub-mkrescue" -o build/amd64/apex_os64.iso iso_ci
           set +e
           (for i in $(seq 1 14); do sleep 2; printf '\nci-exit\n'; done) | timeout 35s qemu-system-x86_64 \
             -M pc -cpu qemu64 -m 256 \
