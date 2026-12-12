@@ -180,22 +180,24 @@ BOOLEAN M41RunKernelSelfTest(void) {
         }
     }
 
-    /* 4. Optional exFAT data volume install (honors M40 license gate) */
+    /* 4. Optional exFAT (Experimental) data volume install (gate resolved = 1U) */
     if (ok_reinstall) {
         APEX_INSTALL_SPEC ex_spec;
         ex_spec.RootFsType          = APEX_INSTALL_FS_EXFAT;
-        ex_spec.Flags               = APEX_INSTALL_FLAG_CONFIRM_WIPE;
+        ex_spec.Flags               = 0U;
         ex_spec.Hostname            = "APEX-EXFAT";
         ex_spec.KernelImage         = k_M41TestElfFixture;
         ex_spec.KernelSize          = (uint32_t)sizeof(k_M41TestElfFixture);
         ex_spec.ExpectedKernelFnv1a = InstallFnv1a32(k_M41TestElfFixture, (uint32_t)sizeof(k_M41TestElfFixture));
         ex_spec.ProgressCb          = NULL;
         ex_spec.ProgressCtx         = NULL;
-        NTSTATUS st_gated = InstallRun(&bdev, &ex_spec, &res);
+        NTSTATUS st_unconf = InstallRun(&bdev, &ex_spec, &res);
 
-        ex_spec.Flags = APEX_INSTALL_FLAG_CONFIRM_WIPE | APEX_INSTALL_FLAG_EXFAT_QUAL;
+        ex_spec.Flags = APEX_INSTALL_FLAG_CONFIRM_WIPE;
         APEX_INSTALL_BOOT_CHECK ex_chk;
-        if (st_gated == STATUS_MEDIA_WRITE_PROTECTED &&
+        if (EXFAT_LICENSE_GATE_RESOLVED == 1U &&
+            st_unconf == STATUS_ACCESS_DENIED &&
+            res.FailureKind == APEX_INSTALL_FAIL_BEFORE_WRITES &&
             NT_SUCCESS(InstallRun(&bdev, &ex_spec, &res)) &&
             NT_SUCCESS(InstallVerifyBootTarget(&bdev, &ex_chk)) &&
             ex_chk.RootFsType == APEX_INSTALL_FS_EXFAT && ex_chk.LogoVerified) {
