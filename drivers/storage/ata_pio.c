@@ -66,6 +66,27 @@ static BOOLEAN ata_wait_not_busy(void) {
     return FALSE;
 }
 
+static NTSTATUS ata_wait_flush_complete(void) {
+    for (int d = 0; d < 4; ++d) {
+        (void)HalInByte(ATA_PRIMARY_CTRL);
+    }
+    for (ULONG i = 0; i < 16000000U; ++i) {
+        uint8_t st = HalInByte(ATA_REG_STATUS);
+        if ((st & ATA_SR_BSY) == 0U) {
+            if ((st & (ATA_SR_ERR | ATA_SR_DF)) != 0U) {
+                HalDisplayString("[ATA] flush error status=");
+                HalPrintHex((ULONG)st);
+                HalDisplayString("\n");
+                return STATUS_UNSUCCESSFUL;
+            }
+            return STATUS_SUCCESS;
+        }
+        __asm__ __volatile__ ("pause");
+    }
+    HalDisplayString("[ATA] flush timeout (BSY stuck)\n");
+    return STATUS_UNSUCCESSFUL;
+}
+
 static BOOLEAN ata_wait_drq(void) {
     for (ULONG i = 0; i < 1000000U; ++i) {
         uint8_t st = HalInByte(ATA_REG_STATUS);
@@ -111,11 +132,7 @@ static NTSTATUS ata_write_sector_lba28(ULONG lba, const uint16_t *in_words) {
         outw(ATA_REG_DATA, in_words[i]);
     }
     HalOutByte(ATA_REG_COMMAND, 0xE7U); /* CACHE FLUSH */
-    if (!ata_wait_not_busy()) return STATUS_UNSUCCESSFUL;
-    if ((HalInByte(ATA_REG_STATUS) & (ATA_SR_ERR | ATA_SR_DF)) != 0U) {
-        return STATUS_UNSUCCESSFUL;
-    }
-    return STATUS_SUCCESS;
+    return ata_wait_flush_complete();
 }
 
 static NTSTATUS ata_dispatch_create_close(PDEVICE_OBJECT dev, PIRP irp) {
@@ -451,11 +468,7 @@ NTSTATUS AtaMasterFlush(void) {
     HalOutByte(ATA_REG_HDDEVSEL, 0xE0U);
     ata_400ns_delay();
     HalOutByte(ATA_REG_COMMAND, 0xE7U); /* CACHE FLUSH */
-    if (!ata_wait_not_busy()) return STATUS_UNSUCCESSFUL;
-    if ((HalInByte(ATA_REG_STATUS) & (ATA_SR_ERR | ATA_SR_DF)) != 0U) {
-        return STATUS_UNSUCCESSFUL;
-    }
-    return STATUS_SUCCESS;
+    return ata_wait_flush_complete();
 }
 
 NTSTATUS AtaSlaveFlush(void) {
@@ -464,9 +477,5 @@ NTSTATUS AtaSlaveFlush(void) {
     HalOutByte(ATA_REG_HDDEVSEL, 0xF0U);
     ata_400ns_delay();
     HalOutByte(ATA_REG_COMMAND, 0xE7U);
-    if (!ata_wait_not_busy()) return STATUS_UNSUCCESSFUL;
-    if ((HalInByte(ATA_REG_STATUS) & (ATA_SR_ERR | ATA_SR_DF)) != 0U) {
-        return STATUS_UNSUCCESSFUL;
-    }
-    return STATUS_SUCCESS;
+    return ata_wait_flush_complete();
 }
