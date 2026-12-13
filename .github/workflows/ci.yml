@@ -1086,6 +1086,27 @@ jobs:
           if-no-files-found: ignore
           path: build/amd64/m44_boot_e2e/
 
+      - name: Run Milestone 44-08/09 emulated network & playback-only audio qualification
+        run: |
+          set -euo pipefail
+          test -f build/amd64/release-v0.4.1/apex-os-v0.4.1-amd64.iso
+          test -f build/amd64/apex_disk64.img
+          python3 -B tools/run_m44_net_audio_qual.py --self-test
+          rm -rf build/amd64/m44_net_audio_qual
+          python3 -B tools/run_m44_net_audio_qual.py \
+            --iso build/amd64/release-v0.4.1/apex-os-v0.4.1-amd64.iso \
+            --disk build/amd64/apex_disk64.img \
+            --out-dir build/amd64/m44_net_audio_qual \
+            --timeout 90
+
+      - name: Upload Milestone 44-08/09 network & audio qualification artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: m44-net-audio-qual-artifacts
+          if-no-files-found: ignore
+          path: build/amd64/m44_net_audio_qual/
+
       - name: Verify M43 hardening, provenance & ELF <8 MiB bound
         run: |
           set -euo pipefail

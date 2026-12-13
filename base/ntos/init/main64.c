@@ -8,6 +8,7 @@
 #include "apex_rt_cfg.h"
 #include "apex_net_m36.h"
 #include "apex_audio_m37.h"
+#include "apex_m44_qual.h"
 #include "apex_wine_m38.h"
 #include "apex_qt_m39.h"
 #include "apex_install.h"
@@ -1877,6 +1878,12 @@ static void run_prompt64(void) {
             M41RunKernelSelfTest();
         } else if (str_eq(line, "m42-test")) {
             M42RunKernelSelfTest();
+        } else if (str_eq(line, "m44-net-qual")) {
+            M44RunNetQual();
+        } else if (str_eq(line, "m44-audio-qual")) {
+            M44RunAudioQual(FALSE);
+        } else if (str_eq(line, "m44-audio-qual mute")) {
+            M44RunAudioQual(TRUE);
         } else if (str_eq(line, "inst-gui")) {
             M44RunInteractiveInstaller(0U, 0U);
         } else if (str_eq(line, "inst-gui hold")) {
