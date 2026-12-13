@@ -1,3 +1,5 @@
+> *Historical archive note (2026-12-13 UTC, M44-10): Actual upstream Wine DLL binaries are not bundled in `v0.4.5` and remain deferred to `v0.5.0`. `lib/apex_compat/wine_dll_m38.c`, `apps/ext_compat/shlwapi_m38.c`, and `apps/ext_compat/version_m38.c` are internal Apex-native MIT C11 implementations covering a narrow contract subset; see `docs/M44_CAPABILITY_MATRIX.md`. This historical milestone record is preserved verbatim.*
+
 # Milestone 38 (`0.4.9`): Exercised Wine DLL Integration Design
 
 ## 1. Objective & Scope

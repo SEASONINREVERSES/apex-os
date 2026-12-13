@@ -126,10 +126,17 @@ jobs:
           make ARCH=i386 build/apex_krnl.elf
 
       - name: Verify M43 hardening, provenance & ELF <8 MiB bound
+        env:
+          VER: ${{ inputs.expected_version }}
         run: |
           set -euo pipefail
           python3 -B tools/verify_m43_release_audit.py --self-test
-          python3 -B tools/verify_m43_release_audit.py --repo-root . --elf build/amd64/apex_krnl64.elf
+          python3 -B tools/verify_m43_release_audit.py \
+            --repo-root . \
+            --expected-version "${VER}" \
+            --require-elf \
+            --elf build/amd64/apex_krnl64.elf \
+            --release-notes "docs/RELEASE_NOTES_v${VER}.md"
 
       - name: Build & checksum-verify exact-media release bundle
         env:
@@ -140,6 +147,13 @@ jobs:
           python3 -B tools/build_release_bundle.py --self-test
           python3 -B tools/build_release_bundle.py --repo-root . --build-dir build/amd64 --out-dir "${OUT_DIR}"
           (cd "${OUT_DIR}" && sha256sum -c "apex-os-v${VER}-SHA256SUMS.txt")
+          python3 -B tools/verify_m43_release_audit.py \
+            --repo-root . \
+            --expected-version "${VER}" \
+            --require-elf \
+            --elf build/amd64/apex_krnl64.elf \
+            --release-notes "docs/RELEASE_NOTES_v${VER}.md" \
+            --checksums "${OUT_DIR}/apex-os-v${VER}-SHA256SUMS.txt"
           echo "=== SHA256SUMS (${VER}) ==="
           cat "${OUT_DIR}/apex-os-v${VER}-SHA256SUMS.txt"
 

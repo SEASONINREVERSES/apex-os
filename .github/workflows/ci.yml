@@ -1110,8 +1110,15 @@ jobs:
       - name: Verify M43 hardening, provenance & ELF <8 MiB bound
         run: |
           set -euo pipefail
+          VER="$(tr -d ' \r\n' < VERSION)"
           python3 -B tools/verify_m43_release_audit.py --self-test
-          python3 -B tools/verify_m43_release_audit.py --repo-root . --elf build/amd64/apex_krnl64.elf
+          python3 -B tools/verify_m43_release_audit.py \
+            --repo-root . \
+            --expected-version "${VER}" \
+            --require-elf \
+            --elf build/amd64/apex_krnl64.elf \
+            --release-notes "docs/RELEASE_NOTES_v${VER}.md" \
+            --checksums "build/amd64/release-v${VER}/apex-os-v${VER}-SHA256SUMS.txt"
 
       - name: Verify M31 reuse controls & manifest
         run: |
@@ -1163,15 +1170,20 @@ jobs:
 
       - name: Publish coverage summary
         run: |
-          cat << 'SUMMARY_EOF' >> "$GITHUB_STEP_SUMMARY"
-          ## Apex OS / Ape X Fast Gate CI Summary (`M31` Baseline, `VERSION=0.4.1`)
-          
-          - **Sole active kernel target (`ARCH=amd64`):** `RELEASE` + `RELAY=1` kernels (`49` sources: `45` C + `4` ASM), `331` unique PE32+ DLL exports (`KERNEL32.DLL` `108`, `MSVCRT.DLL` `159`, `USER32.DLL` `42`, `GDI32.DLL` `22` strictly 2 PE sections `.text` + `.edata`, zero `KeUserModeCallback`), `116` `.spec` stubs, **`15` PE32+ images** (`648` imports resolved cleanly by `tools/check_pe64_imports.py`).
-          - **Verified `v0.4.1` baseline (`8853b08`, Run #94):** `31` passed, `2` skipped, `0` failed (`3m 59s` job / `4m 4s` workflow; M30.1 step `23s`; `9` artifacts incl. `11.5 MB` `m30-release-bundle`). Independent `M30-T03` archival verification of `SEASONINREVERSES/apex-os-i386` tag `i386-freeze-v0.2.38c` -> `42b154ea93884e05ad7ede6e60aeb91dc2568467` passed.
-          - **3-Tier CI Architecture (M31):** Fast Gate (`.github/workflows/ci.yml`, every push/PR -- mandatory for all milestones), Nightly (`.github/workflows/nightly.yml`, daily `07:00 UTC` + manual, incl. `M31-T04` clean double-build SHA-256 check), Release Candidate (`.github/workflows/release-candidate.yml`, manual exact-media check, never auto-tags). Full test registry: `docs/CI_POLICY.md`.
-          - **M31 ReactOS reuse controls:** Pinned upstream revision `9425bc517909906e8299c99653e2558c618a48bd` in `third_party/UPSTREAM_MANIFEST.json` (`5` active verified components, `12` M32-M39 candidates gated pending `tools/fetch_reactos_pin.sh` header audit, `0` imported). Validated by `tools/verify_m31_reuse_controls.py` (`8/8` negative self-tests + M29 sentinel `978576E4`).
-          - **Pinned unmodified upstream C utilities (`3`, zero source patches):** `XXD.EXE` (`vim/vim` `v9.1.1616`), `MINIGZIP.EXE` (`madler/zlib` `v1.3.2`), `MD2HTML.EXE` (`mity/md4c` `v0.6.0`).
-          - **Deprecated standalone i386 policy (Option 2 retained):** `make ARCH=i386` and `-m32` host/PE32 tests (`host_pe32test`, `host_ldrtest`/`host_ldrfuzz` `20,000` ops) remain active on every push/PR; `qemu-system-i386` 3-boot runtime stays manual `workflow_dispatch` only (`verify_i386_freeze_tag=true`). Frozen baseline: `i386-freeze-v0.2.38c` (`42b154e`, Run #69). Zero i386 source deletions.
-          - **Negative mutation self-tests:** **`262/262` total** (**`253/253` automatic** on every `main` push/PR + `9/9` manual i386 dispatch).
-          SUMMARY_EOF
+          VER="$(tr -d ' \r\n' < VERSION)"
+          {
+            echo "## Apex OS / Ape X Fast Gate CI Summary (M44 \`v0.4.5\` Release Readiness, \`VERSION=${VER}\`)"
+            echo ""
+            echo "- **Sole active kernel target (\`ARCH=amd64\`):** \`RELEASE\` + \`RELAY=1\` kernels, \`331\` unique core PE32+ DLL exports (\`KERNEL32.DLL\` \`108\`, \`MSVCRT.DLL\` \`159\`, \`USER32.DLL\` \`42\`, \`GDI32.DLL\` \`22\` strictly 2 PE sections \`.text\` + \`.edata\`, zero \`KeUserModeCallback\`), \`116\` \`.spec\` stubs, **\`15\` audited PE32+ images** (\`649\` imports resolved cleanly by \`tools/check_pe64_imports.py\`)."
+            echo "- **Active filesystems:** **FAT32** (runtime/user partition) and **ext2** (sole supported bootable root partition). Milestone 40 exFAT integration is shelved indefinitely and removed (\`exfat=SHELVED_REMOVED\`); \`ext3\` is future/out of scope for \`v0.4.5\`."
+            echo "- **M44 qualification gates & artifacts:**"
+            echo "  - **GRUB 2.14 Checkpoint 1 (\`m44-grub-checkpoint1-artifacts\`):** GPG direct primary-key signature check (\`9/9\` self-test), unmodified GNU GRUB \`2.14\` \`i386-pc\` extraction, and 320 MiB positive + decoy-halt transplant check (\`6/6\` self-test)."
+            echo "  - **M44-06 Interactive GUI Installer (\`m44-gui-installer-qmp-artifacts\`):** 5 QMP PS/2 scenarios + 16 PNGs (\`6/6\` self-test)."
+            echo "  - **M44-04 Independent ISO-Detached Boot E2E (\`m44-boot-e2e-artifacts\`):** 3-VM cold-boot FAT32/ext2 install, ISO-detached Boot 1 save+flush, ISO-detached Boot 2 reopen parity, \`fsck.fat\` + \`e2fsck\` (\`4/4\` self-test)."
+            echo "  - **M44-08/09 Network & Playback-Only Audio (\`m44-net-audio-qual-artifacts\`):** 5 QEMU/QMP runs covering RTL8139 (\`0x10EC:0x8139\`, incl. 18x500 B UDP 8 KiB RX ring-wrap regression, RST, unreachable timeout + recovery, missing-NIC negative) and Intel ICH AC'97 (\`0x8086:0x2415\`, playback-only 48 kHz stereo S16_LE tone DFT, combined-mute silence, missing-device negative) (\`10/10\` self-test)."
+            echo "  - **Parameterized Release Audit (\`tools/verify_m43_release_audit.py\`):** Enforces \`--expected-version\`, \`apex_types.h\` macro match, \`--require-elf\` (\`< 0x00800000\`), \`exfat=SHELVED_REMOVED\`, release-notes version tag, and SHA-256 artifact manifest integrity (\`10/10\` self-test)."
+            echo "- **Upstream reuse & provenance (\`third_party/UPSTREAM_MANIFEST.json\`):** ReactOS reference pin \`9425bc517909906e8299c99653e2558c618a48bd\`; **\`6\` active verified third-party entries** (\`dejavu-fonts\`, \`adwaita-icon-theme\`, \`vim-xxd\` \`v9.1.1616\`, \`zlib-minigzip\` \`v1.3.2\`, \`md4c-md2html\` \`v0.6.0\`, \`gnu-grub\` \`2.14\` \`GPL-3.0-or-later\`), **\`12\` candidates** (\`1\` imported: unmodified ReactOS \`null.c\`), and \`1\` shelved entry (\`exfat-spec-reference\`). Upstream Qt libraries and upstream Wine DLL binaries are deferred to \`v0.5.0\`. Validated by \`tools/verify_m31_reuse_controls.py\` (\`8/8\` self-test + M29 sentinel \`978576E4\`)."
+            echo "- **Published prereleases:** \`v0.4.0\` (\`ebf019b\`) and \`v0.4.1\` (\`8853b08\`, Run #94). \`v0.4.5\` is not bumped, tagged, or published by this workflow."
+            echo "- **Deprecated standalone i386 policy (Option 2 retained):** \`make ARCH=i386\` and \`-m32\` host/PE32 tests remain active on every push/PR; \`qemu-system-i386\` 3-boot runtime stays manual \`workflow_dispatch\` only (\`verify_i386_freeze_tag=true\`). Frozen baseline: \`i386-freeze-v0.2.38c\` (\`42b154e\`, Run #69). Zero i386 source deletions. Full registry: \`docs/CI_POLICY.md\`."
+          } >> "$GITHUB_STEP_SUMMARY"
 

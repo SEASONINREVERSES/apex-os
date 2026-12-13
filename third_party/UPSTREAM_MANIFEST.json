@@ -2,8 +2,8 @@
   "schema_version": "1.0.0",
   "project": "Apex OS / Ape X",
   "project_license": "MIT",
-  "milestone": "M37",
-  "updated_utc": "2026-12-13T02:10:00Z",
+  "milestone": "M44",
+  "updated_utc": "2026-12-13T14:00:00Z",
   "reactos_pin": {
     "repository": "https://github.com/reactos/reactos",
     "revision": "9425bc517909906e8299c99653e2558c618a48bd",
@@ -149,7 +149,7 @@
         "COPYING.GPL-3.0",
         "THIRD_PARTY_LICENSES.md"
       ],
-      "delta_doc": "none (unmodified upstream grub-2.14.tar.xz built via tools/build_grub_stages.py; SHA-256 and OpenPGP primary-key signature verified; embedded config only)",
+      "delta_doc": "none (unmodified upstream grub-2.14.tar.xz fetched via tools/fetch_m44_grub.sh, OpenPGP primary-key signature verified via tools/verify_m44_gpg.py, stages built via tools/build_m44_grub_stages.sh, and transplant-tested via tools/verify_m44_grub_transplant.py; embedded config only)",
       "sha256": "bc8d3c73535b8838d8c8e2654d73edc4e6ae8c8acdb45d5df5dc9a1547446d43",
       "sig_sha256": "f933ac49593f3459f6b99fcdd54d2fd05d7dd0e3fe5828c0151e801b92b7404a",
       "copying_sha256": "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903",
@@ -223,7 +223,7 @@
       "modified": false,
       "notice_files": [],
       "delta_doc": "docs/M32_DRIVER_FOUNDATION_DESIGN.md",
-      "notes": "Audited at pinned ReactOS commit; implemented clean-room under MIT in base/ntos/io/io.c (IoInitializeRemoveLockEx / IoAcquireRemoveLockEx / IoReleaseRemoveLockEx / IoReleaseRemoveLockAndWaitEx).",
+      "notes": "Audited at pinned ReactOS commit and used as an architectural reference only (no upstream code copied); independently implemented under MIT in base/ntos/io/io.c (IoInitializeRemoveLockEx / IoAcquireRemoveLockEx / IoReleaseRemoveLockEx / IoReleaseRemoveLockAndWaitEx). Because upstream source was inspected, this source-informed implementation is not labeled clean-room.",
       "license": "GPL-2.0-or-later"
     },
     {
@@ -246,7 +246,7 @@
       "modified": false,
       "notice_files": [],
       "delta_doc": "docs/M33_GDI_USER_DESIGN.md",
-      "notes": "Audited at pinned ReactOS commit; heavy win32k.h coupling. Implemented clean-room MIT software surface, multi-rect clipping, ROP3/overlapping BitBlt, StretchBlt, AlphaBlend, and dirty-rect engine in windows/core/gdi_surf.c.",
+      "notes": "Audited at pinned ReactOS commit; heavy win32k.h coupling. Used as an architectural reference only (no upstream code copied); independently implemented source-informed MIT software surface, multi-rect clipping, ROP3/overlapping BitBlt, StretchBlt, AlphaBlend, and dirty-rect engine in windows/core/gdi_surf.c (not labeled clean-room).",
       "license": "GPL-2.0-or-later"
     },
     {
@@ -288,7 +288,7 @@
       "modified": false,
       "notice_files": [],
       "delta_doc": null,
-      "notes": "Audited in M34: GPL-2.0 Ext2fsd-derived ReactOS ext2 driver carries heavy NT Cc/FsRtl dependency closure (>40K LOC) and mixed GPL-2.0 header terms. Used as architectural reference only; writable ext2 rev 1 (>4 GiB large file + triple-indirect + e2fsck -fn verified) implemented clean-room under MIT in drivers/fs/ext2.c."
+      "notes": "Audited in M34: GPL-2.0 Ext2fsd-derived ReactOS ext2 driver carries heavy NT Cc/FsRtl dependency closure (>40K LOC) and mixed GPL-2.0 header terms. Used as an architectural reference only (no upstream code copied); independently implemented source-informed MIT writable ext2 rev 1 (>4 GiB large file + triple-indirect + e2fsck -fn verified) in drivers/fs/ext2.c (not labeled clean-room)."
     },
     {
       "id": "ros-e1000",
@@ -390,7 +390,7 @@
       "modified": false,
       "notice_files": [],
       "delta_doc": null,
-      "notes": "M38 audit complete: shlwapi.dll and version.dll selected; upstream Wine C sources rejected for direct import due to wine/debug.h and wineserver/Unix coupling. Implemented as original MIT C11 + reproducible MinGW-w64 PE32+ DLLs with zero Linux runtime dependencies; remaining WineSelectiveUpperLayer DLLs stay status=proposed in mergedcomponents/wine_tier_manifest.inf."
+      "notes": "M38 audit complete (decision=reference; upstream Wine DLL binaries are NOT bundled and remain deferred to v0.5.0): upstream Wine C sources couple to wine/debug.h and wineserver/Unix runtime paths. lib/apex_compat/wine_dll_m38.c, apps/ext_compat/shlwapi_m38.c, and apps/ext_compat/version_m38.c are internal Apex-native MIT C11 implementations providing a narrow contract subset and are not upstream Wine DLLs. Remaining WineSelectiveUpperLayer entries stay status=proposed in mergedcomponents/wine_tier_manifest.inf."
     },
     {
       "id": "qt-widgets-target",
@@ -413,7 +413,7 @@
       "modified": false,
       "notice_files": [],
       "delta_doc": null,
-      "notes": "M39 dependency-closure audit complete: upstream prebuilt LGPL-3.0 Qt5Core/Qt5Gui/Qt5Widgets requires >45 MiB C++17 runtime + 400+ COM/OLE/DirectWrite/Imm32 imports not bundled in CI (decision=defer). Delivered scoped Apex-native MIT QWINDOWS.DLL + APEXQT.EXE qualification harness exercising M33 GDI/USER + M34 writable ext2 across M39-T01..T08; reported honestly as a scope change rather than equivalent upstream Qt5Widgets.dll proof."
+      "notes": "M39 audit complete (decision=defer; upstream Qt libraries are NOT bundled and remain deferred to v0.5.0): upstream LGPL-3.0 Qt5Core/Qt5Gui/Qt5Widgets requires a >45 MiB C++17 runtime plus 400+ unimplemented imports. lib/apex_compat/qt_widgets_m39.c, apps/ext_compat/qwindows_m39.c, and apps/ext_compat/apexqt_m39.c are internal Apex-native MIT C11 prototypes (qt_widgets_m39.c frozen from expansion per owner directive \u00a723) and are not upstream Qt. Future v0.5.0 direction tracks an Apex QPA plugin (libqapex) separately from Windows x64 Qt PE apps."
     }
   ],
   "shelved_components": [

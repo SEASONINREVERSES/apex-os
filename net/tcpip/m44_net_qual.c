@@ -38,6 +38,20 @@
 #define M44_TCP_PEER_PORT    8044U
 #define M44_TCP_RST_LPORT    40046U
 #define M44_TCP_RST_PPORT    8045U
+#define M44_UDP_WRAP_LPORT   40047U
+#define M44_UDP_WRAP_PPORT   9045U
+#define M44_UDP_WRAP_LEN     500U
+#define M44_UDP_WRAP_FRAMES  18U
+
+#define M44_RTL_REG_CAPR     0x38U
+#define M44_RTL_REG_CBR      0x3AU
+#define M44_RTL_REG_RCR      0x44U
+#define M44_RTL_RCR_EXPECTED 0x0000000FU
+#define M44_RTL_RX_RING_SIZE 8192U
+/* 14 (Eth) + 20 (IPv4) + 8 (UDP) + 500 (payload) + 4 (FCS) = 546 B;
+ * aligned RTL8139 RX ring entry = (4-byte header + 546 + 3) & ~3 = 552 B. */
+#define M44_RTL_WRAP_RAW_LEN 546U
+#define M44_RTL_WRAP_STRIDE  552U
 
 /* Ticks assume 200 Hz PIT in post-init release/diag mode. */
 #define M44_ARP_TIMEOUT      600ULL
@@ -54,6 +68,18 @@ typedef struct _M44_NET_WIRE_CTX {
     uint32_t RxInjected;
     uint32_t RxDrop;
 } M44_NET_WIRE_CTX;
+
+static inline uint16_t m44_inw(uint16_t port) {
+    uint16_t val;
+    __asm__ __volatile__ ("inw %1, %0" : "=a"(val) : "Nd"(port));
+    return val;
+}
+
+static inline uint32_t m44_inl(uint16_t port) {
+    uint32_t val;
+    __asm__ __volatile__ ("inl %1, %0" : "=a"(val) : "Nd"(port));
+    return val;
+}
 
 static uint64_t m44_now_ticks(void) {
     return (uint64_t)KeGetPcr64()->TickCount;
@@ -169,9 +195,11 @@ BOOLEAN M44RunNetQual(void) {
 
     APEX_NET_STACK *st = (APEX_NET_STACK *)ExAllocatePoolWithTag(sizeof(APEX_NET_STACK), M44_NET_TAG);
     uint8_t *rx_buf = (uint8_t *)ExAllocatePoolWithTag(APEX_ETH_FRAME_MAX, M44_NET_TAG);
-    if (!st || !rx_buf) {
+    uint8_t *wrap_buf = (uint8_t *)ExAllocatePoolWithTag(1536U, M44_NET_TAG);
+    if (!st || !rx_buf || !wrap_buf) {
         if (st) ExFreePoolWithTag(st, M44_NET_TAG);
         if (rx_buf) ExFreePoolWithTag(rx_buf, M44_NET_TAG);
+        if (wrap_buf) ExFreePoolWithTag(wrap_buf, M44_NET_TAG);
         Hal64Puts("[M44_NET_QUAL_DONE] status=FAIL hw_present=1 reason=pool_alloc leaks=0\n");
         return FALSE;
     }
@@ -193,6 +221,7 @@ BOOLEAN M44RunNetQual(void) {
     BOOLEAN ok_rst = FALSE;
     BOOLEAN ok_unreach = FALSE;
     BOOLEAN ok_recovery = FALSE;
+    BOOLEAN ok_rxwrap = FALSE;
 
     /* 1. ARP resolution for 10.0.2.2 (up to 3 requests in case socket connects just after boot). */
     {
@@ -442,6 +471,123 @@ BOOLEAN M44RunNetQual(void) {
         Hal64Puts(ok_unreach ? " status=OK\n" : " status=FAIL\n");
     }
 
+    /* 7. RTL8139 8 KiB receive-ring boundary-crossing regression:
+     *    18 sequential ordinary valid 500-byte UDP frames (40047 -> 10.0.2.2:9045;
+     *    18 * 552 = 9,936 B > 8,192 B). Verifies RCR WRAP=0 (0x0000000F), byte-exact
+     *    transformed replies across the 8,192-byte wrap boundary, modulo-8,192 CAPR
+     *    and CBR pointer advancement, and clean delivery of subsequent post-wrap frames. */
+    if (ok_arp && ok_recovery) {
+        uint8_t *tx_pay  = wrap_buf;
+        uint8_t *exp_pay = wrap_buf + 512U;
+        uint8_t *rbuf    = wrap_buf + 1024U;
+        uint32_t rcr     = m44_inl((uint16_t)(nic->IoBase + M44_RTL_REG_RCR));
+        uint32_t wrap_sk = 0U;
+        uint32_t frames_ok = 0U;
+        uint32_t wraps = 0U;
+        uint32_t wrap_idx = 0U;
+        uint16_t wrap_start = 0U;
+        uint16_t wrap_end = 0U;
+        uint16_t wrap_capr = 0U;
+        uint16_t wrap_cbr = 0U;
+        uint32_t post_wrap_ok = 0U;
+        BOOLEAN ptr_ok = TRUE;
+        uint64_t t0 = m44_now_ticks();
+
+        if (NT_SUCCESS(NetSockCreate(st, APEX_SOCK_DGRAM, &wrap_sk)) &&
+            NT_SUCCESS(NetSockBind(st, wrap_sk, M44_LOCAL_IP, M44_UDP_WRAP_LPORT))) {
+            for (uint32_t seq = 0U; seq < M44_UDP_WRAP_FRAMES; ++seq) {
+                tx_pay[0] = (uint8_t)'M';
+                tx_pay[1] = (uint8_t)'4';
+                tx_pay[2] = (uint8_t)'4';
+                tx_pay[3] = (uint8_t)'W';
+                tx_pay[4] = (uint8_t)seq;
+                tx_pay[5] = (uint8_t)(seq ^ 0xA5U);
+                exp_pay[0] = (uint8_t)'M';
+                exp_pay[1] = (uint8_t)'4';
+                exp_pay[2] = (uint8_t)'4';
+                exp_pay[3] = (uint8_t)'R';
+                exp_pay[4] = tx_pay[4];
+                exp_pay[5] = tx_pay[5];
+                for (uint32_t i = 6U; i < M44_UDP_WRAP_LEN; ++i) {
+                    uint8_t b = (uint8_t)(((seq * 37U) + (i * 13U) + 0x29U) & 0xFFU);
+                    tx_pay[i]  = b;
+                    exp_pay[i] = (uint8_t)(b ^ 0x3CU);
+                }
+
+                uint16_t capr_before = m44_inw((uint16_t)(nic->IoBase + M44_RTL_REG_CAPR));
+                uint16_t off_before  = (uint16_t)(capr_before + 16U);
+                if (!NT_SUCCESS(NetSockSendTo(st, wrap_sk, M44_PEER_IP, M44_UDP_WRAP_PPORT,
+                                              tx_pay, M44_UDP_WRAP_LEN))) {
+                    break;
+                }
+
+                BOOLEAN got_ok = FALSE;
+                uint64_t tf = m44_now_ticks();
+                while ((m44_now_ticks() - tf) < M44_IO_TIMEOUT) {
+                    m44_pump_rtl_rx(st, &wctx, rx_buf);
+                    uint16_t rlen = 0U;
+                    uint32_t src_ip = 0U;
+                    uint16_t src_port = 0U;
+                    NTSTATUS rrc = NetSockRecvFrom(st, wrap_sk, rbuf, 512U,
+                                                   &rlen, &src_ip, &src_port);
+                    if (rrc == STATUS_SUCCESS) {
+                        if (src_ip == M44_PEER_IP && src_port == M44_UDP_WRAP_PPORT &&
+                            rlen == M44_UDP_WRAP_LEN && m44_mem_eq(rbuf, exp_pay, M44_UDP_WRAP_LEN)) {
+                            got_ok = TRUE;
+                        }
+                        break;
+                    }
+                    m44_wait_step();
+                }
+                if (!got_ok) break;
+
+                uint16_t capr_after = m44_inw((uint16_t)(nic->IoBase + M44_RTL_REG_CAPR));
+                uint16_t cbr_after  = m44_inw((uint16_t)(nic->IoBase + M44_RTL_REG_CBR));
+                uint16_t off_after  = (uint16_t)(capr_after + 16U);
+                uint16_t exp_after  = (uint16_t)(((uint32_t)off_before + M44_RTL_WRAP_STRIDE) %
+                                                 M44_RTL_RX_RING_SIZE);
+                if (off_before >= M44_RTL_RX_RING_SIZE || off_after != exp_after ||
+                    cbr_after != off_after) {
+                    ptr_ok = FALSE;
+                    break;
+                }
+
+                if ((uint32_t)off_before + 4U + M44_RTL_WRAP_RAW_LEN > M44_RTL_RX_RING_SIZE &&
+                    off_after < off_before) {
+                    if (wraps == 0U) {
+                        wrap_idx   = seq;
+                        wrap_start = off_before;
+                        wrap_end   = off_after;
+                        wrap_capr  = capr_after;
+                        wrap_cbr   = cbr_after;
+                    }
+                    wraps++;
+                } else if (wraps >= 1U) {
+                    post_wrap_ok++;
+                }
+                frames_ok++;
+            }
+            (void)NetSockClose(st, wrap_sk);
+        }
+
+        uint64_t dt = m44_now_ticks() - t0;
+        ok_rxwrap = (rcr == M44_RTL_RCR_EXPECTED && frames_ok == M44_UDP_WRAP_FRAMES &&
+                     ptr_ok && wraps >= 1U && post_wrap_ok >= 1U);
+        Hal64Puts("[M44_NET_QUAL_RXWRAP] rcr=0x"); m44_put_hex32(rcr);
+        Hal64Puts(" ring=8192 frames=");           Hal64PrintDec(frames_ok);
+        Hal64Puts("/18 payload_bytes=500 stride=552 ptr_ok=");
+        Hal64PrintDec(ptr_ok ? 1ULL : 0ULL);
+        Hal64Puts(" wraps=");                      Hal64PrintDec(wraps);
+        Hal64Puts(" wrap_idx=");                   Hal64PrintDec(wrap_idx);
+        Hal64Puts(" start_off=");                  Hal64PrintDec(wrap_start);
+        Hal64Puts(" end_off=");                    Hal64PrintDec(wrap_end);
+        Hal64Puts(" capr_after=0x");               m44_put_hex16(wrap_capr);
+        Hal64Puts(" cbr_after=");                  Hal64PrintDec(wrap_cbr);
+        Hal64Puts(" post_wrap_ok=");               Hal64PrintDec(post_wrap_ok);
+        Hal64Puts(" ticks=");                      Hal64PrintDec(dt);
+        Hal64Puts(ok_rxwrap ? " status=OK\n" : " status=FAIL\n");
+    }
+
     uint64_t stack_tx = st->Nic.TxFrames;
     uint64_t stack_rx = st->Nic.RxFrames;
     uint32_t bad_csum = st->BadChecksumDrops;
@@ -449,6 +595,7 @@ BOOLEAN M44RunNetQual(void) {
     ULONG ndis_tx_delta = nic->TxPackets - ndis_tx_before;
     ULONG ndis_rx_delta = nic->RxPackets - ndis_rx_before;
 
+    ExFreePoolWithTag(wrap_buf, M44_NET_TAG);
     ExFreePoolWithTag(rx_buf, M44_NET_TAG);
     ExFreePoolWithTag(st, M44_NET_TAG);
 
@@ -459,7 +606,7 @@ BOOLEAN M44RunNetQual(void) {
                        (pages_after == pages_before);
     BOOLEAN ok_clean_io = (bad_csum == 0U && bad_frame == 0U && wctx.TxErr == 0U && wctx.RxDrop == 0U);
     BOOLEAN all_ok = ok_arp && ok_icmp && ok_udp && ok_tcp && ok_rst &&
-                     ok_unreach && ok_recovery && ok_leaks && ok_clean_io;
+                     ok_unreach && ok_recovery && ok_rxwrap && ok_leaks && ok_clean_io;
 
     Hal64Puts("[M44_NET_QUAL_STATS] ndis_tx="); Hal64PrintDec(ndis_tx_delta);
     Hal64Puts(" ndis_rx=");   Hal64PrintDec(ndis_rx_delta);
@@ -482,6 +629,7 @@ BOOLEAN M44RunNetQual(void) {
     Hal64Puts(" tcp_rst=");               Hal64Puts(ok_rst ? "OK" : "FAIL");
     Hal64Puts(" unreach=");               Hal64Puts(ok_unreach ? "OK" : "FAIL");
     Hal64Puts(" recovery=");              Hal64Puts(ok_recovery ? "OK" : "FAIL");
+    Hal64Puts(" rxwrap=");                Hal64Puts(ok_rxwrap ? "OK" : "FAIL");
     Hal64Puts(" leaks=");                 Hal64PrintDec(ok_leaks ? 0ULL : 1ULL);
     Hal64Puts("\n");
     return all_ok;

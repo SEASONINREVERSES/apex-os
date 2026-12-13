@@ -1,3 +1,5 @@
+> *Historical archive note (2026-12-13 UTC, M44-10): Actual upstream Qt libraries and KDE code are not bundled in `v0.4.5` and remain deferred to `v0.5.0`. `lib/apex_compat/qt_widgets_m39.c` (frozen from expansion), `apps/ext_compat/qwindows_m39.c`, and `apps/ext_compat/apexqt_m39.c` are internal Apex-native MIT C11 prototypes, not upstream Qt; see `docs/M44_CAPABILITY_MATRIX.md` and `docs/CREDITS.md`. This historical milestone record is preserved verbatim.*
+
 # Milestone 39 (`0.4.10`) Qualification Report
 
 ## 1. Commit & CI Status

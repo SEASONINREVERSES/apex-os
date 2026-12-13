@@ -105,8 +105,11 @@ NTSTATUS NdisInitialize(void) {
             outl((uint16_t)(io + RTL_REG_RBSTART), kernel_bss_to_phys32(g_RtlRxRing));
             outw((uint16_t)(io + RTL_REG_IMR), 0x0000U); /* Polling mode */
 
-            /* 4. Configure RCR: Accept Broadcast + Multicast + Physical Match + All + Wrap */
-            outl((uint16_t)(io + RTL_REG_RCR), 0x0000008FU);
+            /* 4. Configure RCR: RBLEN=00 (8 KiB + 16), WRAP=0 (bit 7 clear so DMA
+             *    writes wrap modulo RTL_RX_RING_SIZE to match NdisPollReceiveFrame),
+             *    and AB | AM | APM | AAP (0x0F). Bit 7 (0x80) disables mid-packet
+             *    wrapping and overflows linearly past offset 8192. */
+            outl((uint16_t)(io + RTL_REG_RCR), 0x0000000FU);
 
             /* 5. Enable RX + TX */
             HalOutByte((uint16_t)(io + RTL_REG_CMD), 0x0C);
@@ -162,16 +165,17 @@ uint16_t NdisPollReceiveFrame(uint8_t *out_frame, uint16_t max_len) {
         return 0;
     }
 
-    const uint8_t *hdr = &g_RtlRxRing[g_RxReadOff];
-    uint16_t pkt_len   = (uint16_t)hdr[2] | ((uint16_t)hdr[3] << 8);
-    uint16_t payload   = (pkt_len >= 4U) ? (uint16_t)(pkt_len - 4U) : 0; /* Strip FCS */
-    uint16_t copy_len  = (payload < max_len) ? payload : max_len;
+    uint32_t hdr_off  = (uint32_t)g_RxReadOff % RTL_RX_RING_SIZE;
+    uint16_t pkt_len  = (uint16_t)g_RtlRxRing[(hdr_off + 2U) % RTL_RX_RING_SIZE] |
+                        ((uint16_t)g_RtlRxRing[(hdr_off + 3U) % RTL_RX_RING_SIZE] << 8);
+    uint16_t payload  = (pkt_len >= 4U) ? (uint16_t)(pkt_len - 4U) : 0; /* Strip FCS */
+    uint16_t copy_len = (payload < max_len) ? payload : max_len;
 
     for (uint16_t i = 0; i < copy_len; ++i) {
-        out_frame[i] = g_RtlRxRing[(g_RxReadOff + 4U + i) % RTL_RX_RING_SIZE];
+        out_frame[i] = g_RtlRxRing[(hdr_off + 4U + (uint32_t)i) % RTL_RX_RING_SIZE];
     }
 
-    g_RxReadOff = (uint16_t)((g_RxReadOff + pkt_len + 4U + 3U) & ~3U) % RTL_RX_RING_SIZE;
+    g_RxReadOff = (uint16_t)(((hdr_off + (uint32_t)pkt_len + 4U + 3U) & ~3U) % RTL_RX_RING_SIZE);
     outw((uint16_t)(io + RTL_REG_CAPR), (uint16_t)(g_RxReadOff - 16U));
     outw((uint16_t)(io + RTL_REG_ISR), 0x0001U);
 

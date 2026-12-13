@@ -67,6 +67,9 @@ PEER_IP = "10.0.2.2"
 UNREACH_IP = "10.0.2.99"
 
 UDP_PORT = 9044
+UDP_WRAP_PORT = 9045
+UDP_WRAP_LEN = 500
+UDP_WRAP_FRAMES = 18
 TCP_ECHO_PORT = 8044
 TCP_RST_PORT = 8045
 
@@ -184,6 +187,8 @@ class IsolatedL2Endpoint:
             "icmp_req_unreach_dropped": 0,
             "udp_req_matched": 0,
             "udp_ack_sent": 0,
+            "udp_wrap_req_matched": 0,
+            "udp_wrap_rep_sent": 0,
             "tcp_syn_echo": 0,
             "tcp_synack_echo": 0,
             "tcp_data_matched": 0,
@@ -415,6 +420,43 @@ class IsolatedL2Endpoint:
             if proto == IP_PROTO_UDP and len(pay) >= 8:
                 sport, dport, ulen, _ucsum = struct.unpack("!HHHH", pay[:8])
                 udata = pay[8:ulen]
+                if dport == UDP_WRAP_PORT and len(udata) == UDP_WRAP_LEN and udata[:4] == b"M44W":
+                    wrap_seq = udata[4]
+                    reply_pay = b"M44R" + udata[4:6] + bytes(b ^ 0x3C for b in udata[6:])
+                    with self._lock:
+                        self.counters["udp_wrap_req_matched"] += 1
+                        self._record(
+                            "rx_from_guest",
+                            "udp_wrap_datagram",
+                            frame,
+                            src_ip=sip,
+                            src_port=sport,
+                            dst_ip=dip,
+                            dst_port=dport,
+                            wrap_seq=wrap_seq,
+                            udp_len=len(udata),
+                            payload_sha256=sha256_bytes(udata),
+                            matched=True,
+                        )
+                    out_len = 8 + len(reply_pay)
+                    u_no = struct.pack("!HHHH", dport, sport, out_len, 0) + reply_pay
+                    ucsum = pseudo_checksum(dst_ip_b, src_ip_b, IP_PROTO_UDP, u_no) or 0xFFFF
+                    u_pkt = struct.pack("!HHHH", dport, sport, out_len, ucsum) + reply_pay
+                    rep = self._build_ipv4_frame(src_mac, src_ip_b, IP_PROTO_UDP, u_pkt)
+                    self._send_frame(
+                        conn,
+                        rep,
+                        "udp_wrap_reply",
+                        dst_ip=sip,
+                        src_port=dport,
+                        dst_port=sport,
+                        wrap_seq=wrap_seq,
+                        udp_len=len(reply_pay),
+                        payload_sha256=sha256_bytes(reply_pay),
+                    )
+                    with self._lock:
+                        self.counters["udp_wrap_rep_sent"] += 1
+                    return
                 matched = (dport == UDP_PORT and udata == EXPECTED_UDP_REQ)
                 with self._lock:
                     if matched:
@@ -545,6 +587,8 @@ def validate_endpoint_snapshot(snap: dict) -> None:
         "icmp_req_unreach_dropped": 1,
         "udp_req_matched": 1,
         "udp_ack_sent": 1,
+        "udp_wrap_req_matched": UDP_WRAP_FRAMES,
+        "udp_wrap_rep_sent": UDP_WRAP_FRAMES,
         "tcp_syn_echo": 1,
         "tcp_synack_echo": 1,
         "tcp_data_matched": 1,
@@ -558,6 +602,88 @@ def validate_endpoint_snapshot(snap: dict) -> None:
         actual = int(c.get(key, 0))
         if actual < minimum:
             raise AssertionError(f"Endpoint counter {key}={actual} < required {minimum}")
+
+
+def parse_kv_line(line: str, prefix: str) -> dict[str, str]:
+    if not line.startswith(prefix):
+        raise AssertionError(f"Expected line starting with {prefix!r}, got {line!r}")
+    out: dict[str, str] = {}
+    for tok in line[len(prefix):].strip().split():
+        if "=" not in tok:
+            raise AssertionError(f"Malformed token {tok!r} in {line!r}")
+        k, v = tok.split("=", 1)
+        out[k] = v
+    return out
+
+
+def validate_rxwrap_line(line: str) -> dict[str, object]:
+    kv = parse_kv_line(line, "[M44_NET_QUAL_RXWRAP]")
+    req_keys = (
+        "rcr", "ring", "frames", "payload_bytes", "stride", "ptr_ok",
+        "wraps", "wrap_idx", "start_off", "end_off", "capr_after",
+        "cbr_after", "post_wrap_ok", "ticks", "status",
+    )
+    for k in req_keys:
+        if k not in kv:
+            raise AssertionError(f"Missing rxwrap field {k!r}: {line}")
+    rcr = int(kv["rcr"], 16)
+    ring = int(kv["ring"], 10)
+    payload_bytes = int(kv["payload_bytes"], 10)
+    stride = int(kv["stride"], 10)
+    ptr_ok = int(kv["ptr_ok"], 10)
+    wraps = int(kv["wraps"], 10)
+    wrap_idx = int(kv["wrap_idx"], 10)
+    start_off = int(kv["start_off"], 10)
+    end_off = int(kv["end_off"], 10)
+    capr_after = int(kv["capr_after"], 16)
+    cbr_after = int(kv["cbr_after"], 10)
+    post_wrap_ok = int(kv["post_wrap_ok"], 10)
+    if rcr != 0x0000000F or (rcr & 0x80) != 0:
+        raise AssertionError(f"Unexpected RTL8139 RCR=0x{rcr:08X} (expected 0x0000000F, WRAP=0)")
+    if ring != 8192 or payload_bytes != UDP_WRAP_LEN or stride != 552:
+        raise AssertionError(f"Unexpected ring geometry: ring={ring} payload={payload_bytes} stride={stride}")
+    if kv["frames"] != f"{UDP_WRAP_FRAMES}/{UDP_WRAP_FRAMES}":
+        raise AssertionError(f"Incomplete rxwrap frames: {kv['frames']}")
+    if ptr_ok != 1 or wraps < 1 or post_wrap_ok < 1 or kv["status"] != "OK":
+        raise AssertionError(f"rxwrap check failed: {line}")
+    if not (0 <= start_off < ring and 0 <= end_off < start_off):
+        raise AssertionError(f"rxwrap offsets do not wrap: start_off={start_off} end_off={end_off}")
+    if start_off + 4 + (14 + 20 + 8 + UDP_WRAP_LEN + 4) <= ring:
+        raise AssertionError(f"rxwrap frame did not straddle 8192 boundary: start_off={start_off}")
+    if end_off != (start_off + stride) % ring:
+        raise AssertionError(f"rxwrap end_off mismatch: got {end_off}, expected {(start_off + stride) % ring}")
+    if ((capr_after + 16) & 0xFFFF) != end_off or cbr_after != end_off:
+        raise AssertionError(f"rxwrap CAPR/CBR mismatch: capr=0x{capr_after:04X} cbr={cbr_after} end_off={end_off}")
+    return {
+        "rcr": f"0x{rcr:08X}",
+        "ring": ring,
+        "frames": kv["frames"],
+        "payload_bytes": payload_bytes,
+        "stride": stride,
+        "wraps": wraps,
+        "wrap_idx": wrap_idx,
+        "start_off": start_off,
+        "end_off": end_off,
+        "capr_after": f"0x{capr_after:04X}",
+        "cbr_after": cbr_after,
+        "post_wrap_ok": post_wrap_ok,
+        "ticks": int(kv["ticks"], 10),
+    }
+
+
+def validate_stats_parity(stats_line: str, ep_snap: dict) -> dict[str, int]:
+    kv = {k: int(v, 10) for k, v in parse_kv_line(stats_line, "[M44_NET_QUAL_STATS]").items()}
+    c = ep_snap["counters"]
+    ep_rx = int(c["rx_total"])
+    ep_tx = int(c["tx_total"])
+    if not (kv["ndis_tx"] == kv["wire_tx"] == kv["stack_tx"] == ep_rx):
+        raise AssertionError(f"TX frame count parity mismatch: stats={kv} ep_rx={ep_rx}")
+    if not (kv["ndis_rx"] == kv["wire_rx"] == kv["stack_rx"] == ep_tx):
+        raise AssertionError(f"RX frame count parity mismatch: stats={kv} ep_tx={ep_tx}")
+    for err_k in ("bad_csum", "bad_frame", "tx_err", "rx_drop"):
+        if kv[err_k] != 0:
+            raise AssertionError(f"Non-zero network error counter {err_k}={kv[err_k]}")
+    return kv
 
 
 def goertzel_power(windowed: list[float], sample_rate: int, freq_hz: float) -> float:
@@ -1021,6 +1147,8 @@ def run_self_test() -> int:
                 "icmp_req_unreach_dropped": 1,
                 "udp_req_matched": 1,
                 "udp_ack_sent": 1,
+                "udp_wrap_req_matched": UDP_WRAP_FRAMES,
+                "udp_wrap_rep_sent": UDP_WRAP_FRAMES,
                 "tcp_syn_echo": 1,
                 "tcp_synack_echo": 1,
                 "tcp_data_matched": 1,
@@ -1037,7 +1165,24 @@ def run_self_test() -> int:
         bad_snap2 = {"counters": dict(good_snap["counters"], arp_req_unreach_dropped=1)}
         expect_fail(lambda: validate_endpoint_snapshot(bad_snap2), "missing_unreach_probe")
 
-    print(f"[M44_NET_AUDIO_SELFTEST] PASS ({rejected}/8 mutations rejected)", flush=True)
+        # Mutation 9 & 10: RTL8139 RX ring-wrap validator (WRAP=1 RCR and zero wraps / zero post-wrap)
+        good_rxwrap = (
+            "[M44_NET_QUAL_RXWRAP] rcr=0x0000000F ring=8192 frames=18/18 payload_bytes=500 "
+            "stride=552 ptr_ok=1 wraps=1 wrap_idx=13 start_off=7740 end_off=100 "
+            "capr_after=0x0054 cbr_after=100 post_wrap_ok=4 ticks=5 status=OK"
+        )
+        parsed_rw = validate_rxwrap_line(good_rxwrap)
+        assert parsed_rw["wrap_idx"] == 13 and parsed_rw["post_wrap_ok"] == 4
+        expect_fail(
+            lambda: validate_rxwrap_line(good_rxwrap.replace("rcr=0x0000000F", "rcr=0x0000008F")),
+            "rtl8139_rcr_wrap_bit_set",
+        )
+        expect_fail(
+            lambda: validate_rxwrap_line(good_rxwrap.replace("wraps=1", "wraps=0")),
+            "rtl8139_no_ring_wrap",
+        )
+
+    print(f"[M44_NET_AUDIO_SELFTEST] PASS ({rejected}/10 mutations rejected)", flush=True)
     return 0
 
 
@@ -1103,12 +1248,17 @@ def main() -> int:
     net_done = extract_line(log_net, "[M44_NET_QUAL_DONE]")
     expected_net_done = (
         "[M44_NET_QUAL_DONE] status=PASS hw_present=1 arp=OK icmp=OK udp=OK "
-        "tcp=OK tcp_rst=OK unreach=OK recovery=OK leaks=0"
+        "tcp=OK tcp_rst=OK unreach=OK recovery=OK rxwrap=OK leaks=0"
     )
     if net_done != expected_net_done:
         raise AssertionError(f"net_positive mismatch:\n  got:  {net_done}\n  want: {expected_net_done}")
+    net_rxwrap = extract_line(log_net, "[M44_NET_QUAL_RXWRAP]")
+    rxwrap_parsed = validate_rxwrap_line(net_rxwrap)
+    net_stats = extract_line(log_net, "[M44_NET_QUAL_STATS]")
+    validate_stats_parity(net_stats, ep_snap)
     validate_endpoint_snapshot(ep_snap)
     print(f"[M44-08 NET_POS] PASS ({net_done})", flush=True)
+    print(f"[M44-08 NET_RXWRAP] PASS ({net_rxwrap})", flush=True)
 
     # 2. M44-08 Negative control: missing NIC (-nic none)
     rc_nonic, log_nonic, argv_nonic, pci_nonic = run_serial_vm(
@@ -1269,7 +1419,9 @@ def main() -> int:
             "tcp_line": extract_line(log_net, "[M44_NET_QUAL_TCP]"),
             "tcp_rst_line": extract_line(log_net, "[M44_NET_QUAL_TCP_RST]"),
             "unreach_line": extract_line(log_net, "[M44_NET_QUAL_UNREACH]"),
-            "stats_line": extract_line(log_net, "[M44_NET_QUAL_STATS]"),
+            "rxwrap_line": net_rxwrap,
+            "rxwrap_parsed": rxwrap_parsed,
+            "stats_line": net_stats,
             "done_line": net_done,
             "endpoint_counters": ep_snap["counters"],
             "missing_nic_done_line": nonic_done,
