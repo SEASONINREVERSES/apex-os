@@ -265,7 +265,7 @@ BOOLEAN M44RunNetQual(void) {
                 m44_pump_rtl_rx(st, &wctx, rx_buf);
                 NTSTATUS rrc = NetSockRecvFrom(st, udp_sk, rbuf, (uint16_t)sizeof(rbuf),
                                                &rlen, &src_ip, &src_port);
-                if (NT_SUCCESS(rrc)) {
+                if (rrc == STATUS_SUCCESS) {
                     if (src_ip == M44_PEER_IP && src_port == M44_UDP_PEER_PORT &&
                         rlen == 19U && m44_mem_eq(rbuf, k_udp_ack, 19U)) {
                         match = TRUE;
@@ -319,7 +319,7 @@ BOOLEAN M44RunNetQual(void) {
                     uint16_t chunk = 0U;
                     NTSTATUS rrc = NetSockRecv(st, tcp_sk, rbuf + total_rx,
                                                (uint16_t)(sizeof(rbuf) - total_rx), &chunk);
-                    if (NT_SUCCESS(rrc)) {
+                    if (rrc == STATUS_SUCCESS) {
                         if (chunk == 0U) break;
                         total_rx = (uint16_t)(total_rx + chunk);
                     } else if (rrc == STATUS_CONNECTION_RESET) {
