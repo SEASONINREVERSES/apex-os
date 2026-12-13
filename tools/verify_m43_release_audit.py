@@ -37,7 +37,10 @@ PHYS_LIMIT = 0x00800000  # g_NextFreePhys in base/ntos/mm/amd64/vmm64.c (8.00 Mi
 REACTOS_PIN = "9425bc517909906e8299c99653e2558c618a48bd"
 LOGO_HASH_HEX = "0x9C3D7EE6U"
 SHA256_LINE_RE = re.compile(r"^([0-9a-fA-F]{64}) [ *](.+)$")
-ASSET_VER_RE = re.compile(r"^apex-os-v([0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9._-]+)?)-")
+ASSET_VER_RE = re.compile(
+    r"^apex-os-v([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.]+)*?)"
+    r"-(?:amd64|i386|disk-template|SHA256SUMS|source|src)(?:\.|$)"
+)
 
 SHELVED_EXFAT_FILES = (
     "drivers/fs/exfat.c",
@@ -197,12 +200,14 @@ def check_checksums_file(checksums_path: Path, expected_version: str) -> tuple[l
         if rel_name.startswith("/") or ".." in Path(rel_name).parts:
             errs.append(f"Unsafe artifact path in {checksums_path.name}: {rel_name!r}")
             continue
-        vm = ASSET_VER_RE.match(Path(rel_name).name)
-        if vm and vm.group(1) != exp:
-            errs.append(
-                f"Artifact filename version mismatch in {checksums_path.name}: "
-                f"{rel_name} (expected v{exp})"
-            )
+        fname = Path(rel_name).name
+        if fname.startswith("apex-os-v"):
+            vm = ASSET_VER_RE.match(fname)
+            if not vm or vm.group(1) != exp:
+                errs.append(
+                    f"Artifact filename version mismatch in {checksums_path.name}: "
+                    f"{rel_name} (expected v{exp})"
+                )
         target = base_dir / rel_name
         if not target.is_file():
             errs.append(f"Missing checksummed artifact: {rel_name}")
