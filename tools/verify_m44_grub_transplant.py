@@ -429,8 +429,11 @@ def evaluate_results(pos: dict, neg: dict) -> tuple[list[str], dict]:
 
     if pos_early is None:
         errors.append("Positive boot missing '[GRUB_APEX] early prefix=... root=... cmdpath=...'")
-    elif pos_early["root"] != "hd0,msdos2":
-        errors.append(f"Positive boot resolved unexpected root={pos_early['root']!r}, expected 'hd0,msdos2'")
+    else:
+        if pos_early["root"] != "hd0,msdos2":
+            errors.append(f"Positive boot resolved unexpected root={pos_early['root']!r}, expected 'hd0,msdos2'")
+        if pos_early["prefix"] != "(hd0,msdos2)/boot/grub":
+            errors.append(f"Positive boot resolved unexpected prefix={pos_early['prefix']!r}, expected '(hd0,msdos2)/boot/grub'")
 
     if "[GRUB_APEX] installed_cfg_loaded" not in pos_text:
         errors.append("Positive boot missing '[GRUB_APEX] installed_cfg_loaded'")
@@ -648,7 +651,7 @@ def main() -> int:
             "-no-reboot",
             "-qmp", f"unix:{neg_qmp},server=on,wait=off",
             "-drive", f"file={neg_img},format=raw,if=ide,index=0,media=disk,cache=writethrough",
-            "-drive", f"file={decoy_img},format=raw,if=ide,index=1,media=disk,readonly=on,cache=writethrough",
+            "-drive", f"file={decoy_img},format=raw,if=ide,index=1,media=disk,cache=writethrough",
             "-boot", "c",
             "-S",
         ]
@@ -690,6 +693,7 @@ def main() -> int:
         "decoy_sha256_before": decoy_sha_before,
         "decoy_sha256_after": decoy_sha_after,
         "decoy_unchanged": (decoy_sha_before == decoy_sha_after),
+        "decoy_readonly_note": "QEMU ide-hd rejects readonly=on on ATA hard disks; immutability verified by host SHA-256 before and after boot.",
     }
     summary["inputs"] = {
         "boot_bin_bytes": len(boot_bin),

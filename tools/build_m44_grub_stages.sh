@@ -127,18 +127,18 @@ cp "${MOD_DIR}/boot.img" "${GRUB_STAGE_DIR_2}/boot.img"
 "$MKIMAGE" \
     -O i386-pc \
     -d "$MOD_DIR" \
+    -m "$MEMDISK_TAR" \
     -p '(,msdos2)/boot/grub' \
     -c "$EARLY_RESCUE_CFG" \
-    -m "$MEMDISK_TAR" \
     -o "${GRUB_STAGE_DIR_1}/core.img" \
     "${MODULES[@]}"
 
 "$MKIMAGE" \
     -O i386-pc \
     -d "$MOD_DIR" \
+    -m "$MEMDISK_TAR" \
     -p '(,msdos2)/boot/grub' \
     -c "$EARLY_RESCUE_CFG" \
-    -m "$MEMDISK_TAR" \
     -o "${GRUB_STAGE_DIR_2}/core.img" \
     "${MODULES[@]}"
 
@@ -293,7 +293,7 @@ run_bios_setup "$REF_A" "$STAGE_DIR_1_EFF" "$STAGE_LOOP_1" "$STAGE_IMG_1" "${WOR
 run_bios_setup "$REF_B" "$STAGE_DIR_1_EFF" "$STAGE_LOOP_1" "$STAGE_IMG_1" "${WORK_DIR}/setup_ref_b.log"
 run_bios_setup "$REF_A2" "$STAGE_DIR_2_EFF" "$STAGE_LOOP_2" "$STAGE_IMG_2" "${WORK_DIR}/setup_ref_a2.log"
 mkdir -p "${OUT_DIR}/m44_grub_checkpoint1"
-cp "${WORK_DIR}/setup_ref_a.log" "${OUT_DIR}/m44_grub_checkpoint1/setup_ref_a.log"
+cp "${WORK_DIR}/setup_ref_a.log" "${OUT_DIR}/grub_bios_setup_ref_a.log"
 
 # Full 306,184,192-byte dual-canary byte-ownership audit + determinism check + extraction.
 python3 - \
