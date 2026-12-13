@@ -6,6 +6,8 @@ Clean-room MIT **AMD64** NT-inspired OS in C/ASM with PE32+ DLLs (`KERNEL32`/`MS
 
 ## Current Status & Versioning
 
+- **Active filesystems:** **FAT32** (runtime/user partition) and **ext2** (sole supported bootable root partition). Milestone 40 exFAT integration was shelved indefinitely and removed from the active tree on `2026-12-13` UTC (`2026-12-12` PST) per owner decision, in favor of integrating **ext3** at an undetermined future date.
+
 - **Latest verified CI baseline (`v0.4.1` — Milestone 30.1 Interactive Desktop Polish):** commit **`8853b08`** ([CI Run #94](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47659446191) / [job](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47659446191/job/146113366360) — **`31` passed, `2` skipped, `0` failed**; `3m 59s` job / `4m 4s` workflow; M30.1 step `23s`; `9` artifacts incl. `11.5 MB` `m30-release-bundle`). Untagged until published via `tools/publish_v041_release.sh`. See `docs/RELEASE_NOTES_v0.4.1.md` for verified SHA-256 digests.
 - **Active housekeeping (`M31` — Baseline, 3-Tier CI & Reuse Controls):** `VERSION` is intentionally held at **`0.4.1`** (zero `.c`/`.h`/`.S`/`Makefile` changes) pending confirmation of `v0.4.1` tagging before bumping to `0.4.2`. Adds `third_party/UPSTREAM_MANIFEST.json`, `tools/verify_m31_reuse_controls.py` (`8/8` negative self-tests, raising totals to **`190/190`**), `tools/fetch_reactos_pin.sh`, `.github/workflows/nightly.yml`, `.github/workflows/release-candidate.yml`, and the 9-area kernel infrastructure audit (`docs/M31_BASELINE_REPORT.md`, `docs/INFRA_INVENTORY_M31.md`).
 - **Preceding verified baselines:**

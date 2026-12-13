@@ -151,13 +151,20 @@ BOOLEAN M42RunKernelSelfTest(void) {
         BOOLEAN queue_ok = m42_test_filtered_queue(&inst);
         BOOLEAN at_disk = (queue_ok && inst.Page == APEX_GUI_PAGE_DISK_SELECT && !inst.TextOverflowed);
 
-        /* Verify Tab toggles ext2 <-> exFAT (Experimental) when gate=1 with no overflow */
+        /* Verify Tab cycles focus cleanly on ext2-only Disk Select with zero overflow */
         UserWmPostMessage(inst.Hwnd, APEX_WM_KEYDOWN, APEX_VK_TAB, 0);
         GuiInstallerProcessMessages(&inst);
-        BOOLEAN exfat_sel_ok = (inst.SelectedFs == APEX_INSTALL_FS_EXFAT && !inst.TextOverflowed);
+        BOOLEAN f1 = (inst.FocusControl == APEX_GUI_FOCUS_BACK && inst.SelectedFs == APEX_INSTALL_FS_EXT2 && !inst.TextOverflowed);
         UserWmPostMessage(inst.Hwnd, APEX_WM_KEYDOWN, APEX_VK_TAB, 0);
         GuiInstallerProcessMessages(&inst);
-        BOOLEAN exfat_blocked = (exfat_sel_ok && inst.SelectedFs == APEX_INSTALL_FS_EXT2 && !inst.TextOverflowed);
+        BOOLEAN f2 = (inst.FocusControl == APEX_GUI_FOCUS_NEXT && inst.SelectedFs == APEX_INSTALL_FS_EXT2 && !inst.TextOverflowed);
+        UserWmPostMessage(inst.Hwnd, APEX_WM_KEYDOWN, APEX_VK_TAB, 0);
+        GuiInstallerProcessMessages(&inst);
+        BOOLEAN f3 = (inst.FocusControl == APEX_GUI_FOCUS_CANCEL && inst.SelectedFs == APEX_INSTALL_FS_EXT2 && !inst.TextOverflowed);
+        UserWmPostMessage(inst.Hwnd, APEX_WM_KEYDOWN, APEX_VK_TAB, 0);
+        GuiInstallerProcessMessages(&inst);
+        BOOLEAN focus_cycle_ok = (f1 && f2 && f3 && inst.FocusControl == APEX_GUI_FOCUS_FS_EXT2 &&
+                                  inst.SelectedFs == APEX_INSTALL_FS_EXT2 && !inst.TextOverflowed);
 
         UserWmPostMessage(inst.Hwnd, APEX_WM_LBUTTONDOWN, 0,
                           m42_make_lparam(APEX_BTN_NEXT_X + 10, APEX_BTN_NEXT_Y + 10));
@@ -170,7 +177,7 @@ BOOLEAN M42RunKernelSelfTest(void) {
 
         UserWmPostMessage(inst.Hwnd, APEX_WM_KEYDOWN, APEX_VK_RETURN, 0);
         GuiInstallerProcessMessages(&inst);
-        if (at_disk && exfat_blocked && at_confirm && back_disk &&
+        if (at_disk && focus_cycle_ok && at_confirm && back_disk &&
             inst.Page == APEX_GUI_PAGE_CONFIRM_WIPE) {
             ok_nav = TRUE;
         }

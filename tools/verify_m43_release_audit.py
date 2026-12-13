@@ -4,10 +4,10 @@
 Verifies:
   M43-T01: Kernel ELF physical end < 0x00800000 (g_NextFreePhys floor), 0 KeUserModeCallback,
            and official Ape X installer logo checksum (0x9C3D7EE6).
-  M43-T02: Complete third-party provenance (ReactOS pin, Wine manifest tiers, Qt, exFAT
-           license gate consistency between UPSTREAM_MANIFEST.json & apex_exfat.h).
+  M43-T02: Complete third-party provenance (ReactOS pin, Wine manifest tiers, Qt, GNU GRUB)
+           and regression guard confirming shelved exFAT files/candidate remain absent.
   M43-T03: Release policy invariants (VERSION held at 0.4.1 until manual tag; M42/M43 docs).
-  M43-T04: 6/6 negative mutation self-tests (--self-test).
+  M43-T04: 7/7 negative mutation self-tests (--self-test).
 """
 
 import argparse
@@ -15,6 +15,7 @@ import json
 import re
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 PHYS_LIMIT = 0x00800000  # g_NextFreePhys in base/ntos/mm/amd64/vmm64.c (8.00 MiB)
@@ -48,39 +49,25 @@ def check_elf_phys_limit(readelf_text: str) -> list[str]:
     return errs
 
 
-def check_exfat_gate(manifest: dict, exfat_h_text: str) -> list[str]:
+SHELVED_EXFAT_FILES = (
+    "drivers/fs/exfat.c",
+    "drivers/fs/m40_selftest.c",
+    "public/include/apex_exfat.h",
+    "tools/host_m40test.c",
+)
+
+
+def check_exfat_removed(repo: Path, manifest: dict) -> list[str]:
     errs: list[str] = []
-    cands = manifest.get("candidates", [])
-    exf = None
-    for c in cands:
-        if c.get("id") == "exfat-spec-reference":
-            exf = c
-            break
-    if exf is None:
-        return ["Missing exfat-spec-reference entry in third_party/UPSTREAM_MANIFEST.json"]
-    if exf.get("imported", True) is not False:
-        errs.append("exfat-spec-reference must have imported=false")
-    lic_status = str(
-        exf.get("license_audit_status", "")
-        or exf.get("license_status", "")
-        or exf.get("license", "")
-    ).upper()
-    blob = json.dumps(exf).upper()
-    unresolved = ("UNRESOLVED" in lic_status) or ("UNRESOLVED" in blob)
-    blocked = lic_status in ("BLOCKED", "PENDING_EXACT_COMMIT_FILE_AUDIT")
-    m = re.search(r"#define\s+EXFAT_LICENSE_GATE_RESOLVED\s+(\d+)U?", exfat_h_text)
-    if not m:
-        errs.append("Missing EXFAT_LICENSE_GATE_RESOLVED macro in public/include/apex_exfat.h")
-    else:
-        val = int(m.group(1))
-        if (unresolved or blocked) and val != 0:
-            errs.append(
-                f"EXFAT_LICENSE_GATE_RESOLVED={val} while exfat-spec-reference is {lic_status or 'UNRESOLVED'}"
-            )
-        elif val != 0 and lic_status not in ("OWNER_RESOLVED", "VERIFIED"):
-            errs.append(
-                f"EXFAT_LICENSE_GATE_RESOLVED={val} requires OWNER_RESOLVED or VERIFIED status, got {lic_status!r}"
-            )
+    for rel in SHELVED_EXFAT_FILES:
+        if (repo / rel).exists():
+            errs.append(f"Shelved exFAT file must remain removed from active tree: {rel}")
+    for section in ("active_third_party", "candidates"):
+        for c in manifest.get(section, []):
+            if isinstance(c, dict) and c.get("id") == "exfat-spec-reference":
+                errs.append(
+                    f"exfat-spec-reference must remain removed from UPSTREAM_MANIFEST.json '{section}'"
+                )
     return errs
 
 
@@ -101,7 +88,7 @@ def check_logo_header(logo_h_text: str) -> list[str]:
 def check_third_party_licenses(licenses_text: str) -> list[str]:
     errs: list[str] = []
     low = licenses_text.lower()
-    for term in ("reactos", "wine", "qt", "exfat", "grub"):
+    for term in ("reactos", "wine", "qt", "grub"):
         if term not in low:
             errs.append(f"THIRD_PARTY_LICENSES.md missing provenance section for '{term}'")
     return errs
@@ -126,20 +113,15 @@ def audit_repo(repo: Path, elf_path: Path | None) -> tuple[list[str], dict]:
         errs.extend(check_version_str(ver_s))
 
     man_p = repo / "third_party/UPSTREAM_MANIFEST.json"
-    exf_p = repo / "public/include/apex_exfat.h"
     if not man_p.is_file():
         errs.append("Missing third_party/UPSTREAM_MANIFEST.json")
-    elif not exf_p.is_file():
-        errs.append("Missing public/include/apex_exfat.h")
     else:
         manifest = json.loads(man_p.read_text(encoding="utf-8"))
         pin = str(manifest.get("reactos_upstream_pin", "") or manifest.get("reactos_pin", ""))
         if pin != REACTOS_PIN and REACTOS_PIN not in json.dumps(manifest):
             errs.append(f"ReactOS upstream pin {REACTOS_PIN} not found in UPSTREAM_MANIFEST.json")
-        exf_txt = exf_p.read_text(encoding="utf-8")
-        errs.extend(check_exfat_gate(manifest, exf_txt))
-        gm = re.search(r"#define\s+EXFAT_LICENSE_GATE_RESOLVED\s+(\d+)U?", exf_txt)
-        info["exfat_gate"] = "RESOLVED_EXPERIMENTAL" if (gm and int(gm.group(1)) != 0) else "RO_UNRESOLVED"
+        errs.extend(check_exfat_removed(repo, manifest))
+        info["exfat"] = "SHELVED_REMOVED"
 
     lic_p = repo / "THIRD_PARTY_LICENSES.md"
     if not lic_p.is_file():
@@ -191,12 +173,16 @@ def run_self_test() -> int:
     else:
         sys.stderr.write("[M43_SELF_TEST] FAIL 1: did not reject kernel >= 0x00800000\n")
 
-    # 2. Negative: EXFAT_LICENSE_GATE_RESOLVED=1U while UNRESOLVED
-    bad_man = {"candidates": [{"id": "exfat-spec-reference", "imported": False, "license_status": "UNRESOLVED"}]}
-    if check_exfat_gate(bad_man, "#define EXFAT_LICENSE_GATE_RESOLVED 1U\n"):
-        passed += 1
-    else:
-        sys.stderr.write("[M43_SELF_TEST] FAIL 2: did not reject unresolved exFAT write gate=1\n")
+    # 2. Negative: resurrected shelved exFAT source file
+    with tempfile.TemporaryDirectory(prefix="apex_m43_st_") as td:
+        tmp_repo = Path(td)
+        resurrected = tmp_repo / "drivers/fs/exfat.c"
+        resurrected.parent.mkdir(parents=True, exist_ok=True)
+        resurrected.write_text("/* resurrected */\n", encoding="utf-8")
+        if check_exfat_removed(tmp_repo, {"active_third_party": [], "candidates": []}):
+            passed += 1
+        else:
+            sys.stderr.write("[M43_SELF_TEST] FAIL 2: did not reject resurrected drivers/fs/exfat.c\n")
 
     # 3. Negative: reintroduced KeUserModeCallback()
     if check_no_ke_user_callback({"base/ntos/test.c": "KeUserModeCallback(0, NULL, 0);\n"}):
@@ -210,11 +196,13 @@ def run_self_test() -> int:
     else:
         sys.stderr.write("[M43_SELF_TEST] FAIL 4: did not reject tampered logo hash\n")
 
-    # 5. Negative: missing exFAT provenance in THIRD_PARTY_LICENSES.md
-    if check_third_party_licenses("ReactOS Wine Qt only\n"):
-        passed += 1
-    else:
-        sys.stderr.write("[M43_SELF_TEST] FAIL 5: did not reject missing exFAT license notice\n")
+    # 5. Negative: resurrected exfat-spec-reference inside UPSTREAM_MANIFEST.json candidates
+    with tempfile.TemporaryDirectory(prefix="apex_m43_st_man_") as td:
+        bad_man = {"active_third_party": [], "candidates": [{"id": "exfat-spec-reference"}]}
+        if check_exfat_removed(Path(td), bad_man):
+            passed += 1
+        else:
+            sys.stderr.write("[M43_SELF_TEST] FAIL 5: did not reject resurrected exfat-spec-reference candidate\n")
 
     # 6. Negative: drifted VERSION
     if check_version_str("0.9.9\n"):
@@ -223,7 +211,7 @@ def run_self_test() -> int:
         sys.stderr.write("[M43_SELF_TEST] FAIL 6: did not reject drifted VERSION\n")
 
     # 7. Negative: missing GNU GRUB provenance in THIRD_PARTY_LICENSES.md
-    if check_third_party_licenses("ReactOS Wine Qt exFAT only\n"):
+    if check_third_party_licenses("ReactOS Wine Qt only\n"):
         passed += 1
     else:
         sys.stderr.write("[M43_SELF_TEST] FAIL 7: did not reject missing GNU GRUB license notice\n")
@@ -254,7 +242,7 @@ def main() -> int:
         return 1
     print(
         f"[M43_AUDIT] PASS (version={info.get('version')}, elf_phys_end={info.get('elf_phys_end')}, "
-        f"c_scanned={info.get('c_files_scanned')}, exfat_gate={info.get('exfat_gate', 'UNKNOWN')}, logo=0x9C3D7EE6, ke_cb=0)"
+        f"c_scanned={info.get('c_files_scanned')}, exfat={info.get('exfat', 'UNKNOWN')}, logo=0x9C3D7EE6, ke_cb=0)"
     )
     return 0
 

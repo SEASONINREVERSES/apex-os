@@ -21,9 +21,9 @@ Navigation guide for all project documentation in `docs/`, `third_party/`, and t
 - [`M38_MILESTONE_REPORT.md`](M38_MILESTONE_REPORT.md) — Formal M38 milestone report & `M38-T01`–`T10` verification matrix.
 - [`M39_QT_QUALIFICATION_DESIGN.md`](M39_QT_QUALIFICATION_DESIGN.md) — M39 Qt Widgets & `QWINDOWS.DLL` qualification design, honest scope report & upstream Qt 5.15 audit.
 - [`M39_MILESTONE_REPORT.md`](M39_MILESTONE_REPORT.md) — Formal M39 milestone report & `M39-T01`–`T08` verification matrix.
-- [`M40_EXFAT_DESIGN.md`](M40_EXFAT_DESIGN.md) — M40 exFAT volume support design, `M40.0` patent/license gate & `M40-T01`–`T12` matrix.
-- [`M40_MILESTONE_REPORT.md`](M40_MILESTONE_REPORT.md) — Formal M40 milestone report & `M40-T01`–`T12` verification status.
-- [`M41_INSTALLER_DESIGN.md`](M41_INSTALLER_DESIGN.md) — M41 installation engine, MBR/FAT32+ext2/exFAT layout, atomic boot & official `Ape X` logo asset.
+- [`M40_EXFAT_DESIGN.md`](M40_EXFAT_DESIGN.md) — *(Historical archive — exFAT shelved/removed `2026-12-13` UTC in favor of future `ext3`)* M40 exFAT volume support design.
+- [`M40_MILESTONE_REPORT.md`](M40_MILESTONE_REPORT.md) — *(Historical archive — exFAT shelved/removed `2026-12-13` UTC in favor of future `ext3`)* Formal M40 milestone report.
+- [`M41_INSTALLER_DESIGN.md`](M41_INSTALLER_DESIGN.md) — M41 installation engine, MBR/FAT32+ext2 layout (historical design also mentions subsequently shelved exFAT), atomic boot & official `Ape X` logo asset.
 - [`M41_MILESTONE_REPORT.md`](M41_MILESTONE_REPORT.md) — Formal M41 milestone report & `M41-T01`–`T10` verification status.
 - [`M42_GUI_INSTALLER_DESIGN.md`](M42_GUI_INSTALLER_DESIGN.md) — M42 graphical installer wizard, official `Ape X` logo framebuffer & integrated acceptance design.
 - [`M42_MILESTONE_REPORT.md`](M42_MILESTONE_REPORT.md) — Formal M42 milestone report & `M42-T01`–`T08` verification status.

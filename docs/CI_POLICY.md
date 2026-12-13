@@ -102,7 +102,7 @@ Every existing test has an assigned tier, execution reference, and recorded base
 | **M37 full-duplex AC'97 audio & PCM mixer verifier** | `tools/verify_qemu_log.sh --m37-self-test` | **Yes** | Standalone | **`6/6`** |
 | i386 PAE+NX log verifier | `tools/verify_qemu_log.sh --i386-self-test <log>` | Manual `workflow_dispatch` / freeze script | Log-fed | `4/4` |
 | i386 CPU fallback log verifier | `tools/verify_qemu_log.sh --i386-fallbacks-self-test <log>` | Manual `workflow_dispatch` / freeze script | Log-fed | `5/5` |
-| M40 exFAT Volume & Safety Gate (`--m40-self-test`) | `tools/verify_qemu_log.sh` | Fast Gate | M40 | `6/6` |
+| M40 exFAT Volume & Safety Gate *(shelved/removed `2026-12-13` UTC in favor of future `ext3`; replaced by `check_exfat_removed` in M43 audit)* | `tools/verify_m43_release_audit.py` | Fast Gate | M43 | *(removed)* |
 | M41 Installation Engine & Independent Boot (`--m41-self-test`) | `tools/verify_qemu_log.sh` | Fast Gate | M41 | `6/6` |
 | M42 Graphical Installer & Integrated Acceptance (`--m42-self-test`) | `tools/verify_qemu_log.sh` | Fast Gate | M42 | `6/6` |
 | M43 Hardening & Provenance Release Audit (`--self-test`) | `tools/verify_m43_release_audit.py` | Fast Gate + RC | M43 | `6/6` |

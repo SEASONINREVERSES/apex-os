@@ -12,6 +12,18 @@
 - Hardened same-thread recursion during `UNLOADING` in `vmm64.c`/`ldr.c` (`OwnerTid` check returns `STATUS_DLL_INIT_FAILED` immediately instead of spinning on `STATUS_PENDING`).
 - Reconciled `VERSION`, `docs/STATUS.md`, `README.md`, and `CHANGELOG.md`, and published `docs/ROADMAP_M18_M21.md` incorporating rootless `dosfstools`/`mtools` FAT32 CI inspection, dual-CR3/PFN-baseline M19 criteria, serial-synced QMP `screendump`/`send-key` Ring 3 `DispatchMessageW` M20 architecture, and unmodified `XXD.EXE` integration in M21.
 
+## [Unreleased] - M44 exFAT Removal / Shelving (2026-12-13 UTC)
+
+### Removed / Changed
+- Per project owner (JW) directive on `2026-12-12` PST (`2026-12-13` UTC), shelved exFAT integration indefinitely and removed it from the active project in favor of integrating `ext3` at an undetermined future date. Active filesystems are **FAT32** (runtime/user partition) and **ext2** (sole supported bootable root partition).
+- Deleted active exFAT implementation, header, and test files: `drivers/fs/exfat.c`, `drivers/fs/m40_selftest.c`, `public/include/apex_exfat.h`, and `tools/host_m40test.c` (zero i386 deletions).
+- Removed M40/exFAT wiring from `Makefile`, `base/ntos/init/main64.c`, `tools/verify_qemu_log.sh`, and `.github/workflows/ci.yml` (including the sole `exfatprogs` install step).
+- Restricted `public/include/apex_install.h` and `base/setup/install_engine.c` to `APEX_INSTALL_FS_EXT2` as the sole supported root filesystem; any `RootFsType != APEX_INSTALL_FS_EXT2` is rejected pre-write with `STATUS_NOT_SUPPORTED` and zero writes.
+- Updated `public/include/apex_gui_installer.h` and `base/setup/gui_installer.c` to remove the exFAT radio button and `*exFAT is Experimental` warning on Disk Select, keeping `ext2` cleanly displayed with Tab/arrow focus halo cycling (`ext2 -> Back -> Next -> Cancel -> ext2`), intact official Ape X logo (`0x9C3D7EE6U`), and verbatim completion text `Files & MBR checked (not boot-tested).`.
+- Synced `base/setup/m41_selftest.c` (`unsup_fs=OK`), `base/setup/m42_selftest.c`, `tools/host_m41test.c`, `tools/host_m42test.c`, and `tools/run_m44_qmp.py` (`03_disk_focus_back.png` replacing `03_disk_exfat_selected.png`, verifying Tab and arrow focus cycling on Disk Select).
+- Moved `exfat-spec-reference` out of `candidates` into `shelved_components` in `third_party/UPSTREAM_MANIFEST.json` (`12` active candidates remaining), dropped `OWNER_RESOLVED` from `VALID_AUDIT_STATES` in `tools/verify_m31_reuse_controls.py`, and replaced `check_exfat_gate` in `tools/verify_m43_release_audit.py` with the `check_exfat_removed` regression guard (`exfat=SHELVED_REMOVED`, `7/7` negative self-tests).
+- Updated active docs (`README.md`, `THIRD_PARTY_LICENSES.md`, `docs/STATUS.md`, `docs/ROADMAP.md`, `docs/FILESYSTEM_NAMESPACE_POLICY.md`, `docs/CI_POLICY.md`, `docs/DOCS_INDEX.md`) and prepended a single italic archive blockquote banner to historical milestone/design docs (`docs/M40_EXFAT_DESIGN.md`, `docs/M40_MILESTONE_REPORT.md`, `docs/M41_INSTALLER_DESIGN.md`, `docs/M41_MILESTONE_REPORT.md`, `docs/M42_GUI_INSTALLER_DESIGN.md`, `docs/M42_MILESTONE_REPORT.md`, `docs/M43_HARDENING_PROVENANCE_REPORT.md`) with bodies preserved verbatim.
+
 ## [Unreleased] - M44 exFAT Gate Resolution (Experimental)
 
 ### Changed

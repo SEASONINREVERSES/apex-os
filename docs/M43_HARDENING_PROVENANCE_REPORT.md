@@ -1,3 +1,5 @@
+> *Historical archive note (2026-12-13 UTC): exFAT integration was subsequently shelved indefinitely and removed from the active tree in favor of future ext3 per owner decision. This historical milestone record is preserved verbatim.*
+
 # Milestone 43 (`0.5.0`): Hardening, Provenance & Exact-Media Qualification Report
 
 **Status:** Implemented and locally verified (pending live GitHub Actions Fast Gate + Release Candidate CI runs on `main`).

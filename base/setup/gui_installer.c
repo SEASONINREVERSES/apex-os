@@ -10,7 +10,7 @@
  *   - Synchronous PresentCb hook called at the end of every GuiInstallerRender.
  *   - Truthful failure status messages (no false rollback or bootable claims).
  *   - Zero-write cancel lock & duplicate-install prevention.
- *   - exFAT disabled while EXFAT_LICENSE_GATE_RESOLVED == 0U; when 1U, labeled Experimental.
+ *   - ext2 is the sole supported bootable root filesystem.
  *   - Readable wrapped bitmap-font text with overflow detection.
  *   - Unmistakable keyboard focus halo & non-destructive per-HWND PeekMessage.
  * ============================================================================ */
@@ -103,19 +103,14 @@ static BOOLEAN gui_hit(int32_t x, int32_t y, int32_t rx, int32_t ry, int32_t rw,
     return (x >= rx && x < rx + rw && y >= ry && y < ry + rh) ? TRUE : FALSE;
 }
 
-static BOOLEAN gui_exfat_allowed(const APEX_GUI_INSTALLER *ctx) {
-    if (!ctx) return FALSE;
-    return (EXFAT_LICENSE_GATE_RESOLVED != 0U ||
-            (ctx->ExtraFlags & APEX_INSTALL_FLAG_EXFAT_QUAL) != 0U) ? TRUE : FALSE;
-}
-
 static BOOLEAN gui_target_modified(const APEX_GUI_INSTALLER *ctx) {
     if (!ctx) return FALSE;
     return (ctx->InstallRes.TargetModified || ctx->InstallCompleted) ? TRUE : FALSE;
 }
 
 static const char *gui_fs_name(uint32_t fs_type) {
-    return (fs_type == APEX_INSTALL_FS_EXFAT) ? "exFAT (Exp)" : "ext2";
+    (void)fs_type;
+    return "ext2";
 }
 
 static const char *gui_stage_label(APEX_INSTALL_STAGE stage) {
@@ -171,8 +166,7 @@ static void gui_set_default_focus(APEX_GUI_INSTALLER *ctx) {
             ctx->FocusControl = APEX_GUI_FOCUS_NEXT;
             break;
         case APEX_GUI_PAGE_DISK_SELECT:
-            ctx->FocusControl = (ctx->SelectedFs == APEX_INSTALL_FS_EXFAT && gui_exfat_allowed(ctx))
-                                ? APEX_GUI_FOCUS_FS_EXFAT : APEX_GUI_FOCUS_FS_EXT2;
+            ctx->FocusControl = APEX_GUI_FOCUS_FS_EXT2;
             break;
         case APEX_GUI_PAGE_CONFIRM_WIPE:
             ctx->FocusControl = ctx->ConfirmedWipe ? APEX_GUI_FOCUS_NEXT : APEX_GUI_FOCUS_CHK_WIPE;
@@ -200,9 +194,6 @@ static void gui_cycle_focus(APEX_GUI_INSTALLER *ctx, int32_t dir) {
             break;
         case APEX_GUI_PAGE_DISK_SELECT:
             order[count++] = APEX_GUI_FOCUS_FS_EXT2;
-            if (gui_exfat_allowed(ctx)) {
-                order[count++] = APEX_GUI_FOCUS_FS_EXFAT;
-            }
             order[count++] = APEX_GUI_FOCUS_BACK;
             order[count++] = APEX_GUI_FOCUS_NEXT;
             order[count++] = APEX_GUI_FOCUS_CANCEL;
@@ -406,12 +397,12 @@ static NTSTATUS gui_execute_install(APEX_GUI_INSTALLER *ctx) {
         (void)GuiInstallerRender(ctx);
         return STATUS_ACCESS_DENIED;
     }
-    if (ctx->SelectedFs == APEX_INSTALL_FS_EXFAT && !gui_exfat_allowed(ctx)) {
+    if (ctx->SelectedFs != APEX_INSTALL_FS_EXT2) {
         gui_str_copy(ctx->StatusText, sizeof(ctx->StatusText),
-                     "exFAT install disabled (read-only gate active).");
-        ctx->LastStatus = STATUS_MEDIA_WRITE_PROTECTED;
+                     "Unsupported root filesystem (only ext2 is supported).");
+        ctx->LastStatus = STATUS_NOT_SUPPORTED;
         (void)GuiInstallerRender(ctx);
-        return STATUS_MEDIA_WRITE_PROTECTED;
+        return STATUS_NOT_SUPPORTED;
     }
 
     ctx->InstallInProgress  = TRUE;
@@ -746,7 +737,6 @@ NTSTATUS GuiInstallerRender(APEX_GUI_INSTALLER *ctx) {
                                "Tab: focus  Enter: Next\nEsc: Cancel (zero writes)",
                                ApexFontUiRegular, GUI_COL_TEXT_DIM);
     } else if (ctx->Page == APEX_GUI_PAGE_DISK_SELECT) {
-        BOOLEAN exfat_ok = gui_exfat_allowed(ctx);
         int32_t y = 39;
         line_buf[0] = '\0';
         gui_str_append(line_buf, sizeof(line_buf), "Disk: ");
@@ -762,12 +752,8 @@ NTSTATUS GuiInstallerRender(APEX_GUI_INSTALLER *ctx) {
                                  GUI_BODY_X0, 75, "Filesystem:",
                                  ApexFontUiBold, GUI_COL_TEXT_BODY);
 
-        BOOLEAN ext2_sel  = (ctx->SelectedFs == APEX_INSTALL_FS_EXT2) ? TRUE : FALSE;
-        BOOLEAN exfat_sel = (exfat_ok && ctx->SelectedFs == APEX_INSTALL_FS_EXFAT) ? TRUE : FALSE;
-        uint32_t c_ext2   = ext2_sel ? GUI_COL_ACCENT : GUI_COL_BTN_IDLE;
-        uint32_t c_exfat  = !exfat_ok ? GUI_COL_DISABLED : (exfat_sel ? GUI_COL_ACCENT : GUI_COL_BTN_IDLE);
-        uint32_t f_exfat  = exfat_ok ? (exfat_sel ? GUI_COL_WHITE : GUI_COL_BORDER) : GUI_COL_DISABLED_BDR;
-        uint32_t t_exfat  = exfat_ok ? GUI_COL_WHITE : GUI_COL_DISABLED_TXT;
+        BOOLEAN ext2_sel = (ctx->SelectedFs == APEX_INSTALL_FS_EXT2) ? TRUE : FALSE;
+        uint32_t c_ext2  = ext2_sel ? GUI_COL_ACCENT : GUI_COL_BTN_IDLE;
 
         gui_fill_box(s, APEX_OPT_EXT2_X, APEX_OPT_EXT2_Y, APEX_OPT_EXT2_W, APEX_OPT_EXT2_H, c_ext2);
         gui_draw_frame(s, APEX_OPT_EXT2_X, APEX_OPT_EXT2_Y, APEX_OPT_EXT2_W, APEX_OPT_EXT2_H,
@@ -780,36 +766,16 @@ NTSTATUS GuiInstallerRender(APEX_GUI_INSTALLER *ctx) {
                                ext2_sel ? ApexFontUiBold : ApexFontUiRegular,
                                GUI_COL_WHITE, FALSE);
 
-        gui_fill_box(s, APEX_OPT_EXFAT_X, APEX_OPT_EXFAT_Y, APEX_OPT_EXFAT_W, APEX_OPT_EXFAT_H, c_exfat);
-        if (exfat_ok) {
-            gui_draw_frame(s, APEX_OPT_EXFAT_X, APEX_OPT_EXFAT_Y, APEX_OPT_EXFAT_W, APEX_OPT_EXFAT_H, f_exfat);
-            if (ctx->FocusControl == APEX_GUI_FOCUS_FS_EXFAT) {
-                gui_draw_focus_ring(s, APEX_OPT_EXFAT_X, APEX_OPT_EXFAT_Y, APEX_OPT_EXFAT_W, APEX_OPT_EXFAT_H);
-            }
-        } else {
-            gui_draw_dashed_frame(s, APEX_OPT_EXFAT_X, APEX_OPT_EXFAT_Y, APEX_OPT_EXFAT_W, APEX_OPT_EXFAT_H, f_exfat);
-        }
-        gui_draw_text_centered(ctx, APEX_OPT_EXFAT_X, APEX_OPT_EXFAT_Y, APEX_OPT_EXFAT_W, APEX_OPT_EXFAT_H,
-                               exfat_ok ? (exfat_sel ? "(*) exFAT*" : "( ) exFAT*") : "exFAT (RO)",
-                               exfat_sel ? ApexFontUiBold : ApexFontUiRegular,
-                               t_exfat, exfat_ok ? FALSE : TRUE);
-
-        const char *note = ctx->StatusText;
-        uint32_t note_col = GUI_COL_TEXT_DIM;
-        if (ctx->LastStatus == STATUS_MEDIA_WRITE_PROTECTED) {
-            note_col = GUI_COL_TEXT_WARN;
-        } else if (!exfat_ok) {
-            note = "exFAT is read-only and disabled for install.";
-        } else if (exfat_sel) {
-            note_col = GUI_COL_TEXT_WARN;
-            note = "*exFAT is Experimental (not stable; boot uses ext2).";
-        } else {
-            note = "ext2 is default. *exFAT is Experimental.";
-        }
+        const char *note = (ctx->LastStatus == STATUS_NOT_SUPPORTED)
+                           ? ctx->StatusText
+                           : "ext2 is the sole supported root filesystem.";
+        uint32_t note_col = (ctx->LastStatus == STATUS_NOT_SUPPORTED)
+                            ? GUI_COL_TEXT_WARN
+                            : GUI_COL_TEXT_DIM;
         (void)gui_draw_wrapped(ctx, GUI_BODY_X0, 127, GUI_BODY_W, 169, 15,
                                note, ApexFontUiRegular, note_col);
         (void)gui_draw_text_clip(ctx, GUI_BODY_X0, 170, GUI_BODY_X1, GUI_BODY_Y1,
-                                 GUI_BODY_X0, 171, "Arrows: focus  Enter: Next",
+                                 GUI_BODY_X0, 171, "Tab/Arrows: focus  Enter: Next",
                                  ApexFontUiRegular, GUI_COL_TEXT_DIM);
     } else if (ctx->Page == APEX_GUI_PAGE_CONFIRM_WIPE) {
         int32_t y = 39;
@@ -1051,23 +1017,7 @@ NTSTATUS GuiInstallerHandleKey(APEX_GUI_INSTALLER *ctx, uint32_t vk) {
     }
 
     if (vk == APEX_VK_TAB) {
-        if (ctx->Page == APEX_GUI_PAGE_DISK_SELECT) {
-            if (gui_exfat_allowed(ctx)) {
-                ctx->SelectedFs = (ctx->SelectedFs == APEX_INSTALL_FS_EXT2)
-                                  ? APEX_INSTALL_FS_EXFAT : APEX_INSTALL_FS_EXT2;
-                ctx->FocusControl = (ctx->SelectedFs == APEX_INSTALL_FS_EXFAT)
-                                    ? APEX_GUI_FOCUS_FS_EXFAT : APEX_GUI_FOCUS_FS_EXT2;
-                ctx->LastStatus = STATUS_SUCCESS;
-            } else {
-                ctx->SelectedFs   = APEX_INSTALL_FS_EXT2;
-                ctx->FocusControl = APEX_GUI_FOCUS_FS_EXT2;
-                ctx->LastStatus   = STATUS_MEDIA_WRITE_PROTECTED;
-                gui_str_copy(ctx->StatusText, sizeof(ctx->StatusText),
-                             "exFAT install disabled (read-only gate active).");
-            }
-        } else {
-            gui_cycle_focus(ctx, 1);
-        }
+        gui_cycle_focus(ctx, 1);
         return GuiInstallerRender(ctx);
     }
 
@@ -1091,11 +1041,6 @@ NTSTATUS GuiInstallerHandleKey(APEX_GUI_INSTALLER *ctx, uint32_t vk) {
         if (ctx->Page == APEX_GUI_PAGE_DISK_SELECT) {
             if (ctx->FocusControl == APEX_GUI_FOCUS_FS_EXT2) {
                 ctx->SelectedFs = APEX_INSTALL_FS_EXT2;
-                ctx->LastStatus = STATUS_SUCCESS;
-                return GuiInstallerRender(ctx);
-            }
-            if (ctx->FocusControl == APEX_GUI_FOCUS_FS_EXFAT && gui_exfat_allowed(ctx)) {
-                ctx->SelectedFs = APEX_INSTALL_FS_EXFAT;
                 ctx->LastStatus = STATUS_SUCCESS;
                 return GuiInstallerRender(ctx);
             }
@@ -1140,20 +1085,7 @@ NTSTATUS GuiInstallerHandleClick(APEX_GUI_INSTALLER *ctx, int32_t x, int32_t y) 
             ctx->LastStatus   = STATUS_SUCCESS;
             return GuiInstallerRender(ctx);
         }
-        if (gui_hit(x, y, APEX_OPT_EXFAT_X, APEX_OPT_EXFAT_Y, APEX_OPT_EXFAT_W, APEX_OPT_EXFAT_H)) {
-            if (gui_exfat_allowed(ctx)) {
-                ctx->SelectedFs   = APEX_INSTALL_FS_EXFAT;
-                ctx->FocusControl = APEX_GUI_FOCUS_FS_EXFAT;
-                ctx->LastStatus   = STATUS_SUCCESS;
-            } else {
-                ctx->SelectedFs   = APEX_INSTALL_FS_EXT2;
-                ctx->FocusControl = APEX_GUI_FOCUS_FS_EXT2;
-                ctx->LastStatus   = STATUS_MEDIA_WRITE_PROTECTED;
-                gui_str_copy(ctx->StatusText, sizeof(ctx->StatusText),
-                             "exFAT install disabled (read-only gate active).");
-            }
-            return GuiInstallerRender(ctx);
-        }
+
     }
 
     if (ctx->Page == APEX_GUI_PAGE_CONFIRM_WIPE) {

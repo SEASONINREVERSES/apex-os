@@ -14,7 +14,7 @@
  *   - All 10 fault injection cases, incl. Stage 1a..1d MbrInvalidated semantics,
  *     Stage 5 read-only barrier (0 executable-MBR writes), Stage 6a/6b unknown,
  *     and Stage 6c MBR activation read-back bit-flip (0 cleanup writes)
- *   - External fsck.fat -n -v, e2fsck -fn, fsck.exfat -n (when installed)
+ *   - External fsck.fat -n -v, e2fsck -fn (when installed)
  *   - Byte-exact pool leak tracking (compatible with ASan+UBSan)
  * ============================================================================ */
 
@@ -249,7 +249,7 @@ static int has_tool(const char *cmd) {
     return (rc != -1 && WIFEXITED(rc) && WEXITSTATUS(rc) == 0);
 }
 
-/* Extract a partition window sparsely into a temp file for e2fsck/fsck.fat/fsck.exfat */
+/* Extract a partition window sparsely into a temp file for e2fsck/fsck.fat */
 static int extract_sparse_part(int src_fd, uint64_t start_lba, uint64_t sectors, char out_path[256]) {
     snprintf(out_path, 256, "/tmp/apex_m41_part_XXXXXX");
     int dfd = mkstemp(out_path);
@@ -363,7 +363,6 @@ static void stream_free_cb(void *vctx, APEX_INSTALL_ASSET_KIND kind, const void 
 int main(void) {
     int have_e2fsck    = has_tool("e2fsck");
     int have_fsck_fat  = has_tool("fsck.fat");
-    int have_fsck_exf  = has_tool("fsck.exfat");
 
     /* Full-scale synthetic release-sized payloads */
     const uint32_t krnl_sz = 608U * 1024U; /* 622,592 B (> 512 KiB; hits ext2 single-indirect blocks) */
@@ -754,26 +753,18 @@ int main(void) {
           "F10: Stage 6c MBR read-back flip -> FAIL_VERIFY, 0 cleanup writes");
     sd_close(&sd);
 
-    /* T11: Experimental exFAT non-boot Partition 2 install (292 MiB) */
+    /* T11: Unsupported RootFsType != APEX_INSTALL_FS_EXT2 refused pre-write with 0 writes */
     sd_open(&sd, &dev, APEX_INSTALL_MIN_SECTORS);
     {
-        APEX_INSTALL_SPEC sexf = base_spec;
-        sexf.RootFsType = APEX_INSTALL_FS_EXFAT;
-        st = InstallRun(&dev, &sexf, &res);
-        if (EXFAT_LICENSE_GATE_RESOLVED != 0U) {
-            check(NT_SUCCESS(st) && NT_SUCCESS(InstallVerifyBootTarget(&dev, &bchk)) &&
-                  bchk.RootFsType == APEX_INSTALL_FS_EXFAT &&
-                  !bchk.BootPartActive && !bchk.GrubCfgVerified && res.FilesDeployed == 14U,
-                  "exFAT Experimental non-boot Part 2 install & verify pass");
-            if (have_fsck_exf) {
-                char p2_path[256];
-                check(extract_sparse_part(sd.Fd, APEX_ROOT_PART_START_LBA, res.RootPartSectors, p2_path),
-                      "extract Part 2 exFAT");
-                check(run_fsck_cmd("fsck.exfat -n '%s' >/dev/null 2>&1", p2_path), "fsck.exfat -n PASS");
-                unlink(p2_path);
-            }
-        } else {
-            check(st == STATUS_MEDIA_WRITE_PROTECTED && dev.WriteOps == 0ULL, "exFAT blocked when gate=0");
+        uint32_t bad_fs[3] = { 0U, 2U, 99U };
+        for (size_t i = 0; i < 3; ++i) {
+            APEX_INSTALL_SPEC sbad = base_spec;
+            sbad.RootFsType = bad_fs[i];
+            st = InstallRun(&dev, &sbad, &res);
+            check(st == STATUS_NOT_SUPPORTED &&
+                  res.FailureKind == APEX_INSTALL_FAIL_BEFORE_WRITES &&
+                  !res.TargetModified && dev.WriteOps == 0ULL,
+                  "unsupported RootFsType refused pre-write with STATUS_NOT_SUPPORTED and 0 writes");
         }
     }
     sd_close(&sd);
@@ -785,11 +776,10 @@ int main(void) {
     check(g_active_bytes == 0 && g_active_allocs == 0, "zero leaked pool bytes & allocations");
 
     if (g_fail == 0) {
-        printf("[HOST_M41TEST] PASS (%d/%d checks, e2fsck=%s fsck_fat=%s fsck_exfat=%s, 0 leaked bytes)\n",
+        printf("[HOST_M41TEST] PASS (%d/%d checks, e2fsck=%s fsck_fat=%s, 0 leaked bytes)\n",
                g_pass, g_pass,
                have_e2fsck ? "YES" : "SKIP",
-               have_fsck_fat ? "YES" : "SKIP",
-               have_fsck_exf ? "YES" : "SKIP");
+               have_fsck_fat ? "YES" : "SKIP");
         return 0;
     }
     fprintf(stderr, "[HOST_M41TEST] FAIL (%d passed, %d failed, leaked=%zu B)\n",

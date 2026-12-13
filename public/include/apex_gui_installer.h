@@ -19,8 +19,7 @@
  *   - Synchronous presentation callback (PresentCb) on every render pass.
  *   - Truthful pre-write vs post-write vs pre-activate/6c verify failure states.
  *   - Zero-write cancellation lock & duplicate-install prevention.
- *   - exFAT disabled while EXFAT_LICENSE_GATE_RESOLVED == 0U; when 1U, labeled
- *     Experimental (not boot-qualified; ext2 remains default).
+ *   - ext2 is the sole supported bootable root filesystem.
  *   - Readable bitmap-font text with word wrapping and overflow detection.
  *   - Keyboard focus indicator & non-destructive per-HWND message routing.
  * ============================================================================ */
@@ -64,11 +63,6 @@
 #define APEX_OPT_EXT2_W       98
 #define APEX_OPT_EXT2_H       26
 
-#define APEX_OPT_EXFAT_X      280
-#define APEX_OPT_EXFAT_Y      94
-#define APEX_OPT_EXFAT_W      100
-#define APEX_OPT_EXFAT_H      26
-
 /* Mode flags for kernel interactive QEMU launcher (M44-06 / M44-04) */
 #define M44_INST_MODE_HOLD_PROGRESS 0x00000001U
 #define M44_INST_MODE_NO_PAYLOAD    0x00000002U
@@ -86,7 +80,6 @@ typedef enum _APEX_GUI_INST_PAGE {
 typedef enum _APEX_GUI_FOCUS_ID {
     APEX_GUI_FOCUS_NONE = 0,
     APEX_GUI_FOCUS_FS_EXT2 = 1,
-    APEX_GUI_FOCUS_FS_EXFAT = 2,
     APEX_GUI_FOCUS_CHK_WIPE = 3,
     APEX_GUI_FOCUS_BACK = 4,
     APEX_GUI_FOCUS_NEXT = 5,
@@ -125,8 +118,8 @@ struct _APEX_GUI_INSTALLER {
     APEX_GUI_FOCUS_ID                FocusControl;
     APEX_INSTALL_STAGE               CurrentStage;
     uint32_t                         StageCallbackCount;
-    uint32_t                         SelectedFs;      /* APEX_INSTALL_FS_EXT2 or APEX_INSTALL_FS_EXFAT */
-    uint32_t                         ExtraFlags;      /* e.g. APEX_INSTALL_FLAG_EXFAT_QUAL */
+    uint32_t                         SelectedFs;      /* APEX_INSTALL_FS_EXT2 (sole supported root fs) */
+    uint32_t                         ExtraFlags;      /* Reserved install flags */
     BOOLEAN                          ConfirmedWipe;
     BOOLEAN                          Cancelled;
     BOOLEAN                          InstallInProgress;

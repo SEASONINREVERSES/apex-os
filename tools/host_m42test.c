@@ -3,7 +3,7 @@
  * Uses real POSIX sparse ftruncate() 292 MiB (598,016 sec) backing files:
  *   - Explicit kernel ELF, 440 B GRUB boot, 333,824 B GRUB core, & 10 runtime
  *     file binding (no stub fallback; missing payload refused with 0 writes)
- *   - exFAT selectable & labeled Experimental when EXFAT_LICENSE_GATE_RESOLVED=1
+ *   - ext2 displayed as sole supported bootable root filesystem
  *   - Zero-write Escape cancel lock & duplicate-install prevention
  *   - Non-destructive filtered sibling HWND queue isolation
  *   - Monotonic 8-stage progress callbacks (0..7) & synchronous PresentCb count
@@ -11,7 +11,7 @@
  *     Stage 5 pre-activate, Stage 6a/6b 89-char activate, and Stage 6c 82-char
  *     MBR read-back failure (0 cleanup writes)
  *   - Official Ape X logo pixels in M33 GDI framebuffer (0x9C3D7EE6)
- *   - External fsck.fat -n -v, e2fsck -fn, fsck.exfat -n (when installed)
+ *   - External fsck.fat -n -v, e2fsck -fn (when installed)
  *   - 0-leak tracked host pool accounting (compatible with ASan+UBSan)
  * ============================================================================ */
 
@@ -30,7 +30,6 @@
 #include "apex_mm.h"
 #include "apex_drv.h"
 #include "apex_ext2.h"
-#include "apex_exfat.h"
 #include "apex_gdi_user.h"
 #include "apex_installer_logo.h"
 #include "apex_install.h"
@@ -237,7 +236,6 @@ static int run_cmd_ok(const char *fmt, const char *path) {
 int main(void) {
     int have_e2fsck   = has_tool("e2fsck");
     int have_fsck_fat = has_tool("fsck.fat");
-    int have_fsck_exf = has_tool("fsck.exfat");
 
     const uint32_t krnl_sz = 540U * 1024U;
     uint8_t *krnl = (uint8_t *)calloc(1, krnl_sz);
@@ -307,16 +305,23 @@ int main(void) {
     check(NT_SUCCESS(GuiInstallerHandleKey(&inst, APEX_VK_BACK)) && inst.Page == APEX_GUI_PAGE_DISK_SELECT,
           "CONFIRM_WIPE -> Back -> DISK_SELECT");
 
-    /* Toggle ext2 <-> exFAT (Experimental) when gate=1 */
-    check(inst.SelectedFs == APEX_INSTALL_FS_EXT2, "ext2 is default filesystem");
+    /* Verify Tab and Arrow focus cycling on ext2-only Disk Select (0 overflow) */
+    check(inst.SelectedFs == APEX_INSTALL_FS_EXT2 && inst.FocusControl == APEX_GUI_FOCUS_FS_EXT2,
+          "ext2 is sole supported default filesystem with initial focus");
     (void)GuiInstallerHandleKey(&inst, APEX_VK_TAB);
-    if (EXFAT_LICENSE_GATE_RESOLVED != 0U) {
-        check(inst.SelectedFs == APEX_INSTALL_FS_EXFAT && !inst.TextOverflowed,
-              "exFAT (Experimental) selectable with 0 overflow");
-        (void)GuiInstallerHandleKey(&inst, APEX_VK_TAB);
-        check(inst.SelectedFs == APEX_INSTALL_FS_EXT2 && !inst.TextOverflowed,
-              "Tab returns to ext2");
-    }
+    check(inst.FocusControl == APEX_GUI_FOCUS_BACK && inst.SelectedFs == APEX_INSTALL_FS_EXT2 && !inst.TextOverflowed,
+          "Tab advances focus ext2 -> Back with 0 overflow");
+    (void)GuiInstallerHandleKey(&inst, APEX_VK_TAB);
+    check(inst.FocusControl == APEX_GUI_FOCUS_NEXT && !inst.TextOverflowed, "Tab advances focus Back -> Next");
+    (void)GuiInstallerHandleKey(&inst, APEX_VK_TAB);
+    check(inst.FocusControl == APEX_GUI_FOCUS_CANCEL && !inst.TextOverflowed, "Tab advances focus Next -> Cancel");
+    (void)GuiInstallerHandleKey(&inst, APEX_VK_TAB);
+    check(inst.FocusControl == APEX_GUI_FOCUS_FS_EXT2 && inst.SelectedFs == APEX_INSTALL_FS_EXT2 && !inst.TextOverflowed,
+          "Tab wraps focus Cancel -> ext2");
+    (void)GuiInstallerHandleKey(&inst, APEX_VK_RIGHT);
+    check(inst.FocusControl == APEX_GUI_FOCUS_BACK && !inst.TextOverflowed, "Right arrow advances focus ext2 -> Back");
+    (void)GuiInstallerHandleKey(&inst, APEX_VK_LEFT);
+    check(inst.FocusControl == APEX_GUI_FOCUS_FS_EXT2 && !inst.TextOverflowed, "Left arrow returns focus Back -> ext2");
 
     /* Sibling HWND filtered queue isolation */
     ULONG sib = UserWmCreateWindow(0U, "Sibling", APEX_WS_VISIBLE, 0, 0, 32, 32, 0U);
@@ -435,28 +440,20 @@ int main(void) {
     GuiInstallerDestroy(&inst);
     hs_close(&sp);
 
-    /* 6. Optional exFAT (Experimental) non-boot GUI install */
-    if (EXFAT_LICENSE_GATE_RESOLVED != 0U) {
+    /* 6. Unsupported RootFsType forced in GUI state is refused pre-write with 0 writes */
+    {
         hs_open(&sp, &dev, APEX_INSTALL_MIN_SECTORS);
-        GuiInstallerCreate(&inst, &dev, "APEX-EXF");
+        GuiInstallerCreate(&inst, &dev, "APEX-BADFS");
         GuiInstallerSetPayload(&inst, krnl, krnl_sz, krnl_fnv);
         GuiInstallerSetBootAssets(&inst, gboot, APEX_GRUB_BOOT_BYTES, 0U,
                                   gcore, gcore_sz, 0U, rt_files, APEX_INSTALL_RUNTIME_COUNT);
         GuiInstallerHandleKey(&inst, APEX_VK_RETURN);
-        GuiInstallerHandleKey(&inst, APEX_VK_TAB);
         GuiInstallerHandleKey(&inst, APEX_VK_RETURN);
         GuiInstallerHandleKey(&inst, APEX_VK_SPACE);
-        check(NT_SUCCESS(GuiInstallerHandleKey(&inst, APEX_VK_RETURN)) &&
-              inst.Page == APEX_GUI_PAGE_COMPLETE &&
-              inst.BootCheck.RootFsType == APEX_INSTALL_FS_EXFAT &&
-              !inst.BootCheck.BootPartActive && !inst.TextOverflowed,
-              "GUI exFAT (Experimental) non-boot install completes with 0 overflow");
-        if (have_fsck_exf) {
-            char p2[256];
-            extract_sparse_part(sp.Fd, APEX_ROOT_PART_START_LBA, inst.InstallRes.RootPartSectors, p2);
-            check(run_cmd_ok("fsck.exfat -n '%s' >/dev/null 2>&1", p2), "GUI Part 2 fsck.exfat PASS");
-            unlink(p2);
-        }
+        inst.SelectedFs = 2U;
+        check(GuiInstallerHandleKey(&inst, APEX_VK_RETURN) == STATUS_NOT_SUPPORTED &&
+              dev.WriteOps == 0ULL && !inst.InstallCompleted && !inst.TextOverflowed,
+              "GUI refuses unsupported RootFsType pre-write with STATUS_NOT_SUPPORTED, 0 writes, 0 overflow");
         GuiInstallerDestroy(&inst);
         hs_close(&sp);
     }
@@ -468,11 +465,10 @@ int main(void) {
           "zero leaked pool bytes and matched alloc/free counts");
 
     if (g_fail == 0) {
-        printf("[HOST_M42TEST] PASS (%d/%d checks, e2fsck=%s fsck_fat=%s fsck_exfat=%s, 0 leaked bytes)\n",
+        printf("[HOST_M42TEST] PASS (%d/%d checks, e2fsck=%s fsck_fat=%s, 0 leaked bytes)\n",
                g_pass, g_pass,
                have_e2fsck ? "YES" : "SKIP",
-               have_fsck_fat ? "YES" : "SKIP",
-               have_fsck_exf ? "YES" : "SKIP");
+               have_fsck_fat ? "YES" : "SKIP");
         return 0;
     }
     fprintf(stderr, "[HOST_M42TEST] FAIL (%d passed, %d failed, leaked=%llu B)\n",

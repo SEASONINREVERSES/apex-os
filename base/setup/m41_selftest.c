@@ -4,7 +4,7 @@
  * Runs during APEX_BOOT_TEST regression boot and via 'm41-test' serial command.
  * Emits:
  *   [M41_SPARSE_MOCK] ...
- *   [M41_INSTALL_PASS] probe=OK mbr=OK bootcfg=OK ext2=OK exfat_opt=OK boot_indep=OK fault=OK reinstall=OK logo=OK leaks=0
+ *   [M41_INSTALL_PASS] probe=OK mbr=OK bootcfg=OK ext2=OK unsup_fs=OK boot_indep=OK fault=OK reinstall=OK logo=OK leaks=0
  *
  * Per Task D Design Rev 2 & Sol Condition #1:
  *   - Replaces the old 1 MiB dense RAM disk with a 512 x 528 B = 264.0 KiB
@@ -302,9 +302,9 @@ BOOLEAN M41RunKernelSelfTest(void) {
 
     BOOLEAN ok_sparse = m41_test_sparse_contracts();
     BOOLEAN ok_probe = FALSE, ok_mbr = FALSE, ok_bootcfg = FALSE, ok_ext2 = FALSE;
-    BOOLEAN ok_exfat_opt = FALSE, ok_indep = FALSE, ok_fault = FALSE, ok_reinstall = FALSE;
+    BOOLEAN ok_unsup_fs = FALSE, ok_indep = FALSE, ok_fault = FALSE, ok_reinstall = FALSE;
     BOOLEAN ok_logo = FALSE;
-    uint32_t peak_ext2 = 0U, peak_exfat = 0U;
+    uint32_t peak_ext2 = 0U;
     uint64_t zero_elided = 0ULL;
 
     M41_LOGO_CNT lc = {0U, 0U, 0U, 0U};
@@ -429,20 +429,22 @@ BOOLEAN M41RunKernelSelfTest(void) {
     }
     ok_fault = (f_mid && f_s5 && f_s6c) ? TRUE : FALSE;
 
-    /* Optional Experimental exFAT non-boot Partition 2 install */
+    /* Pre-write zero-write refusal for unsupported RootFsType != APEX_INSTALL_FS_EXT2 */
     {
         M41SparseReset(APEX_INSTALL_MIN_SECTORS, &dev);
-        spec.RootFsType = APEX_INSTALL_FS_EXFAT;
+        spec.RootFsType = 2U;
         spec.Flags = APEX_INSTALL_FLAG_CONFIRM_WIPE;
         st = InstallRun(&dev, &spec, &res);
-        peak_exfat = M41SparseGetPeak();
-        if (EXFAT_LICENSE_GATE_RESOLVED != 0U) {
-            ok_exfat_opt = (NT_SUCCESS(st) && NT_SUCCESS(InstallVerifyBootTarget(&dev, &chk)) &&
-                            chk.RootFsType == APEX_INSTALL_FS_EXFAT && !chk.BootPartActive && !chk.GrubCfgVerified)
-                           ? TRUE : FALSE;
-        } else {
-            ok_exfat_opt = (st == STATUS_MEDIA_WRITE_PROTECTED) ? TRUE : FALSE;
-        }
+        BOOLEAN r2 = (st == STATUS_NOT_SUPPORTED &&
+                      res.FailureKind == APEX_INSTALL_FAIL_BEFORE_WRITES &&
+                      !res.TargetModified && dev.WriteOps == 0ULL) ? TRUE : FALSE;
+        spec.RootFsType = 99U;
+        st = InstallRun(&dev, &spec, &res);
+        BOOLEAN r99 = (st == STATUS_NOT_SUPPORTED &&
+                       res.FailureKind == APEX_INSTALL_FAIL_BEFORE_WRITES &&
+                       !res.TargetModified && dev.WriteOps == 0ULL) ? TRUE : FALSE;
+        spec.RootFsType = APEX_INSTALL_FS_EXT2;
+        ok_unsup_fs = (r2 && r99) ? TRUE : FALSE;
     }
 
     APEX_POOL_STATS pool_after;
@@ -453,16 +455,14 @@ BOOLEAN M41RunKernelSelfTest(void) {
 
     HalDisplayString("[M41_SPARSE_MOCK] slots=512x528B(264KiB) heap=0 fixture=\"elf:128B boot:440B core:512B rt:10x16B\" peak_ext2=");
     HalPrintDec(peak_ext2);
-    HalDisplayString("/512 peak_exfat=");
-    HalPrintDec(peak_exfat);
     HalDisplayString("/512 zero_elided=");
     HalPrintDec((ULONG)zero_elided);
     HalDisplayString(" contracts=");
     HalDisplayString(ok_sparse ? "OK\n" : "FAIL\n");
 
     if (ok_sparse && ok_probe && ok_mbr && ok_bootcfg && ok_ext2 &&
-        ok_exfat_opt && ok_indep && ok_fault && ok_reinstall && ok_logo && ok_leaks) {
-        HalDisplayString("[M41_INSTALL_PASS] probe=OK mbr=OK bootcfg=OK ext2=OK exfat_opt=OK boot_indep=OK fault=OK reinstall=OK logo=OK leaks=0\n");
+        ok_unsup_fs && ok_indep && ok_fault && ok_reinstall && ok_logo && ok_leaks) {
+        HalDisplayString("[M41_INSTALL_PASS] probe=OK mbr=OK bootcfg=OK ext2=OK unsup_fs=OK boot_indep=OK fault=OK reinstall=OK logo=OK leaks=0\n");
         return TRUE;
     }
 
@@ -472,7 +472,7 @@ BOOLEAN M41RunKernelSelfTest(void) {
     if (!ok_mbr)       HalDisplayString(" mbr");
     if (!ok_bootcfg)   HalDisplayString(" bootcfg");
     if (!ok_ext2)      HalDisplayString(" ext2");
-    if (!ok_exfat_opt) HalDisplayString(" exfat_opt");
+    if (!ok_unsup_fs)  HalDisplayString(" unsup_fs");
     if (!ok_indep)     HalDisplayString(" boot_indep");
     if (!ok_fault)     HalDisplayString(" fault");
     if (!ok_reinstall) HalDisplayString(" reinstall");

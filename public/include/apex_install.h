@@ -3,13 +3,16 @@
 
 #include "apex_types.h"
 #include "apex_ext2.h"
-#include "apex_exfat.h"
 #include "apex_installer_logo.h"
+
+#ifndef STATUS_DATA_ERROR
+#define STATUS_DATA_ERROR              ((NTSTATUS)0xC000003EU)
+#endif
 
 /* ============================================================================
  * Apex OS Milestone 41/44: Installation Engine & Safety Controls (Design Rev 2)
- * Original MIT C11 implementation reusing M34 APEX_BLOCK_DEV, M34 ext2, and
- * M40 exFAT via partition slices (no forking of filesystem drivers).
+ * Original MIT C11 implementation reusing M34 APEX_BLOCK_DEV and M34 ext2
+ * via partition slices (no forking of filesystem drivers).
  *
  * M44-04 Independent Boot Disk Layout (512 B/sec, 1 MiB aligned):
  *   - LBA 0            : MBR (bytes 0..439 upstream GNU GRUB 2.14 boot.img,
@@ -25,8 +28,8 @@
  *                        Rel sector 16 (abs LBA 2,064) holds packed 176-byte
  *                        APEX_BOOT_CONFIG v2 ('BOT2').
  *                        Hosts the 10 mandatory \APEX\* release runtime files.
- *   - LBA 534528..end  : Partition 2 (0x83 ext2 default bootable target;
- *                        0x07 exFAT Experimental non-boot target).
+ *   - LBA 534528..end  : Partition 2 (0x83 ext2 sole supported bootable
+ *                        root target).
  *                        For ext2, Partition 2 SectorCount is aligned down to
  *                        a multiple of 8 sectors (4 KiB) so MBR length equals
  *                        s_blocks_count * 8 exactly; trailing sub-block sectors
@@ -34,14 +37,11 @@
  * ============================================================================ */
 
 #define APEX_INSTALL_FS_EXT2           1U
-#define APEX_INSTALL_FS_EXFAT          2U
 
 #define APEX_INSTALL_FLAG_CONFIRM_WIPE 0x00000001U
-#define APEX_INSTALL_FLAG_EXFAT_QUAL   0x00000002U
 
 #define APEX_MBR_PART_TYPE_FAT32_LBA   0x0CU
 #define APEX_MBR_PART_TYPE_EXT2        0x83U
-#define APEX_MBR_PART_TYPE_EXFAT       0x07U
 #define APEX_MBR_DISK_SIGNATURE        0x41504558U   /* 'APEX' little-endian */
 
 #define APEX_BOOT_PART_START_LBA       2048U
@@ -194,7 +194,7 @@ typedef struct __attribute__((packed)) _APEX_BOOT_CONFIG {
 _Static_assert(sizeof(APEX_BOOT_CONFIG) == 176U, "APEX_BOOT_CONFIG v2 must be exactly 176 bytes");
 
 typedef struct _APEX_INSTALL_SPEC {
-    uint32_t                         RootFsType;          /* APEX_INSTALL_FS_EXT2 or APEX_INSTALL_FS_EXFAT */
+    uint32_t                         RootFsType;          /* APEX_INSTALL_FS_EXT2 (sole supported root fs) */
     uint32_t                         Flags;               /* Must include APEX_INSTALL_FLAG_CONFIRM_WIPE */
     const char                      *Hostname;
     const void                      *KernelImage;         /* REQUIRED real ELF payload (no stub fallback) */

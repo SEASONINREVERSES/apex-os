@@ -954,34 +954,6 @@ jobs:
           bash tools/verify_qemu_log.sh --m39 "$M39_LOG"
           bash tools/verify_qemu_log.sh --m39-self-test "$M39_LOG"
 
-      - name: Verify M40 exFAT volume support (ASan+UBSan + exfatprogs + >4GiB + QEMU log)
-        run: |
-          set -euo pipefail
-          if ! command -v mkfs.exfat >/dev/null 2>&1 || ! command -v fsck.exfat >/dev/null 2>&1; then
-            sudo apt-get update -qq && sudo apt-get install -y -qq exfatprogs
-          fi
-          bash tools/verify_qemu_log.sh --m40-self-test
-          mkdir -p build/host
-          gcc -O1 -g -Wall -Wextra -Werror -DAPEX_HOST_BUILD -Ipublic/include \
-            -fsanitize=address,undefined -fno-omit-frame-pointer \
-            tools/host_m40test.c drivers/fs/exfat.c \
-            -o build/host/.m40_check_bin_asan
-          ./build/host/.m40_check_bin_asan
-          M40_LOG=""
-          for cand in build/amd64/qemu*.log build/qemu*.log qemu*.log; do
-            if [ -f "$cand" ] && grep -Fq "[M40_EXFAT_PASS]" "$cand"; then
-              M40_LOG="$cand"
-              break
-            fi
-          done
-          if [ -z "$M40_LOG" ]; then
-            echo "[M40_CI] FAIL: no AMD64 QEMU serial log with [M40_EXFAT_PASS] found" >&2
-            exit 1
-          fi
-          echo "[M40_CI] Verifying live QEMU log: $M40_LOG"
-          bash tools/verify_qemu_log.sh --m40 "$M40_LOG"
-          bash tools/verify_qemu_log.sh --m40-self-test "$M40_LOG"
-
       - name: Verify M41 installation engine & independent boot (ASan+UBSan + fsck + QEMU log)
         run: |
           set -euo pipefail
@@ -990,7 +962,7 @@ jobs:
           gcc -O1 -g -Wall -Wextra -Werror -DAPEX_HOST_BUILD -Ipublic/include \
             -fsanitize=address,undefined -fno-omit-frame-pointer \
             tools/host_m41test.c base/setup/install_engine.c base/setup/installer_logo.c \
-            drivers/fs/ext2.c drivers/fs/exfat.c \
+            drivers/fs/ext2.c \
             -o build/host/host_m41test_asan
           ./build/host/host_m41test_asan
           M41_LOG=""
@@ -1020,7 +992,7 @@ jobs:
             -fsanitize=address,undefined -fno-omit-frame-pointer \
             tools/host_m42test.c base/setup/gui_installer.c base/setup/install_engine.c \
             base/setup/installer_logo.c windows/core/gdi_surf.c windows/core/user_wm.c \
-            windows/core/font.c drivers/fs/ext2.c drivers/fs/exfat.c \
+            windows/core/font.c drivers/fs/ext2.c \
             lib/apex_compat/wine_dll_m38.c lib/apex_compat/qt_widgets_m39.c \
             -o build/host/host_m42test_asan
           ./build/host/host_m42test_asan

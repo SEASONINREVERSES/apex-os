@@ -1,3 +1,5 @@
+> *Historical archive note (2026-12-13 UTC): exFAT integration was subsequently shelved indefinitely and removed from the active tree in favor of future ext3 per owner decision. This historical milestone record is preserved verbatim.*
+
 # Apex OS Milestone 41 (`0.4.12`): Installation Engine & Independent Installed Boot Design
 
 ## 1. Evidence-Based Install Layout
