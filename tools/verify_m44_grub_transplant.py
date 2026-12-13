@@ -510,7 +510,7 @@ def run_self_test() -> int:
             "[GRUB_APEX] early prefix=(hd0,msdos2)/boot/grub root=hd0,msdos2 cmdpath=\n"
             "[GRUB_APEX] installed_cfg_loaded root=hd0,msdos2 prefix=(hd0,msdos2)/boot/grub\n"
             "[GRUB_APEX] booting_kernel apex_mode=release\n"
-            "[RELEASE64] BOOT_MODE=release version=0.4.1\n"
+            "[RELEASE64] BOOT_MODE=release version=0.4.5\n"
         ),
     }
     good_neg = {

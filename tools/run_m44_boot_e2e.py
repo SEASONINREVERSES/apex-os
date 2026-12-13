@@ -69,6 +69,8 @@ import time
 import zlib
 from pathlib import Path
 
+EXPECTED_VERSION = (Path(__file__).resolve().parent.parent / "VERSION").read_text(encoding="utf-8").strip()
+
 EXPECTED_W = 800
 EXPECTED_H = 600
 ORIGIN_X = 400
@@ -751,7 +753,7 @@ def run_live(args: argparse.Namespace) -> int:
             vm2.wait_for("[GRUB_APEX] booting_kernel apex_mode=release", timeout=30.0)
             vm2.wait_for("[FAT32] Mounted FatSize32=520 DataStartLba=1072 MaxCluster=66427", timeout=45.0)
             vm2.wait_for("[RELEASE64] RUNTIME_CHECK ok=10/10 missing=0", timeout=45.0)
-            vm2.wait_for("[SHELL] RELEASE_DESKTOP_READY ver=0.4.1 wnd=2 missing=0", timeout=45.0)
+            vm2.wait_for(f"[SHELL] RELEASE_DESKTOP_READY ver={EXPECTED_VERSION} wnd=2 missing=0", timeout=45.0)
             vm2.wait_for("[SHELL] READY wnd=2", timeout=15.0)
             time.sleep(0.1)
             assert vm2.qmp is not None
@@ -819,7 +821,7 @@ def run_live(args: argparse.Namespace) -> int:
             vm3.wait_for("[GRUB_APEX] installed_cfg_loaded", timeout=45.0)
             vm3.wait_for("[FAT32] Mounted FatSize32=520 DataStartLba=1072 MaxCluster=66427", timeout=45.0)
             vm3.wait_for("[RELEASE64] RUNTIME_CHECK ok=10/10 missing=0", timeout=45.0)
-            vm3.wait_for("[SHELL] RELEASE_DESKTOP_READY ver=0.4.1 wnd=2 missing=0", timeout=45.0)
+            vm3.wait_for(f"[SHELL] RELEASE_DESKTOP_READY ver={EXPECTED_VERSION} wnd=2 missing=0", timeout=45.0)
             vm3.wait_for("[SHELL] READY wnd=2", timeout=15.0)
 
             vm3.click(*PT_START_BTN)

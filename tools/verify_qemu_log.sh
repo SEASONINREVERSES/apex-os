@@ -1958,12 +1958,19 @@ verify_m30_log() {
     c3="$(tr -d '\r' < "${b3}")"
     c4="$(tr -d '\r' < "${b4}")"
 
-    # Boot 1: default release boot, About v0.4.1, DOC STUDIO run & save, M30.1 context menu/clock/combos, clean exit
+    local apex_ver="${APEX_VERSION:-}"
+    local vfile="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/../VERSION"
+    if [ -z "${apex_ver}" ] && [ -f "${vfile}" ]; then
+        apex_ver="$(tr -d ' \r\n' < "${vfile}")"
+    fi
+    apex_ver="${apex_ver:-0.4.5}"
+
+    # Boot 1: default release boot, About version, DOC STUDIO run & save, M30.1 context menu/clock/combos, clean exit
     local req_b1=(
-        '[RELEASE64] BOOT_MODE=release version=0.4.1'
+        "[RELEASE64] BOOT_MODE=release version=${apex_ver}"
         '[RELEASE64] RUNTIME_CHECK ok=10/10 missing=0'
-        '[SHELL] RELEASE_DESKTOP_READY ver=0.4.1 wnd=2 missing=0'
-        '[SHELL] ABOUT_OPEN ver=0.4.1'
+        "[SHELL] RELEASE_DESKTOP_READY ver=${apex_ver} wnd=2 missing=0"
+        "[SHELL] ABOUT_OPEN ver=${apex_ver}"
         '[SHELL] ABOUT_CLOSED'
         '[EXTM28_READY]'
         '[EXTM28_RUN]'
@@ -1976,7 +1983,7 @@ verify_m30_log() {
         '[SHELL] CAD_MENU_OPEN'
         '[SHELL] CAD_MENU_CLOSED action=0'
         '[SHELL] EXIT clean=1'
-        'Apex OS v0.4.1 (AMD64 Developer Preview) mode=release'
+        "Apex OS v${apex_ver} (AMD64 Developer Preview) mode=release"
         '[CI64] Guest completion signal: PASS (isa-debug-exit=33)'
     )
     local m
@@ -1989,9 +1996,9 @@ verify_m30_log() {
 
     # Boot 2: cold reboot release boot, DOC STUDIO reopen persisted C:\M28 files
     local req_b2=(
-        '[RELEASE64] BOOT_MODE=release version=0.4.1'
+        "[RELEASE64] BOOT_MODE=release version=${apex_ver}"
         '[RELEASE64] RUNTIME_CHECK ok=10/10 missing=0'
-        '[SHELL] RELEASE_DESKTOP_READY ver=0.4.1 wnd=2 missing=0'
+        "[SHELL] RELEASE_DESKTOP_READY ver=${apex_ver} wnd=2 missing=0"
         '[EXTM28_REOPEN] files=5'
         '[SHELL] DESKTOP_RESTORED app=EXTM28.EXE clean=1'
         '[SHELL] EXIT clean=1'
@@ -2006,7 +2013,7 @@ verify_m30_log() {
 
     # Boot 3: missing required runtime file & headless fallback
     local req_b3=(
-        '[RELEASE64] BOOT_MODE=release version=0.4.1'
+        "[RELEASE64] BOOT_MODE=release version=${apex_ver}"
         '[RELEASE64] MISSING path=\APEX\EXTM28.EXE'
         '[RELEASE64] RUNTIME_CHECK ok=9/10 missing=1'
         '[RELEASE64] VIDEO_FALLBACK=headless'
@@ -2022,10 +2029,10 @@ verify_m30_log() {
 
     # Boot 4: diagnostic serial shell via GRUB hotkey 'd' (apex_mode=diag)
     local req_b4=(
-        '[RELEASE64] BOOT_MODE=diag version=0.4.1'
+        "[RELEASE64] BOOT_MODE=diag version=${apex_ver}"
         '[RELEASE64] RUNTIME_CHECK ok=10/10 missing=0'
-        '[RELEASE64] DIAGNOSTIC_SHELL_READY version=0.4.1'
-        'Apex OS v0.4.1 (AMD64 Developer Preview) mode=diag'
+        "[RELEASE64] DIAGNOSTIC_SHELL_READY version=${apex_ver}"
+        "Apex OS v${apex_ver} (AMD64 Developer Preview) mode=diag"
         '[CLOCK] '
         '[CI64] Guest completion signal: PASS (isa-debug-exit=33)'
     )
@@ -2089,11 +2096,17 @@ run_m30_self_test() {
         cp "${b3_in}" "${g3}"
         cp "${b4_in}" "${g4}"
     else
-        cat > "${g1}" << 'SYN_M30_B1'
-[RELEASE64] BOOT_MODE=release version=0.4.1
+    local apex_ver="${APEX_VERSION:-}"
+    local vfile="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/../VERSION"
+    if [ -z "${apex_ver}" ] && [ -f "${vfile}" ]; then
+        apex_ver="$(tr -d ' \r\n' < "${vfile}")"
+    fi
+    apex_ver="${apex_ver:-0.4.5}"
+        sed "s/__VER__/${apex_ver}/g" > "${g1}" << 'SYN_M30_B1'
+[RELEASE64] BOOT_MODE=release version=__VER__
 [RELEASE64] RUNTIME_CHECK ok=10/10 missing=0
-[SHELL] RELEASE_DESKTOP_READY ver=0.4.1 wnd=2 missing=0
-[SHELL] ABOUT_OPEN ver=0.4.1
+[SHELL] RELEASE_DESKTOP_READY ver=__VER__ wnd=2 missing=0
+[SHELL] ABOUT_OPEN ver=__VER__
 [SHELL] ABOUT_CLOSED
 [EXTM28_READY] hwnd=OK controls=9 dib=2
 [EXTM28_RUN] preset=1
@@ -2107,31 +2120,31 @@ run_m30_self_test() {
 [SHELL] CAD_MENU_OPEN
 [SHELL] CAD_MENU_CLOSED action=0
 [SHELL] EXIT clean=1
-Apex OS v0.4.1 (AMD64 Developer Preview) mode=release
+Apex OS v__VER__ (AMD64 Developer Preview) mode=release
 [CI64] Guest completion signal: PASS (isa-debug-exit=33)
 SYN_M30_B1
-        cat > "${g2}" << 'SYN_M30_B2'
-[RELEASE64] BOOT_MODE=release version=0.4.1
+        sed "s/__VER__/${apex_ver}/g" > "${g2}" << 'SYN_M30_B2'
+[RELEASE64] BOOT_MODE=release version=__VER__
 [RELEASE64] RUNTIME_CHECK ok=10/10 missing=0
-[SHELL] RELEASE_DESKTOP_READY ver=0.4.1 wnd=2 missing=0
+[SHELL] RELEASE_DESKTOP_READY ver=__VER__ wnd=2 missing=0
 [EXTM28_REOPEN] files=5 preset=1
 [SHELL] DESKTOP_RESTORED app=EXTM28.EXE clean=1
 [SHELL] EXIT clean=1
 [CI64] Guest completion signal: PASS (isa-debug-exit=33)
 SYN_M30_B2
-        cat > "${g3}" << 'SYN_M30_B3'
-[RELEASE64] BOOT_MODE=release version=0.4.1
+        sed "s/__VER__/${apex_ver}/g" > "${g3}" << 'SYN_M30_B3'
+[RELEASE64] BOOT_MODE=release version=__VER__
 [RELEASE64] MISSING path=\APEX\EXTM28.EXE
 [RELEASE64] RUNTIME_CHECK ok=9/10 missing=1
 [RELEASE64] VIDEO_FALLBACK=headless
 [RELEASE64] SERIAL_FALLBACK_READY
 [CI64] Guest completion signal: FAIL (isa-debug-exit=35)
 SYN_M30_B3
-        cat > "${g4}" << 'SYN_M30_B4'
-[RELEASE64] BOOT_MODE=diag version=0.4.1
+        sed "s/__VER__/${apex_ver}/g" > "${g4}" << 'SYN_M30_B4'
+[RELEASE64] BOOT_MODE=diag version=__VER__
 [RELEASE64] RUNTIME_CHECK ok=10/10 missing=0
-[RELEASE64] DIAGNOSTIC_SHELL_READY version=0.4.1
-Apex OS v0.4.1 (AMD64 Developer Preview) mode=diag
+[RELEASE64] DIAGNOSTIC_SHELL_READY version=__VER__
+Apex OS v__VER__ (AMD64 Developer Preview) mode=diag
 [CLOCK] 2026-12-06 12:00:00 UTC (Sun)
 [CI64] Guest completion signal: PASS (isa-debug-exit=33)
 SYN_M30_B4

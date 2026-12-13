@@ -1,7 +1,7 @@
 # Apex OS `v0.4.5` (AMD64 Developer Preview) — Release Notes
 
-> **DRAFT — Phase A Pre-Version Readiness (`2026-12-13` UTC).**
-> `VERSION` on branch `m44-release-readiness` is still held at **`0.4.1`**. **`v0.4.5` has NOT yet been version-bumped, built or qualified at `VERSION=0.4.5`, merged to `main`, tagged, or published.** Final commit SHA, toolchain output, CI/RC run URLs, and SHA-256 artifact checksums will be populated strictly from Phase B/C `VERSION=0.4.5` artifacts before publication (Phase E).
+> **DRAFT — Phase B Candidate (`VERSION=0.4.5` on `m44-release-readiness`, `2026-12-13` UTC).**
+> Phase A (`VERSION=0.4.1`) closed green at `6b8a45c` ([CI Run #140](https://github.com/SEASONINREVERSES/apex-os/actions/runs/49162031099), `53/2/0` API; failed predecessor `0f4ca07` [Run #139](https://github.com/SEASONINREVERSES/apex-os/actions/runs/49119449204)) and was accepted by GPT-6.2 Sol (`2026-12-13`). Per owner approval (`2026-12-13`), `VERSION` is bumped to **`0.4.5`** for candidate validation only. **`v0.4.5` has NOT yet been signed off, merged to `main`, tagged, or published.** Final commit SHA, toolchain output, CI/RC run URLs, and SHA-256 artifact checksums below will be populated strictly from `VERSION=0.4.5` candidate runs (do not substitute `0.4.1` digests).
 
 ## Release Classification & Target Retargeting
 
@@ -15,7 +15,7 @@
 - Replaces synthetic/placeholder installation behavior with required real release kernel (`apex_krnl64.elf`) and runtime payload staging, pre-write validation, chunked post-write read-back verification, and truthful non-rollback failure reporting (`base/setup/install_engine.c`).
 - Interactive 6-page GUI installer (`base/setup/gui_installer.c`) over a filtered per-window `UserWm` message queue and DejaVu bitmap text rendering, displaying the official `Ape X` 128×128 RLE logo (`FNV-1a = 0x9C3D7EE6`), `ext2`-only Disk Select with Tab/arrow focus-halo cycling, explicit wipe confirmation gate, and zero-write pre-confirmation cancellation.
 - Embeds unmodified upstream **GNU GRUB `2.14`** (`i386-pc` legacy BIOS MBR bootstrap + post-MBR `core.img`, `GPL-3.0-or-later`, fetched and verified via OpenPGP primary key `BE5C23209ACDDACEB20DB0A28C8189F1988C2166`).
-- Verified in Phase A headless QEMU/QMP (`VERSION=0.4.1`) across:
+- Verified in Phase A pre-version headless QEMU/QMP (`VERSION=0.4.1`, `6b8a45c`, [CI Run #140](https://github.com/SEASONINREVERSES/apex-os/actions/runs/49162031099)) across:
   - 5 interactive PS/2 installer scenarios (16 PNG screenshots), including pre-write zero-write cancel, mid-write fault, 89-character `ACTIVATE` fault + unpaused retry, and missing-payload pre-write refusal.
   - 3-VM cold-boot end-to-end independent install on a disposable 292 MiB raw disk: install, **ISO-detached Boot 1** to desktop with Apex Doc Studio save + ATA `0xE7` flush, and **ISO-detached Boot 2** cold reopen with 5/5 SHA-256 parity, `fsck.fat=0`, and `e2fsck=0`.
 
@@ -63,7 +63,7 @@
 
 | Item | Value |
 | :--- | :--- |
-| Final release version | `0.4.5` *(pending owner-approved Phase B bump from `0.4.1`)* |
+| Final release version | `0.4.5` *(bumped from `0.4.1` on `m44-release-readiness` per `2026-12-13` owner approval)* |
 | Qualified commit SHA | *Pending Phase B commit & Phase C qualification* |
 | Fast Gate CI run | *Pending Phase C `VERSION=0.4.5` run* |
 | Release Candidate workflow run | *Pending Phase C `expected_version=0.4.5` run* |
