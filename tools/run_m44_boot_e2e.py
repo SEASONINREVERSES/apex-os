@@ -698,7 +698,7 @@ def run_live(args: argparse.Namespace) -> int:
         vm1 = QemuVm("vm1_install", inst_cmd, inst_sock, str(out_dir / "vm1_install_serial.log"))
         try:
             eff_blocks["vm1_install"] = vm1.start()
-            vm1.wait_for("apex64-krnl>", timeout=args.timeout)
+            vm1.wait_for("[PHASE 8 AMD64 GRAPHICAL SERVER READY]", timeout=args.timeout)
             vm1.send_serial("inst-gui\n")
             vm1.wait_for("[M44_INST_READY]", timeout=45.0)
             assert vm1.qmp is not None
@@ -720,7 +720,7 @@ def run_live(args: argparse.Namespace) -> int:
             exit_line = vm1.wait_for("[M44_INST_EXIT]", timeout=30.0)
             if "reason=finish" not in exit_line or "leaks=0" not in exit_line:
                 raise AssertionError(f"Unexpected installer exit line: {exit_line}")
-            vm1.wait_for("apex64-krnl>", timeout=20.0)
+            time.sleep(0.1)
             vm1.send_serial("ci-exit\n")
             rc1_inst = vm1.wait_exit(timeout=30.0)
         except Exception:
@@ -751,8 +751,8 @@ def run_live(args: argparse.Namespace) -> int:
             vm2.wait_for("[GRUB_APEX] booting_kernel apex_mode=release", timeout=30.0)
             vm2.wait_for("[FAT32] Mounted FatSize32=520 DataStartLba=1072 MaxCluster=66427", timeout=45.0)
             vm2.wait_for("[RELEASE64] RUNTIME_CHECK ok=10/10 missing=0", timeout=45.0)
-            vm2.wait_for("[SHELL] RELEASE_DESKTOP_READY", timeout=45.0)
-            vm2.wait_for("missing=0", timeout=5.0) if "missing=0" not in vm2.buf_lines[-1] else None
+            vm2.wait_for("[SHELL] RELEASE_DESKTOP_READY ver=0.4.1 wnd=2 missing=0", timeout=45.0)
+            vm2.wait_for("[SHELL] READY wnd=2", timeout=15.0)
             time.sleep(0.1)
             assert vm2.qmp is not None
             vm2.qmp.screendump_png(tmp_ppm, str(out_dir / "e2e_03_boot1_desktop.png"))
@@ -790,7 +790,8 @@ def run_live(args: argparse.Namespace) -> int:
             vm2.wait_for("[SHELL] START_MENU open=1", timeout=15.0)
             vm2.click(*PT_MENU_EXIT)
             vm2.wait_for("[SHELL] EXIT clean=1", timeout=20.0)
-            vm2.wait_for("apex64-krnl>", timeout=20.0)
+            vm2.wait_for("[RELEASE64] SERIAL_FALLBACK_READY", timeout=20.0)
+            time.sleep(0.1)
             vm2.send_serial("ci-exit\n")
             rc_b1 = vm2.wait_exit(timeout=30.0)
         except Exception:
@@ -818,7 +819,8 @@ def run_live(args: argparse.Namespace) -> int:
             vm3.wait_for("[GRUB_APEX] installed_cfg_loaded", timeout=45.0)
             vm3.wait_for("[FAT32] Mounted FatSize32=520 DataStartLba=1072 MaxCluster=66427", timeout=45.0)
             vm3.wait_for("[RELEASE64] RUNTIME_CHECK ok=10/10 missing=0", timeout=45.0)
-            vm3.wait_for("[SHELL] RELEASE_DESKTOP_READY", timeout=45.0)
+            vm3.wait_for("[SHELL] RELEASE_DESKTOP_READY ver=0.4.1 wnd=2 missing=0", timeout=45.0)
+            vm3.wait_for("[SHELL] READY wnd=2", timeout=15.0)
 
             vm3.click(*PT_START_BTN)
             vm3.wait_for("[SHELL] START_MENU open=1", timeout=15.0)
@@ -843,7 +845,8 @@ def run_live(args: argparse.Namespace) -> int:
             vm3.wait_for("[SHELL] START_MENU open=1", timeout=15.0)
             vm3.click(*PT_MENU_EXIT)
             vm3.wait_for("[SHELL] EXIT clean=1", timeout=20.0)
-            vm3.wait_for("apex64-krnl>", timeout=20.0)
+            vm3.wait_for("[RELEASE64] SERIAL_FALLBACK_READY", timeout=20.0)
+            time.sleep(0.1)
             vm3.send_serial("ci-exit\n")
             rc_b2 = vm3.wait_exit(timeout=30.0)
         except Exception:
