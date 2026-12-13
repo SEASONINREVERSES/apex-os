@@ -220,7 +220,7 @@ static int extract_sparse_part(int src_fd, uint64_t start_lba, uint64_t sectors,
         size_t chunk = (total - pos > 65536) ? 65536 : (size_t)(total - pos);
         ssize_t r = pread(src_fd, buf, chunk, (off_t)(start_lba * 512ULL + pos));
         if (r > 0 && memcmp(buf, z, (size_t)r) != 0) {
-            (void)pwrite(dfd, buf, (size_t)r, (off_t)pos);
+            if (pwrite(dfd, buf, (size_t)r, (off_t)pos) != r) { close(dfd); return 0; }
         }
     }
     free(buf); free(z); close(dfd);

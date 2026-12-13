@@ -478,8 +478,10 @@ int main(void) {
     /* Pre-poison a FAT sector high in FAT1 & FAT2 (sector 519) to verify real zero overwrite */
     uint8_t poison[512];
     memset(poison, 0xCCU, sizeof(poison));
-    (void)pwrite(sd.Fd, poison, 512, (off_t)((APEX_BOOT_PART_START_LBA + 32ULL + 519ULL) * 512ULL));
-    (void)pwrite(sd.Fd, poison, 512, (off_t)((APEX_BOOT_PART_START_LBA + 32ULL + 520ULL + 519ULL) * 512ULL));
+    if (pwrite(sd.Fd, poison, 512, (off_t)((APEX_BOOT_PART_START_LBA + 32ULL + 519ULL) * 512ULL)) != 512 ||
+        pwrite(sd.Fd, poison, 512, (off_t)((APEX_BOOT_PART_START_LBA + 32ULL + 520ULL + 519ULL) * 512ULL)) != 512) {
+        fprintf(stderr, "pwrite poison failed\n"); return 1;
+    }
 
     STAGE_REC srec;
     memset(&srec, 0, sizeof(srec));
@@ -510,10 +512,11 @@ int main(void) {
     uint8_t chk_z[512];
     uint8_t exp_z[512];
     memset(exp_z, 0, sizeof(exp_z));
-    (void)pread(sd.Fd, chk_z, 512, (off_t)((APEX_BOOT_PART_START_LBA + 32ULL + 519ULL) * 512ULL));
-    check(memcmp(chk_z, exp_z, 512) == 0, "pre-poisoned FAT1 sector 519 cleared to zero");
-    (void)pread(sd.Fd, chk_z, 512, (off_t)((APEX_BOOT_PART_START_LBA + 32ULL + 520ULL + 519ULL) * 512ULL));
-    check(memcmp(chk_z, exp_z, 512) == 0, "pre-poisoned FAT2 sector 519 cleared to zero");
+    ssize_t rz1 = pread(sd.Fd, chk_z, 512, (off_t)((APEX_BOOT_PART_START_LBA + 32ULL + 519ULL) * 512ULL));
+    check(rz1 == 512 && memcmp(chk_z, exp_z, 512) == 0, "pre-poisoned FAT1 sector 519 cleared to zero");
+    ssize_t rz2 = pread(sd.Fd, chk_z, 512, (off_t)((APEX_BOOT_PART_START_LBA + 32ULL + 520ULL + 519ULL) * 512ULL));
+    (void)rz2;
+    check(rz2 == 512 && memcmp(chk_z, exp_z, 512) == 0, "pre-poisoned FAT2 sector 519 cleared to zero");
 
     APEX_INSTALL_BOOT_CHECK bchk;
     check(NT_SUCCESS(InstallVerifyBootTarget(&dev, &bchk)) &&
@@ -595,12 +598,12 @@ int main(void) {
         uint8_t byte_orig = 0U;
         /* Flip byte in GRUB core.img LBA 10 and confirm verification catches it */
         off_t pos = 10 * 512;
-        (void)pread(sd.Fd, &byte_orig, 1, pos);
+        check(pread(sd.Fd, &byte_orig, 1, pos) == 1, "read GRUB core.img test byte");
         uint8_t byte_bad = byte_orig ^ 0x01U;
-        (void)pwrite(sd.Fd, &byte_bad, 1, pos);
+        check(pwrite(sd.Fd, &byte_bad, 1, pos) == 1, "write corrupted GRUB core.img byte");
         check(!NT_SUCCESS(InstallVerifyBootTarget(&dev, &bchk)) && !bchk.GrubCoreVerified,
               "corrupted GRUB core.img byte detected");
-        (void)pwrite(sd.Fd, &byte_orig, 1, pos);
+        check(pwrite(sd.Fd, &byte_orig, 1, pos) == 1, "restore GRUB core.img byte");
         check(NT_SUCCESS(InstallVerifyBootTarget(&dev, &bchk)), "restored GRUB core.img passes again");
     }
     sd_close(&sd);
@@ -615,7 +618,7 @@ int main(void) {
               "extract min+5 Part 2");
         uint8_t sb_cnt_raw[4];
         int pfd = open(p2_path, O_RDONLY);
-        (void)pread(pfd, sb_cnt_raw, 4, 1024 + 4);
+        if (pfd < 0 || pread(pfd, sb_cnt_raw, 4, 1024 + 4) != 4) memset(sb_cnt_raw, 0, 4);
         close(pfd);
         uint32_t s_blocks_count = (uint32_t)sb_cnt_raw[0] | ((uint32_t)sb_cnt_raw[1] << 8) |
                                   ((uint32_t)sb_cnt_raw[2] << 16) | ((uint32_t)sb_cnt_raw[3] << 24);
