@@ -58,7 +58,19 @@ done
 
 mkdir -p "$OUT_DIR"
 WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/apex_m44_stages.XXXXXX")"
-trap 'rm -rf "$WORK_DIR"' EXIT
+MOUNTED_STAGE_DIRS=()
+ATTACHED_LOOPS=()
+cleanup() {
+    local m l
+    for m in "${MOUNTED_STAGE_DIRS[@]}"; do
+        sudo -n umount "$m" 2>/dev/null || umount "$m" 2>/dev/null || true
+    done
+    for l in "${ATTACHED_LOOPS[@]}"; do
+        sudo -n losetup -d "$l" 2>/dev/null || losetup -d "$l" 2>/dev/null || true
+    done
+    rm -rf "$WORK_DIR"
+}
+trap cleanup EXIT
 
 # Base Design Rev 2 modules + embedded-script modules required because the
 # installed ext2 disk intentionally contains no /boot/grub/i386-pc/*.mod directory
@@ -183,28 +195,54 @@ write_canary_img(sys.argv[3], 0xA5)
 PYEOF
 
 USED_SUDO="false"
-run_bios_setup() {
-    local img="$1" stage_dir="$2" log_file="$3"
-    local devmap="${img}.device.map"
-    printf '(hd0)\t%s\n' "$img" > "$devmap"
-    if [ "$(wc -l < "$devmap")" -ne 1 ]; then
-        echo "[M44_STAGES] FAIL: device.map must contain strictly 1 target line" >&2
-        exit 1
+STAGE_RO_LOOP="false"
+MKE2FS_BIN="$(command -v mke2fs || echo /sbin/mke2fs)"
+
+# Package each stage dir (boot.img + core.img) into an isolated read-only 4 MiB
+# ext2 loopback image mapped as (hd1) so upstream grub-bios-setup's unconditional
+# grub_guess_root_devices(--directory) resolves to (hd1) without touching or
+# probing host container/overlay root devices (e.g. /dev/mapper/cow-root), while
+# keeping the 292 MiB (hd0) canary files 100% pure 0xA5/0x5A before setup.
+STAGE_DIR_1_EFF=""; STAGE_LOOP_1=""; STAGE_IMG_1=""
+STAGE_DIR_2_EFF=""; STAGE_LOOP_2=""; STAGE_IMG_2=""
+prepare_stage_mount_vars() {
+    local stage_dir="$1" tag="$2"
+    local stage_img="${WORK_DIR}/stage_${tag}.ext2"
+    local stage_mnt="${WORK_DIR}/mnt_${tag}"
+    mkdir -p "$stage_mnt"
+    truncate -s 4M "$stage_img"
+    "$MKE2FS_BIN" -q -F -t ext2 -b 1024 -d "$stage_dir" "$stage_img" 4096
+    local loop_dev=""
+    if command -v sudo >/dev/null 2>&1 && loop_dev="$(sudo -n losetup -f --show -r "$stage_img" 2>/dev/null)"; then
+        ATTACHED_LOOPS+=("$loop_dev")
+        if sudo -n mount -o ro "$loop_dev" "$stage_mnt" 2>/dev/null; then
+            MOUNTED_STAGE_DIRS+=("$stage_mnt")
+            STAGE_RO_LOOP="true"
+            USED_SUDO="true"
+            eval "STAGE_DIR_${tag}_EFF=\$stage_mnt"
+            eval "STAGE_LOOP_${tag}=\$loop_dev"
+            eval "STAGE_IMG_${tag}=\$stage_img"
+            return 0
+        fi
     fi
-    set +e
-    "$BIOS_SETUP" \
-        --directory="$stage_dir" \
-        --device-map="$devmap" \
-        --boot-image=boot.img \
-        --core-image=core.img \
-        --skip-fs-probe \
-        -v \
-        '(hd0)' >"$log_file" 2>&1
-    local rc=$?
-    set -e
-    if [ "$rc" -ne 0 ] && command -v sudo >/dev/null 2>&1; then
-        echo "[M44_STAGES] Non-root grub-bios-setup exited rc=${rc}; retrying with sudo -n on isolated device.map target ${img}"
-        USED_SUDO="true"
+    eval "STAGE_DIR_${tag}_EFF=\$stage_dir"
+}
+prepare_stage_mount_vars "$GRUB_STAGE_DIR_1" "1"
+prepare_stage_mount_vars "$GRUB_STAGE_DIR_2" "2"
+
+run_bios_setup() {
+    local img="$1" stage_dir="$2" stage_loop="$3" stage_img="$4" log_file="$5"
+    local devmap="${img}.device.map"
+    local img_real
+    img_real="$(readlink -f "$img")"
+    local holder_sha_before=""
+    if [ -n "$stage_loop" ]; then
+        holder_sha_before="$(sha256sum "$stage_img" | awk '{print $1}')"
+        printf '(hd0)\t%s\n(hd1)\t%s\n' "$img_real" "$stage_loop" > "$devmap"
+        if [ "$(wc -l < "$devmap")" -ne 2 ]; then
+            echo "[M44_STAGES] FAIL: device.map must contain strictly 2 isolated lines (hd0 + ro hd1)" >&2
+            exit 1
+        fi
         sudo -n "$BIOS_SETUP" \
             --directory="$stage_dir" \
             --device-map="$devmap" \
@@ -215,19 +253,47 @@ run_bios_setup() {
             '(hd0)' >"$log_file" 2>&1 || {
             echo "[M44_STAGES] FAIL: grub-bios-setup failed on ${img}; tail of log:" >&2
             tail -n 60 "$log_file" >&2 || true
+            mkdir -p "${OUT_DIR}/m44_grub_checkpoint1"
+            cp "$log_file" "${OUT_DIR}/m44_grub_checkpoint1/" 2>/dev/null || true
             exit 1
         }
-        sudo -n chown "$(id -u):$(id -g)" "$img"
-    elif [ "$rc" -ne 0 ]; then
-        echo "[M44_STAGES] FAIL: grub-bios-setup failed (rc=${rc}) on ${img}; tail of log:" >&2
-        tail -n 60 "$log_file" >&2 || true
-        exit 1
+        sudo -n chown "$(id -u):$(id -g)" "$img_real"
+        local holder_sha_after
+        holder_sha_after="$(sha256sum "$stage_img" | awk '{print $1}')"
+        if [ "$holder_sha_before" != "$holder_sha_after" ]; then
+            echo "[M44_STAGES] FAIL: read-only stage holder image mutated during grub-bios-setup!" >&2
+            exit 1
+        fi
+    else
+        printf '(hd0)\t%s\n' "$img_real" > "$devmap"
+        if [ "$(wc -l < "$devmap")" -ne 1 ]; then
+            echo "[M44_STAGES] FAIL: device.map must contain strictly 1 target line" >&2
+            exit 1
+        fi
+        "$BIOS_SETUP" \
+            --directory="$stage_dir" \
+            --device-map="$devmap" \
+            --boot-image=boot.img \
+            --core-image=core.img \
+            --skip-fs-probe \
+            -v \
+            '(hd0)' >"$log_file" 2>&1 || {
+            echo "[M44_STAGES] FAIL: grub-bios-setup failed (no ro-loop available) on ${img}; diagnostics:" >&2
+            df -T /tmp "$OUT_DIR" / >&2 || true
+            ls -l /dev/loop-control >&2 || true
+            tail -n 60 "$log_file" >&2 || true
+            mkdir -p "${OUT_DIR}/m44_grub_checkpoint1"
+            cp "$log_file" "${OUT_DIR}/m44_grub_checkpoint1/" 2>/dev/null || true
+            exit 1
+        }
     fi
 }
 
-run_bios_setup "$REF_A" "$GRUB_STAGE_DIR_1" "${WORK_DIR}/setup_ref_a.log"
-run_bios_setup "$REF_B" "$GRUB_STAGE_DIR_1" "${WORK_DIR}/setup_ref_b.log"
-run_bios_setup "$REF_A2" "$GRUB_STAGE_DIR_2" "${WORK_DIR}/setup_ref_a2.log"
+run_bios_setup "$REF_A" "$STAGE_DIR_1_EFF" "$STAGE_LOOP_1" "$STAGE_IMG_1" "${WORK_DIR}/setup_ref_a.log"
+run_bios_setup "$REF_B" "$STAGE_DIR_1_EFF" "$STAGE_LOOP_1" "$STAGE_IMG_1" "${WORK_DIR}/setup_ref_b.log"
+run_bios_setup "$REF_A2" "$STAGE_DIR_2_EFF" "$STAGE_LOOP_2" "$STAGE_IMG_2" "${WORK_DIR}/setup_ref_a2.log"
+mkdir -p "${OUT_DIR}/m44_grub_checkpoint1"
+cp "${WORK_DIR}/setup_ref_a.log" "${OUT_DIR}/m44_grub_checkpoint1/setup_ref_a.log"
 
 # Full 306,184,192-byte dual-canary byte-ownership audit + determinism check + extraction.
 python3 - \
@@ -235,7 +301,7 @@ python3 - \
     "$OUT_DIR" "$MOD_DIR" "$VERIFY_REPORT" \
     "$EARLY_RESCUE_CFG" "$EARLY_INSTALLED_CFG" "$MEMDISK_TAR" \
     "${GRUB_STAGE_DIR_1}/core.img" "${GRUB_STAGE_DIR_1}/boot.img" \
-    "$USED_SUDO" "$SOURCE_DATE_EPOCH_VAL" \
+    "$USED_SUDO" "$STAGE_RO_LOOP" "$SOURCE_DATE_EPOCH_VAL" \
     "${MODULES[@]}" << 'PYEOF'
 import hashlib, json, struct, sys
 from pathlib import Path
@@ -252,8 +318,9 @@ memdisk_p = Path(sys.argv[9])
 raw_core_p = Path(sys.argv[10])
 raw_boot_p = Path(sys.argv[11])
 used_sudo = (sys.argv[12] == "true")
-sde = int(sys.argv[13])
-req_modules = sys.argv[14:]
+stage_ro_loop = (sys.argv[13] == "true")
+sde = int(sys.argv[14])
+req_modules = sys.argv[15:]
 
 TOTAL_SECTORS = 598016
 SECTOR_SIZE = 512
@@ -558,6 +625,7 @@ ownership = {
     "canary_a_hex": f"0x{CANARY_A:02X}",
     "canary_b_hex": f"0x{CANARY_B:02X}",
     "invoked_with_sudo_on_isolated_device_map": used_sudo,
+    "stage_holder_isolated_ro_loop": stage_ro_loop,
     "determinism_repeat_core_and_disk_match": (determinism_diff_bytes == 0),
     "determinism_diff_bytes": determinism_diff_bytes,
     "first_determinism_diff_offset": first_determinism_diff,
