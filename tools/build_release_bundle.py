@@ -99,6 +99,13 @@ commit pins, and source SHA-256 digests are recorded in THIRD_PARTY_LICENSES.md.
 5. GNOME Adwaita Icons (compiled 16x16 and 24x24 ARGB icon pack)
    License  : LGPL-3.0 or CC BY-SA 3.0 (GNOME Project)
 
+6. GNU GRUB — v2.14 (i386-pc BIOS bootloader stages & ISO El Torito image)
+   Upstream : https://ftp.gnu.org/gnu/grub/grub-2.14.tar.xz
+   License  : GPL-3.0-or-later (full license text included in COPYING.GPL-3.0)
+   Source   : Built unmodified (zero source patches); SHA-256 and OpenPGP
+              signature verified. Corresponding source tarball and .sig are
+              required alongside distributed v0.4.5+ release binaries.
+
 Note: Qt 5 and Wine runtimes are NOT included in Apex OS v0.4.1.
 """
 
@@ -662,9 +669,18 @@ def verify_fsck_fat(disk_path: Path, require: bool) -> str:
         return summary[-1] if summary else "clean"
 
 
-def build_iso(kernel_elf: Path, out_iso: Path) -> None:
-    if not shutil.which("grub-mkrescue"):
-        raise RuntimeError("grub-mkrescue not found in PATH")
+def resolve_grub_mkrescue(repo_root: Path | None = None) -> str | None:
+    if repo_root is not None:
+        pinned = repo_root / "third_party" / "grub-2.14-prefix" / "bin" / "grub-mkrescue"
+        if pinned.is_file() and os.access(pinned, os.X_OK):
+            return str(pinned)
+    return shutil.which("grub-mkrescue")
+
+
+def build_iso(kernel_elf: Path, out_iso: Path, repo_root: Path | None = None) -> None:
+    mkrescue = resolve_grub_mkrescue(repo_root)
+    if not mkrescue:
+        raise RuntimeError("grub-mkrescue not found in pinned prefix or PATH")
     with tempfile.TemporaryDirectory(prefix="apex_m30_iso_") as td:
         iso_root = Path(td) / "isodir"
         grub_dir = iso_root / "boot" / "grub"
@@ -672,7 +688,7 @@ def build_iso(kernel_elf: Path, out_iso: Path) -> None:
         shutil.copy2(kernel_elf, iso_root / "boot" / "apex_krnl64.elf")
         (grub_dir / "grub.cfg").write_text(GRUB_CFG_TEXT, encoding="utf-8")
         res = subprocess.run(
-            ["grub-mkrescue", "-o", str(out_iso), str(iso_root)],
+            [mkrescue, "-o", str(out_iso), str(iso_root)],
             capture_output=True,
             text=True,
         )
@@ -759,7 +775,7 @@ def build_bundle(
         kernel_elf = build_dir / "apex_krnl64.elf"
         if not kernel_elf.is_file():
             raise RuntimeError(f"Missing kernel ELF: {kernel_elf}")
-        build_iso(kernel_elf, iso_path)
+        build_iso(kernel_elf, iso_path, repo_root=repo_root)
 
     disk_readme_tmp: Path | None = None
     disk_entries_built: list[dict] = []
@@ -842,6 +858,12 @@ def build_bundle(
     else:
         raise RuntimeError(f"Missing THIRD_PARTY_LICENSES.md at {tp_lic}")
 
+    gpl_lic = repo_root / "COPYING.GPL-3.0"
+    if gpl_lic.is_file():
+        shutil.copy2(gpl_lic, bundle_dir / "COPYING.GPL-3.0")
+    else:
+        raise RuntimeError(f"Missing COPYING.GPL-3.0 at {gpl_lic}")
+
     (bundle_dir / "NOTICES.txt").write_text(NOTICES_TEXT, encoding="utf-8", newline="\n")
 
     # Diff release disk vs regression disk (apex_disk64.img) when mdir available
@@ -862,6 +884,7 @@ def build_bundle(
         "launch-apex-os.bat",
         "QUICKSTART.md",
         "LICENSE",
+        "COPYING.GPL-3.0",
         "THIRD_PARTY_LICENSES.md",
         "NOTICES.txt",
     ]
@@ -916,7 +939,7 @@ def build_bundle(
         "host_tools": {
             "python3": sys.version.split()[0],
             "gcc": run_cmd_capture(["gcc", "--version"]),
-            "grub_mkrescue": run_cmd_capture(["grub-mkrescue", "--version"]),
+            "grub_mkrescue": run_cmd_capture([resolve_grub_mkrescue(repo_root) or "grub-mkrescue", "--version"]),
             "qemu_system_x86_64": run_cmd_capture(["qemu-system-x86_64", "--version"]),
             "fsck_fat_template_check": fsck_status,
         },
@@ -1002,7 +1025,7 @@ def run_self_test(repo_root: Path) -> int:
             tf.extractall(space_tar_dir)
         extracted_tar = space_tar_dir / BUNDLE_NAME
         n_inner = verify_checksums_file(extracted_tar / "SHA256SUMS", extracted_tar)
-        assert n_inner == 9, f"Expected 9 inner checksums, got {n_inner}"
+        assert n_inner == 10, f"Expected 10 inner checksums, got {n_inner}"
 
         # 3. Extract .zip into a directory with spaces and verify exact byte parity + +x bit
         space_zip_dir = tdp / "Apex OS Test Dir v0.4.1 (zip)"

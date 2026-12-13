@@ -101,7 +101,7 @@ def check_logo_header(logo_h_text: str) -> list[str]:
 def check_third_party_licenses(licenses_text: str) -> list[str]:
     errs: list[str] = []
     low = licenses_text.lower()
-    for term in ("reactos", "wine", "qt", "exfat"):
+    for term in ("reactos", "wine", "qt", "exfat", "grub"):
         if term not in low:
             errs.append(f"THIRD_PARTY_LICENSES.md missing provenance section for '{term}'")
     return errs
@@ -147,6 +147,9 @@ def audit_repo(repo: Path, elf_path: Path | None) -> tuple[list[str], dict]:
     else:
         errs.extend(check_third_party_licenses(lic_p.read_text(encoding="utf-8")))
 
+    if not (repo / "COPYING.GPL-3.0").is_file():
+        errs.append("Missing COPYING.GPL-3.0 (required for GNU GRUB 2.14 GPL-3.0-or-later)")
+
     logo_p = repo / "public/include/apex_installer_logo.h"
     if not logo_p.is_file():
         errs.append("Missing public/include/apex_installer_logo.h")
@@ -179,7 +182,7 @@ def audit_repo(repo: Path, elf_path: Path | None) -> tuple[list[str], dict]:
 
 def run_self_test() -> int:
     passed = 0
-    total = 6
+    total = 7
 
     # 1. Negative: kernel physical end >= 0x00800000 (catches M42 BSS overflow)
     bad_elf = "  LOAD 0x0000000000079000 0xffffffff8017c000 0x000000000017c000 0x0000000000000284 0x00000000006ae1e4 RW 0x1000\n"
@@ -218,6 +221,12 @@ def run_self_test() -> int:
         passed += 1
     else:
         sys.stderr.write("[M43_SELF_TEST] FAIL 6: did not reject drifted VERSION\n")
+
+    # 7. Negative: missing GNU GRUB provenance in THIRD_PARTY_LICENSES.md
+    if check_third_party_licenses("ReactOS Wine Qt exFAT only\n"):
+        passed += 1
+    else:
+        sys.stderr.write("[M43_SELF_TEST] FAIL 7: did not reject missing GNU GRUB license notice\n")
 
     if passed == total:
         print(f"[M43_AUDIT_SELF_TEST] PASS ({passed}/{total} negative hardening/provenance mutations rejected)")

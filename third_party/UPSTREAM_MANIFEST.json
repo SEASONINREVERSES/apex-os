@@ -3,7 +3,7 @@
   "project": "Apex OS / Ape X",
   "project_license": "MIT",
   "milestone": "M37",
-  "updated_utc": "2026-12-08T12:50:00Z",
+  "updated_utc": "2026-12-13T01:10:00Z",
   "reactos_pin": {
     "repository": "https://github.com/reactos/reactos",
     "revision": "9425bc517909906e8299c99653e2558c618a48bd",
@@ -126,6 +126,37 @@
       ],
       "delta_doc": "none (zero source modifications; SHA-256 verified)",
       "sha256": "4d151298125a81da3b2efa2e0eed8bdb7a9318569804e4fa4d7a2375ab83ef70"
+    },
+    {
+      "id": "gnu-grub",
+      "name": "GNU GRUB (i386-pc BIOS bootloader stages boot.img / core.img)",
+      "target_milestone": "M44-04",
+      "upstream_repo": "https://ftp.gnu.org/gnu/grub",
+      "revision": "grub-2.14",
+      "version_tag": "2.14",
+      "upstream_paths": [
+        "grub-2.14.tar.xz",
+        "grub-2.14.tar.xz.sig"
+      ],
+      "original_provenance": "Free Software Foundation / GNU GRUB Project (signed by Daniel Kiper <dkiper@net-space.pl>, OpenPGP primary fingerprint BE5C23209ACDDACEB20DB0A28C8189F1988C2166)",
+      "license_spdx": "GPL-3.0-or-later",
+      "license_audit_status": "VERIFIED",
+      "decision": "import",
+      "imported": true,
+      "modified": false,
+      "distribution_obligation": "Retain full GPL-3.0-or-later license text (COPYING.GPL-3.0) and THIRD_PARTY_LICENSES.md notice; publish unmodified corresponding source tarball grub-2.14.tar.xz + .sig alongside distributed v0.4.5+ binary release bundles/images on the same network server (GPL-3.0 Section 6(d)). Separate v0.4.1 release backfill tracked as an owner release task.",
+      "notice_files": [
+        "COPYING.GPL-3.0",
+        "THIRD_PARTY_LICENSES.md"
+      ],
+      "delta_doc": "none (unmodified upstream grub-2.14.tar.xz built via tools/build_grub_stages.py; SHA-256 and OpenPGP primary-key signature verified; embedded config only)",
+      "sha256": "bc8d3c73535b8838d8c8e2654d73edc4e6ae8c8acdb45d5df5dc9a1547446d43",
+      "sig_sha256": "f933ac49593f3459f6b99fcdd54d2fd05d7dd0e3fe5828c0151e801b92b7404a",
+      "copying_sha256": "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903",
+      "release_key_path": "tools/grub/grub-release-key.asc",
+      "release_key_sha256": "0896264ea737b1021a83e28b86c06cb9d354669fb1e42e4bde6ffdb3b0af175c",
+      "primary_key_fingerprint": "BE5C23209ACDDACEB20DB0A28C8189F1988C2166",
+      "signing_mode": "direct_primary_key"
     }
   ],
   "candidates": [

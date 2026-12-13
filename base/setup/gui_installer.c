@@ -125,8 +125,8 @@ static const char *gui_stage_label(APEX_INSTALL_STAGE stage) {
         case APEX_INSTALL_STAGE_FORMAT_ROOT:  return "Stage: Formatting root";
         case APEX_INSTALL_STAGE_COPY_PAYLOAD: return "Stage: Copying payload";
         case APEX_INSTALL_STAGE_WRITE_BOOT:   return "Stage: Boot metadata";
-        case APEX_INSTALL_STAGE_ACTIVATE:     return "Stage: Activating MBR";
-        case APEX_INSTALL_STAGE_VERIFY:       return "Stage: Verifying target";
+        case APEX_INSTALL_STAGE_PRE_ACTIVATE_VERIFY: return "Stage: Verifying target";
+        case APEX_INSTALL_STAGE_ACTIVATE:            return "Stage: Activating MBR";
         case APEX_INSTALL_STAGE_COMPLETE:     return "Stage: Complete";
         default:                              return "Stage: Working";
     }
@@ -426,11 +426,22 @@ static NTSTATUS gui_execute_install(APEX_GUI_INSTALLER *ctx) {
     spec.RootFsType          = ctx->SelectedFs;
     spec.Flags               = APEX_INSTALL_FLAG_CONFIRM_WIPE | ctx->ExtraFlags;
     spec.Hostname            = ctx->Hostname[0] ? ctx->Hostname : "APEX-OS";
-    spec.KernelImage         = ctx->KernelImage;
-    spec.KernelSize          = ctx->KernelSize;
-    spec.ExpectedKernelFnv1a = ctx->ExpectedKernelFnv1a;
-    spec.ProgressCb          = gui_install_progress_cb;
-    spec.ProgressCtx         = ctx;
+    spec.KernelImage           = ctx->KernelImage;
+    spec.KernelSize            = ctx->KernelSize;
+    spec.ExpectedKernelFnv1a   = ctx->ExpectedKernelFnv1a;
+    spec.GrubBootImg           = ctx->GrubBootImg;
+    spec.GrubBootSize          = ctx->GrubBootSize;
+    spec.ExpectedGrubBootFnv1a = ctx->ExpectedGrubBootFnv1a;
+    spec.GrubCoreImg           = ctx->GrubCoreImg;
+    spec.GrubCoreSize          = ctx->GrubCoreSize;
+    spec.ExpectedGrubCoreFnv1a = ctx->ExpectedGrubCoreFnv1a;
+    spec.RuntimeFiles          = ctx->RuntimeFiles;
+    spec.RuntimeFileCount      = ctx->RuntimeFileCount;
+    spec.ReadAssetCb           = ctx->ReadAssetCb;
+    spec.FreeAssetCb           = ctx->FreeAssetCb;
+    spec.AssetCtx              = ctx->AssetCtx;
+    spec.ProgressCb            = gui_install_progress_cb;
+    spec.ProgressCtx           = ctx;
 
     NTSTATUS st = InstallRun(ctx->TargetDisk, &spec, &ctx->InstallRes);
     if (!NT_SUCCESS(st)) {
@@ -442,6 +453,13 @@ static NTSTATUS gui_execute_install(APEX_GUI_INSTALLER *ctx) {
         if (ctx->InstallRes.FailureKind == APEX_INSTALL_FAIL_BEFORE_WRITES) {
             gui_str_copy(ctx->StatusText, sizeof(ctx->StatusText),
                          "Install refused before disk writes; target disk untouched.");
+        } else if (ctx->InstallRes.FailedStage == APEX_INSTALL_STAGE_PRE_ACTIVATE_VERIFY) {
+            gui_str_copy(ctx->StatusText, sizeof(ctx->StatusText),
+                         "Pre-activation verify failed; MBR left inactive (disk NOT rolled back).");
+        } else if (ctx->InstallRes.FailedStage == APEX_INSTALL_STAGE_ACTIVATE &&
+                   ctx->InstallRes.FailureKind == APEX_INSTALL_FAIL_VERIFY) {
+            gui_str_copy(ctx->StatusText, sizeof(ctx->StatusText),
+                         "MBR activation read-back failed; disk state unknown (no cleanup; NOT rolled back).");
         } else if (ctx->InstallRes.FailedStage == APEX_INSTALL_STAGE_ACTIVATE) {
             gui_str_copy(ctx->StatusText, sizeof(ctx->StatusText),
                          "Install failed during MBR activation; partition table state is unknown (NOT rolled back).");
@@ -453,20 +471,20 @@ static NTSTATUS gui_execute_install(APEX_GUI_INSTALLER *ctx) {
         return st;
     }
 
-    gui_install_progress_cb(ctx, APEX_INSTALL_STAGE_VERIFY, 96U,
-                            "Verifying installed payload and metadata...");
+    /* Stage 5 pre-activate verify + Stage 6c 512-byte MBR read-back already ran
+     * inside InstallRun(); populate BootCheck summary read-only with zero writes. */
     st = InstallVerifyBootTarget(ctx->TargetDisk, &ctx->BootCheck);
     if (!NT_SUCCESS(st)) {
         ctx->InstallInProgress      = FALSE;
         ctx->InstallRes.State       = APEX_INSTALL_STATE_FAILED;
         ctx->InstallRes.FailureKind = APEX_INSTALL_FAIL_VERIFY;
-        ctx->InstallRes.FailedStage = APEX_INSTALL_STAGE_VERIFY;
+        ctx->InstallRes.FailedStage = APEX_INSTALL_STAGE_ACTIVATE;
         ctx->Page                   = APEX_GUI_PAGE_ERROR;
         ctx->ProgressPct            = 0U;
         ctx->LastStatus             = st;
         gui_set_default_focus(ctx);
         gui_str_copy(ctx->StatusText, sizeof(ctx->StatusText),
-                     "Install wrote disk, but post-install verification failed.");
+                     "MBR activation read-back failed; disk state unknown (no cleanup; NOT rolled back).");
         (void)GuiInstallerRender(ctx);
         return st;
     }
@@ -539,6 +557,34 @@ void GuiInstallerSetPayload(APEX_GUI_INSTALLER *ctx, const void *kernel_image,
     ctx->KernelImage         = kernel_image;
     ctx->KernelSize          = kernel_size;
     ctx->ExpectedKernelFnv1a = expected_fnv1a;
+}
+
+void GuiInstallerSetBootAssets(APEX_GUI_INSTALLER *ctx,
+                               const void *grub_boot_img, uint32_t grub_boot_size,
+                               uint32_t expected_boot_fnv1a,
+                               const void *grub_core_img, uint32_t grub_core_size,
+                               uint32_t expected_core_fnv1a,
+                               const APEX_INSTALL_RUNTIME_FILE *runtime_files,
+                               uint32_t runtime_file_count) {
+    if (!ctx) return;
+    ctx->GrubBootImg           = grub_boot_img;
+    ctx->GrubBootSize          = grub_boot_size;
+    ctx->ExpectedGrubBootFnv1a = expected_boot_fnv1a;
+    ctx->GrubCoreImg           = grub_core_img;
+    ctx->GrubCoreSize          = grub_core_size;
+    ctx->ExpectedGrubCoreFnv1a = expected_core_fnv1a;
+    ctx->RuntimeFiles          = runtime_files;
+    ctx->RuntimeFileCount      = runtime_file_count;
+}
+
+void GuiInstallerSetAssetProvider(APEX_GUI_INSTALLER *ctx,
+                                  APEX_INSTALL_READ_ASSET_FN read_cb,
+                                  APEX_INSTALL_FREE_ASSET_FN free_cb,
+                                  void *asset_ctx) {
+    if (!ctx) return;
+    ctx->ReadAssetCb = read_cb;
+    ctx->FreeAssetCb = free_cb;
+    ctx->AssetCtx    = asset_ctx;
 }
 
 void GuiInstallerSetDiskLabel(APEX_GUI_INSTALLER *ctx, const char *label) {

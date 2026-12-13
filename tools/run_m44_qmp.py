@@ -56,7 +56,7 @@ import zlib
 
 EXPECTED_W = 800
 EXPECTED_H = 600
-TARGET_DISK_BYTES = 8 * 1024 * 1024  # 8 MiB disposable raw virtual disk
+TARGET_DISK_BYTES = 292 * 1024 * 1024  # 292 MiB (598,016 sectors, Design Rev 2 minimum)
 ORIGIN_X = 400
 ORIGIN_Y = 300
 MAX_REL_STEP = 60
@@ -100,7 +100,30 @@ COL_DANGER      = (0x99, 0x22, 0x22)
 COL_CANCELLED   = (0x5A, 0x43, 0x12)
 COL_FOCUS       = (0xFF, 0xD1, 0x66)
 
-ZERO_DISK_SHA256 = hashlib.sha256(b"\x00" * TARGET_DISK_BYTES).hexdigest()
+def _compute_zero_sha256(total_bytes: int) -> str:
+    h = hashlib.sha256()
+    blk = b"\x00" * (1024 * 1024)
+    rem = total_bytes
+    while rem > 0:
+        n = min(len(blk), rem)
+        h.update(blk if n == len(blk) else blk[:n])
+        rem -= n
+    return h.hexdigest()
+
+
+ZERO_DISK_SHA256 = _compute_zero_sha256(TARGET_DISK_BYTES)
+REQUIRED_RUNTIME_FILES = (
+    "SYSTEM.HIV",
+    "KERNEL32.DLL",
+    "MSVCRT.DLL",
+    "USER32.DLL",
+    "GDI32.DLL",
+    "EXTM28.EXE",
+    "MD2HTML.EXE",
+    "MINIGZIP.EXE",
+    "XXD.EXE",
+    "M27DOC.MD",
+)
 
 
 def parse_ppm_p6(raw: bytes) -> tuple[int, int, bytes]:
@@ -256,16 +279,30 @@ def parse_mbr(disk_path: str) -> list[dict[str, int]]:
     return parts
 
 
-def verify_installed_disk(disk_path: str, kernel_path: str | None) -> dict:
+def _slice_sectors(disk_path: str, start_lba: int, sector_count: int, out_path: str) -> None:
+    with open(disk_path, "rb") as src, open(out_path, "wb") as dst:
+        src.seek(start_lba * 512)
+        rem = sector_count * 512
+        while rem > 0:
+            chunk = src.read(min(1024 * 1024, rem))
+            if not chunk:
+                raise AssertionError(f"Unexpected EOF slicing lba={start_lba} count={sector_count}")
+            dst.write(chunk)
+            rem -= len(chunk)
+
+
+def verify_installed_disk(disk_path: str, kernel_path: str | None, src_disk_path: str | None = None) -> dict:
     parts = parse_mbr(disk_path)
     if parts[0]["mbr_sig"] != 0xAA55:
         raise AssertionError(f"Bad MBR signature: 0x{parts[0]['mbr_sig']:04X}")
     p1, p2 = parts[0], parts[1]
-    if p1["status"] != 0x80 or p1["type"] != 0x0C or p1["sectors"] == 0:
-        raise AssertionError(f"Unexpected MBR partition 1: {p1}")
-    if p2["type"] != 0x83 or p2["lba_start"] < p1["lba_start"] + p1["sectors"] or p2["sectors"] == 0:
-        raise AssertionError(f"Unexpected MBR partition 2: {p2}")
+    if p1["status"] != 0x80 or p1["type"] != 0x0C or p1["lba_start"] != 2048 or p1["sectors"] != 532480:
+        raise AssertionError(f"Unexpected MBR partition 1 (expected 0x80/0x0C 2048+532480): {p1}")
     total_sectors = os.path.getsize(disk_path) // 512
+    exp_p2_lba = 2048 + 532480
+    exp_p2_secs = ((total_sectors - exp_p2_lba) // 8) * 8
+    if p2["type"] != 0x83 or p2["lba_start"] != exp_p2_lba or p2["sectors"] != exp_p2_secs or p2["sectors"] == 0:
+        raise AssertionError(f"Unexpected MBR partition 2 (expected 0x83 {exp_p2_lba}+{exp_p2_secs}): {p2}")
     if p2["lba_start"] + p2["sectors"] > total_sectors:
         raise AssertionError(f"Partition 2 exceeds disk bounds: {p2} > {total_sectors}")
 
@@ -274,22 +311,49 @@ def verify_installed_disk(disk_path: str, kernel_path: str | None) -> dict:
         "mbr_sig": "0xAA55",
         "part1": {k: p1[k] for k in ("status", "type", "lba_start", "sectors")},
         "part2": {k: p2[k] for k in ("status", "type", "lba_start", "sectors")},
+        "fsck_fat": "SKIP",
+        "runtime_files_verified": 0,
         "e2fsck": "SKIP",
+        "grub_cfg_present": "SKIP",
         "payload_sha256_match": "SKIP",
     }
 
     with tempfile.TemporaryDirectory(prefix="apex_m44_part_") as td:
-        p2_img = os.path.join(td, "part2_ext2.img")
-        with open(disk_path, "rb") as src, open(p2_img, "wb") as dst:
-            src.seek(p2["lba_start"] * 512)
-            rem = p2["sectors"] * 512
-            while rem > 0:
-                chunk = src.read(min(65536, rem))
-                if not chunk:
-                    raise AssertionError("Unexpected EOF slicing partition 2")
-                dst.write(chunk)
-                rem -= len(chunk)
+        p1_img = os.path.join(td, "part1_fat32.img")
+        _slice_sectors(disk_path, p1["lba_start"], p1["sectors"], p1_img)
+        fsck_fat_bin = shutil.which("fsck.fat")
+        if fsck_fat_bin:
+            cp = subprocess.run([fsck_fat_bin, "-n", "-v", p1_img], capture_output=True, text=True)
+            if cp.returncode != 0:
+                raise AssertionError(f"fsck.fat -n -v failed (rc={cp.returncode}): {cp.stdout}\n{cp.stderr}")
+            result["fsck_fat"] = "PASS"
+        mcopy_bin = shutil.which("mcopy")
+        if mcopy_bin:
+            rt_hashes: dict[str, str] = {}
+            for name in REQUIRED_RUNTIME_FILES:
+                dst_f = os.path.join(td, f"dst_{name}")
+                cp = subprocess.run(
+                    [mcopy_bin, "-o", "-i", p1_img, f"::/APEX/{name}", dst_f],
+                    capture_output=True, text=True,
+                )
+                if cp.returncode != 0 or not os.path.isfile(dst_f):
+                    raise AssertionError(f"Missing Part 1 runtime file /APEX/{name}: {cp.stderr}")
+                got_h = sha256_file(dst_f)
+                if src_disk_path and os.path.isfile(src_disk_path):
+                    src_f = os.path.join(td, f"src_{name}")
+                    cps = subprocess.run(
+                        [mcopy_bin, "-o", "-i", f"{src_disk_path}@@1048576", f"::/APEX/{name}", src_f],
+                        capture_output=True, text=True,
+                    )
+                    if cps.returncode != 0 or sha256_file(src_f) != got_h:
+                        raise AssertionError(f"Part 1 runtime file /APEX/{name} SHA-256 mismatch vs source media")
+                rt_hashes[name] = got_h
+            result["runtime_files_verified"] = len(rt_hashes)
+            result["runtime_files_sha256"] = rt_hashes
+        os.unlink(p1_img)
 
+        p2_img = os.path.join(td, "part2_ext2.img")
+        _slice_sectors(disk_path, p2["lba_start"], p2["sectors"], p2_img)
         e2fsck_bin = shutil.which("e2fsck")
         if e2fsck_bin:
             cp = subprocess.run([e2fsck_bin, "-fn", p2_img], capture_output=True, text=True)
@@ -298,22 +362,32 @@ def verify_installed_disk(disk_path: str, kernel_path: str | None) -> dict:
             result["e2fsck"] = "PASS"
 
         debugfs_bin = shutil.which("debugfs")
-        if debugfs_bin and kernel_path and os.path.isfile(kernel_path):
-            dumped = os.path.join(td, "apex64.elf")
-            cp = subprocess.run(
-                [debugfs_bin, "-R", f"dump /apex/bin/apex64.elf {dumped}", p2_img],
+        if debugfs_bin:
+            gcfg = os.path.join(td, "grub.cfg")
+            cpg = subprocess.run(
+                [debugfs_bin, "-R", f"dump /boot/grub/grub.cfg {gcfg}", p2_img],
                 capture_output=True, text=True,
             )
-            if cp.returncode != 0 or not os.path.isfile(dumped):
-                raise AssertionError(f"debugfs dump failed: {cp.stdout}\n{cp.stderr}")
-            exp_sha = sha256_file(kernel_path)
-            got_sha = sha256_file(dumped)
-            if exp_sha != got_sha:
-                raise AssertionError(f"Installed kernel SHA-256 mismatch: expected {exp_sha}, got {got_sha}")
-            result["payload_sha256_expected"] = exp_sha
-            result["payload_sha256_installed"] = got_sha
-            result["payload_bytes_installed"] = os.path.getsize(dumped)
-            result["payload_sha256_match"] = "PASS"
+            if cpg.returncode != 0 or not os.path.isfile(gcfg) or os.path.getsize(gcfg) == 0:
+                raise AssertionError(f"Missing /boot/grub/grub.cfg on ext2 root: {cpg.stdout}\n{cpg.stderr}")
+            result["grub_cfg_present"] = "PASS"
+            result["grub_cfg_sha256"] = sha256_file(gcfg)
+            if kernel_path and os.path.isfile(kernel_path):
+                dumped = os.path.join(td, "apex64.elf")
+                cp = subprocess.run(
+                    [debugfs_bin, "-R", f"dump /apex/bin/apex64.elf {dumped}", p2_img],
+                    capture_output=True, text=True,
+                )
+                if cp.returncode != 0 or not os.path.isfile(dumped):
+                    raise AssertionError(f"debugfs dump failed: {cp.stdout}\n{cp.stderr}")
+                exp_sha = sha256_file(kernel_path)
+                got_sha = sha256_file(dumped)
+                if exp_sha != got_sha:
+                    raise AssertionError(f"Installed kernel SHA-256 mismatch: expected {exp_sha}, got {got_sha}")
+                result["payload_sha256_expected"] = exp_sha
+                result["payload_sha256_installed"] = got_sha
+                result["payload_bytes_installed"] = os.path.getsize(dumped)
+                result["payload_sha256_match"] = "PASS"
 
     return result
 
@@ -342,11 +416,11 @@ def split_rel_move(cur_x: int, cur_y: int, dst_x: int, dst_y: int,
 def build_qemu_cmd(qemu: str, iso: str, src_disk: str, target_disk: str, sock_path: str) -> list[str]:
     return [
         qemu,
-        "-cdrom", iso,
+        "-drive", f"file={iso},format=raw,if=ide,media=cdrom,index=2,readonly=on",
         "-boot", "d",
         "-drive", f"file={src_disk},format=raw,if=ide,index=0",
-        "-drive", f"file={target_disk},format=raw,if=ide,index=1,cache=writeback",
-        "-m", "256M",
+        "-drive", f"file={target_disk},format=raw,if=ide,index=1,cache=writethrough",
+        "-m", "512M",
         "-display", "none",
         "-vga", "std",
         "-qmp", f"unix:{sock_path},server,nowait",
@@ -573,9 +647,14 @@ def check_state(kv: dict[str, str], label: str, **expected: str) -> None:
 
 def run_live(args: argparse.Namespace) -> int:
     os.makedirs(args.out_dir, exist_ok=True)
+    src_sha_before = sha256_file(args.disk)
     summary: dict = {
         "iso": args.iso,
+        "src_disk": args.disk,
+        "src_disk_sha256_before": src_sha_before,
+        "src_disk_readonly_note": "QEMU rejects readonly=on on if=ide,media=disk; immutability is verified by host SHA-256 before/after across all scenarios.",
         "target_disk_bytes": TARGET_DISK_BYTES,
+        "target_disk_sectors": TARGET_DISK_BYTES // 512,
         "zero_disk_sha256": ZERO_DISK_SHA256,
         "scenarios": {},
         "screenshots": [],
@@ -692,7 +771,9 @@ def run_live(args: argparse.Namespace) -> int:
                 "payload_fnv": ready.get("payload_fnv", ""),
                 "logo_2x_pixels": logo_counts,
                 "writes": 0,
+                "disk_sha256": disk_sha,
                 "disk_sha256_all_zero": True,
+                "disk_integrity_note": "all bytes remain zero and the SHA-256 digest is unchanged",
                 "leaks": 0,
                 "qemu_rc": rc,
             }
@@ -718,7 +799,7 @@ def run_live(args: argparse.Namespace) -> int:
 
             # Resume synchronous write stream
             q.send_serial("g")
-            st_done = parse_kv_line(q.wait_for("[M44_INST_STATE]", 120.0))
+            st_done = parse_kv_line(q.wait_for("[M44_INST_STATE]", 240.0))
             check_state(st_done, "s2.complete", page="4", done="1", pct="100")
             if "bootable" in st_done.get("status", "").lower():
                 raise AssertionError(f"s2.complete: forbidden word 'bootable' in status: {st_done}")
@@ -753,7 +834,7 @@ def run_live(args: argparse.Namespace) -> int:
                 if s["overflow"] != 0 or s["fb_present"] <= prev_p:
                     raise AssertionError(f"s2: non-monotonic or overflowing stage {s} (prev={prev_p})")
                 prev_p = s["fb_present"]
-            disk_info = verify_installed_disk(q.target_disk, args.kernel)
+            disk_info = verify_installed_disk(q.target_disk, args.kernel, args.disk)
             summary["scenarios"]["s2_full_install_hold"] = {
                 "status": "PASS",
                 "total_writes": n_total_writes,
@@ -776,7 +857,7 @@ def run_live(args: argparse.Namespace) -> int:
             check_state(q.send_key("ret"), "s3.to_disk", page="1")
             check_state(q.send_key("ret"), "s3.to_confirm", page="2")
             check_state(q.send_key("spc"), "s3.wipe", page="2", wipe="1")
-            st_err = q.send_key("ret", timeout_s=60.0)
+            st_err = q.send_key("ret", timeout_s=180.0)
             check_state(st_err, "s3.midwrite_err", page="5", fail_kind="2")
             if "NOT rolled back" not in st_err.get("status", ""):
                 raise AssertionError(f"s3.midwrite_err: missing NOT rolled back: {st_err}")
@@ -825,8 +906,8 @@ def run_live(args: argparse.Namespace) -> int:
             check_state(q.send_key("ret"), "s4.to_disk", page="1")
             check_state(q.send_key("ret"), "s4.to_confirm", page="2")
             check_state(q.send_key("spc"), "s4.wipe", page="2", wipe="1")
-            st_err = q.send_key("ret", timeout_s=120.0)
-            check_state(st_err, "s4.activate_err", page="5", fail_kind="2", fail_stage="5")
+            st_err = q.send_key("ret", timeout_s=240.0)
+            check_state(st_err, "s4.activate_err", page="5", fail_kind="2", fail_stage="6")
             exp_msg = "Install failed during MBR activation; partition table state is unknown (NOT rolled back)."
             if st_err.get("status") != exp_msg:
                 raise AssertionError(f"s4.activate_err: expected {exp_msg!r}, got {st_err.get('status')!r}")
@@ -838,7 +919,7 @@ def run_live(args: argparse.Namespace) -> int:
             q.stages.clear()
             check_state(q.send_key("ret"), "s4.retry_confirm", page="2", wipe="0")
             check_state(q.send_key("spc"), "s4.retry_wipe", page="2", wipe="1")
-            st_done = q.send_key("ret", timeout_s=120.0)
+            st_done = q.send_key("ret", timeout_s=240.0)
             check_state(st_done, "s4.retry_complete", page="4", done="1", pct="100")
             if q.hold_seen:
                 raise AssertionError("s4: unexpected progress hold during unpaused retry")
@@ -860,7 +941,7 @@ def run_live(args: argparse.Namespace) -> int:
             if ex.get("reason") != "finish" or ex.get("leaks") != "0":
                 raise AssertionError(f"s4.exit: {ex}")
             rc = q.shutdown()
-            disk_info = verify_installed_disk(q.target_disk, args.kernel)
+            disk_info = verify_installed_disk(q.target_disk, args.kernel, args.disk)
             summary["scenarios"]["s4_activate_fault_retry"] = {
                 "status": "PASS",
                 "fail_after_writes": n_total_writes - 1,
@@ -900,18 +981,26 @@ def run_live(args: argparse.Namespace) -> int:
             if ex.get("writes") != "0" or ex.get("leaks") != "0":
                 raise AssertionError(f"s5.exit: {ex}")
             rc = q.shutdown()
-            if sha256_file(q.target_disk) != ZERO_DISK_SHA256:
+            s5_sha = sha256_file(q.target_disk)
+            if s5_sha != ZERO_DISK_SHA256:
                 raise AssertionError("s5: disk modified despite missing-payload pre-write refusal")
             summary["scenarios"]["s5_nopayload_error"] = {
                 "status": "PASS",
                 "error_status": st_err["status"],
                 "writes": 0,
+                "disk_sha256": s5_sha,
                 "disk_sha256_all_zero": True,
+                "disk_integrity_note": "all bytes remain zero and the SHA-256 digest is unchanged",
                 "leaks": 0,
                 "qemu_rc": rc,
             }
             print("[M44_QMP] Scenario 5 PASS: missing-payload pre-write error with 0 writes")
 
+    src_sha_after = sha256_file(args.disk)
+    if src_sha_after != src_sha_before:
+        raise AssertionError(f"Source media modified during QMP run: {src_sha_before} != {src_sha_after}")
+    summary["src_disk_sha256_after"] = src_sha_after
+    summary["src_disk_immutable"] = True
     summary["overall"] = "PASS"
     sum_path = os.path.join(args.out_dir, "summary.json")
     with open(sum_path, "w", encoding="utf-8") as sfh:

@@ -11,13 +11,16 @@
  * M14A bitmap-font atlas (apex_font.h), M41/M44 Installation Engine, and
  * official Ape X 128x128 logo asset.
  *
- * M44-03 / M44-05 / M44-06 Hardening:
- *   - Explicit kernel payload binding via GuiInstallerSetPayload (no stub).
- *   - Real stage progress callbacks from InstallRun (no synthetic percentages).
+ * M44-03 / M44-04 / M44-05 / M44-06 Hardening:
+ *   - Explicit kernel payload, upstream GRUB 2.14 stages, and 10 runtime file
+ *     binding (in-memory or sequential pull callback; zero silent stub fallback).
+ *   - Real 8-stage progress callbacks from InstallRun (Stage 5 pre-activation
+ *     read-only barrier before Stage 6 MBR activation).
  *   - Synchronous presentation callback (PresentCb) on every render pass.
- *   - Truthful pre-write vs post-write vs verify failure states (no false rollback).
+ *   - Truthful pre-write vs post-write vs pre-activate/6c verify failure states.
  *   - Zero-write cancellation lock & duplicate-install prevention.
- *   - exFAT disabled while EXFAT_LICENSE_GATE_RESOLVED == 0U; when 1U, labeled Experimental.
+ *   - exFAT disabled while EXFAT_LICENSE_GATE_RESOLVED == 0U; when 1U, labeled
+ *     Experimental (not boot-qualified; ext2 remains default).
  *   - Readable bitmap-font text with word wrapping and overflow detection.
  *   - Keyboard focus indicator & non-destructive per-HWND message routing.
  * ============================================================================ */
@@ -66,7 +69,7 @@
 #define APEX_OPT_EXFAT_W      100
 #define APEX_OPT_EXFAT_H      26
 
-/* Mode flags for kernel interactive QEMU launcher (M44-06) */
+/* Mode flags for kernel interactive QEMU launcher (M44-06 / M44-04) */
 #define M44_INST_MODE_HOLD_PROGRESS 0x00000001U
 #define M44_INST_MODE_NO_PAYLOAD    0x00000002U
 #define M44_INST_MODE_FAULT_INJECT  0x00000004U
@@ -95,39 +98,51 @@ typedef struct _APEX_GUI_INSTALLER APEX_GUI_INSTALLER;
 typedef void (*APEX_GUI_PRESENT_FN)(void *present_ctx, const APEX_GUI_INSTALLER *inst);
 
 struct _APEX_GUI_INSTALLER {
-    ULONG                   Hwnd;
-    APEX_SURFACE           *Surface;
-    APEX_BLOCK_DEV         *TargetDisk;
-    APEX_INSTALL_DISK_INFO  DiskInfo;
-    APEX_INSTALL_RESULT     InstallRes;
-    APEX_INSTALL_BOOT_CHECK BootCheck;
+    ULONG                            Hwnd;
+    APEX_SURFACE                    *Surface;
+    APEX_BLOCK_DEV                  *TargetDisk;
+    APEX_INSTALL_DISK_INFO           DiskInfo;
+    APEX_INSTALL_RESULT              InstallRes;
+    APEX_INSTALL_BOOT_CHECK          BootCheck;
 
-    const void             *KernelImage;
-    uint32_t                KernelSize;
-    uint32_t                ExpectedKernelFnv1a;
+    const void                      *KernelImage;
+    uint32_t                         KernelSize;
+    uint32_t                         ExpectedKernelFnv1a;
 
-    APEX_GUI_INST_PAGE      Page;
-    APEX_GUI_FOCUS_ID       FocusControl;
-    APEX_INSTALL_STAGE      CurrentStage;
-    uint32_t                StageCallbackCount;
-    uint32_t                SelectedFs;      /* APEX_INSTALL_FS_EXT2 or APEX_INSTALL_FS_EXFAT */
-    uint32_t                ExtraFlags;      /* e.g. APEX_INSTALL_FLAG_EXFAT_QUAL */
-    BOOLEAN                 ConfirmedWipe;
-    BOOLEAN                 Cancelled;
-    BOOLEAN                 InstallInProgress;
-    BOOLEAN                 InstallCompleted;
-    BOOLEAN                 RebootRequested;
-    BOOLEAN                 TextOverflowed;
-    uint32_t                ProgressPct;     /* 0..100 driven by InstallRun callbacks */
-    uint32_t                RenderCount;
-    uint32_t                PresentCount;
-    uint32_t                LastFrameCrc32;
-    NTSTATUS                LastStatus;
-    APEX_GUI_PRESENT_FN     PresentCb;
-    void                   *PresentCtx;
-    char                    Hostname[32];
-    char                    DiskLabel[48];
-    char                    StatusText[128];
+    const void                      *GrubBootImg;
+    uint32_t                         GrubBootSize;
+    uint32_t                         ExpectedGrubBootFnv1a;
+    const void                      *GrubCoreImg;
+    uint32_t                         GrubCoreSize;
+    uint32_t                         ExpectedGrubCoreFnv1a;
+    const APEX_INSTALL_RUNTIME_FILE *RuntimeFiles;
+    uint32_t                         RuntimeFileCount;
+    APEX_INSTALL_READ_ASSET_FN       ReadAssetCb;
+    APEX_INSTALL_FREE_ASSET_FN       FreeAssetCb;
+    void                            *AssetCtx;
+
+    APEX_GUI_INST_PAGE               Page;
+    APEX_GUI_FOCUS_ID                FocusControl;
+    APEX_INSTALL_STAGE               CurrentStage;
+    uint32_t                         StageCallbackCount;
+    uint32_t                         SelectedFs;      /* APEX_INSTALL_FS_EXT2 or APEX_INSTALL_FS_EXFAT */
+    uint32_t                         ExtraFlags;      /* e.g. APEX_INSTALL_FLAG_EXFAT_QUAL */
+    BOOLEAN                          ConfirmedWipe;
+    BOOLEAN                          Cancelled;
+    BOOLEAN                          InstallInProgress;
+    BOOLEAN                          InstallCompleted;
+    BOOLEAN                          RebootRequested;
+    BOOLEAN                          TextOverflowed;
+    uint32_t                         ProgressPct;     /* 0..100 driven by InstallRun callbacks */
+    uint32_t                         RenderCount;
+    uint32_t                         PresentCount;
+    uint32_t                         LastFrameCrc32;
+    NTSTATUS                         LastStatus;
+    APEX_GUI_PRESENT_FN              PresentCb;
+    void                            *PresentCtx;
+    char                             Hostname[32];
+    char                             DiskLabel[48];
+    char                             StatusText[128];
 };
 
 typedef struct _APEX_GUI_LOGO_PIXELS {
@@ -139,6 +154,17 @@ typedef struct _APEX_GUI_LOGO_PIXELS {
 NTSTATUS GuiInstallerCreate(APEX_GUI_INSTALLER *ctx, APEX_BLOCK_DEV *target_disk, const char *hostname);
 void     GuiInstallerSetPayload(APEX_GUI_INSTALLER *ctx, const void *kernel_image,
                                 uint32_t kernel_size, uint32_t expected_fnv1a);
+void     GuiInstallerSetBootAssets(APEX_GUI_INSTALLER *ctx,
+                                   const void *grub_boot_img, uint32_t grub_boot_size,
+                                   uint32_t expected_boot_fnv1a,
+                                   const void *grub_core_img, uint32_t grub_core_size,
+                                   uint32_t expected_core_fnv1a,
+                                   const APEX_INSTALL_RUNTIME_FILE *runtime_files,
+                                   uint32_t runtime_file_count);
+void     GuiInstallerSetAssetProvider(APEX_GUI_INSTALLER *ctx,
+                                      APEX_INSTALL_READ_ASSET_FN read_cb,
+                                      APEX_INSTALL_FREE_ASSET_FN free_cb,
+                                      void *asset_ctx);
 void     GuiInstallerSetDiskLabel(APEX_GUI_INSTALLER *ctx, const char *label);
 void     GuiInstallerSetPresentCallback(APEX_GUI_INSTALLER *ctx,
                                         APEX_GUI_PRESENT_FN present_cb,

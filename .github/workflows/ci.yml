@@ -729,6 +729,7 @@ jobs:
           set -euo pipefail
           bash -n tools/publish_v040_release.sh
           bash -n tools/publish_v041_release.sh
+          export PATH="$PWD/third_party/grub-2.14-prefix/bin:$PATH"
           python3 -B tools/build_release_bundle.py --self-test
           python3 -B tools/build_release_bundle.py --repo-root . --build-dir build/amd64 --out-dir build/amd64/release-v0.4.1
           python3 -B tools/run_m30_qualification.py --self-test
@@ -1062,11 +1063,13 @@ jobs:
           }
           GRUB_EOF
             M44_ISO="build/amd64/apex_m44_amd64.iso"
-            grub-mkrescue -o "$M44_ISO" build/amd64/m44_isodir >/dev/null 2>&1
+            "$PWD/third_party/grub-2.14-prefix/bin/grub-mkrescue" -o "$M44_ISO" build/amd64/m44_isodir >/dev/null 2>&1
           fi
           cp build/amd64/apex_disk64.img build/amd64/apex_disk64_m44_src.img
           mcopy -o -i build/amd64/apex_disk64_m44_src.img@@1048576 build/amd64/apex_krnl64.elf ::/APEX/APEX64.ELF
-          echo "[M44_CI] Using ISO: $M44_ISO (payload=$(stat -c%s build/amd64/apex_krnl64.elf) bytes)"
+          mcopy -o -i build/amd64/apex_disk64_m44_src.img@@1048576 build/amd64/grub_boot.bin ::/APEX/GRUBBOOT.BIN
+          mcopy -o -i build/amd64/apex_disk64_m44_src.img@@1048576 build/amd64/grub_core.img ::/APEX/GRUBCORE.IMG
+          echo "[M44_CI] Using ISO: $M44_ISO (payload=$(stat -c%s build/amd64/apex_krnl64.elf) bytes, grub_boot=$(stat -c%s build/amd64/grub_boot.bin) B, grub_core=$(stat -c%s build/amd64/grub_core.img) B)"
           python3 -B tools/run_m44_qmp.py --self-test
           rm -rf build/amd64/m44_qmp_artifacts
           python3 -B tools/run_m44_qmp.py \
@@ -1074,7 +1077,7 @@ jobs:
             --disk build/amd64/apex_disk64_m44_src.img \
             --kernel build/amd64/apex_krnl64.elf \
             --out-dir build/amd64/m44_qmp_artifacts \
-            --timeout 150
+            --timeout 240
 
       - name: Upload Milestone 44-06 interactive GUI installer artifacts
         if: always()
@@ -1083,6 +1086,33 @@ jobs:
           name: m44-gui-installer-qmp-artifacts
           if-no-files-found: ignore
           path: build/amd64/m44_qmp_artifacts/
+
+      - name: Run Milestone 44-04 independent ISO-detached boot E2E verification
+        run: |
+          set -euo pipefail
+          M44_ISO=""
+          for cand in build/amd64/apex_os64.iso build/amd64/release-v0.4.1/apex-os-v0.4.1-amd64.iso build/amd64/apex_m44_amd64.iso; do
+            if [ -f "$cand" ]; then M44_ISO="$cand"; break; fi
+          done
+          test -n "$M44_ISO"
+          python3 -B tools/run_m44_boot_e2e.py --self-test
+          rm -rf build/amd64/m44_boot_e2e
+          python3 -B tools/run_m44_boot_e2e.py \
+            --iso "$M44_ISO" \
+            --src-disk build/amd64/apex_disk64_m44_src.img \
+            --boot-bin build/amd64/grub_boot.bin \
+            --core-img build/amd64/grub_core.img \
+            --kernel build/amd64/apex_krnl64.elf \
+            --out-dir build/amd64/m44_boot_e2e \
+            --timeout 240
+
+      - name: Upload Milestone 44-04 independent boot E2E artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: m44-boot-e2e-artifacts
+          if-no-files-found: ignore
+          path: build/amd64/m44_boot_e2e/
 
       - name: Verify M43 hardening, provenance & ELF <8 MiB bound
         run: |

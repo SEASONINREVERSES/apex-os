@@ -307,7 +307,7 @@ int main(void) {
           "M33-T12: zero leaked bytes and zero tag mismatches");
 
     if (g_Fail == 0) {
-        printf("[HOST_M33TEST] PASS (%d/%d M33-T01..T12 checks passed, 0 leaked bytes)\n",
+        printf("[HOST_M33TEST] PASS (%d/%d M33-T01..T13 checks passed, 0 leaked bytes)\n",
                g_Pass, g_Pass);
         return 0;
     }

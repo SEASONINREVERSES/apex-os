@@ -81,7 +81,16 @@ static BOOLEAN cmdline_has_token(const char *cmd, const char *tok) {
     return FALSE;
 }
 
+static uint64_t g_MbMagic64 = 0ULL;
+static uint64_t g_MbiPhys64 = 0ULL;
+static uint32_t g_MbFlags64 = 0U;
+static uint32_t g_MbCmdPhys64 = 0U;
+
 static void parse_multiboot_cmdline64(uint64_t multiboot_magic, uint64_t mbi_phys) {
+    g_MbMagic64 = multiboot_magic;
+    g_MbiPhys64 = mbi_phys;
+    g_MbFlags64 = 0U;
+    g_MbCmdPhys64 = 0U;
     g_BootCmdline64[0] = '\0';
     g_BootMode64 = APEX_BOOT_TEST;
     if (multiboot_magic != 0x2BADB002ULL) return;
@@ -89,9 +98,11 @@ static void parse_multiboot_cmdline64(uint64_t multiboot_magic, uint64_t mbi_phy
 
     const volatile uint32_t *mbi = (const volatile uint32_t *)(uintptr_t)(0xFFFF800000000000ULL + mbi_phys);
     uint32_t flags = mbi[0];
+    g_MbFlags64 = flags;
     if ((flags & (1U << 2)) == 0U) return;
 
     uint32_t cmd_phys = mbi[4]; /* Multiboot v1 cmdline field at offset +16 */
+    g_MbCmdPhys64 = cmd_phys;
     if (cmd_phys < 0x1000U || cmd_phys > 0x3FFF0000U) return;
 
     const volatile char *src = (const volatile char *)(uintptr_t)(0xFFFF800000000000ULL + (uint64_t)cmd_phys);
@@ -1957,6 +1968,17 @@ void KiSystemStartup64(uint64_t multiboot_magic, uint64_t mbi_phys, uint64_t ker
     if (multiboot_magic == 0x2BADB002ULL) {
         Hal64Puts("[BOOT64] Multiboot v1 -> 4-level PML4 Long Mode verified.\n");
     }
+    Hal64Puts("[BOOT64] multiboot_magic=");
+    Hal64PrintHex(g_MbMagic64);
+    Hal64Puts(" mbi_phys=");
+    Hal64PrintHex(g_MbiPhys64);
+    Hal64Puts(" flags=");
+    Hal64PrintHex((uint64_t)g_MbFlags64);
+    Hal64Puts(" cmd_phys=");
+    Hal64PrintHex((uint64_t)g_MbCmdPhys64);
+    Hal64Puts(" cmdline=\"");
+    Hal64Puts(g_BootCmdline64);
+    Hal64Puts("\"\n");
     if (g_BootMode64 != APEX_BOOT_TEST) {
         Hal64Puts("[RELEASE64] BOOT_MODE=");
         Hal64Puts(boot_mode_name64(g_BootMode64));

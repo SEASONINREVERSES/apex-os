@@ -16,14 +16,17 @@
 #include "apex_win32k.h"
 #include "apex_gui_installer.h"
 
-#define M42_RAM_BYTES      (1024U * 1024U) /* 1 MiB static BSS disk */
 #define M42_SECTOR_SZ      512U
 #define M44_FAT_POOL_TAG   0x33544146U
 #define M44_FB_OFFSET_Y    60U
 #define M44_FB_SCALE       2U
 #define M44_VK_QUIT        0x51U
 
-extern uint8_t g_m41_ram_disk[M42_RAM_BYTES]; /* shared 1 MiB BSS disk; keeps kernel < 8 MiB */
+/* Shared 512 x 528 B = 264.0 KiB static BSS sparse mock & synthetic test fixtures (m41_selftest.c) */
+extern void     M41SparseReset(uint64_t virtual_sectors, APEX_BLOCK_DEV *out_dev);
+extern uint32_t M41SparseGetPeak(void);
+extern void     M41InitSyntheticFixtures(const void **out_boot, const void **out_core,
+                                         const APEX_INSTALL_RUNTIME_FILE **out_rt);
 
 /* Clearly labeled TEST-ONLY synthetic ELF fixture (production has no stub fallback) */
 static const uint8_t k_M42TestElfFixture[128] = {
@@ -40,36 +43,7 @@ static const uint8_t k_M42TestElfFixture[128] = {
     '4', '_', '0', '5', '_', 'F', 'I', 'X'
 };
 
-static NTSTATUS m42_ram_read(APEX_BLOCK_DEV *dev, uint64_t lba, uint32_t count, void *buf) {
-    uint8_t *base = (uint8_t *)dev->Context;
-    if (!base || lba + count > dev->SectorCount) return STATUS_INVALID_PARAMETER;
-    const uint8_t *src = base + (SIZE_T)(lba * M42_SECTOR_SZ);
-    uint8_t *dst = (uint8_t *)buf;
-    SIZE_T n = (SIZE_T)count * M42_SECTOR_SZ;
-    for (SIZE_T i = 0; i < n; ++i) dst[i] = src[i];
-    dev->ReadOps++;
-    return STATUS_SUCCESS;
-}
-
-static NTSTATUS m42_ram_write(APEX_BLOCK_DEV *dev, uint64_t lba, uint32_t count, const void *buf) {
-    uint8_t *base = (uint8_t *)dev->Context;
-    if (!base || lba + count > dev->SectorCount) return STATUS_INVALID_PARAMETER;
-    if (dev->FaultEnabled) {
-        if (dev->FailAfterWrites == 0U) return STATUS_DATA_ERROR;
-        dev->FailAfterWrites--;
-    }
-    uint8_t *dst = base + (SIZE_T)(lba * M42_SECTOR_SZ);
-    const uint8_t *src = (const uint8_t *)buf;
-    SIZE_T n = (SIZE_T)count * M42_SECTOR_SZ;
-    for (SIZE_T i = 0; i < n; ++i) dst[i] = src[i];
-    dev->WriteOps++;
-    return STATUS_SUCCESS;
-}
-
-static NTSTATUS m42_ram_flush(APEX_BLOCK_DEV *dev) {
-    dev->FlushOps++;
-    return STATUS_SUCCESS;
-}
+/* Block operations provided by M41SparseReset() */
 
 static int64_t m42_make_lparam(int32_t x, int32_t y) {
     return (int64_t)(((uint64_t)(uint16_t)y << 16) | (uint64_t)(uint16_t)x);
@@ -147,21 +121,14 @@ BOOLEAN M42RunKernelSelfTest(void) {
     BOOLEAN ok_ui = FALSE, ok_logo_fb = FALSE, ok_nav = FALSE, ok_gate = FALSE;
     BOOLEAN ok_install = FALSE, ok_fault = FALSE, ok_teardown = FALSE;
 
-    for (SIZE_T i = 0; i < M42_RAM_BYTES; ++i) g_m41_ram_disk[i] = 0U;
+    const void *tboot = NULL;
+    const void *tcore = NULL;
+    const APEX_INSTALL_RUNTIME_FILE *trt = NULL;
+    M41InitSyntheticFixtures(&tboot, &tcore, &trt);
+    uint32_t peak_slots = 0U;
 
     APEX_BLOCK_DEV bdev;
-    bdev.SectorCount     = M42_RAM_BYTES / M42_SECTOR_SZ;
-    bdev.SectorSize      = M42_SECTOR_SZ;
-    bdev.ReadOnly        = FALSE;
-    bdev.Context         = g_m41_ram_disk;
-    bdev.ReadSectors     = m42_ram_read;
-    bdev.WriteSectors    = m42_ram_write;
-    bdev.Flush           = m42_ram_flush;
-    bdev.ReadOps         = 0ULL;
-    bdev.WriteOps        = 0ULL;
-    bdev.FlushOps        = 0ULL;
-    bdev.FaultEnabled    = FALSE;
-    bdev.FailAfterWrites = 0U;
+    M41SparseReset(APEX_INSTALL_MIN_SECTORS, &bdev);
 
     APEX_GUI_INSTALLER inst;
     if (NT_SUCCESS(GuiInstallerCreate(&inst, &bdev, "APEX-M44")) &&
@@ -170,6 +137,8 @@ BOOLEAN M42RunKernelSelfTest(void) {
         ok_ui = TRUE;
         uint32_t m42_fnv = InstallFnv1a32(k_M42TestElfFixture, (uint32_t)sizeof(k_M42TestElfFixture));
         GuiInstallerSetPayload(&inst, k_M42TestElfFixture, (uint32_t)sizeof(k_M42TestElfFixture), m42_fnv);
+        GuiInstallerSetBootAssets(&inst, tboot, APEX_GRUB_BOOT_BYTES, 0U,
+                                  tcore, M42_SECTOR_SZ, 0U, trt, APEX_INSTALL_RUNTIME_COUNT);
 
         /* Verify official Ape X logo pixels directly in M33 GDI framebuffer */
         APEX_GUI_LOGO_PIXELS lpx;
@@ -218,8 +187,9 @@ BOOLEAN M42RunKernelSelfTest(void) {
             UserWmPostMessage(inst.Hwnd, APEX_WM_KEYDOWN, APEX_VK_SPACE, 0);
             UserWmPostMessage(inst.Hwnd, APEX_WM_KEYDOWN, APEX_VK_RETURN, 0);
             GuiInstallerProcessMessages(&inst);
+            peak_slots = M41SparseGetPeak();
             if (inst.Page == APEX_GUI_PAGE_COMPLETE && inst.ProgressPct == 100U &&
-                inst.StageCallbackCount >= 5U && !inst.TextOverflowed &&
+                inst.StageCallbackCount >= 8U && !inst.TextOverflowed &&
                 inst.BootCheck.BootPartActive && inst.BootCheck.KernelVerified &&
                 inst.BootCheck.LogoVerified) {
                 ok_install = TRUE;
@@ -234,6 +204,8 @@ BOOLEAN M42RunKernelSelfTest(void) {
             if (NT_SUCCESS(GuiInstallerCreate(&finst, &bdev, "APEX-FLT"))) {
                 GuiInstallerSetPayload(&finst, k_M42TestElfFixture,
                                        (uint32_t)sizeof(k_M42TestElfFixture), m42_fnv);
+                GuiInstallerSetBootAssets(&finst, tboot, APEX_GRUB_BOOT_BYTES, 0U,
+                                          tcore, M42_SECTOR_SZ, 0U, trt, APEX_INSTALL_RUNTIME_COUNT);
                 GuiInstallerHandleKey(&finst, APEX_VK_RETURN);
                 GuiInstallerHandleKey(&finst, APEX_VK_RETURN);
                 GuiInstallerHandleKey(&finst, APEX_VK_SPACE);
@@ -262,6 +234,9 @@ BOOLEAN M42RunKernelSelfTest(void) {
 
     BOOLEAN all_ok = (ok_ui && ok_logo_fb && ok_nav && ok_gate &&
                       ok_install && ok_fault && ok_teardown && no_leaks);
+    HalDisplayString("[M42_SPARSE_MOCK] slots=512x528B(264KiB) heap=0 peak=");
+    HalPrintDec(peak_slots);
+    HalDisplayString("/512\n");
     if (all_ok) {
         HalDisplayString("[M42_GUI_INST_PASS] ui=OK logo_fb=OK nav=OK gate=OK install=OK fault=OK teardown=OK leaks=0\n");
     } else {
@@ -460,6 +435,8 @@ static void m44_emit_state(const char *tag, const APEX_GUI_INSTALLER *inst,
     Hal64PrintDec((uint64_t)inst->InstallRes.FailureKind);
     Hal64Puts(" fail_stage=");
     Hal64PrintDec((uint64_t)inst->InstallRes.FailedStage);
+    Hal64Puts(" mbr_inv=");
+    Hal64PrintDec(inst->InstallRes.MbrInvalidated ? 1ULL : 0ULL);
     Hal64Puts(" overflow=");
     Hal64PrintDec(inst->TextOverflowed ? 1ULL : 0ULL);
     Hal64Puts(" st=");
@@ -488,6 +465,47 @@ static void m44_build_disk_label(char *dst, SIZE_T cap, const char *model) {
     dst[i] = '\0';
 }
 
+static NTSTATUS m44_fat_read_asset(void *ctx, APEX_INSTALL_ASSET_KIND kind,
+                                   uint32_t index, const char *name83,
+                                   const void **out_data, uint32_t *out_size,
+                                   uint32_t *out_expected_fnv1a) {
+    (void)ctx;
+    (void)index;
+    if (!out_data || !out_size || !out_expected_fnv1a) return STATUS_INVALID_PARAMETER;
+    *out_data = NULL;
+    *out_size = 0U;
+    *out_expected_fnv1a = 0U;
+
+    const char *fname = (kind == APEX_INSTALL_ASSET_GRUB_CORE) ? "GRUBCORE.IMG" : name83;
+    if (!fname || fname[0] == '\0') return STATUS_INVALID_PARAMETER;
+
+    char path[40];
+    const char *pfx = "\\APEX\\";
+    SIZE_T pos = 0U;
+    while (*pfx && pos + 1U < sizeof(path)) path[pos++] = *pfx++;
+    while (*fname && pos + 1U < sizeof(path)) path[pos++] = *fname++;
+    path[pos] = '\0';
+
+    uint8_t *buf = NULL;
+    SIZE_T sz = 0U;
+    NTSTATUS st = Fat32ReadWholeFile(path, &buf, &sz);
+    if (!NT_SUCCESS(st) || !buf || sz == 0U || sz > 0xFFFFFFFFULL) {
+        if (buf) ExFreePoolWithTag(buf, M44_FAT_POOL_TAG);
+        return !NT_SUCCESS(st) ? st : STATUS_DATA_ERROR;
+    }
+    *out_data = buf;
+    *out_size = (uint32_t)sz;
+    return STATUS_SUCCESS;
+}
+
+static void m44_fat_free_asset(void *ctx, APEX_INSTALL_ASSET_KIND kind, const void *data) {
+    (void)ctx;
+    (void)kind;
+    if (data) {
+        ExFreePoolWithTag((void *)(uintptr_t)data, M44_FAT_POOL_TAG);
+    }
+}
+
 void M44RunInteractiveInstaller(uint32_t mode_flags, uint32_t fail_after_writes) {
     PVIDEO_MODE_INFO vm = VideoGetModeInfo();
     if (!vm || !vm->HardwareBacked || !vm->Framebuffer || vm->Width < 800U || vm->Height < 600U) {
@@ -499,10 +517,16 @@ void M44RunInteractiveInstaller(uint32_t mode_flags, uint32_t fail_after_writes)
     ExQueryPoolStats(&pool_before);
     uint64_t pages_before = Mm64GetActivePages();
 
-    /* Load kernel payload from Primary Master FAT32 before probing Primary Slave */
+    /* Load kernel ELF and 440-byte GRUB boot stage from Primary Master FAT32;
+     * GRUBCORE.IMG and the 10 \APEX\* runtime files are streamed sequentially via
+     * m44_fat_read_asset / m44_fat_free_asset to stay well inside 2 MiB POOL64_SIZE. */
     uint8_t *krnl_buf = NULL;
     SIZE_T   krnl_sz  = 0U;
     uint32_t krnl_fnv = 0U;
+    uint8_t  grub_boot_buf[APEX_GRUB_BOOT_BYTES];
+    BOOLEAN  have_grub_boot = FALSE;
+    uint32_t grub_boot_fnv = 0U;
+    for (uint32_t bi = 0U; bi < APEX_GRUB_BOOT_BYTES; ++bi) grub_boot_buf[bi] = 0U;
     if ((mode_flags & M44_INST_MODE_NO_PAYLOAD) == 0U) {
         NTSTATUS pst = Fat32ReadWholeFile("\\APEX\\APEX64.ELF", &krnl_buf, &krnl_sz);
         if (!NT_SUCCESS(pst) || !krnl_buf || krnl_sz == 0U || krnl_sz > 0xFFFFFFFFULL) {
@@ -513,10 +537,26 @@ void M44RunInteractiveInstaller(uint32_t mode_flags, uint32_t fail_after_writes)
             return;
         }
         krnl_fnv = InstallFnv1a32(krnl_buf, (uint32_t)krnl_sz);
+
+        uint8_t *gb_tmp = NULL;
+        SIZE_T   gb_sz  = 0U;
+        NTSTATUS bst = Fat32ReadWholeFile("\\APEX\\GRUBBOOT.BIN", &gb_tmp, &gb_sz);
+        if (!NT_SUCCESS(bst) || !gb_tmp || gb_sz != APEX_GRUB_BOOT_BYTES) {
+            if (gb_tmp) ExFreePoolWithTag(gb_tmp, M44_FAT_POOL_TAG);
+            ExFreePoolWithTag(krnl_buf, M44_FAT_POOL_TAG);
+            Hal64Puts("[M44_INST_FAIL] reason=grub_boot_load_failed st=");
+            Hal64PrintHex((uint64_t)(uint32_t)bst);
+            Hal64Puts("\n");
+            return;
+        }
+        for (uint32_t bi = 0U; bi < APEX_GRUB_BOOT_BYTES; ++bi) grub_boot_buf[bi] = gb_tmp[bi];
+        ExFreePoolWithTag(gb_tmp, M44_FAT_POOL_TAG);
+        grub_boot_fnv = InstallFnv1a32(grub_boot_buf, APEX_GRUB_BOOT_BYTES);
+        have_grub_boot = TRUE;
     }
 
     DISK_GEOMETRY geom;
-    if (!AtaSlaveProbe(&geom) || geom.TotalSectors < 2048U) {
+    if (!AtaSlaveProbe(&geom) || (uint64_t)geom.TotalSectors < APEX_INSTALL_MIN_SECTORS) {
         if (krnl_buf) ExFreePoolWithTag(krnl_buf, M44_FAT_POOL_TAG);
         Hal64Puts("[M44_INST_FAIL] reason=no_slave_disk\n");
         return;
@@ -554,6 +594,11 @@ void M44RunInteractiveInstaller(uint32_t mode_flags, uint32_t fail_after_writes)
     GuiInstallerSetDiskLabel(&inst, disk_label);
     if (krnl_buf) {
         GuiInstallerSetPayload(&inst, krnl_buf, (uint32_t)krnl_sz, krnl_fnv);
+    }
+    if (have_grub_boot) {
+        GuiInstallerSetBootAssets(&inst, grub_boot_buf, APEX_GRUB_BOOT_BYTES, grub_boot_fnv,
+                                  NULL, 0U, 0U, NULL, 0U);
+        GuiInstallerSetAssetProvider(&inst, m44_fat_read_asset, m44_fat_free_asset, NULL);
     }
 
     /* Drain initial WM_SETFOCUS from GuiInstallerCreate so queue starts empty */

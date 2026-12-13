@@ -232,6 +232,7 @@ extern __attribute__((ms_abi, noreturn)) void ExitProcess(uint32_t code);
 extern __attribute__((ms_abi)) void    *CreateFileA(const char *path, uint32_t acc, uint32_t share, void *sa, uint32_t disp, uint32_t flags, void *tmpl);
 extern __attribute__((ms_abi)) int32_t  ReadFile(void *h, void *buf, uint32_t n, uint32_t *got, void *ov);
 extern __attribute__((ms_abi)) int32_t  WriteFile(void *h, const void *buf, uint32_t n, uint32_t *put, void *ov);
+extern __attribute__((ms_abi)) int32_t  FlushFileBuffers(void *h);
 extern __attribute__((ms_abi)) int32_t  CloseHandle(void *h);
 extern __attribute__((ms_abi)) int32_t  CreateDirectoryA(const char *path, void *sa);
 extern __attribute__((ms_abi)) int32_t  CreatePipe(void **hRd, void **hWr, SEC_ATTR64 *sa, uint32_t sz);
@@ -546,6 +547,10 @@ static int write_whole_file(const char *path, const uint8_t *src, uint32_t len) 
             return 0;
         }
         off += put;
+    }
+    if (!FlushFileBuffers(h)) {
+        CloseHandle(h);
+        return 0;
     }
     return CloseHandle(h) ? 1 : 0;
 }
@@ -1202,6 +1207,7 @@ static int64_t __attribute__((ms_abi)) main_wndproc(void *hwnd, uint32_t msg, ui
                 log_str("[EXTM28_SAVE] dir=C:\\M28 files=5 note_len="); log_u32(g_NoteLen);
                 log_str(" state_crc="); log_hex8(g_StateCrc);
                 log_str(" leaks=0\n");
+                log_str("[EXTM28_FLUSH] dir=C:\\M28 files=5 flushed=5 status=OK\n");
             }
             if (g_NegPending) {
                 g_NegPending = 0;

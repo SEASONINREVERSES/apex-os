@@ -23,8 +23,10 @@
 
 #define ATA_SR_BSY          0x80U
 #define ATA_SR_DRDY         0x40U
+#define ATA_SR_DF           0x20U
 #define ATA_SR_ERR          0x01U
 #define ATA_SR_DRQ          0x08U
+#define ATA_LBA28_MAX       0x0FFFFFFFUL
 
 typedef struct _ATA_DEVICE_EXT {
     ULONG StartLba;
@@ -109,7 +111,10 @@ static NTSTATUS ata_write_sector_lba28(ULONG lba, const uint16_t *in_words) {
         outw(ATA_REG_DATA, in_words[i]);
     }
     HalOutByte(ATA_REG_COMMAND, 0xE7U); /* CACHE FLUSH */
-    ata_wait_not_busy();
+    if (!ata_wait_not_busy()) return STATUS_UNSUCCESSFUL;
+    if ((HalInByte(ATA_REG_STATUS) & (ATA_SR_ERR | ATA_SR_DF)) != 0U) {
+        return STATUS_UNSUCCESSFUL;
+    }
     return STATUS_SUCCESS;
 }
 
@@ -306,9 +311,6 @@ void AtaDumpDiskInfo(void) {
 static DISK_GEOMETRY g_Disk1Geom;
 static BOOLEAN       g_Disk1Present = FALSE;
 
-#define ATA_SR_DF    0x20U
-#define ATA_LBA28_MAX 0x0FFFFFFFUL
-
 static void ata_400ns_delay(void) {
     for (int i = 0; i < 4; ++i) {
         (void)HalInByte(ATA_PRIMARY_CTRL);
@@ -440,6 +442,18 @@ NTSTATUS AtaSlaveWriteSectors(ULONG lba, ULONG count, const void *buf) {
         if ((HalInByte(ATA_REG_STATUS) & (ATA_SR_ERR | ATA_SR_DF)) != 0U) {
             return STATUS_UNSUCCESSFUL;
         }
+    }
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS AtaMasterFlush(void) {
+    if (!ata_wait_not_busy()) return STATUS_UNSUCCESSFUL;
+    HalOutByte(ATA_REG_HDDEVSEL, 0xE0U);
+    ata_400ns_delay();
+    HalOutByte(ATA_REG_COMMAND, 0xE7U); /* CACHE FLUSH */
+    if (!ata_wait_not_busy()) return STATUS_UNSUCCESSFUL;
+    if ((HalInByte(ATA_REG_STATUS) & (ATA_SR_ERR | ATA_SR_DF)) != 0U) {
+        return STATUS_UNSUCCESSFUL;
     }
     return STATUS_SUCCESS;
 }
