@@ -226,7 +226,7 @@ BOOLEAN M44RunNetQual(void) {
 
     /* 2. ICMP Echo Request/Reply to 10.0.2.2 */
     if (ok_arp) {
-        static const uint8_t k_ping_payload[16] = "APEX_M44_PING_OK";
+        static const uint8_t k_ping_payload[] = "APEX_M44_PING_OK";
         uint64_t t0 = m44_now_ticks();
         (void)NetSendIcmpEcho(st, M44_PEER_IP, M44_ICMP_ID, 1U, k_ping_payload, 16U);
         while ((m44_now_ticks() - t0) < M44_IO_TIMEOUT) {
@@ -249,8 +249,8 @@ BOOLEAN M44RunNetQual(void) {
 
     /* 3. UDP bidirectional exchange (40044 -> 10.0.2.2:9044) */
     if (ok_arp) {
-        static const uint8_t k_udp_req[19] = "APEX_M44_UDP_REQ_01";
-        static const uint8_t k_udp_ack[19] = "APEX_M44_UDP_ACK_01";
+        static const uint8_t k_udp_req[] = "APEX_M44_UDP_REQ_01";
+        static const uint8_t k_udp_ack[] = "APEX_M44_UDP_ACK_01";
         uint32_t udp_sk = 0U;
         uint16_t rlen = 0U;
         uint32_t src_ip = 0U;
@@ -289,8 +289,8 @@ BOOLEAN M44RunNetQual(void) {
 
     /* 4. TCP 3-way handshake, payload exchange, and clean FIN (40045 -> 10.0.2.2:8044) */
     if (ok_arp) {
-        static const uint8_t k_tcp_req[19] = "APEX_M44_TCP_REQ_01";
-        static const uint8_t k_tcp_ack[19] = "APEX_M44_TCP_ACK_01";
+        static const uint8_t k_tcp_req[] = "APEX_M44_TCP_REQ_01";
+        static const uint8_t k_tcp_ack[] = "APEX_M44_TCP_ACK_01";
         uint32_t tcp_sk = 0U;
         uint16_t sent_bytes = 0U;
         uint16_t total_rx = 0U;
@@ -391,8 +391,8 @@ BOOLEAN M44RunNetQual(void) {
     /* 6. Negative control: Unreachable endpoint 10.0.2.99 (bounded timeout, zero hang)
      *    followed by recovery ICMP Echo seq=2 to 10.0.2.2. */
     if (ok_arp) {
-        static const uint8_t k_unreach_payload[16] = "APEX_M44_UNREACH";
-        static const uint8_t k_recover_payload[16] = "APEX_M44_RECOVER";
+        static const uint8_t k_unreach_payload[] = "APEX_M44_UNREACH";
+        static const uint8_t k_recover_payload[] = "APEX_M44_RECOVER";
         uint8_t tmp_mac[6] = { 0, 0, 0, 0, 0, 0 };
         uint32_t replies_before = st->PingRepliesRecv;
         BOOLEAN unexpected_arp = FALSE;
