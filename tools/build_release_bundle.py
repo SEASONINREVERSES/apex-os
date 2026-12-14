@@ -741,7 +741,7 @@ def verify_fsck_fat(disk_path: Path, require: bool) -> str:
         res = subprocess.run([fsck_bin, "-n", str(part_img)], capture_output=True, text=True)
         if res.returncode != 0:
             raise RuntimeError(f"fsck.fat -n FAILED on {disk_path}:\n{res.stdout}\n{res.stderr}")
-        summary = [ln.strip() for ln in res.stdout.splitlines() if "files," in ln]
+        summary = [ln.strip().replace(str(part_img), "part1.img") for ln in res.stdout.splitlines() if "files," in ln]
         return summary[-1] if summary else "clean"
 
 
