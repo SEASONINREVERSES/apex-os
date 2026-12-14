@@ -144,7 +144,7 @@ if [ "$VERIFY_ONLY" -eq 1 ]; then
 fi
 
 STAMP_FILE="${PREFIX}/.m44_grub_${GRUB_VERSION}_stamp"
-EXPECTED_STAMP="${GRUB_VERSION}:${TARBALL_SHA256}:i386-pc:ttext:${SOURCE_DATE_EPOCH_VAL}"
+EXPECTED_STAMP="${GRUB_VERSION}:${TARBALL_SHA256}:i386-pc:ttext-detpath:${SOURCE_DATE_EPOCH_VAL}"
 CONFIGURE_FLAGS=(
     "--target=i386"
     "--with-platform=pc"
@@ -179,7 +179,9 @@ else
             exit 1
         fi
     done
-    WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/apex_grub214_build.XXXXXX")"
+    WORK_DIR="${TMPDIR:-/tmp}/apex_grub214_build_deterministic"
+    rm -rf "$WORK_DIR"
+    mkdir -p "$WORK_DIR"
     trap 'rm -rf "$WORK_DIR"' EXIT
     echo "[M44_GRUB] Extracting unmodified ${TARBALL_NAME} ..."
     tar -xJf "$TARBALL_PATH" -C "$WORK_DIR"
