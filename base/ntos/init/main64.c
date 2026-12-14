@@ -1868,6 +1868,17 @@ static void run_prompt64(void) {
             if (!ShellGetLastExitClean()) {
                 g_BootAllTestsPass64 = FALSE;
             }
+        } else if (str_eq(line, "gui-release")) {
+            ShellSetReleaseMode(TRUE);
+            if (VideoGetModeInfo()->HardwareBacked) {
+                Win32kCompositeDesktop();
+                ShellRunInteractiveDesktop();
+                if (!ShellGetLastExitClean()) {
+                    g_BootAllTestsPass64 = FALSE;
+                }
+            }
+            Hal64Puts("[QUAL64] DESKTOP_SESSION_DONE clean=");
+            Hal64Puts(ShellGetLastExitClean() ? "1\n" : "0\n");
         } else if (str_eq(line, "oobe")) {
             OobeRunGraphicalSetup();
         } else if (str_eq(line, "splash")) {
@@ -1994,9 +2005,21 @@ static void run_prompt64(void) {
                 Hal64Puts(arg);
                 Hal64Puts(" load_status=0x00000000C000000D exit_status=0x00000000C000000D entered=0\n");
             } else {
+                APEX_POOL_STATS pool_pre, pool_post;
+                ExResetPoolPeak();
+                ExQueryPoolStats(&pool_pre);
+                uint64_t pfn_pre = Mm64GetActivePages();
                 NTSTATUS exit_st = STATUS_UNSUCCESSFUL;
                 NTSTATUS load_st = launch_disk_pe64_ex(arg, &exit_st);
                 int entered = NT_SUCCESS(load_st) ? 1 : 0;
+                ExQueryPoolStats(&pool_post);
+                uint64_t pfn_post = Mm64GetActivePages();
+                uint32_t q_files = 0U, q_pipes = 0U, q_procs = 0U;
+                Ps64QueryResourceCounts(&q_files, &q_pipes, &q_procs);
+                uint32_t q_sync = Ps64QueryActiveSyncCount();
+                uint32_t q_finds = Ps64QueryActiveFindCount();
+                APEX_USER_FAULT_INFO q_flt;
+                Ps64GetLastUserFault(&q_flt);
                 Hal64Puts("[QUAL64] path=");
                 Hal64Puts(arg);
                 Hal64Puts(" load_status=");
@@ -2005,6 +2028,26 @@ static void run_prompt64(void) {
                 Hal64PrintHex((uint64_t)(uint32_t)exit_st);
                 Hal64Puts(" entered=");
                 Hal64Puts(entered ? "1\n" : "0\n");
+                Hal64Puts("[QUAL64_STATS] path=");
+                Hal64Puts(arg);
+                Hal64Puts(" pre_pool_live="); Hal64PrintDec((uint64_t)pool_pre.AllocatedBytes);
+                Hal64Puts(" post_pool_live="); Hal64PrintDec((uint64_t)pool_post.AllocatedBytes);
+                Hal64Puts(" cycle_pool_peak="); Hal64PrintDec((uint64_t)pool_post.PeakAllocatedBytes);
+                Hal64Puts(" pool_free="); Hal64PrintDec((uint64_t)pool_post.FreeBytes);
+                Hal64Puts(" active_allocs="); Hal64PrintDec((uint64_t)pool_post.ActiveAllocs);
+                Hal64Puts(" double_free="); Hal64PrintDec((uint64_t)pool_post.DoubleFreeCount);
+                Hal64Puts(" tag_mismatch="); Hal64PrintDec((uint64_t)pool_post.TagMismatchCount);
+                Hal64Puts(" pre_pfn="); Hal64PrintDec(pfn_pre);
+                Hal64Puts(" post_pfn="); Hal64PrintDec(pfn_post);
+                Hal64Puts(" files="); Hal64PrintDec((uint64_t)q_files);
+                Hal64Puts(" finds="); Hal64PrintDec((uint64_t)q_finds);
+                Hal64Puts(" pipes="); Hal64PrintDec((uint64_t)q_pipes);
+                Hal64Puts(" procs="); Hal64PrintDec((uint64_t)q_procs);
+                Hal64Puts(" sync="); Hal64PrintDec((uint64_t)q_sync);
+                Hal64Puts(" faulted="); Hal64Puts(q_flt.Faulted ? "1" : "0");
+                Hal64Puts(" fault_vec="); Hal64PrintHex(q_flt.Vector);
+                Hal64Puts(" fault_cr2="); Hal64PrintHex(q_flt.Cr2);
+                Hal64Puts("\n");
             }
         } else if (str_eq(line, "ci-exit")) {
             if (g_BootAllTestsPass64) {
