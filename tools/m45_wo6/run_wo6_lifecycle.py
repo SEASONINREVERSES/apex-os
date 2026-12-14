@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""
+r"""
 M45 WO 6 — Lifecycle, Fault Containment & Same-Boot Post-Fault Desktop Harness.
 
 Consumes the EXACT immutable release-candidate ISO + disk template (verifying
@@ -103,6 +103,13 @@ def parse_qual_stats(line: str) -> dict:
         "fault_vec": int(m.group(17), 16),
         "fault_cr2": int(m.group(18), 16),
     }
+
+
+def extract_last_qual_stats(text_buf: str) -> dict:
+    matches = [ln.strip() for ln in text_buf.splitlines() if "[QUAL64_STATS]" in ln]
+    if not matches:
+        raise AssertionError("No [QUAL64_STATS] line found in serial buffer")
+    return parse_qual_stats(matches[-1])
 
 
 def verify_steady_cycle_stats(stats: dict, baseline_pool: int, baseline_pfn: int, label: str) -> None:
@@ -315,9 +322,8 @@ def run_live(args: argparse.Namespace) -> int:
         # 1. Warm-up cycle (cycle 0)
         sess.send_serial("run-pe \\QUAL\\W6LIFE.EXE\n")
         sess.wait_for("[WO6_LIFE] PASS dll=1 thr=2 pipe=1 child=7 grnd=1", timeout=35.0)
-        warm_line = sess.wait_for("[QUAL64_STATS]", timeout=15.0)
-        sess.wait_for("apex64-krnl>", timeout=15.0)
-        warm_stats = parse_qual_stats(warm_line)
+        sess.wait_for("apex64-krnl>", timeout=20.0)
+        warm_stats = extract_last_qual_stats(sess.text_buf)
         for k in ("double_free", "tag_mismatch", "files", "finds", "pipes", "procs", "sync", "faulted"):
             if warm_stats[k] != 0:
                 raise AssertionError(f"Warmup cycle non-zero {k}={warm_stats[k]}")
@@ -334,9 +340,8 @@ def run_live(args: argparse.Namespace) -> int:
         for cyc in range(1, args.cycles + 1):
             sess.send_serial("run-pe \\QUAL\\W6LIFE.EXE\n")
             sess.wait_for("[WO6_LIFE] PASS dll=1 thr=2 pipe=1 child=7 grnd=1", timeout=35.0)
-            st_line = sess.wait_for("[QUAL64_STATS]", timeout=15.0)
-            sess.wait_for("apex64-krnl>", timeout=15.0)
-            st = parse_qual_stats(st_line)
+            sess.wait_for("apex64-krnl>", timeout=20.0)
+            st = extract_last_qual_stats(sess.text_buf)
             verify_steady_cycle_stats(st, baseline_pool, baseline_pfn, f"steady_cycle_{cyc}")
             st["cycle"] = cyc
             report["steady_cycles"].append(st)
@@ -349,11 +354,10 @@ def run_live(args: argparse.Namespace) -> int:
         # 3. Routine user-mode page fault (W6FLT.EXE)
         sess.send_serial("run-pe \\QUAL\\W6FLT.EXE\n")
         sess.wait_for("[WO6_FLT] TRIGGER_AV", timeout=25.0)
-        flt_line = sess.wait_for("[QUAL64_STATS]", timeout=20.0)
-        sess.wait_for("apex64-krnl>", timeout=15.0)
+        sess.wait_for("apex64-krnl>", timeout=25.0)
         if "[WO6_FLT] UNEXPECTED_SURVIVAL" in sess.text_buf:
             raise AssertionError("W6FLT unexpectedly survived unmapped dereference!")
-        flt_stats = parse_qual_stats(flt_line)
+        flt_stats = extract_last_qual_stats(sess.text_buf)
         verify_fault_stats(flt_stats, baseline_pool, baseline_pfn)
         report["fault_cycle"] = flt_stats
         print(
