@@ -575,19 +575,19 @@ $(GDI32_DLL): $(GDI32_ELF) $(GDI32_BIN) base/subsys/contracts/gdi32.exports.json
 
 $(XXD_EXE): $(XXD_SRC)
 	@mkdir -p $(dir $@)
-	x86_64-w64-mingw32-gcc -O2 -DWIN32 $< -o $@
+	x86_64-w64-mingw32-gcc -O2 -DWIN32 -Wl,--no-insert-timestamp $< -o $@
 	@echo "[M16] Exercised PE32+ imports for unmodified XXD.EXE:"
 	x86_64-w64-mingw32-objdump -p $@ | awk '/DLL Name:/ || /^[[:space:]]+[0-9a-fA-F]+[[:space:]]+[0-9a-fA-F]+[[:space:]]+[^0-9]/' || true
 
 $(MINIGZIP_EXE): $(ZLIB_SRCS)
 	@mkdir -p $(dir $@)
-	x86_64-w64-mingw32-gcc -O2 -s -DNDEBUG -DWIN32 -I$(ZLIB_DIR) $(ZLIB_SRCS) -o $@
+	x86_64-w64-mingw32-gcc -O2 -s -DNDEBUG -DWIN32 -Wl,--no-insert-timestamp -I$(ZLIB_DIR) $(ZLIB_SRCS) -o $@
 	@echo "[M27] Exercised PE32+ imports for unmodified MINIGZIP.EXE (zlib v1.3.2):"
 	x86_64-w64-mingw32-objdump -p $@ | awk '/DLL Name:/ || /^[[:space:]]+[0-9a-fA-F]+[[:space:]]+[0-9a-fA-F]+[[:space:]]+[^0-9]/' || true
 
 $(MD2HTML_EXE): $(MD4C_SRCS)
 	@mkdir -p $(dir $@)
-	x86_64-w64-mingw32-gcc -O2 -s -DNDEBUG -DMD4C_USE_UTF8 -DMD_VERSION_MAJOR=0 -DMD_VERSION_MINOR=6 -DMD_VERSION_RELEASE=0 -I$(MD4C_DIR)/src -I$(MD4C_DIR)/md2html $(MD4C_SRCS) -o $@
+	x86_64-w64-mingw32-gcc -O2 -s -DNDEBUG -DMD4C_USE_UTF8 -DMD_VERSION_MAJOR=0 -DMD_VERSION_MINOR=6 -DMD_VERSION_RELEASE=0 -Wl,--no-insert-timestamp -I$(MD4C_DIR)/src -I$(MD4C_DIR)/md2html $(MD4C_SRCS) -o $@
 	@echo "[M27] Exercised PE32+ imports for unmodified MD2HTML.EXE (md4c v0.6.0):"
 	x86_64-w64-mingw32-objdump -p $@ | awk '/DLL Name:/ || /^[[:space:]]+[0-9a-fA-F]+[[:space:]]+[0-9a-fA-F]+[[:space:]]+[^0-9]/' || true
 
@@ -630,7 +630,7 @@ $(QWINDOWS_DLL): apps/ext_compat/qwindows_m39.c
 
 $(APEXQT_EXE): apps/ext_compat/apexqt_m39.c
 	@mkdir -p $(dir $@)
-	x86_64-w64-mingw32-gcc -O2 -std=c11 -nostdlib -fno-builtin -fno-asynchronous-unwind-tables -e WinMainCRTStartup -Wl,--subsystem,windows -Wl,--image-base,0x140000000 $< -lkernel32 -luser32 -lgdi32 -o $@
+	x86_64-w64-mingw32-gcc -O2 -std=c11 -nostdlib -fno-builtin -fno-asynchronous-unwind-tables -e WinMainCRTStartup -Wl,--subsystem,windows -Wl,--image-base,0x140000000 -Wl,--no-insert-timestamp $< -lkernel32 -luser32 -lgdi32 -o $@
 
 $(EXTM17_EXE): apps/ext_compat/ext_m17.c
 	@mkdir -p $(dir $@)

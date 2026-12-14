@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import gzip
 import hashlib
 import json
 import os
@@ -51,6 +52,69 @@ BUNDLE_NAME = f"apex-os-v{VERSION}-amd64"
 ISO_NAME = f"{BUNDLE_NAME}.iso"
 DISK_NAME = f"apex-os-v{VERSION}-disk-template.img"
 PART_OFFSET = 2048 * 512
+DEFAULT_SOURCE_DATE_EPOCH = 1796515200  # 2026-12-06T00:00:00Z
+
+
+def get_source_date_epoch() -> int:
+    raw = os.environ.get("SOURCE_DATE_EPOCH", "").strip()
+    if raw.isdigit():
+        return int(raw)
+    return DEFAULT_SOURCE_DATE_EPOCH
+
+
+def load_payload_manifest(repo_root: Path) -> dict:
+    mp = repo_root / "tools" / "release_payload_manifest.json"
+    if not mp.is_file():
+        raise RuntimeError(f"Missing versioned release payload manifest: {mp}")
+    data = json.loads(mp.read_text(encoding="utf-8"))
+    for key in (
+        "schema_version",
+        "manifest_version",
+        "release_disk_files",
+        "release_bundle_files",
+        "iso_required_members",
+        "dev_only_excluded_files",
+        "qualification_forbidden_dirs",
+    ):
+        if key not in data:
+            raise RuntimeError(f"Payload manifest missing required key '{key}'")
+    return data
+
+
+def validate_release_payload_manifest(
+    payload_manifest: dict,
+    version: str,
+    disk_filenames: list[str],
+    bundle_filenames: list[str],
+    root_dirs: list[str] | None = None,
+) -> None:
+    expected_disk = sorted(f.upper() for f in payload_manifest["release_disk_files"])
+    actual_disk = sorted(f.upper() for f in disk_filenames)
+    if actual_disk != expected_disk:
+        missing = sorted(set(expected_disk) - set(actual_disk))
+        extra = sorted(set(actual_disk) - set(expected_disk))
+        raise RuntimeError(
+            f"Fail-closed release_disk_files manifest violation: missing={missing} extra={extra}"
+        )
+    forbidden_dev = {f.upper() for f in payload_manifest["dev_only_excluded_files"]}
+    leaked_dev = sorted(set(actual_disk) & forbidden_dev)
+    if leaked_dev:
+        raise RuntimeError(f"Fail-closed dev-only leak on release disk: {leaked_dev}")
+    if root_dirs is not None:
+        forbidden_dirs = {d.upper() for d in payload_manifest["qualification_forbidden_dirs"]}
+        leaked_dirs = sorted({d.upper() for d in root_dirs} & forbidden_dirs)
+        if leaked_dirs:
+            raise RuntimeError(f"Fail-closed qualification dir leak on release disk: {leaked_dirs}")
+    expected_bundle = sorted(
+        f.replace("{VERSION}", version) for f in payload_manifest["release_bundle_files"]
+    )
+    actual_bundle = sorted(bundle_filenames)
+    if actual_bundle != expected_bundle:
+        missing = sorted(set(expected_bundle) - set(actual_bundle))
+        extra = sorted(set(actual_bundle) - set(expected_bundle))
+        raise RuntimeError(
+            f"Fail-closed release_bundle_files manifest violation: missing={missing} extra={extra}"
+        )
 
 MIT_LICENSE_TEXT = """\
 MIT License
@@ -693,16 +757,33 @@ def build_iso(kernel_elf: Path, out_iso: Path, repo_root: Path | None = None) ->
     mkrescue = resolve_grub_mkrescue(repo_root)
     if not mkrescue:
         raise RuntimeError("grub-mkrescue not found in pinned prefix or PATH")
+    sde = get_source_date_epoch()
+    iso_date = dt.datetime.fromtimestamp(sde, tz=dt.timezone.utc).strftime("%Y%m%d%H%M%S00")
     with tempfile.TemporaryDirectory(prefix="apex_m30_iso_") as td:
         iso_root = Path(td) / "isodir"
         grub_dir = iso_root / "boot" / "grub"
         grub_dir.mkdir(parents=True, exist_ok=True)
         shutil.copy2(kernel_elf, iso_root / "boot" / "apex_krnl64.elf")
         (grub_dir / "grub.cfg").write_text(GRUB_CFG_TEXT, encoding="utf-8")
+        for p in sorted(iso_root.rglob("*")):
+            os.utime(p, (sde, sde))
+        os.utime(iso_root, (sde, sde))
+        env = os.environ.copy()
+        env["SOURCE_DATE_EPOCH"] = str(sde)
+        env["TZ"] = "UTC"
+        env["LC_ALL"] = "C"
         res = subprocess.run(
-            [mkrescue, "-o", str(out_iso), str(iso_root)],
+            [
+                mkrescue,
+                "-o", str(out_iso),
+                str(iso_root),
+                "--",
+                f"--modification-date={iso_date}",
+                f"--set_all_file_dates={iso_date}",
+            ],
             capture_output=True,
             text=True,
+            env=env,
         )
         if res.returncode != 0 or not out_iso.is_file() or out_iso.stat().st_size == 0:
             raise RuntimeError(f"grub-mkrescue failed (rc={res.returncode}):\n{res.stderr}")
@@ -740,11 +821,27 @@ def verify_checksums_file(checksum_path: Path, base_dir: Path) -> int:
 
 def create_tar_gz(bundle_dir: Path, out_tar: Path) -> None:
     root_name = bundle_dir.name
-    with tarfile.open(out_tar, "w:gz") as tf:
-        for p in sorted(bundle_dir.rglob("*")):
-            rel = p.relative_to(bundle_dir)
-            arcname = f"{root_name}/{rel.as_posix()}"
-            tf.add(p, arcname=arcname, recursive=False)
+    sde = get_source_date_epoch()
+
+    def _norm(ti: tarfile.TarInfo) -> tarfile.TarInfo:
+        ti.uid = 0
+        ti.gid = 0
+        ti.uname = ""
+        ti.gname = ""
+        ti.mtime = sde
+        if ti.isfile():
+            ti.mode = 0o755 if (ti.mode & 0o111) else 0o644
+        elif ti.isdir():
+            ti.mode = 0o755
+        return ti
+
+    with out_tar.open("wb") as raw_f:
+        with gzip.GzipFile(filename="", mode="wb", fileobj=raw_f, compresslevel=6, mtime=sde) as gz_f:
+            with tarfile.open(fileobj=gz_f, mode="w", format=tarfile.PAX_FORMAT) as tf:
+                for p in sorted(bundle_dir.rglob("*")):
+                    rel = p.relative_to(bundle_dir)
+                    arcname = f"{root_name}/{rel.as_posix()}"
+                    tf.add(p, arcname=arcname, recursive=False, filter=_norm)
 
 
 def create_zip(bundle_dir: Path, out_zip: Path) -> None:
@@ -878,16 +975,10 @@ def build_bundle(
 
     (bundle_dir / "NOTICES.txt").write_text(NOTICES_TEXT, encoding="utf-8", newline="\n")
 
-    # Diff release disk vs regression disk (apex_disk64.img) when mdir available
-    reg_disk = build_dir / "apex_disk64.img"
-    rel_names = list_fat32_apex_entries(disk_path) if mock_disk_bytes is None else []
-    reg_names = list_fat32_apex_entries(reg_disk) if (mock_disk_bytes is None and reg_disk.is_file()) else []
-    if rel_names and reg_names:
-        omitted_from_release = sorted(set(reg_names) - set(rel_names))
-        release_only = sorted(set(rel_names) - set(reg_names))
-    else:
-        omitted_from_release = sorted(REGRESSION_ONLY_FILES)
-        release_only = []
+    payload_manifest = load_payload_manifest(repo_root)
+    rel_names = list_fat32_apex_entries(disk_path) if mock_disk_bytes is None else list(payload_manifest["release_disk_files"])
+    omitted_from_release = sorted(payload_manifest["dev_only_excluded_files"])
+    release_only = []
 
     core_files = [
         ISO_NAME,
@@ -918,7 +1009,8 @@ def build_bundle(
         "architecture": "amd64 (x86-64)",
         "license": "MIT",
         "git_commit": get_git_commit(repo_root),
-        "built_utc": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "built_utc": dt.datetime.fromtimestamp(get_source_date_epoch(), tz=dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "payload_manifest_version": payload_manifest["manifest_version"],
         "m29_starting_baseline": {
             "tag": "v0.4.0-rc1",
             "commit": "1a9725d",
@@ -977,6 +1069,14 @@ def build_bundle(
     all_bundle_files = core_files + ["MANIFEST.json"]
     checksums_path = bundle_dir / "SHA256SUMS"
     write_checksums(bundle_dir, all_bundle_files, checksums_path)
+
+    # Fail-closed check against versioned release payload manifest
+    validate_release_payload_manifest(
+        payload_manifest,
+        VERSION,
+        rel_names,
+        [p.name for p in bundle_dir.iterdir() if p.is_file()],
+    )
 
     # Package tar.gz and zip
     tar_path = out_dir / f"{BUNDLE_NAME}.tar.gz"
@@ -1120,7 +1220,25 @@ def run_self_test(repo_root: Path) -> int:
         else:
             raise AssertionError("Tampered QUICKSTART.md was NOT rejected by SHA256SUMS check!")
 
-    print("[M30_BUNDLE_SELF_TEST] PASS (9/9 packaging, space-path, checksum & launcher safety checks verified)")
+    # 6. Fail-closed versioned payload manifest negative tests (WO 7)
+    pm = load_payload_manifest(repo_root)
+    good_disk = list(pm["release_disk_files"])
+    good_bundle = [f.replace("{VERSION}", VERSION) for f in pm["release_bundle_files"]]
+    validate_release_payload_manifest(pm, VERSION, good_disk, good_bundle, root_dirs=["APEX"])
+    for label, fn in [
+        ("missing_release_disk_file", lambda: validate_release_payload_manifest(pm, VERSION, good_disk[:-1], good_bundle)),
+        ("undeclared_extra_disk_file", lambda: validate_release_payload_manifest(pm, VERSION, good_disk + ["UNDECL.EXE"], good_bundle)),
+        ("dev_only_leak", lambda: validate_release_payload_manifest(pm, VERSION, good_disk + ["EXTM29.EXE"], good_bundle)),
+        ("qual_dir_leak", lambda: validate_release_payload_manifest(pm, VERSION, good_disk, good_bundle, root_dirs=["APEX", "QUAL"])),
+        ("undeclared_bundle_file", lambda: validate_release_payload_manifest(pm, VERSION, good_disk, good_bundle + ["EXTRA.TXT"])),
+    ]:
+        try:
+            fn()
+        except RuntimeError:
+            pass
+        else:
+            raise AssertionError(f"Expected fail-closed manifest rejection for {label}")
+    print("[M30_BUNDLE_SELF_TEST] PASS (14/14 packaging, space-path, checksum, launcher & fail-closed manifest checks verified)")
     return 0
 
 
