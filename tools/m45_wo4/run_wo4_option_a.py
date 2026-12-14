@@ -63,23 +63,62 @@ def mtools_env() -> dict[str, str]:
     return env
 
 
-def fat32_inventory(img_path: Path) -> dict[str, dict]:
+def detect_fat32_partition(img_path: Path) -> tuple[int, int]:
+    """Return (byte_offset, byte_length) of MBR partition 1 FAT32 (or whole file if superfloppy)."""
+    size = img_path.stat().st_size
+    with img_path.open("rb") as f:
+        sec0 = f.read(512)
+        if len(sec0) == 512 and sec0[82:90] == b"FAT32   ":
+            return 0, size
+        if len(sec0) == 512 and sec0[510:512] == b"\x55\xaa":
+            ptype = sec0[446 + 4]
+            lba_start, lba_count = struct.unpack_from("<II", sec0, 446 + 8)
+            off = lba_start * 512
+            length = lba_count * 512
+            if ptype != 0 and lba_start > 0 and off + length <= size:
+                f.seek(off)
+                vbr = f.read(512)
+                if vbr[82:90] == b"FAT32   ":
+                    return off, length
+    raise RuntimeError(f"Could not locate FAT32 filesystem in {img_path}")
+
+
+def mtools_img(img_path: Path, part_off: int) -> str:
+    return f"{img_path}@@{part_off}" if part_off else str(img_path)
+
+
+def copy_writable(src: Path, dst: Path) -> None:
+    shutil.copy2(src, dst)
+    os.chmod(dst, 0o644)
+
+
+def run_mtools(args: list[str]) -> subprocess.CompletedProcess[str]:
+    proc = subprocess.run(args, env=mtools_env(), capture_output=True, text=True, check=False)
+    if proc.returncode != 0:
+        raise RuntimeError(f"Command {args} failed (rc={proc.returncode}): stdout={proc.stdout!r} stderr={proc.stderr!r}")
+    return proc
+
+
+def fat32_inventory(img_path: Path, part_off: int) -> dict[str, dict]:
     """Return recursive FAT32 file inventory mapped as '/DIR/FILE' -> {bytes, sha256}."""
     inv: dict[str, dict] = {}
     with tempfile.TemporaryDirectory(prefix="apex_fat_inv_") as td:
         tmp_img = Path(td) / "inspect.img"
-        shutil.copy2(img_path, tmp_img)
+        copy_writable(img_path, tmp_img)
+        spec = mtools_img(tmp_img, part_off)
 
         def walk(fat_dir: str) -> None:
             target = f"::{fat_dir}" if fat_dir else "::/"
             proc = subprocess.run(
-                ["mdir", "-i", str(tmp_img), "-a", "-b", target],
+                ["mdir", "-i", spec, "-a", "-b", target],
                 env=mtools_env(),
                 capture_output=True,
                 text=True,
                 check=False,
             )
             if proc.returncode != 0:
+                if fat_dir == "":
+                    raise RuntimeError(f"mdir root failed: {proc.stderr!r}")
                 return
             for raw_line in proc.stdout.splitlines():
                 entry = raw_line.strip()
@@ -95,12 +134,7 @@ def fat32_inventory(img_path: Path) -> dict[str, dict]:
                     out_f = Path(td) / "file.bin"
                     if out_f.exists():
                         out_f.unlink()
-                    subprocess.run(
-                        ["mcopy", "-i", str(tmp_img), "-n", entry, str(out_f)],
-                        env=mtools_env(),
-                        check=True,
-                        capture_output=True,
-                    )
+                    run_mtools(["mcopy", "-i", spec, "-n", entry, str(out_f)])
                     inv[rel.upper()] = {
                         "bytes": out_f.stat().st_size,
                         "sha256": sha256_file(out_f),
@@ -136,28 +170,46 @@ def validate_stage_filename(filename: str, apex_basenames_upper: set[str], allow
         raise ValueError(f"case-insensitive collision with \\APEX\\ entry refused: {filename}")
 
 
-def run_fsck_readonly(img_path: Path) -> dict:
-    proc = subprocess.run(
-        ["fsck.fat", "-n", str(img_path)],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+def run_fsck_readonly(img_path: Path, part_off: int, part_len: int) -> dict:
+    fsck_bin = shutil.which("fsck.fat") or "/usr/sbin/fsck.fat"
+    with tempfile.TemporaryDirectory(prefix="apex_fsck_") as td:
+        if part_off == 0:
+            target = img_path
+        else:
+            target = Path(td) / "part1.fat32"
+            with img_path.open("rb") as src, target.open("wb") as dst:
+                src.seek(part_off)
+                rem = part_len
+                while rem > 0:
+                    chunk = src.read(min(65536, rem))
+                    if not chunk:
+                        break
+                    dst.write(chunk)
+                    rem -= len(chunk)
+        proc = subprocess.run(
+            [fsck_bin, "-n", str(target)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
     return {
+        "partition_offset": part_off,
+        "partition_bytes": part_len,
         "returncode": proc.returncode,
         "output": (proc.stdout + proc.stderr).strip(),
     }
 
 
-def inspect_dll_exports_from_image(img_path: Path) -> dict[str, set[str]]:
+def inspect_dll_exports_from_image(img_path: Path, part_off: int) -> dict[str, set[str]]:
     exports_map: dict[str, set[str]] = {}
     with tempfile.TemporaryDirectory(prefix="apex_dll_exp_") as td:
         tmp_img = Path(td) / "inspect.img"
-        shutil.copy2(img_path, tmp_img)
+        copy_writable(img_path, tmp_img)
+        spec = mtools_img(tmp_img, part_off)
         for dll in ("KERNEL32.DLL", "MSVCRT.DLL", "USER32.DLL", "GDI32.DLL"):
             out_f = Path(td) / dll
             proc = subprocess.run(
-                ["mcopy", "-i", str(tmp_img), "-n", f"::/APEX/{dll}", str(out_f)],
+                ["mcopy", "-i", spec, "-n", f"::/APEX/{dll}", str(out_f)],
                 env=mtools_env(),
                 capture_output=True,
                 check=False,
@@ -398,7 +450,11 @@ def main() -> int:
     iso_sha_before = sha256_file(iso_path)
     tpl_sha_before = sha256_file(tpl_path)
     krnl_sha = sha256_file(krnl_path)
-    base_inv = fat32_inventory(tpl_path)
+    part_off, part_len = detect_fat32_partition(tpl_path)
+    base_inv = fat32_inventory(tpl_path, part_off)
+    assert len(base_inv) > 0, 'empty template FAT32 inventory'
+    with tpl_path.open('rb') as _f:
+        mbr_gap_sha_base = hashlib.sha256(_f.read(part_off)).hexdigest()
     apex_basenames_upper = {
         k.split("/", 2)[2].upper()
         for k in base_inv
@@ -406,7 +462,8 @@ def main() -> int:
     }
 
     # Upfront import table check of S2POS.EXE against candidate disk template DLL exports
-    dll_exports = inspect_dll_exports_from_image(tpl_path)
+    dll_exports = inspect_dll_exports_from_image(tpl_path, part_off)
+    assert 'KERNEL32.DLL' in dll_exports and 'MSVCRT.DLL' in dll_exports, 'missing core DLL exports in template'
     s2pos_import_audit: dict[str, dict] = {}
     for dll, syms in manifest["fixtures"]["S2POS.EXE"]["imports"].items():
         avail = dll_exports.get(dll.upper(), set())
@@ -454,8 +511,8 @@ def main() -> int:
 
         # 1. Separate pristine-media boot check + run-pe path restriction rejection
         pristine_img = tmp / "scratch_pristine.img"
-        shutil.copy2(tpl_path, pristine_img)
-        pristine_fsck = run_fsck_readonly(pristine_img)
+        copy_writable(tpl_path, pristine_img)
+        pristine_fsck = run_fsck_readonly(pristine_img, part_off, part_len)
         pristine_sha_before = sha256_file(pristine_img)
         pristine_cmds = [
             "version",
@@ -500,13 +557,16 @@ def main() -> int:
 
         # 2. Main Option A scratch boot with \\QUAL\\{S2POS,S2MACH,S2NODLL,S2NOSYM}.EXE
         opt_img = tmp / "scratch_option_a.img"
-        shutil.copy2(tpl_path, opt_img)
-        subprocess.run(["mmd", "-i", str(opt_img), "::/QUAL"], env=mtools_env(), check=True, capture_output=True)
+        copy_writable(tpl_path, opt_img)
+        opt_spec = mtools_img(opt_img, part_off)
+        run_mtools(["mmd", "-i", opt_spec, "::/QUAL"])
         for fn in ALLOWLIST:
             validate_stage_filename(fn, apex_basenames_upper, ALLOWLIST)
-            subprocess.run(["mcopy", "-i", str(opt_img), str(fix_dir / fn), f"::/QUAL/{fn}"], env=mtools_env(), check=True, capture_output=True)
-        opt_fsck = run_fsck_readonly(opt_img)
-        opt_inv = fat32_inventory(opt_img)
+            run_mtools(["mcopy", "-i", opt_spec, str(fix_dir / fn), f"::/QUAL/{fn}"])
+        opt_fsck = run_fsck_readonly(opt_img, part_off, part_len)
+        opt_inv = fat32_inventory(opt_img, part_off)
+        with opt_img.open("rb") as _f:
+            assert hashlib.sha256(_f.read(part_off)).hexdigest() == mbr_gap_sha_base, "MBR/gap bytes altered"
         opt_diff = diff_inventory(base_inv, opt_inv)
         opt_sha_before = sha256_file(opt_img)
         opt_stage_errs = []
@@ -639,12 +699,15 @@ def main() -> int:
 
         # 3. Separate standalone-boot scratch copy deleting \APEX\KERNEL32.DLL
         nok32_img = tmp / "scratch_no_kernel32.img"
-        shutil.copy2(tpl_path, nok32_img)
-        subprocess.run(["mmd", "-i", str(nok32_img), "::/QUAL"], env=mtools_env(), check=True, capture_output=True)
-        subprocess.run(["mcopy", "-i", str(nok32_img), str(fix_dir / "S2POS.EXE"), "::/QUAL/S2POS.EXE"], env=mtools_env(), check=True, capture_output=True)
-        subprocess.run(["mdel", "-i", str(nok32_img), "::/APEX/KERNEL32.DLL"], env=mtools_env(), check=True, capture_output=True)
-        nok32_fsck = run_fsck_readonly(nok32_img)
-        nok32_diff = diff_inventory(base_inv, fat32_inventory(nok32_img))
+        copy_writable(tpl_path, nok32_img)
+        nk_spec = mtools_img(nok32_img, part_off)
+        run_mtools(["mmd", "-i", nk_spec, "::/QUAL"])
+        run_mtools(["mcopy", "-i", nk_spec, str(fix_dir / "S2POS.EXE"), "::/QUAL/S2POS.EXE"])
+        run_mtools(["mdel", "-i", nk_spec, "::/APEX/KERNEL32.DLL"])
+        nok32_fsck = run_fsck_readonly(nok32_img, part_off, part_len)
+        nok32_diff = diff_inventory(base_inv, fat32_inventory(nok32_img, part_off))
+        with nok32_img.open("rb") as _f:
+            assert hashlib.sha256(_f.read(part_off)).hexdigest() == mbr_gap_sha_base, "MBR/gap bytes altered"
         nok32_sha_before = sha256_file(nok32_img)
         nk_rc, nk_log, nk_slices = run_diag_boot(
             args.qemu, iso_path, nok32_img, out_dir / f"{args.label}_boot_no_kernel32.log",
