@@ -1,5 +1,9 @@
 # Project Monolith: Apex — Phase 13A Two-Stage Host/Target Dual-Arch Build System
 .DEFAULT_GOAL := all
+
+ifeq ($(filter grouped-target,$(.FEATURES)),)
+$(error GNU Make 4.3+ is required for grouped multi-output targets ('&:'); detected MAKE_VERSION=$(MAKE_VERSION). Upgrade GNU Make (e.g. 'pkg upgrade make' on Termux or Ubuntu 22.04+))
+endif
 # Stage 1: Native host tools (build/host/*) sharing freestanding C libraries
 # Stage 2: Target OS binaries (ARCH=i386 | ARCH=amd64) using Stage 1 host tools
 
@@ -37,8 +41,10 @@ endif
 
 ifeq ($(ARCH),amd64)
 BUILD_DIR  := build/amd64
+DEPFLAGS    = -MMD -MP -MF $(@:.o=.d)
 else
 BUILD_DIR  := build
+DEPFLAGS   :=
 endif
 
 GEN_DIR    := $(BUILD_DIR)/generated
@@ -208,73 +214,79 @@ FONTS_PAK    := $(BUILD_DIR)/FONTS.PAK
 FONTS_HDR    := $(GEN_DIR)/apex_fonts_data.h
 $(HOST_M42TEST): $(FONTS_HDR)
 
-$(FONTS_PAK) $(FONTS_HDR): tools/mkfontpack.py
+$(FONTS_PAK) $(FONTS_HDR) &: tools/mkfontpack.py
 	@mkdir -p $(GEN_DIR)
 	python3 tools/mkfontpack.py $(FONTS_PAK) $(FONTS_HDR)
 
 $(BUILD_DIR)/windows/core/font.o: windows/core/font.c $(FONTS_HDR)
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) -c windows/core/font.c -o $@
+	$(CC) $(CFLAGS) $(DEPFLAGS) -c windows/core/font.c -o $@
 ICONS_PAK    := $(BUILD_DIR)/ICONS.PAK
 ICONS_HDR    := $(GEN_DIR)/apex_icons_data.h
 
-$(ICONS_PAK) $(ICONS_HDR): tools/mkiconpack.py
+$(ICONS_PAK) $(ICONS_HDR) &: tools/mkiconpack.py
 	@mkdir -p $(GEN_DIR)
 	python3 tools/mkiconpack.py $(ICONS_PAK) $(ICONS_HDR)
 
 $(BUILD_DIR)/windows/core/icon.o: windows/core/icon.c $(ICONS_HDR)
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) -c windows/core/icon.c -o $@
+	$(CC) $(CFLAGS) $(DEPFLAGS) -c windows/core/icon.c -o $@
 
 
 
-$(NTDLL_DEF) $(NTDLL_STUBS) $(NTDLL_EXPHDR): base/ntdll/ntdll.spec $(HOST_SPECGEN)
+$(NTDLL_DEF) $(NTDLL_STUBS) $(NTDLL_EXPHDR) &: base/ntdll/ntdll.spec $(HOST_SPECGEN)
 	@mkdir -p $(GEN_DIR)
 	$(HOST_SPECGEN) --spec base/ntdll/ntdll.spec --module ntdll.dll --arch $(ARCH) \
 	  --def $(NTDLL_DEF) --stubs $(NTDLL_STUBS) --header $(NTDLL_EXPHDR) $(SPECGEN_RELAY_FLAG)
 
-$(USER32_DEF) $(USER32_STUBS) $(USER32_EXPHDR): base/subsys/user32.spec $(HOST_SPECGEN)
+$(USER32_DEF) $(USER32_STUBS) $(USER32_EXPHDR) &: base/subsys/user32.spec $(HOST_SPECGEN)
 	@mkdir -p $(GEN_DIR)
 	$(HOST_SPECGEN) --spec base/subsys/user32.spec --module user32.dll --arch $(ARCH) \
 	  --def $(USER32_DEF) --stubs $(USER32_STUBS) --header $(USER32_EXPHDR) $(SPECGEN_RELAY_FLAG)
 
 $(NTDLL_STUB_O): $(NTDLL_STUBS) $(NTDLL_EXPHDR)
-	$(CC) $(CFLAGS) -c $(NTDLL_STUBS) -o $@
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(DEPFLAGS) -c $(NTDLL_STUBS) -o $@
 
 $(USER32_STUB_O): $(USER32_STUBS) $(USER32_EXPHDR)
-	$(CC) $(CFLAGS) -c $(USER32_STUBS) -o $@
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(DEPFLAGS) -c $(USER32_STUBS) -o $@
 
-$(KERNEL32_DEF) $(KERNEL32_STUBS) $(KERNEL32_EXPHDR): base/subsys/kernel32.spec $(HOST_SPECGEN)
+$(KERNEL32_DEF) $(KERNEL32_STUBS) $(KERNEL32_EXPHDR) &: base/subsys/kernel32.spec $(HOST_SPECGEN)
 	@mkdir -p $(GEN_DIR)
 	$(HOST_SPECGEN) --spec base/subsys/kernel32.spec --module kernel32.dll --arch $(ARCH) \
 	  --def $(KERNEL32_DEF) --stubs $(KERNEL32_STUBS) --header $(KERNEL32_EXPHDR) $(SPECGEN_RELAY_FLAG)
 
 $(KERNEL32_STUB_O): $(KERNEL32_STUBS) $(KERNEL32_EXPHDR)
-	$(CC) $(CFLAGS) -c $(KERNEL32_STUBS) -o $@
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(DEPFLAGS) -c $(KERNEL32_STUBS) -o $@
 
-$(GDI32_DEF) $(GDI32_STUBS) $(GDI32_EXPHDR): base/subsys/gdi32.spec $(HOST_SPECGEN)
+$(GDI32_DEF) $(GDI32_STUBS) $(GDI32_EXPHDR) &: base/subsys/gdi32.spec $(HOST_SPECGEN)
 	@mkdir -p $(GEN_DIR)
 	$(HOST_SPECGEN) --spec base/subsys/gdi32.spec --module gdi32.dll --arch $(ARCH) \
 	  --def $(GDI32_DEF) --stubs $(GDI32_STUBS) --header $(GDI32_EXPHDR) $(SPECGEN_RELAY_FLAG)
 
 $(GDI32_STUB_O): $(GDI32_STUBS) $(GDI32_EXPHDR)
-	$(CC) $(CFLAGS) -c $(GDI32_STUBS) -o $@
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(DEPFLAGS) -c $(GDI32_STUBS) -o $@
 
-$(ADVAPI32_DEF) $(ADVAPI32_STUBS) $(ADVAPI32_EXPHDR): base/subsys/advapi32.spec $(HOST_SPECGEN)
+$(ADVAPI32_DEF) $(ADVAPI32_STUBS) $(ADVAPI32_EXPHDR) &: base/subsys/advapi32.spec $(HOST_SPECGEN)
 	@mkdir -p $(GEN_DIR)
 	$(HOST_SPECGEN) --spec base/subsys/advapi32.spec --module advapi32.dll --arch $(ARCH) \
 	  --def $(ADVAPI32_DEF) --stubs $(ADVAPI32_STUBS) --header $(ADVAPI32_EXPHDR) $(SPECGEN_RELAY_FLAG)
 
 $(ADVAPI32_STUB_O): $(ADVAPI32_STUBS) $(ADVAPI32_EXPHDR)
-	$(CC) $(CFLAGS) -c $(ADVAPI32_STUBS) -o $@
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(DEPFLAGS) -c $(ADVAPI32_STUBS) -o $@
 
-$(WS2_DEF) $(WS2_STUBS) $(WS2_EXPHDR): base/subsys/ws2_32.spec $(HOST_SPECGEN)
+$(WS2_DEF) $(WS2_STUBS) $(WS2_EXPHDR) &: base/subsys/ws2_32.spec $(HOST_SPECGEN)
 	@mkdir -p $(GEN_DIR)
 	$(HOST_SPECGEN) --spec base/subsys/ws2_32.spec --module ws2_32.dll --arch $(ARCH) \
 	  --def $(WS2_DEF) --stubs $(WS2_STUBS) --header $(WS2_EXPHDR) $(SPECGEN_RELAY_FLAG)
 
 $(WS2_STUB_O): $(WS2_STUBS) $(WS2_EXPHDR)
-	$(CC) $(CFLAGS) -c $(WS2_STUBS) -o $@
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(DEPFLAGS) -c $(WS2_STUBS) -o $@
 
 # ============================================================================
 # Stage 2: Target OS Build (ARCH=amd64 vs ARCH=i386)
@@ -444,7 +456,7 @@ all: host-tools $(SPEC_ARTIFACTS) $(FONTS_PAK) $(ICONS_PAK) $(KERNEL) $(DISK_IMG
 
 $(BUILD_DIR)/base/ntdll/ntdll_native64.o: base/ntdll/ntdll_native64.c
 	@mkdir -p $(dir $@)
-	$(CC) $(USER_CFLAGS) -c $< -o $@
+	$(CC) $(USER_CFLAGS) $(DEPFLAGS) -c $< -o $@
 
 $(NATIVE_ELF): $(BUILD_DIR)/base/ntdll/ntdll_native64.o tools/native_amd64.ld
 	$(LD) $(USER_LD) $< -o $@
@@ -452,13 +464,14 @@ $(NATIVE_ELF): $(BUILD_DIR)/base/ntdll/ntdll_native64.o tools/native_amd64.ld
 $(NATIVE_BIN): $(NATIVE_ELF)
 	$(OBJCOPY) -O binary $< $@
 
-$(NATIVE_HDR) $(NATIVE_EXE): $(NATIVE_BIN) tools/mkpe64.py
+$(NATIVE_HDR) $(NATIVE_EXE) &: $(NATIVE_BIN) tools/mkpe64.py
+	@mkdir -p $(GEN_DIR) $(dir $(NATIVE_EXE))
 	python3 tools/mkpe64.py $(NATIVE_BIN) $(NATIVE_EXE) $(NATIVE_HDR)
 	@echo "[AMD64 STAGE 2 OK] Generated PE32+ Native image: $(NATIVE_EXE)"
 
 $(BUILD_DIR)/base/cmd/cmd64.o: base/cmd/cmd64.c base/subsys/win32_user64.h
 	@mkdir -p $(dir $@)
-	$(CC) $(USER_CFLAGS) -c $< -o $@
+	$(CC) $(USER_CFLAGS) $(DEPFLAGS) -c $< -o $@
 
 $(CMD_ELF): $(BUILD_DIR)/base/cmd/cmd64.o tools/native_amd64.ld
 	$(LD) $(USER_LD) $< -o $@
@@ -466,13 +479,14 @@ $(CMD_ELF): $(BUILD_DIR)/base/cmd/cmd64.o tools/native_amd64.ld
 $(CMD_BIN): $(CMD_ELF)
 	$(OBJCOPY) -O binary $< $@
 
-$(CMD_EXE): $(CMD_BIN) tools/mkpe64.py
+$(CMD_EXE) $(CMD_HDR) &: $(CMD_BIN) tools/mkpe64.py
+	@mkdir -p $(GEN_DIR) $(dir $(CMD_EXE))
 	python3 tools/mkpe64.py $(CMD_BIN) $(CMD_EXE) $(CMD_HDR)
 	@echo "[AMD64 STAGE 2 OK] Generated PE32+ Ring 3 CMD.EXE: $(CMD_EXE)"
 
 $(BUILD_DIR)/base/guiapp/guiapp64.o: base/guiapp/guiapp64.c base/subsys/win32_user64.h
 	@mkdir -p $(dir $@)
-	$(CC) $(USER_CFLAGS) -c $< -o $@
+	$(CC) $(USER_CFLAGS) $(DEPFLAGS) -c $< -o $@
 
 $(GUI_ELF): $(BUILD_DIR)/base/guiapp/guiapp64.o tools/native_amd64.ld
 	$(LD) $(USER_LD) $< -o $@
@@ -480,7 +494,8 @@ $(GUI_ELF): $(BUILD_DIR)/base/guiapp/guiapp64.o tools/native_amd64.ld
 $(GUI_BIN): $(GUI_ELF)
 	$(OBJCOPY) -O binary $< $@
 
-$(GUI_EXE): $(GUI_BIN) tools/mkpe64.py
+$(GUI_EXE) $(GUI_HDR) &: $(GUI_BIN) tools/mkpe64.py
+	@mkdir -p $(GEN_DIR) $(dir $(GUI_EXE))
 	python3 tools/mkpe64.py $(GUI_BIN) $(GUI_EXE) $(GUI_HDR)
 	@echo "[AMD64 STAGE 2 OK] Generated PE32+ Ring 3 GUIAPP.EXE: $(GUI_EXE)"
 
@@ -494,7 +509,7 @@ $(TJF_IMG): $(HOST_TJFUTIL)
 
 $(BUILD_DIR)/base/subsys/kernel32_pe64.o: base/subsys/kernel32_pe64.c
 	@mkdir -p $(dir $@)
-	$(CC) $(USER_CFLAGS) -c $< -o $@
+	$(CC) $(USER_CFLAGS) $(DEPFLAGS) -c $< -o $@
 
 $(K32_ELF): $(BUILD_DIR)/base/subsys/kernel32_pe64.o tools/dll_amd64.ld
 	$(LD) -m elf_x86_64 -T tools/dll_amd64.ld -nostdlib $< -o $@
@@ -507,7 +522,7 @@ $(KERNEL32_DLL): $(K32_ELF) $(K32_BIN) tools/mkpe64_dll.py
 
 $(BUILD_DIR)/base/subsys/win32hello64.o: base/subsys/win32hello64.c
 	@mkdir -p $(dir $@)
-	$(CC) $(USER_CFLAGS) -c $< -o $@
+	$(CC) $(USER_CFLAGS) $(DEPFLAGS) -c $< -o $@
 
 $(W32H_ELF): $(BUILD_DIR)/base/subsys/win32hello64.o tools/native_amd64.ld
 	$(LD) $(USER_LD) $< -o $@
@@ -520,7 +535,7 @@ $(WIN32HEL_EXE): $(W32H_BIN) tools/mkpe64_imp.py
 
 $(BUILD_DIR)/base/subsys/msvcrt_pe64.o: base/subsys/msvcrt_pe64.c
 	@mkdir -p $(dir $@)
-	$(CC) $(filter-out -fPIC,$(USER_CFLAGS)) -fpie -c $< -o $@
+	$(CC) $(filter-out -fPIC,$(USER_CFLAGS)) -fpie $(DEPFLAGS) -c $< -o $@
 
 $(MSVCRT_ELF): $(BUILD_DIR)/base/subsys/msvcrt_pe64.o tools/msvcrt_amd64.ld
 	$(LD) -m elf_x86_64 -T tools/msvcrt_amd64.ld -nostdlib $< -o $@
@@ -533,7 +548,7 @@ $(MSVCRT_DLL): $(MSVCRT_ELF) $(MSVCRT_BIN) tools/mkpe64_dll.py
 
 $(BUILD_DIR)/base/subsys/user32_pe64.o: base/subsys/user32_pe64.c
 	@mkdir -p $(dir $@)
-	$(CC) $(filter-out -fPIC,$(USER_CFLAGS)) -fpie -c $< -o $@
+	$(CC) $(filter-out -fPIC,$(USER_CFLAGS)) -fpie $(DEPFLAGS) -c $< -o $@
 
 $(USER32_ELF): $(BUILD_DIR)/base/subsys/user32_pe64.o tools/user32_amd64.ld
 	$(LD) -m elf_x86_64 -T tools/user32_amd64.ld -nostdlib $< -o $@
@@ -546,7 +561,7 @@ $(USER32_DLL): $(USER32_ELF) $(USER32_BIN) tools/mkpe64_dll.py
 
 $(BUILD_DIR)/base/subsys/gdi32_pe64.o: base/subsys/gdi32_pe64.c
 	@mkdir -p $(dir $@)
-	$(CC) $(USER_CFLAGS) -c $< -o $@
+	$(CC) $(USER_CFLAGS) $(DEPFLAGS) -c $< -o $@
 
 $(GDI32_ELF): $(BUILD_DIR)/base/subsys/gdi32_pe64.o tools/gdi32_amd64.ld
 	$(LD) -m elf_x86_64 -T tools/gdi32_amd64.ld -nostdlib $< -o $@
@@ -696,19 +711,32 @@ $(BUILD_DIR)/%.o: %.S
 
 $(BUILD_DIR)/base/ntos/init/main64.o: base/ntos/init/main64.c $(NATIVE_HDR)
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) -c $< -o $@
+	$(CC) $(CFLAGS) $(DEPFLAGS) -c $< -o $@
 
 $(BUILD_DIR)/third_party/imported/ros-null-drv/null.o: third_party/imported/ros-null-drv/null.c public/include/ddk/wdm.h public/include/apex_drv.h
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) -fshort-wchar -Ipublic/include/ddk -DDriverEntry=RosNullDriverEntry -Wno-unused-parameter -c $< -o $@
+	$(CC) $(CFLAGS) $(DEPFLAGS) -fshort-wchar -Ipublic/include/ddk -DDriverEntry=RosNullDriverEntry -Wno-unused-parameter -c $< -o $@
 
 $(BUILD_DIR)/%.o: %.c
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) -c $< -o $@
+	$(CC) $(CFLAGS) $(DEPFLAGS) -c $< -o $@
 
 $(KERNEL): $(OBJS) tools/apex_amd64.ld
 	$(LD) $(LDFLAGS) $(OBJS) -o $@
 	@echo "[AMD64 STAGE 2 OK] Linked $(KERNEL)"
+
+AMD64_DEPS := $(patsubst %.c,$(BUILD_DIR)/%.d,$(C_SRCS)) \
+    $(addprefix $(BUILD_DIR)/,ntdll_stubs.d user32_stubs.d kernel32_stubs.d gdi32_stubs.d advapi32_stubs.d ws2_32_stubs.d) \
+    $(BUILD_DIR)/base/ntdll/ntdll_native64.d \
+    $(BUILD_DIR)/base/cmd/cmd64.d \
+    $(BUILD_DIR)/base/guiapp/guiapp64.d \
+    $(BUILD_DIR)/base/subsys/kernel32_pe64.d \
+    $(BUILD_DIR)/base/subsys/win32hello64.d \
+    $(BUILD_DIR)/base/subsys/msvcrt_pe64.d \
+    $(BUILD_DIR)/base/subsys/user32_pe64.d \
+    $(BUILD_DIR)/base/subsys/gdi32_pe64.d \
+    $(BUILD_DIR)/base/ntdll/preempt64_test.d
+-include $(AMD64_DEPS)
 
 else
 KERNEL     := $(BUILD_DIR)/apex_krnl.elf
@@ -838,7 +866,7 @@ clean:
 
 $(GEN_DIR)/preempt64_test_image.h: base/ntdll/preempt64_test.c tools/native_amd64.ld
 	@mkdir -p $(BUILD_DIR)/base/ntdll $(GEN_DIR)
-	$(CC) $(USER_CFLAGS) -c base/ntdll/preempt64_test.c -o $(BUILD_DIR)/base/ntdll/preempt64_test.o
+	$(CC) $(USER_CFLAGS) -MMD -MP -MF $(BUILD_DIR)/base/ntdll/preempt64_test.d -MT $@ -c base/ntdll/preempt64_test.c -o $(BUILD_DIR)/base/ntdll/preempt64_test.o
 	$(LD) -m elf_x86_64 -T tools/native_amd64.ld -nostdlib $(BUILD_DIR)/base/ntdll/preempt64_test.o -o $(BUILD_DIR)/preempt64_test.elf
 	objcopy -O binary $(BUILD_DIR)/preempt64_test.elf $(BUILD_DIR)/preempt64_test.bin
 	python3 -c "import pathlib; b=pathlib.Path('$(BUILD_DIR)/preempt64_test.bin').read_bytes(); pathlib.Path('$@').write_text('static const uint8_t g_Preempt64TestBin[] = {' + ','.join(str(x) for x in b) + '};\n')"
