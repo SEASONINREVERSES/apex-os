@@ -28,7 +28,7 @@ jobs:
       - name: Install cross-build & QEMU boot test dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y gcc-multilib gcc-mingw-w64-x86-64 nasm mtools grub-pc-bin xorriso qemu-system-x86 python3 python3-pil fonts-dejavu-core dosfstools mtools
+          sudo apt-get install -y gcc-multilib gcc-mingw-w64-x86-64 nasm mtools grub-pc-bin xorriso qemu-system-x86 python3 python3-pil fonts-dejavu-core dosfstools bison flex gawk pkg-config gnupg curl xz-utils
 
       - name: Run host unit & compatibility test harnesses
         run: |
@@ -60,6 +60,52 @@ jobs:
           make ARCH=amd64 clean
           make ARCH=amd64
 
+      - name: Cache verified upstream GNU GRUB 2.14 tarball and i386-pc prefix
+        uses: actions/cache@v4
+        with:
+          path: |
+            third_party/grub-2.14-dist
+            third_party/grub-2.14-prefix
+          key: ${{ runner.os }}-grub-2.14-bc8d3c73535b-i386-pc-ttext-v2
+
+      - name: Task D Checkpoint 1 — Verify, build & extract upstream GNU GRUB 2.14 stages + transplant test
+        run: |
+          set -euo pipefail
+          bash -n tools/fetch_m44_grub.sh tools/build_m44_grub_stages.sh
+          bash tools/fetch_m44_grub.sh --self-test
+          python3 -B tools/verify_m44_grub_transplant.py --self-test
+          bash tools/fetch_m44_grub.sh \
+            --prefix "$PWD/third_party/grub-2.14-prefix" \
+            --cache-dir "$PWD/third_party/grub-2.14-dist"
+          bash tools/build_m44_grub_stages.sh \
+            --prefix "$PWD/third_party/grub-2.14-prefix" \
+            --out-dir build/amd64
+          rm -rf build/amd64/m44_grub_checkpoint1
+          mkdir -p build/amd64/m44_grub_checkpoint1
+          python3 -B tools/verify_m44_grub_transplant.py \
+            --boot-bin build/amd64/grub_boot.bin \
+            --core-img build/amd64/grub_core.img \
+            --kernel build/amd64/apex_krnl64.elf \
+            --out-dir build/amd64/m44_grub_checkpoint1 \
+            --timeout 45
+
+      - name: Upload Task D Checkpoint 1 GRUB 2.14 verification artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: m44-grub-checkpoint1-artifacts
+          if-no-files-found: ignore
+          path: |
+            third_party/grub-2.14-prefix/grub_verify_report.json
+            third_party/grub-2.14-dist/grub_gpg_proof.json
+            build/amd64/grub_byte_ownership.json
+            build/amd64/grub_stages.json
+            build/amd64/grub_boot.bin
+            build/amd64/grub_core.img
+            tools/grub/early_rescue.cfg
+            tools/grub/early_installed.cfg
+            build/amd64/m44_grub_checkpoint1/
+
       - name: Build i386 kernel and FAT32 disk
         run: make ARCH=i386
 
@@ -77,7 +123,8 @@ jobs:
               boot
           }
           GRUBEOF
-          grub-mkrescue -o build/amd64/apex_os64.iso iso_ci
+          "$PWD/third_party/grub-2.14-prefix/bin/grub-mkrescue" --version
+          "$PWD/third_party/grub-2.14-prefix/bin/grub-mkrescue" -o build/amd64/apex_os64.iso iso_ci
           set +e
           (for i in $(seq 1 14); do sleep 2; printf '\nci-exit\n'; done) | timeout 35s qemu-system-x86_64 \
             -M pc -cpu qemu64 -m 256 \
@@ -677,15 +724,19 @@ jobs:
             build/amd64/qemu_m29_boot1_serial.log
             build/amd64/qemu_m29_boot2_serial.log
 
-      - name: Build & qualify Milestone 30.1 v0.4.1 VM release bundle
+      - name: Build & qualify Milestone 30.1 VM release bundle
+        id: release_bundle
         run: |
           set -euo pipefail
+          VER="$(tr -d ' \r\n' < VERSION)"
+          echo "version=${VER}" >> "$GITHUB_OUTPUT"
           bash -n tools/publish_v040_release.sh
           bash -n tools/publish_v041_release.sh
+          export PATH="$PWD/third_party/grub-2.14-prefix/bin:$PATH"
           python3 -B tools/build_release_bundle.py --self-test
-          python3 -B tools/build_release_bundle.py --repo-root . --build-dir build/amd64 --out-dir build/amd64/release-v0.4.1
+          python3 -B tools/build_release_bundle.py --repo-root . --build-dir build/amd64 --out-dir "build/amd64/release-v${VER}"
           python3 -B tools/run_m30_qualification.py --self-test
-          python3 -B tools/run_m30_qualification.py --bundle-tar build/amd64/release-v0.4.1/apex-os-v0.4.1-amd64.tar.gz --bundle-zip build/amd64/release-v0.4.1/apex-os-v0.4.1-amd64.zip --out-dir build/amd64/m30-qual --timeout 120
+          python3 -B tools/run_m30_qualification.py --bundle-tar "build/amd64/release-v${VER}/apex-os-v${VER}-amd64.tar.gz" --bundle-zip "build/amd64/release-v${VER}/apex-os-v${VER}-amd64.zip" --out-dir build/amd64/m30-qual --timeout 120
           bash tools/verify_qemu_log.sh --m30 build/amd64/m30-qual/qemu_m30_boot1_release.log build/amd64/m30-qual/qemu_m30_boot2_reopen.log build/amd64/m30-qual/qemu_m30_boot3_missing.log build/amd64/m30-qual/qemu_m30_boot4_diag.log
           bash tools/verify_qemu_log.sh --m30-self-test build/amd64/m30-qual/qemu_m30_boot1_release.log build/amd64/m30-qual/qemu_m30_boot2_reopen.log build/amd64/m30-qual/qemu_m30_boot3_missing.log build/amd64/m30-qual/qemu_m30_boot4_diag.log
 
@@ -906,34 +957,6 @@ jobs:
           bash tools/verify_qemu_log.sh --m39 "$M39_LOG"
           bash tools/verify_qemu_log.sh --m39-self-test "$M39_LOG"
 
-      - name: Verify M40 exFAT volume support (ASan+UBSan + exfatprogs + >4GiB + QEMU log)
-        run: |
-          set -euo pipefail
-          if ! command -v mkfs.exfat >/dev/null 2>&1 || ! command -v fsck.exfat >/dev/null 2>&1; then
-            sudo apt-get update -qq && sudo apt-get install -y -qq exfatprogs
-          fi
-          bash tools/verify_qemu_log.sh --m40-self-test
-          mkdir -p build/host
-          gcc -O1 -g -Wall -Wextra -Werror -DAPEX_HOST_BUILD -Ipublic/include \
-            -fsanitize=address,undefined -fno-omit-frame-pointer \
-            tools/host_m40test.c drivers/fs/exfat.c \
-            -o build/host/.m40_check_bin_asan
-          ./build/host/.m40_check_bin_asan
-          M40_LOG=""
-          for cand in build/amd64/qemu*.log build/qemu*.log qemu*.log; do
-            if [ -f "$cand" ] && grep -Fq "[M40_EXFAT_PASS]" "$cand"; then
-              M40_LOG="$cand"
-              break
-            fi
-          done
-          if [ -z "$M40_LOG" ]; then
-            echo "[M40_CI] FAIL: no AMD64 QEMU serial log with [M40_EXFAT_PASS] found" >&2
-            exit 1
-          fi
-          echo "[M40_CI] Verifying live QEMU log: $M40_LOG"
-          bash tools/verify_qemu_log.sh --m40 "$M40_LOG"
-          bash tools/verify_qemu_log.sh --m40-self-test "$M40_LOG"
-
       - name: Verify M41 installation engine & independent boot (ASan+UBSan + fsck + QEMU log)
         run: |
           set -euo pipefail
@@ -942,7 +965,7 @@ jobs:
           gcc -O1 -g -Wall -Wextra -Werror -DAPEX_HOST_BUILD -Ipublic/include \
             -fsanitize=address,undefined -fno-omit-frame-pointer \
             tools/host_m41test.c base/setup/install_engine.c base/setup/installer_logo.c \
-            drivers/fs/ext2.c drivers/fs/exfat.c \
+            drivers/fs/ext2.c \
             -o build/host/host_m41test_asan
           ./build/host/host_m41test_asan
           M41_LOG=""
@@ -964,13 +987,17 @@ jobs:
         run: |
           set -euo pipefail
           bash tools/verify_qemu_log.sh --m42-self-test
-          mkdir -p build/host
-          gcc -O1 -g -Wall -Wextra -Werror -DAPEX_HOST_BUILD -Ipublic/include \
+          mkdir -p build/host build/amd64/generated
+          if [ ! -f build/amd64/generated/apex_fonts_data.h ]; then
+            python3 tools/mkfontpack.py build/amd64/FONTS.PAK build/amd64/generated/apex_fonts_data.h
+          fi
+          gcc -O1 -g -Wall -Wextra -Werror -DAPEX_HOST_BUILD -Ipublic/include -Ibuild/amd64/generated \
             -fsanitize=address,undefined -fno-omit-frame-pointer \
             tools/host_m42test.c base/setup/gui_installer.c base/setup/install_engine.c \
             base/setup/installer_logo.c windows/core/gdi_surf.c windows/core/user_wm.c \
-            drivers/fs/ext2.c drivers/fs/exfat.c lib/apex_compat/wine_dll_m38.c \
-            lib/apex_compat/qt_widgets_m39.c -o build/host/host_m42test_asan
+            windows/core/font.c drivers/fs/ext2.c \
+            lib/apex_compat/wine_dll_m38.c lib/apex_compat/qt_widgets_m39.c \
+            -o build/host/host_m42test_asan
           ./build/host/host_m42test_asan
           M42_LOG=""
           for cand in build/amd64/qemu*.log build/qemu*.log qemu*.log; do
@@ -987,11 +1014,116 @@ jobs:
           bash tools/verify_qemu_log.sh --m42 "$M42_LOG"
           bash tools/verify_qemu_log.sh --m42-self-test "$M42_LOG"
 
+      - name: Run Milestone 44-06 interactive GUI installer QMP verification
+        run: |
+          set -euo pipefail
+          test -f build/amd64/apex_krnl64.elf
+          test -f build/amd64/apex_disk64.img
+          M44_ISO=""
+          for cand in build/amd64/apex_os64.iso build/amd64/*.iso build/*amd64*.iso; do
+            if [ -f "$cand" ]; then
+              M44_ISO="$cand"
+              break
+            fi
+          done
+          if [ -z "$M44_ISO" ]; then
+            mkdir -p build/amd64/m44_isodir/boot/grub
+            cp build/amd64/apex_krnl64.elf build/amd64/m44_isodir/boot/apex_krnl64.elf
+            cat << 'GRUB_EOF' > build/amd64/m44_isodir/boot/grub/grub.cfg
+          set timeout=0
+          set default=0
+          menuentry "Apex OS M44-06" {
+              multiboot /boot/apex_krnl64.elf
+              boot
+          }
+          GRUB_EOF
+            M44_ISO="build/amd64/apex_m44_amd64.iso"
+            "$PWD/third_party/grub-2.14-prefix/bin/grub-mkrescue" -o "$M44_ISO" build/amd64/m44_isodir >/dev/null 2>&1
+          fi
+          cp build/amd64/apex_disk64.img build/amd64/apex_disk64_m44_src.img
+          mcopy -o -i build/amd64/apex_disk64_m44_src.img@@1048576 build/amd64/apex_krnl64.elf ::/APEX/APEX64.ELF
+          mcopy -o -i build/amd64/apex_disk64_m44_src.img@@1048576 build/amd64/grub_boot.bin ::/APEX/GRUBBOOT.BIN
+          mcopy -o -i build/amd64/apex_disk64_m44_src.img@@1048576 build/amd64/grub_core.img ::/APEX/GRUBCORE.IMG
+          echo "[M44_CI] Using ISO: $M44_ISO (payload=$(stat -c%s build/amd64/apex_krnl64.elf) bytes, grub_boot=$(stat -c%s build/amd64/grub_boot.bin) B, grub_core=$(stat -c%s build/amd64/grub_core.img) B)"
+          python3 -B tools/run_m44_qmp.py --self-test
+          rm -rf build/amd64/m44_qmp_artifacts
+          python3 -B tools/run_m44_qmp.py \
+            --iso "$M44_ISO" \
+            --disk build/amd64/apex_disk64_m44_src.img \
+            --kernel build/amd64/apex_krnl64.elf \
+            --out-dir build/amd64/m44_qmp_artifacts \
+            --timeout 240
+
+      - name: Upload Milestone 44-06 interactive GUI installer artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: m44-gui-installer-qmp-artifacts
+          if-no-files-found: ignore
+          path: build/amd64/m44_qmp_artifacts/
+
+      - name: Run Milestone 44-04 independent ISO-detached boot E2E verification
+        run: |
+          set -euo pipefail
+          VER="$(tr -d ' \r\n' < VERSION)"
+          M44_ISO=""
+          for cand in build/amd64/apex_os64.iso "build/amd64/release-v${VER}/apex-os-v${VER}-amd64.iso" build/amd64/apex_m44_amd64.iso; do
+            if [ -f "$cand" ]; then M44_ISO="$cand"; break; fi
+          done
+          test -n "$M44_ISO"
+          python3 -B tools/run_m44_boot_e2e.py --self-test
+          rm -rf build/amd64/m44_boot_e2e
+          python3 -B tools/run_m44_boot_e2e.py \
+            --iso "$M44_ISO" \
+            --src-disk build/amd64/apex_disk64_m44_src.img \
+            --boot-bin build/amd64/grub_boot.bin \
+            --core-img build/amd64/grub_core.img \
+            --kernel build/amd64/apex_krnl64.elf \
+            --out-dir build/amd64/m44_boot_e2e \
+            --timeout 240
+
+      - name: Upload Milestone 44-04 independent boot E2E artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: m44-boot-e2e-artifacts
+          if-no-files-found: ignore
+          path: build/amd64/m44_boot_e2e/
+
+      - name: Run Milestone 44-08/09 emulated network & playback-only audio qualification
+        run: |
+          set -euo pipefail
+          VER="$(tr -d ' \r\n' < VERSION)"
+          test -f "build/amd64/release-v${VER}/apex-os-v${VER}-amd64.iso"
+          test -f build/amd64/apex_disk64.img
+          python3 -B tools/run_m44_net_audio_qual.py --self-test
+          rm -rf build/amd64/m44_net_audio_qual
+          python3 -B tools/run_m44_net_audio_qual.py \
+            --iso "build/amd64/release-v${VER}/apex-os-v${VER}-amd64.iso" \
+            --disk build/amd64/apex_disk64.img \
+            --out-dir build/amd64/m44_net_audio_qual \
+            --timeout 90
+
+      - name: Upload Milestone 44-08/09 network & audio qualification artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: m44-net-audio-qual-artifacts
+          if-no-files-found: ignore
+          path: build/amd64/m44_net_audio_qual/
+
       - name: Verify M43 hardening, provenance & ELF <8 MiB bound
         run: |
           set -euo pipefail
+          VER="$(tr -d ' \r\n' < VERSION)"
           python3 -B tools/verify_m43_release_audit.py --self-test
-          python3 -B tools/verify_m43_release_audit.py --repo-root . --elf build/amd64/apex_krnl64.elf
+          python3 -B tools/verify_m43_release_audit.py \
+            --repo-root . \
+            --expected-version "${VER}" \
+            --require-elf \
+            --elf build/amd64/apex_krnl64.elf \
+            --release-notes "docs/RELEASE_NOTES_v${VER}.md" \
+            --checksums "build/amd64/release-v${VER}/apex-os-v${VER}-SHA256SUMS.txt"
 
       - name: Verify M31 reuse controls & manifest
         run: |
@@ -1000,17 +1132,17 @@ jobs:
           python3 -B tools/verify_m31_reuse_controls.py --self-test
           python3 -B tools/verify_m31_reuse_controls.py --repo-root .
 
-      - name: Upload Milestone 30.1 v0.4.1 VM release bundle
+      - name: Upload Milestone 30.1 VM release bundle
         uses: actions/upload-artifact@v4
         with:
           name: m30-release-bundle
           if-no-files-found: error
           path: |
-            build/amd64/release-v0.4.1/apex-os-v0.4.1-amd64.tar.gz
-            build/amd64/release-v0.4.1/apex-os-v0.4.1-amd64.zip
-            build/amd64/release-v0.4.1/apex-os-v0.4.1-amd64.iso
-            build/amd64/release-v0.4.1/apex-os-v0.4.1-disk-template.img
-            build/amd64/release-v0.4.1/apex-os-v0.4.1-SHA256SUMS.txt
+            build/amd64/release-v${{ steps.release_bundle.outputs.version }}/apex-os-v${{ steps.release_bundle.outputs.version }}-amd64.tar.gz
+            build/amd64/release-v${{ steps.release_bundle.outputs.version }}/apex-os-v${{ steps.release_bundle.outputs.version }}-amd64.zip
+            build/amd64/release-v${{ steps.release_bundle.outputs.version }}/apex-os-v${{ steps.release_bundle.outputs.version }}-amd64.iso
+            build/amd64/release-v${{ steps.release_bundle.outputs.version }}/apex-os-v${{ steps.release_bundle.outputs.version }}-disk-template.img
+            build/amd64/release-v${{ steps.release_bundle.outputs.version }}/apex-os-v${{ steps.release_bundle.outputs.version }}-SHA256SUMS.txt
 
       - name: Upload Milestone 30 qualification logs & screenshots
         if: always()
@@ -1043,15 +1175,20 @@ jobs:
 
       - name: Publish coverage summary
         run: |
-          cat << 'SUMMARY_EOF' >> "$GITHUB_STEP_SUMMARY"
-          ## Apex OS / Ape X Fast Gate CI Summary (`M31` Baseline, `VERSION=0.4.1`)
-          
-          - **Sole active kernel target (`ARCH=amd64`):** `RELEASE` + `RELAY=1` kernels (`49` sources: `45` C + `4` ASM), `331` unique PE32+ DLL exports (`KERNEL32.DLL` `108`, `MSVCRT.DLL` `159`, `USER32.DLL` `42`, `GDI32.DLL` `22` strictly 2 PE sections `.text` + `.edata`, zero `KeUserModeCallback`), `116` `.spec` stubs, **`15` PE32+ images** (`648` imports resolved cleanly by `tools/check_pe64_imports.py`).
-          - **Verified `v0.4.1` baseline (`8853b08`, Run #94):** `31` passed, `2` skipped, `0` failed (`3m 59s` job / `4m 4s` workflow; M30.1 step `23s`; `9` artifacts incl. `11.5 MB` `m30-release-bundle`). Independent `M30-T03` archival verification of `SEASONINREVERSES/apex-os-i386` tag `i386-freeze-v0.2.38c` -> `42b154ea93884e05ad7ede6e60aeb91dc2568467` passed.
-          - **3-Tier CI Architecture (M31):** Fast Gate (`.github/workflows/ci.yml`, every push/PR -- mandatory for all milestones), Nightly (`.github/workflows/nightly.yml`, daily `07:00 UTC` + manual, incl. `M31-T04` clean double-build SHA-256 check), Release Candidate (`.github/workflows/release-candidate.yml`, manual exact-media check, never auto-tags). Full test registry: `docs/CI_POLICY.md`.
-          - **M31 ReactOS reuse controls:** Pinned upstream revision `9425bc517909906e8299c99653e2558c618a48bd` in `third_party/UPSTREAM_MANIFEST.json` (`5` active verified components, `12` M32-M39 candidates gated pending `tools/fetch_reactos_pin.sh` header audit, `0` imported). Validated by `tools/verify_m31_reuse_controls.py` (`8/8` negative self-tests + M29 sentinel `978576E4`).
-          - **Pinned unmodified upstream C utilities (`3`, zero source patches):** `XXD.EXE` (`vim/vim` `v9.1.1616`), `MINIGZIP.EXE` (`madler/zlib` `v1.3.2`), `MD2HTML.EXE` (`mity/md4c` `v0.6.0`).
-          - **Deprecated standalone i386 policy (Option 2 retained):** `make ARCH=i386` and `-m32` host/PE32 tests (`host_pe32test`, `host_ldrtest`/`host_ldrfuzz` `20,000` ops) remain active on every push/PR; `qemu-system-i386` 3-boot runtime stays manual `workflow_dispatch` only (`verify_i386_freeze_tag=true`). Frozen baseline: `i386-freeze-v0.2.38c` (`42b154e`, Run #69). Zero i386 source deletions.
-          - **Negative mutation self-tests:** **`262/262` total** (**`253/253` automatic** on every `main` push/PR + `9/9` manual i386 dispatch).
-          SUMMARY_EOF
+          VER="$(tr -d ' \r\n' < VERSION)"
+          {
+            echo "## Apex OS / Ape X Fast Gate CI Summary (M44 \`v0.4.5\` Release Readiness, \`VERSION=${VER}\`)"
+            echo ""
+            echo "- **Sole active kernel target (\`ARCH=amd64\`):** \`RELEASE\` + \`RELAY=1\` kernels, \`331\` unique core PE32+ DLL exports (\`KERNEL32.DLL\` \`108\`, \`MSVCRT.DLL\` \`159\`, \`USER32.DLL\` \`42\`, \`GDI32.DLL\` \`22\` strictly 2 PE sections \`.text\` + \`.edata\`, zero \`KeUserModeCallback\`), \`116\` \`.spec\` stubs, **\`15\` audited PE32+ images** (\`649\` imports resolved cleanly by \`tools/check_pe64_imports.py\`)."
+            echo "- **Active filesystems:** **FAT32** (runtime/user partition) and **ext2** (sole supported bootable root partition). Milestone 40 exFAT integration is shelved indefinitely and removed (\`exfat=SHELVED_REMOVED\`); \`ext3\` is future/out of scope for \`v0.4.5\`."
+            echo "- **M44 qualification gates & artifacts:**"
+            echo "  - **GRUB 2.14 Checkpoint 1 (\`m44-grub-checkpoint1-artifacts\`):** GPG direct primary-key signature check (\`9/9\` self-test), unmodified GNU GRUB \`2.14\` \`i386-pc\` extraction, and 320 MiB positive + decoy-halt transplant check (\`6/6\` self-test)."
+            echo "  - **M44-06 Interactive GUI Installer (\`m44-gui-installer-qmp-artifacts\`):** 5 QMP PS/2 scenarios + 16 PNGs (\`6/6\` self-test)."
+            echo "  - **M44-04 Independent ISO-Detached Boot E2E (\`m44-boot-e2e-artifacts\`):** 3-VM cold-boot FAT32/ext2 install, ISO-detached Boot 1 save+flush, ISO-detached Boot 2 reopen parity, \`fsck.fat\` + \`e2fsck\` (\`4/4\` self-test)."
+            echo "  - **M44-08/09 Network & Playback-Only Audio (\`m44-net-audio-qual-artifacts\`):** 5 QEMU/QMP runs covering RTL8139 (\`0x10EC:0x8139\`, incl. 18x500 B UDP 8 KiB RX ring-wrap regression, RST, unreachable timeout + recovery, missing-NIC negative) and Intel ICH AC'97 (\`0x8086:0x2415\`, playback-only 48 kHz stereo S16_LE tone DFT, combined-mute silence, missing-device negative) (\`10/10\` self-test)."
+            echo "  - **Parameterized Release Audit (\`tools/verify_m43_release_audit.py\`):** Enforces \`--expected-version\`, \`apex_types.h\` macro match, \`--require-elf\` (\`< 0x00800000\`), \`exfat=SHELVED_REMOVED\`, release-notes version tag, and SHA-256 artifact manifest integrity (\`10/10\` self-test)."
+            echo "- **Upstream reuse & provenance (\`third_party/UPSTREAM_MANIFEST.json\`):** ReactOS reference pin \`9425bc517909906e8299c99653e2558c618a48bd\`; **\`6\` active verified third-party entries** (\`dejavu-fonts\`, \`adwaita-icon-theme\`, \`vim-xxd\` \`v9.1.1616\`, \`zlib-minigzip\` \`v1.3.2\`, \`md4c-md2html\` \`v0.6.0\`, \`gnu-grub\` \`2.14\` \`GPL-3.0-or-later\`), **\`12\` candidates** (\`1\` imported: unmodified ReactOS \`null.c\`), and \`1\` shelved entry (\`exfat-spec-reference\`). Upstream Qt libraries and upstream Wine DLL binaries are deferred to \`v0.5.0\`. Validated by \`tools/verify_m31_reuse_controls.py\` (\`8/8\` self-test + M29 sentinel \`978576E4\`)."
+            echo "- **Published prereleases:** \`v0.4.0\` (\`ebf019b\`) and \`v0.4.1\` (\`8853b08\`, Run #94). \`v0.4.5\` is NOT tagged or published by this workflow."
+            echo "- **Deprecated standalone i386 policy (Option 2 retained):** \`make ARCH=i386\` and \`-m32\` host/PE32 tests remain active on every push/PR; \`qemu-system-i386\` 3-boot runtime stays manual \`workflow_dispatch\` only (\`verify_i386_freeze_tag=true\`). Frozen baseline: \`i386-freeze-v0.2.38c\` (\`42b154e\`, Run #69). Zero i386 source deletions. Full registry: \`docs/CI_POLICY.md\`."
+          } >> "$GITHUB_STEP_SUMMARY"
 

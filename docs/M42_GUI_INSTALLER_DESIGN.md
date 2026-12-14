@@ -1,3 +1,5 @@
+> *Historical archive note (2026-12-13 UTC): exFAT integration was subsequently shelved indefinitely and removed from the active tree in favor of future ext3 per owner decision. This historical milestone record is preserved verbatim.*
+
 # Milestone 42 (`0.5.0-rc1`): Graphical Installer & Integrated Acceptance Design
 
 **Provenance:** Original MIT C11 implementation (`public/include/apex_gui_installer.h`, `base/setup/gui_installer.c`, `base/setup/m42_selftest.c`, `tools/host_m42test.c`). No ReactOS or third-party GUI code was imported.

@@ -484,6 +484,14 @@ NTSTATUS Fat32DriverEntry(void) {
     g_Fat32Vpb.VolumeLabel[11] = '\0';
     part->Vpb = &g_Fat32Vpb;
 
+    HalDisplayString("[FAT32] Mounted FatSize32=");
+    HalPrintDec(g_Vol.FatSize32);
+    HalDisplayString(" DataStartLba=");
+    HalPrintDec(g_Vol.DataStartLba);
+    HalDisplayString(" MaxCluster=");
+    HalPrintDec(g_Vol.MaxCluster);
+    HalDisplayString("\n");
+
     return STATUS_SUCCESS;
 }
 
@@ -647,16 +655,17 @@ static NTSTATUS fat32_set_entry(ULONG cluster, ULONG value) {
     return STATUS_SUCCESS;
 }
 
-static void fat32_update_fsinfo(void) {
+static NTSTATUS fat32_update_fsinfo(void) {
     ULONG free_cnt = 0U;
     ULONG next_free = 0xFFFFFFFFU;
     uint8_t sec[512];
     for (ULONG s = 0; s < g_Vol.FatSize32; ++s) {
         ULONG br = 0;
-        if (!NT_SUCCESS(IoSynchronousRead(g_Vol.StorageDevice,
-                                          (ULONGLONG)(g_Vol.FatStartLba + s) * g_Vol.BytesPerSector,
-                                          sec, 512, &br))) {
-            return;
+        NTSTATUS rst = IoSynchronousRead(g_Vol.StorageDevice,
+                                         (ULONGLONG)(g_Vol.FatStartLba + s) * g_Vol.BytesPerSector,
+                                         sec, 512, &br);
+        if (!NT_SUCCESS(rst) || br != 512U) {
+            return !NT_SUCCESS(rst) ? rst : STATUS_UNSUCCESSFUL;
         }
         const uint32_t *ents = (const uint32_t *)sec;
         for (ULONG e = 0; e < 128U; ++e) {
@@ -675,9 +684,16 @@ static void fat32_update_fsinfo(void) {
     *(uint32_t *)(sec + 488) = (uint32_t)free_cnt;
     *(uint32_t *)(sec + 492) = (uint32_t)next_free;
     *(uint32_t *)(sec + 508) = 0xAA550000U;
-    ULONG bw = 0;
-    (void)IoSynchronousWrite(g_Vol.StorageDevice, (ULONGLONG)1U * g_Vol.BytesPerSector, sec, 512, &bw);
-    (void)IoSynchronousWrite(g_Vol.StorageDevice, (ULONGLONG)7U * g_Vol.BytesPerSector, sec, 512, &bw);
+    ULONG bw1 = 0, bw2 = 0;
+    NTSTATUS wst1 = IoSynchronousWrite(g_Vol.StorageDevice, (ULONGLONG)1U * g_Vol.BytesPerSector, sec, 512, &bw1);
+    if (!NT_SUCCESS(wst1) || bw1 != 512U) {
+        return !NT_SUCCESS(wst1) ? wst1 : STATUS_UNSUCCESSFUL;
+    }
+    NTSTATUS wst2 = IoSynchronousWrite(g_Vol.StorageDevice, (ULONGLONG)7U * g_Vol.BytesPerSector, sec, 512, &bw2);
+    if (!NT_SUCCESS(wst2) || bw2 != 512U) {
+        return !NT_SUCCESS(wst2) ? wst2 : STATUS_UNSUCCESSFUL;
+    }
+    return STATUS_SUCCESS;
 }
 
 static void fat32_free_chain_nofault(ULONG start_cluster) {
@@ -867,9 +883,9 @@ NTSTATUS Fat32WriteWholeFile(PCSTR path, const uint8_t *data, SIZE_T size, ULONG
         fat32_free_chain_nofault(old_first_cluster);
     }
 
-    fat32_update_fsinfo();
+    st = fat32_update_fsinfo();
     ExFreePoolWithTag(cbuf, FAT_POOL_TAG);
-    return STATUS_SUCCESS;
+    return st;
 }
 
 NTSTATUS Fat32GetAttributes(PCSTR path, ULONG *out_attr, ULONG *out_size) {
@@ -976,9 +992,9 @@ NTSTATUS Fat32CreateDirectory(PCSTR path) {
         return st;
     }
 
-    fat32_update_fsinfo();
+    st = fat32_update_fsinfo();
     ExFreePoolWithTag(cbuf, FAT_POOL_TAG);
-    return STATUS_SUCCESS;
+    return st;
 }
 
 NTSTATUS Fat32RemoveDirectory(PCSTR path) {
@@ -1061,9 +1077,9 @@ NTSTATUS Fat32RemoveDirectory(PCSTR path) {
     if (dir_head >= 2U && dir_head != g_Vol.RootCluster) {
         fat32_free_chain_nofault(dir_head);
     }
-    fat32_update_fsinfo();
+    st = fat32_update_fsinfo();
     ExFreePoolWithTag(cbuf, FAT_POOL_TAG);
-    return STATUS_SUCCESS;
+    return st;
 }
 
 NTSTATUS Fat32DeleteFile(PCSTR path) {
@@ -1118,9 +1134,9 @@ NTSTATUS Fat32DeleteFile(PCSTR path) {
     if (file_head >= 2U) {
         fat32_free_chain_nofault(file_head);
     }
-    fat32_update_fsinfo();
+    st = fat32_update_fsinfo();
     ExFreePoolWithTag(cbuf, FAT_POOL_TAG);
-    return STATUS_SUCCESS;
+    return st;
 }
 
 static BOOLEAN path_is_same_ci(PCSTR a, PCSTR b) {
@@ -1237,12 +1253,13 @@ NTSTATUS Fat32MovePath(PCSTR src_path, PCSTR dst_path, ULONG flags) {
         ents[src_scan.FoundIdx].Name[0] = 0xE5U;
         st = write_cluster(src_scan.FoundCluster, cbuf);
         if (!NT_SUCCESS(st)) { ExFreePoolWithTag(cbuf, FAT_POOL_TAG); return st; }
+        NTSTATUS fst = STATUS_SUCCESS;
         if (old_dst_head >= 2U && old_dst_head != src_head) {
             fat32_free_chain_nofault(old_dst_head);
-            fat32_update_fsinfo();
+            fst = fat32_update_fsinfo();
         }
         ExFreePoolWithTag(cbuf, FAT_POOL_TAG);
-        return STATUS_SUCCESS;
+        return fst;
     }
 
     /* General path: different cluster or cross-directory move (with full rollback) */
@@ -1316,11 +1333,12 @@ NTSTATUS Fat32MovePath(PCSTR src_path, PCSTR dst_path, ULONG flags) {
     if (dst_scan.Found && old_dst_head >= 2U && old_dst_head != src_head) {
         fat32_free_chain_nofault(old_dst_head);
     }
+    NTSTATUS fst = STATUS_SUCCESS;
     if (dst_scan.Found || ext_cluster >= 2U) {
-        fat32_update_fsinfo();
+        fst = fat32_update_fsinfo();
     }
     ExFreePoolWithTag(cbuf, FAT_POOL_TAG);
-    return STATUS_SUCCESS;
+    return fst;
 }
 
 NTSTATUS Fat32EnumDirectory(PCSTR dir_path, PCSTR pattern,

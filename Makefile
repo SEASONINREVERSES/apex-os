@@ -25,10 +25,9 @@ HOST_M36TEST  := $(HOST_DIR)/host_m36test
 HOST_M37TEST  := $(HOST_DIR)/host_m37test
 HOST_M38TEST  := $(HOST_DIR)/host_m38test
 HOST_M39TEST  := $(HOST_DIR)/host_m39test
-HOST_M40TEST  := $(HOST_DIR)/host_m40test
 HOST_M41TEST  := $(HOST_DIR)/host_m41test
 HOST_M42TEST  := $(HOST_DIR)/host_m42test
-HOST_TOOLS    := $(HOST_MKHIVE) $(HOST_TJFUTIL) $(HOST_SEHTEST) $(HOST_SPECGEN) $(HOST_APEXTEST) $(HOST_LDRTEST) $(HOST_K32TEST) $(HOST_W32TEST) $(HOST_COMPAT15D) $(HOST_M32TEST) $(HOST_M33TEST) $(HOST_M34TEST) $(HOST_M35TEST) $(HOST_M36TEST) $(HOST_M37TEST) $(HOST_M38TEST) $(HOST_M39TEST) $(HOST_M40TEST) $(HOST_M41TEST) $(HOST_M42TEST)
+HOST_TOOLS    := $(HOST_MKHIVE) $(HOST_TJFUTIL) $(HOST_SEHTEST) $(HOST_SPECGEN) $(HOST_APEXTEST) $(HOST_LDRTEST) $(HOST_K32TEST) $(HOST_W32TEST) $(HOST_COMPAT15D) $(HOST_M32TEST) $(HOST_M33TEST) $(HOST_M34TEST) $(HOST_M35TEST) $(HOST_M36TEST) $(HOST_M37TEST) $(HOST_M38TEST) $(HOST_M39TEST) $(HOST_M41TEST) $(HOST_M42TEST)
 
 ifeq ($(RELAY),1)
 SPECGEN_RELAY_FLAG := --relay
@@ -143,19 +142,14 @@ $(HOST_M39TEST): tools/host_m39test.c lib/apex_compat/qt_widgets_m39.c lib/apex_
 	$(HOST_CC) $(HOST_CFLAGS) -DAPEX_HOST_BUILD tools/host_m39test.c lib/apex_compat/qt_widgets_m39.c lib/apex_compat/wine_dll_m38.c windows/core/gdi_surf.c windows/core/user_wm.c drivers/fs/ext2.c -o $@
 	@echo "[HOST STAGE 1 OK] Built native host_m39test (M39 Qt Widgets & qwindows Qualification)"
 
-$(HOST_M40TEST): tools/host_m40test.c drivers/fs/exfat.c public/include/apex_exfat.h
+$(HOST_M41TEST): tools/host_m41test.c base/setup/install_engine.c base/setup/installer_logo.c drivers/fs/ext2.c public/include/apex_install.h public/include/apex_installer_logo.h
 	@mkdir -p $(HOST_DIR)
-	$(HOST_CC) $(HOST_CFLAGS) -DAPEX_HOST_BUILD tools/host_m40test.c drivers/fs/exfat.c -o $@
-	@echo "[HOST STAGE 1 OK] Built native host_m40test (M40 exFAT Volume & Safety Gate)"
-
-$(HOST_M41TEST): tools/host_m41test.c base/setup/install_engine.c base/setup/installer_logo.c drivers/fs/ext2.c drivers/fs/exfat.c public/include/apex_install.h public/include/apex_installer_logo.h
-	@mkdir -p $(HOST_DIR)
-	$(HOST_CC) $(HOST_CFLAGS) -DAPEX_HOST_BUILD tools/host_m41test.c base/setup/install_engine.c base/setup/installer_logo.c drivers/fs/ext2.c drivers/fs/exfat.c -o $@
+	$(HOST_CC) $(HOST_CFLAGS) -DAPEX_HOST_BUILD tools/host_m41test.c base/setup/install_engine.c base/setup/installer_logo.c drivers/fs/ext2.c -o $@
 	@echo "[HOST STAGE 1 OK] Built native host_m41test (M41 Installation Engine & Independent Boot)"
 
-$(HOST_M42TEST): tools/host_m42test.c base/setup/gui_installer.c base/setup/install_engine.c base/setup/installer_logo.c windows/core/gdi_surf.c windows/core/user_wm.c drivers/fs/ext2.c drivers/fs/exfat.c lib/apex_compat/wine_dll_m38.c lib/apex_compat/qt_widgets_m39.c public/include/apex_gui_installer.h
+$(HOST_M42TEST): tools/host_m42test.c base/setup/gui_installer.c base/setup/install_engine.c base/setup/installer_logo.c windows/core/gdi_surf.c windows/core/user_wm.c windows/core/font.c drivers/fs/ext2.c lib/apex_compat/wine_dll_m38.c lib/apex_compat/qt_widgets_m39.c public/include/apex_gui_installer.h
 	@mkdir -p $(HOST_DIR)
-	$(HOST_CC) $(HOST_CFLAGS) -DAPEX_HOST_BUILD tools/host_m42test.c base/setup/gui_installer.c base/setup/install_engine.c base/setup/installer_logo.c windows/core/gdi_surf.c windows/core/user_wm.c drivers/fs/ext2.c drivers/fs/exfat.c lib/apex_compat/wine_dll_m38.c lib/apex_compat/qt_widgets_m39.c -o $@
+	$(HOST_CC) $(HOST_CFLAGS) -I$(GEN_DIR) -DAPEX_HOST_BUILD tools/host_m42test.c base/setup/gui_installer.c base/setup/install_engine.c base/setup/installer_logo.c windows/core/gdi_surf.c windows/core/user_wm.c windows/core/font.c drivers/fs/ext2.c lib/apex_compat/wine_dll_m38.c lib/apex_compat/qt_widgets_m39.c -o $@
 	@echo "[HOST STAGE 1 OK] Built native host_m42test (M42 Graphical Installer & Integrated Acceptance)"
 
 host-check: $(HOST_TOOLS)
@@ -174,7 +168,6 @@ host-check: $(HOST_TOOLS)
 	$(HOST_M37TEST)
 	$(HOST_M38TEST)
 	$(HOST_M39TEST)
-	$(HOST_M40TEST)
 	$(HOST_M41TEST)
 	$(HOST_M42TEST)
 	python3 tools/stage_compat_runtime.py --manifest mergedcomponents/wine_tier_manifest.inf --out-json build/compat_stage_manifest.json --out-header build/generated/apex_compat_manifest.h
@@ -213,6 +206,7 @@ WS2_STUB_O := $(BUILD_DIR)/ws2_32_stubs.o
 SPEC_ARTIFACTS := $(NTDLL_DEF) $(NTDLL_STUB_O) $(USER32_DEF) $(USER32_STUB_O) $(KERNEL32_DEF) $(KERNEL32_STUB_O) $(GDI32_DEF) $(GDI32_STUB_O) $(ADVAPI32_DEF) $(ADVAPI32_STUB_O) $(WS2_DEF) $(WS2_STUB_O)
 FONTS_PAK    := $(BUILD_DIR)/FONTS.PAK
 FONTS_HDR    := $(GEN_DIR)/apex_fonts_data.h
+$(HOST_M42TEST): $(FONTS_HDR)
 
 $(FONTS_PAK) $(FONTS_HDR): tools/mkfontpack.py
 	@mkdir -p $(GEN_DIR)
@@ -411,8 +405,6 @@ C_SRCS := \
     windows/core/user_wm.c \
     windows/core/m33_selftest.c \
     drivers/fs/ext2.c \
-    drivers/fs/exfat.c \
-    drivers/fs/m40_selftest.c \
     drivers/fs/m34_selftest.c \
     lib/apex_rt/rt_cfg.c \
     lib/apex_rt/m35_selftest.c \
@@ -434,8 +426,10 @@ C_SRCS := \
     net/tcpip/tcpip.c \
     net/tcpip/net_stack_m36.c \
     net/tcpip/m36_selftest.c \
+    net/tcpip/m44_net_qual.c \
     drivers/audio/ac97_audio.c \
     drivers/audio/m37_selftest.c \
+    drivers/audio/ac97_hw_m44.c \
     lib/apex_compat/wine_dll_m38.c \
     lib/apex_compat/m38_selftest.c \
     lib/apex_compat/qt_widgets_m39.c \

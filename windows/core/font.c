@@ -1,5 +1,7 @@
 #include "apex_types.h"
+#ifndef APEX_HOST_BUILD
 #include "apex_win32k.h"
+#endif
 #include "apex_font.h"
 #include "apex_fonts_data.h"
 
@@ -45,6 +47,7 @@ LONG EngMeasureTextWidth(PCSTR text, APEX_FONT_ID font_id) {
     return width;
 }
 
+#ifndef APEX_HOST_BUILD
 void EngDrawTextFont(LONG x, LONG y, PCSTR text, APEX_FONT_ID font_id, uint32_t fg_argb) {
     PVIDEO_MODE_INFO vm = VideoGetModeInfo();
     if (!vm->Framebuffer || !text) return;
@@ -94,6 +97,7 @@ void EngDrawTextFontBg(LONG x, LONG y, PCSTR text, APEX_FONT_ID font_id,
     }
     EngDrawTextFont(x, y, text, font_id, fg_argb);
 }
+#endif /* !APEX_HOST_BUILD */
 
 LONG EngGetFontLineHeight(APEX_FONT_ID font_id) {
     return (LONG)get_face(font_id)->LineHeight;

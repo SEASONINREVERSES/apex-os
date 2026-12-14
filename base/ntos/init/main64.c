@@ -8,9 +8,9 @@
 #include "apex_rt_cfg.h"
 #include "apex_net_m36.h"
 #include "apex_audio_m37.h"
+#include "apex_m44_qual.h"
 #include "apex_wine_m38.h"
 #include "apex_qt_m39.h"
-#include "apex_exfat.h"
 #include "apex_install.h"
 #include "apex_gui_installer.h"
 #include "apex_cm.h"
@@ -81,7 +81,16 @@ static BOOLEAN cmdline_has_token(const char *cmd, const char *tok) {
     return FALSE;
 }
 
+static uint64_t g_MbMagic64 = 0ULL;
+static uint64_t g_MbiPhys64 = 0ULL;
+static uint32_t g_MbFlags64 = 0U;
+static uint32_t g_MbCmdPhys64 = 0U;
+
 static void parse_multiboot_cmdline64(uint64_t multiboot_magic, uint64_t mbi_phys) {
+    g_MbMagic64 = multiboot_magic;
+    g_MbiPhys64 = mbi_phys;
+    g_MbFlags64 = 0U;
+    g_MbCmdPhys64 = 0U;
     g_BootCmdline64[0] = '\0';
     g_BootMode64 = APEX_BOOT_TEST;
     if (multiboot_magic != 0x2BADB002ULL) return;
@@ -89,9 +98,11 @@ static void parse_multiboot_cmdline64(uint64_t multiboot_magic, uint64_t mbi_phy
 
     const volatile uint32_t *mbi = (const volatile uint32_t *)(uintptr_t)(0xFFFF800000000000ULL + mbi_phys);
     uint32_t flags = mbi[0];
+    g_MbFlags64 = flags;
     if ((flags & (1U << 2)) == 0U) return;
 
     uint32_t cmd_phys = mbi[4]; /* Multiboot v1 cmdline field at offset +16 */
+    g_MbCmdPhys64 = cmd_phys;
     if (cmd_phys < 0x1000U || cmd_phys > 0x3FFF0000U) return;
 
     const volatile char *src = (const volatile char *)(uintptr_t)(0xFFFF800000000000ULL + (uint64_t)cmd_phys);
@@ -1454,10 +1465,9 @@ static void mount_hive_and_exec_disk64(void) {
     BOOLEAN m37_ok  = M37RunKernelSelfTest();
     BOOLEAN m38_ok  = M38RunKernelSelfTest();
     BOOLEAN m39_ok  = M39RunKernelSelfTest();
-    BOOLEAN m40_ok  = M40RunKernelSelfTest();
     BOOLEAN m41_ok  = M41RunKernelSelfTest();
     BOOLEAN m42_ok  = M42RunKernelSelfTest();
-    BOOLEAN sec_ok  = (exit_ok && wx_ok && prot_ok && rb_ok && deps_ok && adv_ok && preempt_ok && m32_ok && m33_ok && m34_ok && m35_ok && m36_ok && m37_ok && m38_ok && m39_ok && m40_ok && m41_ok && m42_ok);
+    BOOLEAN sec_ok  = (exit_ok && wx_ok && prot_ok && rb_ok && deps_ok && adv_ok && preempt_ok && m32_ok && m33_ok && m34_ok && m35_ok && m36_ok && m37_ok && m38_ok && m39_ok && m41_ok && m42_ok);
     if (!NT_SUCCESS(r1) || ex1 != STATUS_SUCCESS) sec_ok = FALSE;
     /* Assert exact hardware fault vector, error-code bits, RIP, and CR2 for all 3 fixtures */
     if (!NT_SUCCESS(rf_null) || fex_null != STATUS_ACCESS_VIOLATION ||
@@ -1864,12 +1874,40 @@ static void run_prompt64(void) {
             M38RunKernelSelfTest();
         } else if (str_eq(line, "m39-test")) {
             M39RunKernelSelfTest();
-        } else if (str_eq(line, "m40-test")) {
-            M40RunKernelSelfTest();
         } else if (str_eq(line, "m41-test")) {
             M41RunKernelSelfTest();
         } else if (str_eq(line, "m42-test")) {
             M42RunKernelSelfTest();
+        } else if (str_eq(line, "m44-net-qual")) {
+            M44RunNetQual();
+        } else if (str_eq(line, "m44-audio-qual")) {
+            M44RunAudioQual(FALSE);
+        } else if (str_eq(line, "m44-audio-qual mute")) {
+            M44RunAudioQual(TRUE);
+        } else if (str_eq(line, "inst-gui")) {
+            M44RunInteractiveInstaller(0U, 0U);
+        } else if (str_eq(line, "inst-gui hold")) {
+            M44RunInteractiveInstaller(M44_INST_MODE_HOLD_PROGRESS, 0U);
+        } else if (str_eq(line, "inst-gui nopayload")) {
+            M44RunInteractiveInstaller(M44_INST_MODE_NO_PAYLOAD, 0U);
+        } else if (line[0]=='i' && line[1]=='n' && line[2]=='s' && line[3]=='t' &&
+                   line[4]=='-' && line[5]=='g' && line[6]=='u' && line[7]=='i' &&
+                   line[8]==' ' && line[9]=='f' && line[10]=='a' && line[11]=='u' &&
+                   line[12]=='l' && line[13]=='t' && line[14]==' ') {
+            const char *np = line + 15;
+            uint32_t fail_n = 0U;
+            BOOLEAN valid = (*np >= '0' && *np <= '9') ? TRUE : FALSE;
+            while (*np >= '0' && *np <= '9') {
+                uint32_t d = (uint32_t)(*np - '0');
+                if (fail_n > (0xFFFFFFFFU - d) / 10U) { valid = FALSE; break; }
+                fail_n = fail_n * 10U + d;
+                np++;
+            }
+            if (!valid || *np != '\0') {
+                Hal64Puts("[M44_INST_FAIL] reason=bad_fault_arg\n");
+            } else {
+                M44RunInteractiveInstaller(M44_INST_MODE_FAULT_INJECT, fail_n);
+            }
         } else if (str_eq(line, "disk")) {
             AtaDumpDiskInfo();
         } else if (str_eq(line, "ls")) {
@@ -1933,6 +1971,17 @@ void KiSystemStartup64(uint64_t multiboot_magic, uint64_t mbi_phys, uint64_t ker
     if (multiboot_magic == 0x2BADB002ULL) {
         Hal64Puts("[BOOT64] Multiboot v1 -> 4-level PML4 Long Mode verified.\n");
     }
+    Hal64Puts("[BOOT64] multiboot_magic=");
+    Hal64PrintHex(g_MbMagic64);
+    Hal64Puts(" mbi_phys=");
+    Hal64PrintHex(g_MbiPhys64);
+    Hal64Puts(" flags=");
+    Hal64PrintHex((uint64_t)g_MbFlags64);
+    Hal64Puts(" cmd_phys=");
+    Hal64PrintHex((uint64_t)g_MbCmdPhys64);
+    Hal64Puts(" cmdline=\"");
+    Hal64Puts(g_BootCmdline64);
+    Hal64Puts("\"\n");
     if (g_BootMode64 != APEX_BOOT_TEST) {
         Hal64Puts("[RELEASE64] BOOT_MODE=");
         Hal64Puts(boot_mode_name64(g_BootMode64));

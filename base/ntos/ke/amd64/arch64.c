@@ -2175,7 +2175,7 @@ static __attribute__((noinline)) NTSTATUS ps64_handle_seek_file(uint64_t a0, uin
     }
     if (a2 == APEX64_FILE_OP_FLUSH) {
         if (!fs->Writable) return STATUS_ACCESS_DENIED;
-        return STATUS_SUCCESS;
+        return AtaMasterFlush();
     }
     if (a2 == APEX64_FILE_OP_SET_EOF) {
         if (!fs->Writable) return STATUS_ACCESS_DENIED;

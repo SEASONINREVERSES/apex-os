@@ -1,3 +1,5 @@
+> *Historical archive note (2026-12-13 UTC): exFAT integration was subsequently shelved indefinitely and removed from the active tree in favor of future ext3 per owner decision. This historical milestone record is preserved verbatim.*
+
 # Apex OS Milestone 40 (`0.4.11`) Report — exFAT Volume Support
 
 ## 1. Summary

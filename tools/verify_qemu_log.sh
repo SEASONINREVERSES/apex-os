@@ -1958,12 +1958,19 @@ verify_m30_log() {
     c3="$(tr -d '\r' < "${b3}")"
     c4="$(tr -d '\r' < "${b4}")"
 
-    # Boot 1: default release boot, About v0.4.1, DOC STUDIO run & save, M30.1 context menu/clock/combos, clean exit
+    local apex_ver="${APEX_VERSION:-}"
+    local vfile="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/../VERSION"
+    if [ -z "${apex_ver}" ] && [ -f "${vfile}" ]; then
+        apex_ver="$(tr -d ' \r\n' < "${vfile}")"
+    fi
+    apex_ver="${apex_ver:-0.4.5}"
+
+    # Boot 1: default release boot, About version, DOC STUDIO run & save, M30.1 context menu/clock/combos, clean exit
     local req_b1=(
-        '[RELEASE64] BOOT_MODE=release version=0.4.1'
+        "[RELEASE64] BOOT_MODE=release version=${apex_ver}"
         '[RELEASE64] RUNTIME_CHECK ok=10/10 missing=0'
-        '[SHELL] RELEASE_DESKTOP_READY ver=0.4.1 wnd=2 missing=0'
-        '[SHELL] ABOUT_OPEN ver=0.4.1'
+        "[SHELL] RELEASE_DESKTOP_READY ver=${apex_ver} wnd=2 missing=0"
+        "[SHELL] ABOUT_OPEN ver=${apex_ver}"
         '[SHELL] ABOUT_CLOSED'
         '[EXTM28_READY]'
         '[EXTM28_RUN]'
@@ -1976,7 +1983,7 @@ verify_m30_log() {
         '[SHELL] CAD_MENU_OPEN'
         '[SHELL] CAD_MENU_CLOSED action=0'
         '[SHELL] EXIT clean=1'
-        'Apex OS v0.4.1 (AMD64 Developer Preview) mode=release'
+        "Apex OS v${apex_ver} (AMD64 Developer Preview) mode=release"
         '[CI64] Guest completion signal: PASS (isa-debug-exit=33)'
     )
     local m
@@ -1989,9 +1996,9 @@ verify_m30_log() {
 
     # Boot 2: cold reboot release boot, DOC STUDIO reopen persisted C:\M28 files
     local req_b2=(
-        '[RELEASE64] BOOT_MODE=release version=0.4.1'
+        "[RELEASE64] BOOT_MODE=release version=${apex_ver}"
         '[RELEASE64] RUNTIME_CHECK ok=10/10 missing=0'
-        '[SHELL] RELEASE_DESKTOP_READY ver=0.4.1 wnd=2 missing=0'
+        "[SHELL] RELEASE_DESKTOP_READY ver=${apex_ver} wnd=2 missing=0"
         '[EXTM28_REOPEN] files=5'
         '[SHELL] DESKTOP_RESTORED app=EXTM28.EXE clean=1'
         '[SHELL] EXIT clean=1'
@@ -2006,7 +2013,7 @@ verify_m30_log() {
 
     # Boot 3: missing required runtime file & headless fallback
     local req_b3=(
-        '[RELEASE64] BOOT_MODE=release version=0.4.1'
+        "[RELEASE64] BOOT_MODE=release version=${apex_ver}"
         '[RELEASE64] MISSING path=\APEX\EXTM28.EXE'
         '[RELEASE64] RUNTIME_CHECK ok=9/10 missing=1'
         '[RELEASE64] VIDEO_FALLBACK=headless'
@@ -2022,10 +2029,10 @@ verify_m30_log() {
 
     # Boot 4: diagnostic serial shell via GRUB hotkey 'd' (apex_mode=diag)
     local req_b4=(
-        '[RELEASE64] BOOT_MODE=diag version=0.4.1'
+        "[RELEASE64] BOOT_MODE=diag version=${apex_ver}"
         '[RELEASE64] RUNTIME_CHECK ok=10/10 missing=0'
-        '[RELEASE64] DIAGNOSTIC_SHELL_READY version=0.4.1'
-        'Apex OS v0.4.1 (AMD64 Developer Preview) mode=diag'
+        "[RELEASE64] DIAGNOSTIC_SHELL_READY version=${apex_ver}"
+        "Apex OS v${apex_ver} (AMD64 Developer Preview) mode=diag"
         '[CLOCK] '
         '[CI64] Guest completion signal: PASS (isa-debug-exit=33)'
     )
@@ -2089,11 +2096,17 @@ run_m30_self_test() {
         cp "${b3_in}" "${g3}"
         cp "${b4_in}" "${g4}"
     else
-        cat > "${g1}" << 'SYN_M30_B1'
-[RELEASE64] BOOT_MODE=release version=0.4.1
+    local apex_ver="${APEX_VERSION:-}"
+    local vfile="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/../VERSION"
+    if [ -z "${apex_ver}" ] && [ -f "${vfile}" ]; then
+        apex_ver="$(tr -d ' \r\n' < "${vfile}")"
+    fi
+    apex_ver="${apex_ver:-0.4.5}"
+        sed "s/__VER__/${apex_ver}/g" > "${g1}" << 'SYN_M30_B1'
+[RELEASE64] BOOT_MODE=release version=__VER__
 [RELEASE64] RUNTIME_CHECK ok=10/10 missing=0
-[SHELL] RELEASE_DESKTOP_READY ver=0.4.1 wnd=2 missing=0
-[SHELL] ABOUT_OPEN ver=0.4.1
+[SHELL] RELEASE_DESKTOP_READY ver=__VER__ wnd=2 missing=0
+[SHELL] ABOUT_OPEN ver=__VER__
 [SHELL] ABOUT_CLOSED
 [EXTM28_READY] hwnd=OK controls=9 dib=2
 [EXTM28_RUN] preset=1
@@ -2107,31 +2120,31 @@ run_m30_self_test() {
 [SHELL] CAD_MENU_OPEN
 [SHELL] CAD_MENU_CLOSED action=0
 [SHELL] EXIT clean=1
-Apex OS v0.4.1 (AMD64 Developer Preview) mode=release
+Apex OS v__VER__ (AMD64 Developer Preview) mode=release
 [CI64] Guest completion signal: PASS (isa-debug-exit=33)
 SYN_M30_B1
-        cat > "${g2}" << 'SYN_M30_B2'
-[RELEASE64] BOOT_MODE=release version=0.4.1
+        sed "s/__VER__/${apex_ver}/g" > "${g2}" << 'SYN_M30_B2'
+[RELEASE64] BOOT_MODE=release version=__VER__
 [RELEASE64] RUNTIME_CHECK ok=10/10 missing=0
-[SHELL] RELEASE_DESKTOP_READY ver=0.4.1 wnd=2 missing=0
+[SHELL] RELEASE_DESKTOP_READY ver=__VER__ wnd=2 missing=0
 [EXTM28_REOPEN] files=5 preset=1
 [SHELL] DESKTOP_RESTORED app=EXTM28.EXE clean=1
 [SHELL] EXIT clean=1
 [CI64] Guest completion signal: PASS (isa-debug-exit=33)
 SYN_M30_B2
-        cat > "${g3}" << 'SYN_M30_B3'
-[RELEASE64] BOOT_MODE=release version=0.4.1
+        sed "s/__VER__/${apex_ver}/g" > "${g3}" << 'SYN_M30_B3'
+[RELEASE64] BOOT_MODE=release version=__VER__
 [RELEASE64] MISSING path=\APEX\EXTM28.EXE
 [RELEASE64] RUNTIME_CHECK ok=9/10 missing=1
 [RELEASE64] VIDEO_FALLBACK=headless
 [RELEASE64] SERIAL_FALLBACK_READY
 [CI64] Guest completion signal: FAIL (isa-debug-exit=35)
 SYN_M30_B3
-        cat > "${g4}" << 'SYN_M30_B4'
-[RELEASE64] BOOT_MODE=diag version=0.4.1
+        sed "s/__VER__/${apex_ver}/g" > "${g4}" << 'SYN_M30_B4'
+[RELEASE64] BOOT_MODE=diag version=__VER__
 [RELEASE64] RUNTIME_CHECK ok=10/10 missing=0
-[RELEASE64] DIAGNOSTIC_SHELL_READY version=0.4.1
-Apex OS v0.4.1 (AMD64 Developer Preview) mode=diag
+[RELEASE64] DIAGNOSTIC_SHELL_READY version=__VER__
+Apex OS v__VER__ (AMD64 Developer Preview) mode=diag
 [CLOCK] 2026-12-06 12:00:00 UTC (Sun)
 [CI64] Guest completion signal: PASS (isa-debug-exit=33)
 SYN_M30_B4
@@ -2824,75 +2837,6 @@ M39_EOF
 }
 
 
-verify_m40_log() {
-    local log_file="${1:-}"
-    if [ ! -f "${log_file}" ]; then
-        echo "[VERIFY_QEMU_M40] FAIL: log file not found: ${log_file}" >&2
-        return 1
-    fi
-    local bad
-    for bad in '[M40_EXFAT_FAIL]' 'BugCheck' 'KERNEL PANIC' 'leaks=1'; do
-        if grep -Fq "${bad}" "${log_file}"; then
-            echo "[VERIFY_QEMU_M40] FAIL: forbidden marker '${bad}' in log" >&2
-            return 1
-        fi
-    done
-    local m
-    for m in \
-        '[M40] Running exFAT volume & safety gate self-test...' \
-        '[M40_EXFAT_PASS] mount=OK upcase=OK rw=OK nofatchain=OK dirty=OK neg=OK gate=RO leaks=0'
-    do
-        if ! grep -Fq "${m}" "${log_file}"; then
-            echo "[VERIFY_QEMU_M40] FAIL: missing required marker: ${m}" >&2
-            return 1
-        fi
-    done
-    return 0
-}
-
-run_m40_self_test() {
-    local input_log="${1:-}"
-    local tmpdir
-    tmpdir="$(mktemp -d)"
-    trap 'rm -rf "${tmpdir}"' RETURN
-    local good_log="${input_log}"
-    if [ -z "${good_log}" ] || [ ! -f "${good_log}" ]; then
-        good_log="${tmpdir}/good_m40.log"
-        cat > "${good_log}" << 'M40_EOF'
-[M40] Running exFAT volume & safety gate self-test...
-[M40_EXFAT_PASS] mount=OK upcase=OK rw=OK nofatchain=OK dirty=OK neg=OK gate=RO leaks=0
-M40_EOF
-    fi
-    if ! verify_m40_log "${good_log}"; then
-        echo "[HARNESS_SELF_TEST_M40] FAIL: valid baseline M40 log rejected" >&2
-        return 1
-    fi
-    grep -Fv '[M40_EXFAT_PASS]' "${good_log}" > "${tmpdir}/m1.log"
-    if verify_m40_log "${tmpdir}/m1.log" 2>/dev/null; then
-        echo "[HARNESS_SELF_TEST_M40] FAIL: missing [M40_EXFAT_PASS] not rejected" >&2; return 1
-    fi
-    cp "${good_log}" "${tmpdir}/m2.log"
-    echo "[M40_EXFAT_FAIL] injected" >> "${tmpdir}/m2.log"
-    if verify_m40_log "${tmpdir}/m2.log" 2>/dev/null; then
-        echo "[HARNESS_SELF_TEST_M40] FAIL: [M40_EXFAT_FAIL] not rejected" >&2; return 1
-    fi
-    sed 's/leaks=0/leaks=1/' "${good_log}" > "${tmpdir}/m3.log"
-    if verify_m40_log "${tmpdir}/m3.log" 2>/dev/null; then
-        echo "[HARNESS_SELF_TEST_M40] FAIL: leaks=1 not rejected" >&2; return 1
-    fi
-    sed 's/gate=RO/gate=RW/' "${good_log}" > "${tmpdir}/m4.log"
-    if verify_m40_log "${tmpdir}/m4.log" 2>/dev/null; then
-        echo "[HARNESS_SELF_TEST_M40] FAIL: gate=RW not rejected" >&2; return 1
-    fi
-    sed 's/dirty=OK/dirty=FAIL/' "${good_log}" > "${tmpdir}/m5.log"
-    if verify_m40_log "${tmpdir}/m5.log" 2>/dev/null; then
-        echo "[HARNESS_SELF_TEST_M40] FAIL: dirty=FAIL not rejected" >&2; return 1
-    fi
-    echo "[HARNESS_SELF_TEST_M40] PASS (6/6 Milestone 40 exFAT verification checks passed)"
-    return 0
-}
-
-
 verify_m41_log() {
     local log_file="${1:-}"
     if [ ! -f "${log_file}" ]; then
@@ -2908,8 +2852,8 @@ verify_m41_log() {
     done
     local m
     for m in \
-        '[M41] Running installation engine & independent installed boot self-test...' \
-        '[M41_INSTALL_PASS] probe=OK mbr=OK bootcfg=OK ext2=OK exfat_opt=OK boot_indep=OK fault=OK reinstall=OK logo=OK leaks=0'
+        '[M41] Running installation engine & target verification self-test...' \
+        '[M41_INSTALL_PASS] probe=OK mbr=OK bootcfg=OK ext2=OK unsup_fs=OK boot_indep=OK fault=OK reinstall=OK logo=OK leaks=0'
     do
         if ! grep -Fq "${m}" "${log_file}"; then
             echo "[VERIFY_QEMU_M41] FAIL: missing required marker: ${m}" >&2
@@ -2928,8 +2872,8 @@ run_m41_self_test() {
     if [ -z "${good_log}" ] || [ ! -f "${good_log}" ]; then
         good_log="${tmpdir}/good_m41.log"
         cat > "${good_log}" << 'M41_EOF'
-[M41] Running installation engine & independent installed boot self-test...
-[M41_INSTALL_PASS] probe=OK mbr=OK bootcfg=OK ext2=OK exfat_opt=OK boot_indep=OK fault=OK reinstall=OK logo=OK leaks=0
+[M41] Running installation engine & target verification self-test...
+[M41_INSTALL_PASS] probe=OK mbr=OK bootcfg=OK ext2=OK unsup_fs=OK boot_indep=OK fault=OK reinstall=OK logo=OK leaks=0
 M41_EOF
     fi
     if ! verify_m41_log "${good_log}"; then
@@ -2977,7 +2921,7 @@ verify_m42_log() {
     done
     local m
     for m in \
-        '[M42] Running graphical installer & integrated acceptance self-test...' \
+        '[M42] Running graphical installer & safety self-test...' \
         '[M42_GUI_INST_PASS] ui=OK logo_fb=OK nav=OK gate=OK install=OK fault=OK teardown=OK leaks=0'
     do
         if ! grep -Fq "${m}" "${log_file}"; then
@@ -2997,7 +2941,7 @@ run_m42_self_test() {
     if [ -z "${good_log}" ] || [ ! -f "${good_log}" ]; then
         good_log="${tmpdir}/good_m42.log"
         cat > "${good_log}" << 'M42_EOF'
-[M42] Running graphical installer & integrated acceptance self-test...
+[M42] Running graphical installer & safety self-test...
 [M42_GUI_INST_PASS] ui=OK logo_fb=OK nav=OK gate=OK install=OK fault=OK teardown=OK leaks=0
 M42_EOF
     fi
@@ -3178,13 +3122,6 @@ case "${1:-}" in
     --m39-self-test)
         run_m39_self_test "${2:-}"
         ;;
-    --m40)
-        verify_m40_log "${2:-}"
-        echo "[VERIFY_QEMU_M40] PASS: all required Milestone 40 exFAT markers verified"
-        ;;
-    --m40-self-test)
-        run_m40_self_test "${2:-}"
-        ;;
     --m41)
         verify_m41_log "${2:-}"
         echo "[VERIFY_QEMU_M41] PASS: all required Milestone 41 installation engine markers verified"
@@ -3200,7 +3137,7 @@ case "${1:-}" in
         run_m42_self_test "${2:-}"
         ;;
     "")
-        echo "Usage: $0 [--self-test|--i386|--i386-self-test|--i386-pae-no-nx|--i386-no-pae|--m20|--m20-self-test|--m21|--m21-self-test|--m23|--m23-self-test|--m24|--m24-self-test|--m25|--m25-self-test|--m26|--m26-self-test|--m27|--m27-self-test|--m28|--m28-self-test|--m29|--m29-self-test|--m30|--m30-self-test|--m32|--m32-self-test|--m33|--m33-self-test|--m34|--m34-self-test|--m35|--m35-self-test|--m36|--m36-self-test|--m37|--m37-self-test|--m38|--m38-self-test|--m39|--m39-self-test|--m40|--m40-self-test|--m41|--m41-self-test|--m42|--m42-self-test] <qemu_serial.log>" >&2
+        echo "Usage: $0 [--self-test|--i386|--i386-self-test|--i386-pae-no-nx|--i386-no-pae|--m20|--m20-self-test|--m21|--m21-self-test|--m23|--m23-self-test|--m24|--m24-self-test|--m25|--m25-self-test|--m26|--m26-self-test|--m27|--m27-self-test|--m28|--m28-self-test|--m29|--m29-self-test|--m30|--m30-self-test|--m32|--m32-self-test|--m33|--m33-self-test|--m34|--m34-self-test|--m35|--m35-self-test|--m36|--m36-self-test|--m37|--m37-self-test|--m38|--m38-self-test|--m39|--m39-self-test|--m41|--m41-self-test|--m42|--m42-self-test] <qemu_serial.log>" >&2
         exit 2
         ;;
     *)

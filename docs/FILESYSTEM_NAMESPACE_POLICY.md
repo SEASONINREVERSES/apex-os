@@ -69,10 +69,6 @@ It extends `docs/WRITABLE_FAT32_POLICY.md` (Milestone 18, which remains valid fo
 - Low-level POSIX file descriptors `3..18` (`16` slots) back `_open`/`open`, `_close`/`close`, `_read`/`read`, `_write`/`write`, and `_lseek`/`lseek`.
 - Minimal CRT namespace helpers added: `remove`, `rename`, `_mkdir`, `_rmdir`, `_chdir`, `_getcwd`.
 
-## 8. exFAT Volume Namespace Policy (Milestone 40)
-- **Character encoding & length:** File and directory names are stored on disk as **UTF-16LE** (BMP `U+0001..U+FFFF`), up to **`255` UTF-16 code units** per path component (`EXFAT_MAX_NAME_CHARS = 255`). Paths passed through the UTF-8 API are validated and transcoded to UTF-16LE.
-- **Case sensitivity & upcase table:** exFAT is **case-preserving, case-insensitive**. All name comparisons and `NameHash` computations use the **on-disk Up-case Table** (`0x82` directory entry, validated by its 32-bit `TableChecksum` at mount time).
-- **Invalid characters & reserved names:** Control characters (`< 0x20`), `"`, `*`, `/`, `:`, `<`, `>`, `?`, `\`, `|`, trailing spaces or dots, `.` / `..`, and Windows DOS/NT reserved device names (`CON`, `PRN`, `AUX`, `NUL`, `COM1`–`COM9`, `LPT1`–`LPT9`, case-insensitive, including with extensions) are rejected with `STATUS_OBJECT_NAME_INVALID`.
-- **Large files (>4 GiB):** exFAT uses 64-bit `ValidDataLength` and `DataLength` fields in the Stream Extension (`0xC0`) entry, supporting files above `4 GiB` (verified on a sparse `5 GiB` virtual block device in `host_m40test` `M40-T08`).
-- **Explicit limits:** exFAT has **no POSIX permissions, no ACLs, no symbolic links, no hard links, no journaling, and no crash safety**. A set `VolumeDirty` flag (`0x0002`) is never mounted read-write (`STATUS_MEDIA_WRITE_PROTECTED`).
-- **Licensing gate:** While `EXFAT_LICENSE_GATE_RESOLVED == 0` (`UNRESOLVED`), production `ExfatMount(..., FALSE)` refuses read-write mounts and mounts read-only only.
+## 8. exFAT Volume Support (Milestone 40 — Shelved / Removed)
+- **Status (`2026-12-13` UTC / `2026-12-12` PST):** exFAT integration was **shelved indefinitely and removed from the active tree** per owner decision, in favor of integrating `ext3` at an undetermined future date. Active filesystems in Apex OS are **FAT32** (runtime/user partition) and **ext2** (sole supported bootable root partition). The installer rejects any `RootFsType != APEX_INSTALL_FS_EXT2` pre-write with `STATUS_NOT_SUPPORTED` and zero writes.
+- **Historical Archive:** See `docs/M40_EXFAT_DESIGN.md` and `docs/M40_MILESTONE_REPORT.md` (preserved verbatim with archive notes).

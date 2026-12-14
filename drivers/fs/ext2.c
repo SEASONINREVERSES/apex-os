@@ -765,6 +765,9 @@ NTSTATUS Ext2Format(APEX_BLOCK_DEV *bdev, uint32_t block_size, const char *volum
     if (!bdev || bdev->ReadOnly || bdev->SectorSize != 512U) return STATUS_INVALID_PARAMETER;
     if (block_size != 1024U && block_size != 2048U && block_size != 4096U) return STATUS_INVALID_PARAMETER;
 
+    /* Integer division drops trailing sectors shorter than one full filesystem block;
+     * base/setup/install_engine.c aligns MBR Partition 2 SectorCount down to a multiple
+     * of 8 sectors (4 KiB) so partition length and s_blocks_count match exactly. */
     uint64_t total_bytes = bdev->SectorCount * (uint64_t)bdev->SectorSize;
     uint64_t total_blocks64 = total_bytes / (uint64_t)block_size;
     if (total_blocks64 < 32ULL || total_blocks64 > 0xFFFFFFFFULL) return STATUS_INVALID_PARAMETER;
