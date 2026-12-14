@@ -3,15 +3,15 @@
 Navigation guide for all project documentation in `docs/`, `third_party/`, and the repository root.
 
 ## Start Here
-- [`../README.md`](../README.md) — Project overview, status boundary (published `v0.4.1`/`v0.4.0`, M44 `v0.4.5` Phase A, deferred `v0.5.0`), quick build & boot commands.
+- [`../README.md`](../README.md) — Project overview, status boundary (published `v0.4.1`/`v0.4.0`, M44 `v0.4.5` finalized — unpublished at `3f562b1`, deferred `v0.5.0`), quick build & boot commands.
 - [`QUICKSTART.md`](QUICKSTART.md) — Download, verify, boot, and run **APEX DOC STUDIO** end-to-end.
 - [`ARCHITECTURE.md`](ARCHITECTURE.md) — High-level AMD64 kernel, PE32+ subsystem, storage, graphics, and boot mode overview.
 - [`TROUBLESHOOTING.md`](TROUBLESHOOTING.md) — QEMU setup fixes, missing-file diagnostics, and known `v0.4.x` limitations.
 
-## M44 Release Readiness (`v0.4.5` Phase B Candidate)
+## M44 Release Readiness (`v0.4.5` — Finalized, Unpublished)
 - [`M44_CAPABILITY_MATRIX.md`](M44_CAPABILITY_MATRIX.md) — Authoritative M44 capability matrix (7-objective assessment + 14-area implemented/tested/qualified/deferred breakdown).
-- [`M44_RELEASE_CLOSEOUT_REPORT.md`](M44_RELEASE_CLOSEOUT_REPORT.md) — *(Phase B DRAFT)* M44 release closeout report covering all 14 M44-02 findings, `M44-T01`–`T12`, Task D GRUB `2.14` anchors, RTL8139 RX ring fix, Phase A Run #140 evidence, and reproducibility breakdown.
-- [`RELEASE_NOTES_v0.4.5.md`](RELEASE_NOTES_v0.4.5.md) — *(Phase B DRAFT)* Release notes for the retargeted `v0.4.5` candidate (awaiting final `0.4.5` CI/RC digests and owner sign-off).
+- [`M44_RELEASE_CLOSEOUT_REPORT.md`](M44_RELEASE_CLOSEOUT_REPORT.md) — *(FINALIZED — UNPUBLISHED)* M44 release closeout report covering `3f562b1` RC Run #5 & CI Run #142 evidence, all 14 M44-02 findings, `M44-T01`–`T12`, Task D GRUB `2.14` anchors, RTL8139 RX ring fix, reproducibility breakdown, full GPL corresponding-source plan, and Phase E checklist.
+- [`RELEASE_NOTES_v0.4.5.md`](RELEASE_NOTES_v0.4.5.md) — *(FINALIZED — UNPUBLISHED)* Release notes for retargeted `v0.4.5` (`3f562b1` RC Run #5 digests & toolchain; awaiting separate Phase E owner decision).
 - [`CREDITS.md`](CREDITS.md) — Upstream component attributions and deferred Qt/KDE acknowledgment (not a license-compliance substitute by itself).
 
 ## `M31`–`M43` Architecture, Reuse Controls & Historical Milestone Records
@@ -48,12 +48,12 @@ Navigation guide for all project documentation in `docs/`, `third_party/`, and t
 - [`M43_HARDENING_PROVENANCE_REPORT.md`](M43_HARDENING_PROVENANCE_REPORT.md) — Historical M43 hardening & provenance report (superseded for `v0.4.5` by `M44_RELEASE_CLOSEOUT_REPORT.md`).
 
 ## Release Management & Status
-- [`RELEASE_NOTES_v0.4.5.md`](RELEASE_NOTES_v0.4.5.md) — *(Phase B DRAFT)* Retargeted `v0.4.5` candidate release notes (awaiting final `0.4.5` CI/RC digests and owner sign-off).
+- [`RELEASE_NOTES_v0.4.5.md`](RELEASE_NOTES_v0.4.5.md) — *(FINALIZED — UNPUBLISHED)* Retargeted `v0.4.5` release notes (`3f562b1` RC Run #5 digests & toolchain; awaiting separate Phase E owner decision).
 - [`RELEASE_NOTES_v0.4.1.md`](RELEASE_NOTES_v0.4.1.md) — `v0.4.1` (M30.1 planned deviation) interactive desktop polish release notes (**published GitHub pre-release `2026-12-06T15:05:33Z`**, tag `a271b4af` → `8853b08`, Run #94).
 - [`RELEASE_NOTES_v0.4.0.md`](RELEASE_NOTES_v0.4.0.md) — `v0.4.0` developer preview release notes (**published GitHub pre-release `2026-12-06T13:01:38Z`**, tag `f2110e7d` → `ebf019b`; flicker-fix candidate `26a8cb7`, Run #93).
 - [`RELEASE_CHECKLIST_v0.4.0.md`](RELEASE_CHECKLIST_v0.4.0.md) — Milestone 30 qualification matrix (`M30-T01`–`M30-T14`) and release record.
 - [`RELEASE_PROCESS.md`](RELEASE_PROCESS.md) — Reproducible bundle build, qualification gates, tagging, and prerelease parity policy.
-- [`STATUS.md`](STATUS.md) — Current project status distinguishing implemented, tested, Phase A qualified, published, and deferred work.
+- [`STATUS.md`](STATUS.md) — Current project status distinguishing implemented, tested, Phase A/B qualified, published, and deferred work.
 - [`ROADMAP.md`](ROADMAP.md) — Verified `M1`–`M30.1` history, `M31`–`M44` (`v0.4.5` target) table, and deferred `v0.5.0` gate.
 - [`../CHANGELOG.md`](../CHANGELOG.md) — Milestone changelog.
 - [`../THIRD_PARTY_LICENSES.md`](../THIRD_PARTY_LICENSES.md) — Pinned upstream source commits, SHA-256 digests, and full third-party license texts.
