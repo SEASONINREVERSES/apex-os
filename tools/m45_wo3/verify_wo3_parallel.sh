@@ -28,21 +28,32 @@ assert p.returncode == 2 and "GNU Make 4.3+ is required" in (p.stdout + p.stderr
 print("[WO3] Make < 4.3 guard error verified:", (p.stdout + p.stderr).strip().splitlines()[0])
 PYEOF
 
-# 2. Optional byte-identity check of isolated WO 3 commit kernel against frozen v0.4.5 baseline
+# 2. Compare base v0.4.5 commit (60093b9, serial) vs isolated WO 3 commit (efd9ab8, parallel)
+BASE_COMMIT="60093b92abcf6358126a61d5dff3648be1cbae73"
+BASE_COMMIT_SHA_RESULT="skipped"
 WO3_COMMIT_SHA_RESULT="skipped"
-if git cat-file -e "${WO3_COMMIT}^{commit}" 2>/dev/null; then
+if git cat-file -e "${BASE_COMMIT}^{commit}" 2>/dev/null && git cat-file -e "${WO3_COMMIT}^{commit}" 2>/dev/null; then
     WT_DIR="$(mktemp -d -t apex_wo3_wt_XXXXXX)"
     trap 'git worktree remove --force "${WT_DIR}" 2>/dev/null || rm -rf "${WT_DIR}"' EXIT
-    git worktree add --detach "${WT_DIR}" "${WO3_COMMIT}" >/dev/null
+    git worktree add --detach "${WT_DIR}" "${BASE_COMMIT}" >/dev/null
     (
         cd "${WT_DIR}"
+        make ARCH=amd64 build/amd64/apex_krnl64.elf >/dev/null
+    )
+    BASE_COMMIT_SHA_RESULT="$(sha256sum "${WT_DIR}/build/amd64/apex_krnl64.elf" | awk '{print $1}')"
+    (
+        cd "${WT_DIR}"
+        make clean >/dev/null
+        git checkout --detach --quiet "${WO3_COMMIT}"
         make -j"${NPROC}" ARCH=amd64 build/amd64/apex_krnl64.elf >/dev/null
     )
     WO3_COMMIT_SHA_RESULT="$(sha256sum "${WT_DIR}/build/amd64/apex_krnl64.elf" | awk '{print $1}')"
     git worktree remove --force "${WT_DIR}" >/dev/null
     trap - EXIT
-    echo "[WO3] Commit ${WO3_COMMIT} apex_krnl64.elf sha256=${WO3_COMMIT_SHA_RESULT} (v0.4.5=${V045_KRNL_SHA})"
-    test "${WO3_COMMIT_SHA_RESULT}" = "${V045_KRNL_SHA}"
+    echo "[WO3] Commit ${BASE_COMMIT} (serial)   apex_krnl64.elf sha256=${BASE_COMMIT_SHA_RESULT}"
+    echo "[WO3] Commit ${WO3_COMMIT} (parallel) apex_krnl64.elf sha256=${WO3_COMMIT_SHA_RESULT}"
+    echo "[WO3] Frozen v0.4.5 (ubuntu-26.04)     apex_krnl64.elf sha256=${V045_KRNL_SHA}"
+    test "${WO3_COMMIT_SHA_RESULT}" = "${BASE_COMMIT_SHA_RESULT}"
 fi
 
 # 3. Clean parallel AMD64 full build on HEAD (build 1)
@@ -100,16 +111,18 @@ test "${HEAD_KRNL_SHA1}" = "${HEAD_KRNL_SHA2}"
 DEP_COUNT="$(find build/amd64 -name '*.d' | wc -l)"
 
 mkdir -p "${OUT_DIR_ABS}"
-python3 - "${OUT_DIR_ABS}/wo3_report.json" "${MAKE_VER}" "${NPROC}" "${WO3_COMMIT}" "${WO3_COMMIT_SHA_RESULT}" "${V045_KRNL_SHA}" "$(git rev-parse HEAD)" "${HEAD_KRNL_BYTES1}" "${HEAD_KRNL_SHA1}" "${HEAD_KRNL_SHA2}" "${I386_SHA}" "${DEP_COUNT}" "${LDR_MT0}" "${LDR_MT1}" "${UNREL_MT0}" "${UNREL_MT1}" << 'PYEOF'
+python3 - "${OUT_DIR_ABS}/wo3_report.json" "${MAKE_VER}" "${NPROC}" "${WO3_COMMIT}" "${WO3_COMMIT_SHA_RESULT}" "${BASE_COMMIT_SHA_RESULT}" "${V045_KRNL_SHA}" "$(git rev-parse HEAD)" "${HEAD_KRNL_BYTES1}" "${HEAD_KRNL_SHA1}" "${HEAD_KRNL_SHA2}" "${I386_SHA}" "${DEP_COUNT}" "${LDR_MT0}" "${LDR_MT1}" "${UNREL_MT0}" "${UNREL_MT1}" << 'PYEOF'
 import json, sys
-out, make_ver, nproc, wo3_c, wo3_sha, v045_sha, head_c, kbytes, k1, k2, i386_sha, dcnt, l0, l1, u0, u1 = sys.argv[1:]
+out, make_ver, nproc, wo3_c, wo3_sha, base_sha, v045_sha, head_c, kbytes, k1, k2, i386_sha, dcnt, l0, l1, u0, u1 = sys.argv[1:]
 doc = {
     "schema": "apex-m45-wo3-report-v1",
     "make_version": make_ver,
     "nproc": int(nproc),
     "make_floor_guard_verified": True,
     "wo3_commit": wo3_c,
+    "base_60093b9_serial_kernel_sha256": base_sha,
     "wo3_commit_kernel_sha256": wo3_sha,
+    "wo3_matches_base_60093b9_same_runner": (wo3_sha == base_sha),
     "v045_baseline_kernel_sha256": v045_sha,
     "wo3_commit_matches_v045_baseline": (wo3_sha == v045_sha),
     "head_commit": head_c,
