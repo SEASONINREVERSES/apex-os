@@ -42,6 +42,7 @@ endif
 ifeq ($(ARCH),amd64)
 BUILD_DIR  := build/amd64
 DEPFLAGS    = -MMD -MP -MF $(@:.o=.d)
+APEX_BUILD_ID ?= $(shell id=$$(git rev-parse HEAD 2>/dev/null || echo nogit); if git rev-parse --is-inside-work-tree >/dev/null 2>&1 && ! git diff --quiet HEAD -- 2>/dev/null; then id="$${id}-dirty"; fi; printf 'git-%s' "$$id")
 else
 BUILD_DIR  := build
 DEPFLAGS   :=
@@ -711,7 +712,7 @@ $(BUILD_DIR)/%.o: %.S
 
 $(BUILD_DIR)/base/ntos/init/main64.o: base/ntos/init/main64.c $(NATIVE_HDR)
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) $(DEPFLAGS) -c $< -o $@
+	$(CC) $(CFLAGS) $(DEPFLAGS) -DAPEX_BUILD_ID=\"$(APEX_BUILD_ID)\" -c $< -o $@
 
 $(BUILD_DIR)/third_party/imported/ros-null-drv/null.o: third_party/imported/ros-null-drv/null.c public/include/ddk/wdm.h public/include/apex_drv.h
 	@mkdir -p $(dir $@)
