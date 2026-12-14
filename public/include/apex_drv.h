@@ -91,6 +91,7 @@ typedef struct _APEX_POOL_STATS {
 } APEX_POOL_STATS, *PAPEX_POOL_STATS;
 
 void ExQueryPoolStats(PAPEX_POOL_STATS out_stats);
+void ExResetPoolPeak(void);
 
 /* ============================================================================
  * 4. IO_REMOVE_LOCK (Teardown / In-Flight Drain Lifetime)

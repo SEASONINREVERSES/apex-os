@@ -144,6 +144,13 @@ void ExFreePoolWithTag(PVOID ptr, ULONG tag) {
     Ke64ReleaseSpinLockIrqRestore(&g_PoolLock64, &ls);
 }
 
+void ExResetPoolPeak(void) {
+    KLOCK_STATE64 ls;
+    Ke64AcquireSpinLockIrqSave(&g_PoolLock64, DISPATCH_LEVEL, &ls);
+    g_PoolPeakBytes = g_PoolAllocBytes;
+    Ke64ReleaseSpinLockIrqRestore(&g_PoolLock64, &ls);
+}
+
 void ExQueryPoolStats(PAPEX_POOL_STATS out_stats) {
     if (!out_stats) return;
     KLOCK_STATE64 ls;
