@@ -371,6 +371,57 @@ int main(void) {
         return 1;
     }
 
+    /* 5B. Fixed-base images (RELOCS_STRIPPED or missing base relocation dir) */
+    static uint8_t fixed_img64[4096];
+    init_pe64_skeleton(fixed_img64, 0, 0, 0, 0, 0, 0);
+    IMAGE_FILE_HEADER *ffh64 = (IMAGE_FILE_HEADER *)(fixed_img64 + 0x44);
+    ffh64->Characteristics = IMAGE_FILE_RELOCS_STRIPPED;
+    /* Preferred base match must succeed without relocations */
+    if (!NT_SUCCESS(LdrApplyRelocationsEx((uintptr_t)fixed_img64, sizeof(fixed_img64), (uintptr_t)fixed_img64))) {
+        fprintf(stderr, "[HOST_LDRTEST] FAIL: fixed-base PE32+ rejected at preferred base\n");
+        return 1;
+    }
+    /* Conflicting base with RELOCS_STRIPPED and no dir 5 must fail */
+    if (NT_SUCCESS(LdrApplyRelocationsEx((uintptr_t)fixed_img64, sizeof(fixed_img64), pref_base))) {
+        fprintf(stderr, "[HOST_LDRTEST] FAIL: fixed-base PE32+ rebased without dir 5\n");
+        return 1;
+    }
+    /* Conflicting base without RELOCS_STRIPPED and without dir 5 must also fail */
+    ffh64->Characteristics = 0;
+    if (NT_SUCCESS(LdrApplyRelocationsEx((uintptr_t)fixed_img64, sizeof(fixed_img64), pref_base))) {
+        fprintf(stderr, "[HOST_LDRTEST] FAIL: PE32+ without dir 5 rebased\n");
+        return 1;
+    }
+    /* Conflicting base with RELOCS_STRIPPED must fail even if a valid dir 5 block is present */
+    init_pe64_skeleton(fixed_img64, 0, 0, 0, 0, 0x400, 12);
+    ffh64 = (IMAGE_FILE_HEADER *)(fixed_img64 + 0x44);
+    ffh64->Characteristics = IMAGE_FILE_RELOCS_STRIPPED;
+    IMAGE_BASE_RELOCATION *frel64 = (IMAGE_BASE_RELOCATION *)(fixed_img64 + 0x400);
+    frel64->VirtualAddress = 0x500;
+    frel64->SizeOfBlock    = 12;
+    *(uint16_t *)(fixed_img64 + 0x408) = (uint16_t)((IMAGE_REL_BASED_DIR64 << 12) | 0x000);
+    *(uint64_t *)(fixed_img64 + 0x500) = 0x1122334455667788ULL;
+    if (LdrApplyRelocationsEx((uintptr_t)fixed_img64, sizeof(fixed_img64), pref_base) != STATUS_INVALID_PARAMETER ||
+        *(uint64_t *)(fixed_img64 + 0x500) != 0x1122334455667788ULL) {
+        fprintf(stderr, "[HOST_LDRTEST] FAIL: RELOCS_STRIPPED PE32+ was rebased despite flag\n");
+        return 1;
+    }
+    /* Same guarantee for PE32 (i386) */
+    static uint8_t fixed_img32[4096];
+    init_pe32_skeleton(fixed_img32, 0, 0, 0, 0, 0x400, 12);
+    IMAGE_FILE_HEADER *ffh32 = (IMAGE_FILE_HEADER *)(fixed_img32 + 0x44);
+    ffh32->Characteristics = IMAGE_FILE_RELOCS_STRIPPED;
+    IMAGE_BASE_RELOCATION *frel32 = (IMAGE_BASE_RELOCATION *)(fixed_img32 + 0x400);
+    frel32->VirtualAddress = 0x500;
+    frel32->SizeOfBlock    = 12;
+    *(uint16_t *)(fixed_img32 + 0x408) = (uint16_t)((IMAGE_REL_BASED_HIGHLOW << 12) | 0x000);
+    *(uint32_t *)(fixed_img32 + 0x500) = 0xAABBCCDDU;
+    if (LdrApplyRelocationsEx((uintptr_t)fixed_img32, sizeof(fixed_img32), (uintptr_t)0x00400000U) != STATUS_INVALID_PARAMETER ||
+        *(uint32_t *)(fixed_img32 + 0x500) != 0xAABBCCDDU) {
+        fprintf(stderr, "[HOST_LDRTEST] FAIL: RELOCS_STRIPPED PE32 was rebased despite flag\n");
+        return 1;
+    }
+
     static uint8_t bad_imp[4096];
     init_pe64_skeleton(bad_imp, 0, 0, 0x300, 0x40, 0, 0);
     IMAGE_IMPORT_DESCRIPTOR *bimp = (IMAGE_IMPORT_DESCRIPTOR *)(bad_imp + 0x300);

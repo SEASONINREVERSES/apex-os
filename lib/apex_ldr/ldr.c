@@ -688,6 +688,26 @@ NTSTATUS LdrApplyRelocationsEx(uintptr_t image_base, SIZE_T image_size, uintptr_
     if (image_base == preferred_base) return STATUS_SUCCESS;
 
     PE_IMAGE_VIEW v = { image_base, image_size };
+    if (!pe_view_range_ok(&v, 0, sizeof(IMAGE_DOS_HEADER))) {
+        return STATUS_INVALID_PARAMETER;
+    }
+    const IMAGE_DOS_HEADER *dos = (const IMAGE_DOS_HEADER *)v.Base;
+    if (dos->e_magic != IMAGE_DOS_SIGNATURE || dos->e_lfanew < (int32_t)sizeof(IMAGE_DOS_HEADER)) {
+        return STATUS_INVALID_PARAMETER;
+    }
+    uint64_t nt_off = (uint64_t)(uint32_t)dos->e_lfanew;
+    if (!pe_view_range_ok(&v, nt_off, 4U + sizeof(IMAGE_FILE_HEADER))) {
+        return STATUS_INVALID_PARAMETER;
+    }
+    const uint8_t *nt = (const uint8_t *)(v.Base + (uintptr_t)nt_off);
+    if (rd_u32(nt) != IMAGE_NT_SIGNATURE) {
+        return STATUS_INVALID_PARAMETER;
+    }
+    const IMAGE_FILE_HEADER *fh = (const IMAGE_FILE_HEADER *)(nt + 4U);
+    if ((rd_u16(&fh->Characteristics) & IMAGE_FILE_RELOCS_STRIPPED) != 0) {
+        return STATUS_INVALID_PARAMETER; /* Fixed-base image cannot be relocated */
+    }
+
     uint32_t reloc_rva = 0, reloc_size = 0;
     if (!pe_get_data_dir(&v, IMAGE_DIRECTORY_ENTRY_BASERELOC, NULL, &reloc_rva, &reloc_size)) {
         return STATUS_INVALID_PARAMETER;

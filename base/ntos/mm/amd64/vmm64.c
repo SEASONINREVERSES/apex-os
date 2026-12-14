@@ -764,6 +764,12 @@ NTSTATUS Pe64LoadImage(const uint8_t *raw_pe, SIZE_T raw_size, PE64_LOADED_IMAGE
     uint64_t load_base = opt->ImageBase;
     NTSTATUS st = Mm64AllocUserRegion(load_base, opt->SizeOfImage, PAGE64_USER | PAGE64_RW | PAGE64_NX);
     if (!NT_SUCCESS(st)) {
+        if ((coff->Characteristics & IMAGE_FILE_RELOCS_STRIPPED) != 0) {
+            Hal64Puts("[LDR64] Refusing rebase of fixed-base image (RELOCS_STRIPPED) preferred=");
+            Hal64PrintHex(opt->ImageBase);
+            Hal64Puts("\n");
+            return STATUS_INVALID_PARAMETER;
+        }
         for (uint64_t slot = 0; slot < 8ULL; ++slot) {
             uint64_t cand = 0x0000000160000000ULL + (slot * 0x00200000ULL);
             if (cand + (uint64_t)opt->SizeOfImage > MM_USER_PROBE_ADDRESS64) break;

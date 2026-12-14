@@ -1,0 +1,131 @@
+{
+  "schema": "apex-core-dll-abi-contract-v1",
+  "baseline_release": "v0.4.5",
+  "baseline_release_dll_sha256": "be3b03a3a4968bcedbe034d5a7cd9f16b5c9ae0d1c3b26c17684943674e21e17",
+  "dll_name": "GDI32.DLL",
+  "image_base": "0x18A000000",
+  "ordinal_policy": "append_only_never_renumber_never_recycle",
+  "ordinal_base": 1,
+  "high_water_mark": 22,
+  "expected_section_count": 2,
+  "expected_sections": [
+    ".text",
+    ".edata"
+  ],
+  "expected_characteristics": "0x2023",
+  "expected_dll_characteristics": "0x0100",
+  "forbidden_imports": [],
+  "retired_ordinals": [],
+  "exports": [
+    {
+      "ordinal": 1,
+      "name": "BitBlt",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 2,
+      "name": "CreateCompatibleBitmap",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 3,
+      "name": "CreateCompatibleDC",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 4,
+      "name": "CreateDIBSection",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 5,
+      "name": "CreateRectRgn",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 6,
+      "name": "CreateSolidBrush",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 7,
+      "name": "DeleteDC",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 8,
+      "name": "DeleteObject",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 9,
+      "name": "GetClipBox",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 10,
+      "name": "GetDeviceCaps",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 11,
+      "name": "GetStockObject",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 12,
+      "name": "GetTextExtentPoint32W",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 13,
+      "name": "IntersectClipRect",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 14,
+      "name": "PatBlt",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 15,
+      "name": "Rectangle",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 16,
+      "name": "SelectClipRgn",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 17,
+      "name": "SelectObject",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 18,
+      "name": "SetBkColor",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 19,
+      "name": "SetBkMode",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 20,
+      "name": "SetTextColor",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 21,
+      "name": "TextOutA",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 22,
+      "name": "TextOutW",
+      "kind": "CODE"
+    }
+  ]
+}

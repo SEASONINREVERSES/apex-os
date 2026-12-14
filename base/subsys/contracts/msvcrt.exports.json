@@ -1,0 +1,817 @@
+{
+  "schema": "apex-core-dll-abi-contract-v1",
+  "baseline_release": "v0.4.5",
+  "baseline_release_dll_sha256": "462e742d81ffc8771a38d9bc6f123245b58bebb5baa69ef22ba2f9e57933566c",
+  "dll_name": "MSVCRT.DLL",
+  "image_base": "0x184000000",
+  "ordinal_policy": "append_only_never_renumber_never_recycle",
+  "ordinal_base": 1,
+  "high_water_mark": 159,
+  "expected_section_count": 3,
+  "expected_sections": [
+    ".text",
+    ".data",
+    ".edata"
+  ],
+  "expected_characteristics": "0x2023",
+  "expected_dll_characteristics": "0x0100",
+  "forbidden_imports": [],
+  "retired_ordinals": [],
+  "exports": [
+    {
+      "ordinal": 1,
+      "name": "__C_specific_handler",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 2,
+      "name": "___lc_codepage_func",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 3,
+      "name": "___mb_cur_max_func",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 4,
+      "name": "__acrt_iob_func",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 5,
+      "name": "__dllonexit",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 6,
+      "name": "__getmainargs",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 7,
+      "name": "__initenv",
+      "kind": "DATA"
+    },
+    {
+      "ordinal": 8,
+      "name": "__iob_func",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 9,
+      "name": "__lconv_init",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 10,
+      "name": "__mb_cur_max",
+      "kind": "DATA"
+    },
+    {
+      "ordinal": 11,
+      "name": "__p___argc",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 12,
+      "name": "__p___argv",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 13,
+      "name": "__p__acmdln",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 14,
+      "name": "__p__commode",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 15,
+      "name": "__p__fmode",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 16,
+      "name": "__pctype_func",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 17,
+      "name": "__set_app_type",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 18,
+      "name": "__setusermatherr",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 19,
+      "name": "_acmdln",
+      "kind": "DATA"
+    },
+    {
+      "ordinal": 20,
+      "name": "_amsg_exit",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 21,
+      "name": "_c_exit",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 22,
+      "name": "_cexit",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 23,
+      "name": "_chdir",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 24,
+      "name": "_close",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 25,
+      "name": "_commode",
+      "kind": "DATA"
+    },
+    {
+      "ordinal": 26,
+      "name": "_errno",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 27,
+      "name": "_exit",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 28,
+      "name": "_fdopen",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 29,
+      "name": "_filbuf",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 30,
+      "name": "_filelength",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 31,
+      "name": "_filelengthi64",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 32,
+      "name": "_fileno",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 33,
+      "name": "_flsbuf",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 34,
+      "name": "_fmode",
+      "kind": "DATA"
+    },
+    {
+      "ordinal": 35,
+      "name": "_fpreset",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 36,
+      "name": "_fseeki64",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 37,
+      "name": "_ftelli64",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 38,
+      "name": "_get_osfhandle",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 39,
+      "name": "_getcwd",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 40,
+      "name": "_initterm",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 41,
+      "name": "_initterm_e",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 42,
+      "name": "_iob",
+      "kind": "DATA"
+    },
+    {
+      "ordinal": 43,
+      "name": "_isatty",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 44,
+      "name": "_isctype",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 45,
+      "name": "_ismbblead",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 46,
+      "name": "_lock",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 47,
+      "name": "_lock_file",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 48,
+      "name": "_lseek",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 49,
+      "name": "_lseeki64",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 50,
+      "name": "_matherr",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 51,
+      "name": "_mkdir",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 52,
+      "name": "_onexit",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 53,
+      "name": "_open",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 54,
+      "name": "_read",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 55,
+      "name": "_rmdir",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 56,
+      "name": "_set_invalid_parameter_handler",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 57,
+      "name": "_setmode",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 58,
+      "name": "_snprintf",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 59,
+      "name": "_unlink",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 60,
+      "name": "_unlock",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 61,
+      "name": "_unlock_file",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 62,
+      "name": "_vscprintf",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 63,
+      "name": "_vsnprintf",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 64,
+      "name": "_wopen",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 65,
+      "name": "_write",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 66,
+      "name": "abort",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 67,
+      "name": "atexit",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 68,
+      "name": "atoi",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 69,
+      "name": "atol",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 70,
+      "name": "bsearch",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 71,
+      "name": "calloc",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 72,
+      "name": "clearerr",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 73,
+      "name": "clock",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 74,
+      "name": "close",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 75,
+      "name": "exit",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 76,
+      "name": "fclose",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 77,
+      "name": "fdopen",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 78,
+      "name": "feof",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 79,
+      "name": "ferror",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 80,
+      "name": "fflush",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 81,
+      "name": "fgetc",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 82,
+      "name": "fgetpos",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 83,
+      "name": "fgets",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 84,
+      "name": "fileno",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 85,
+      "name": "fopen",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 86,
+      "name": "fprintf",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 87,
+      "name": "fputc",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 88,
+      "name": "fputs",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 89,
+      "name": "fread",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 90,
+      "name": "free",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 91,
+      "name": "fseek",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 92,
+      "name": "fsetpos",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 93,
+      "name": "ftell",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 94,
+      "name": "fwrite",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 95,
+      "name": "getc",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 96,
+      "name": "getenv",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 97,
+      "name": "isalnum",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 98,
+      "name": "isalpha",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 99,
+      "name": "isatty",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 100,
+      "name": "isdigit",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 101,
+      "name": "islower",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 102,
+      "name": "isprint",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 103,
+      "name": "isspace",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 104,
+      "name": "isupper",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 105,
+      "name": "isxdigit",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 106,
+      "name": "localeconv",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 107,
+      "name": "lseek",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 108,
+      "name": "malloc",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 109,
+      "name": "mbrtowc",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 110,
+      "name": "memchr",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 111,
+      "name": "memcmp",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 112,
+      "name": "memcpy",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 113,
+      "name": "memmove",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 114,
+      "name": "memset",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 115,
+      "name": "open",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 116,
+      "name": "perror",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 117,
+      "name": "printf",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 118,
+      "name": "putc",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 119,
+      "name": "putchar",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 120,
+      "name": "puts",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 121,
+      "name": "qsort",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 122,
+      "name": "raise",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 123,
+      "name": "read",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 124,
+      "name": "realloc",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 125,
+      "name": "remove",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 126,
+      "name": "rename",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 127,
+      "name": "rewind",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 128,
+      "name": "setlocale",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 129,
+      "name": "setmode",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 130,
+      "name": "signal",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 131,
+      "name": "snprintf",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 132,
+      "name": "sprintf",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 133,
+      "name": "strcat",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 134,
+      "name": "strchr",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 135,
+      "name": "strcmp",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 136,
+      "name": "strcpy",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 137,
+      "name": "strerror",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 138,
+      "name": "strlen",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 139,
+      "name": "strncmp",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 140,
+      "name": "strncpy",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 141,
+      "name": "strnlen",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 142,
+      "name": "strrchr",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 143,
+      "name": "strstr",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 144,
+      "name": "strtol",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 145,
+      "name": "strtoll",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 146,
+      "name": "strtoul",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 147,
+      "name": "strtoull",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 148,
+      "name": "tolower",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 149,
+      "name": "toupper",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 150,
+      "name": "ungetc",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 151,
+      "name": "unlink",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 152,
+      "name": "vfprintf",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 153,
+      "name": "vprintf",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 154,
+      "name": "vsnprintf",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 155,
+      "name": "vsprintf",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 156,
+      "name": "wcrtomb",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 157,
+      "name": "wcslen",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 158,
+      "name": "wcstombs",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 159,
+      "name": "write",
+      "kind": "CODE"
+    }
+  ]
+}
