@@ -99,8 +99,10 @@ def main() -> int:
 
     with tempfile.TemporaryDirectory(prefix="apex_wo5_work_") as td:
         tmp = Path(td)
+        tpl_dlls_dir = tmp / "tpl_dlls"
+        tpl_dlls_dir.mkdir(parents=True, exist_ok=True)
         extracted = vdc.extract_dlls_from_image(
-            tpl_path, ["KERNEL32.DLL", "MSVCRT.DLL", "USER32.DLL", "GDI32.DLL"], tmp / "tpl_dlls"
+            tpl_path, ["KERNEL32.DLL", "MSVCRT.DLL", "USER32.DLL", "GDI32.DLL"], tpl_dlls_dir
         )
 
         # ------------------------------------------------------------------
@@ -348,7 +350,7 @@ def main() -> int:
         )
         cc_conf = run_cmd([
             "x86_64-w64-mingw32-gcc", "-O2", str(s5conf_c),
-            "-lkernel32", "-L", str(conf_dir), "-ls5col", "-o", str(s5conf_exe),
+            "-L", str(conf_dir), "-ls5col", "-o", str(s5conf_exe),
         ])
         if dt_col.returncode != 0 or cc_conf.returncode != 0:
             failures.append(f"WO5 conflicting-base probe compile failed: {dt_col.stderr} {cc_conf.stderr}")
