@@ -1,0 +1,234 @@
+{
+  "schema": "apex-core-dll-abi-contract-v1",
+  "baseline_release": "v0.4.5",
+  "baseline_release_dll_sha256": "e648c754b9f73547902e6de57f54b875b89a97914fb84fbeef134414a65fccfa",
+  "dll_name": "USER32.DLL",
+  "image_base": "0x188000000",
+  "ordinal_policy": "append_only_never_renumber_never_recycle",
+  "ordinal_base": 1,
+  "high_water_mark": 42,
+  "expected_section_count": 3,
+  "expected_sections": [
+    ".text",
+    ".data",
+    ".edata"
+  ],
+  "expected_characteristics": "0x2023",
+  "expected_dll_characteristics": "0x0100",
+  "forbidden_imports": [
+    "GDI32.DLL"
+  ],
+  "retired_ordinals": [],
+  "exports": [
+    {
+      "ordinal": 1,
+      "name": "BeginPaint",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 2,
+      "name": "CreateWindowExW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 3,
+      "name": "DefWindowProcW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 4,
+      "name": "DestroyWindow",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 5,
+      "name": "DispatchMessageW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 6,
+      "name": "EnableWindow",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 7,
+      "name": "EndPaint",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 8,
+      "name": "FillRect",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 9,
+      "name": "GetActiveWindow",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 10,
+      "name": "GetClientRect",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 11,
+      "name": "GetDC",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 12,
+      "name": "GetDlgCtrlID",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 13,
+      "name": "GetDlgItem",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 14,
+      "name": "GetFocus",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 15,
+      "name": "GetMessageW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 16,
+      "name": "GetParent",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 17,
+      "name": "GetSystemMetrics",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 18,
+      "name": "GetWindowLongPtrW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 19,
+      "name": "GetWindowTextLengthW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 20,
+      "name": "GetWindowTextW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 21,
+      "name": "InvalidateRect",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 22,
+      "name": "IsWindow",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 23,
+      "name": "IsWindowEnabled",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 24,
+      "name": "LoadCursorW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 25,
+      "name": "LoadIconW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 26,
+      "name": "PeekMessageW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 27,
+      "name": "PostMessageW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 28,
+      "name": "PostQuitMessage",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 29,
+      "name": "RegisterClassExW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 30,
+      "name": "RegisterClassW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 31,
+      "name": "ReleaseCapture",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 32,
+      "name": "ReleaseDC",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 33,
+      "name": "SendMessageW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 34,
+      "name": "SetCapture",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 35,
+      "name": "SetFocus",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 36,
+      "name": "SetWindowLongPtrW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 37,
+      "name": "SetWindowTextW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 38,
+      "name": "ShowWindow",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 39,
+      "name": "TranslateMessage",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 40,
+      "name": "UnregisterClassW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 41,
+      "name": "UpdateWindow",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 42,
+      "name": "WindowFromPoint",
+      "kind": "CODE"
+    }
+  ]
+}

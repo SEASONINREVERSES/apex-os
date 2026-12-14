@@ -85,7 +85,7 @@ $(HOST_APEXTEST): tools/host_apextest.c lib/apex_test/apex_test.c lib/apex_cmlib
 	$(HOST_CC) $(HOST_CFLAGS) -DAPEX_HOST_BUILD tools/host_apextest.c lib/apex_test/apex_test.c lib/apex_cmlib/cmlib.c lib/apex_tjflib/tjflib.c lib/apex_seh/seh.c lib/apex_seh/seh64_asm.S -o $@
 	@echo "[HOST STAGE 1 OK] Built native host_apextest (dual-mode regression suite)"
 
-$(HOST_LDRTEST): tools/host_ldrtest.c lib/apex_ldr/ldr.c public/include/apex_ldr.h
+$(HOST_LDRTEST): tools/host_ldrtest.c lib/apex_ldr/ldr.c public/include/apex_ldr.h public/include/apex_pe.h
 	@mkdir -p $(HOST_DIR)
 	$(HOST_CC) $(HOST_CFLAGS) tools/host_ldrtest.c lib/apex_ldr/ldr.c -o $@
 	@echo "[HOST STAGE 1 OK] Built native host_ldrtest (PE/DLL IAT + API-Set)"
@@ -518,8 +518,8 @@ $(K32_ELF): $(BUILD_DIR)/base/subsys/kernel32_pe64.o tools/dll_amd64.ld
 $(K32_BIN): $(K32_ELF)
 	$(OBJCOPY) -O binary $< $@
 
-$(KERNEL32_DLL): $(K32_ELF) $(K32_BIN) tools/mkpe64_dll.py
-	python3 tools/mkpe64_dll.py KERNEL32.DLL $(K32_ELF) $(K32_BIN) $(KERNEL32_DLL) GetStdHandle GetLastError SetLastError GetTickCount64 WriteConsoleA ExitProcess VirtualAlloc VirtualFree VirtualProtect GetProcessHeap HeapCreate HeapDestroy HeapAlloc HeapReAlloc HeapFree LoadLibraryA GetProcAddress FreeLibrary GetModuleHandleA CreateFileA ReadFile WriteFile CloseHandle GetFileType GetCommandLineA InitializeCriticalSection EnterCriticalSection LeaveCriticalSection DeleteCriticalSection GetStartupInfoA GetCurrentProcess GetCurrentProcessId GetCurrentThreadId TerminateProcess GetTickCount GetSystemTimeAsFileTime QueryPerformanceCounter Sleep TlsGetValue SetUnhandledExceptionFilter UnhandledExceptionFilter VirtualQuery RtlAddFunctionTable RtlCaptureContext RtlLookupFunctionEntry RtlVirtualUnwind IsDBCSLeadByteEx MultiByteToWideChar WideCharToMultiByte TlsAlloc TlsFree TlsSetValue GetModuleHandleW GetModuleFileNameA GetModuleFileNameW GetCommandLineW GetEnvironmentStrings GetEnvironmentStringsW FreeEnvironmentStringsA FreeEnvironmentStringsW GetFileSize GetFileSizeEx SetFilePointer SetFilePointerEx GetConsoleMode WriteConsoleW GetACP GetCPInfo IsValidCodePage IsProcessorFeaturePresent EncodePointer DecodePointer RaiseException OutputDebugStringA GetVersion GetVersionExA SetConsoleMode GetConsoleOutputCP CreateThread ExitThread WaitForSingleObject SwitchToThread CreatePipe SetHandleInformation CreateProcessA GetExitCodeProcess WaitForMultipleObjects CreateEventA SetEvent ResetEvent CreateMutexA ReleaseMutex CreateSemaphoreA ReleaseSemaphore SetEndOfFile FlushFileBuffers GetFileAttributesA CreateDirectoryA RemoveDirectoryA DeleteFileA MoveFileA MoveFileExA FindFirstFileA FindNextFileA FindClose GetCurrentDirectoryA SetCurrentDirectoryA GetFullPathNameA
+$(KERNEL32_DLL): $(K32_ELF) $(K32_BIN) base/subsys/contracts/kernel32.exports.json tools/mkpe64_dll.py
+	python3 tools/mkpe64_dll.py --contract base/subsys/contracts/kernel32.exports.json $(K32_ELF) $(K32_BIN) $(KERNEL32_DLL)
 
 $(BUILD_DIR)/base/subsys/win32hello64.o: base/subsys/win32hello64.c
 	@mkdir -p $(dir $@)
@@ -544,8 +544,8 @@ $(MSVCRT_ELF): $(BUILD_DIR)/base/subsys/msvcrt_pe64.o tools/msvcrt_amd64.ld
 $(MSVCRT_BIN): $(MSVCRT_ELF)
 	$(OBJCOPY) -O binary $< $@
 
-$(MSVCRT_DLL): $(MSVCRT_ELF) $(MSVCRT_BIN) tools/mkpe64_dll.py
-	python3 tools/mkpe64_dll.py --image-base 0x184000000 MSVCRT.DLL $(MSVCRT_ELF) $(MSVCRT_BIN) $(MSVCRT_DLL) _fmode _commode _acmdln __initenv _iob __getmainargs __set_app_type __setusermatherr __lconv_init _initterm _initterm_e _onexit atexit __dllonexit _cexit exit _exit _amsg_exit abort __C_specific_handler __iob_func __acrt_iob_func _lock _unlock signal _set_invalid_parameter_handler __p__fmode __p__commode __p___argc __p___argv __p__acmdln _errno malloc calloc realloc free memcpy memmove memset memcmp strlen strcmp strncmp strcpy strchr strerror putchar fputc fputs puts fwrite fflush vfprintf fprintf printf snprintf sprintf __mb_cur_max ___lc_codepage_func ___mb_cur_max_func _fpreset _c_exit _setmode _fileno localeconv setlocale vsnprintf _vsnprintf _snprintf _vscprintf strnlen wcslen memchr strncpy strcat strrchr strstr mbrtowc wcrtomb _ismbblead raise getenv _matherr fgetc getc _filbuf putc _flsbuf ungetc fgets fread fseek ftell rewind fopen fclose ferror feof clearerr perror setmode fileno _isatty isatty __pctype_func _isctype isupper islower isalpha isdigit isalnum isxdigit isspace isprint toupper tolower strtol strtoul strtoll strtoull atoi atol _open open _close close _read read _write write _lseek lseek _fdopen fdopen _fseeki64 _ftelli64 vprintf vsprintf remove rename _mkdir _rmdir _chdir _getcwd _filelengthi64 _filelength _lseeki64 _get_osfhandle fgetpos fsetpos _lock_file _unlock_file bsearch qsort clock _unlink unlink wcstombs _wopen
+$(MSVCRT_DLL): $(MSVCRT_ELF) $(MSVCRT_BIN) base/subsys/contracts/msvcrt.exports.json tools/mkpe64_dll.py
+	python3 tools/mkpe64_dll.py --contract base/subsys/contracts/msvcrt.exports.json $(MSVCRT_ELF) $(MSVCRT_BIN) $(MSVCRT_DLL)
 
 $(BUILD_DIR)/base/subsys/user32_pe64.o: base/subsys/user32_pe64.c
 	@mkdir -p $(dir $@)
@@ -557,8 +557,8 @@ $(USER32_ELF): $(BUILD_DIR)/base/subsys/user32_pe64.o tools/user32_amd64.ld
 $(USER32_BIN): $(USER32_ELF)
 	$(OBJCOPY) -O binary $< $@
 
-$(USER32_DLL): $(USER32_ELF) $(USER32_BIN) tools/mkpe64_dll.py
-	python3 tools/mkpe64_dll.py --image-base 0x188000000 USER32.DLL $(USER32_ELF) $(USER32_BIN) $(USER32_DLL) RegisterClassW RegisterClassExW UnregisterClassW CreateWindowExW DestroyWindow ShowWindow UpdateWindow GetMessageW PeekMessageW TranslateMessage DispatchMessageW DefWindowProcW PostMessageW SendMessageW PostQuitMessage BeginPaint EndPaint InvalidateRect FillRect GetClientRect GetDC ReleaseDC GetSystemMetrics GetWindowLongPtrW SetWindowLongPtrW LoadCursorW LoadIconW GetFocus SetFocus GetActiveWindow WindowFromPoint SetWindowTextW GetWindowTextW GetWindowTextLengthW EnableWindow IsWindowEnabled GetDlgItem GetDlgCtrlID GetParent IsWindow SetCapture ReleaseCapture
+$(USER32_DLL): $(USER32_ELF) $(USER32_BIN) base/subsys/contracts/user32.exports.json tools/mkpe64_dll.py
+	python3 tools/mkpe64_dll.py --contract base/subsys/contracts/user32.exports.json $(USER32_ELF) $(USER32_BIN) $(USER32_DLL)
 
 $(BUILD_DIR)/base/subsys/gdi32_pe64.o: base/subsys/gdi32_pe64.c
 	@mkdir -p $(dir $@)
@@ -570,8 +570,8 @@ $(GDI32_ELF): $(BUILD_DIR)/base/subsys/gdi32_pe64.o tools/gdi32_amd64.ld
 $(GDI32_BIN): $(GDI32_ELF)
 	$(OBJCOPY) -O binary $< $@
 
-$(GDI32_DLL): $(GDI32_ELF) $(GDI32_BIN) tools/mkpe64_dll.py
-	python3 tools/mkpe64_dll.py --image-base 0x18A000000 GDI32.DLL $(GDI32_ELF) $(GDI32_BIN) $(GDI32_DLL) CreateSolidBrush DeleteObject GetStockObject SelectObject SetTextColor SetBkColor SetBkMode TextOutW TextOutA PatBlt Rectangle GetDeviceCaps CreateCompatibleDC DeleteDC CreateCompatibleBitmap CreateDIBSection BitBlt CreateRectRgn SelectClipRgn IntersectClipRect GetClipBox GetTextExtentPoint32W
+$(GDI32_DLL): $(GDI32_ELF) $(GDI32_BIN) base/subsys/contracts/gdi32.exports.json tools/mkpe64_dll.py
+	python3 tools/mkpe64_dll.py --contract base/subsys/contracts/gdi32.exports.json $(GDI32_ELF) $(GDI32_BIN) $(GDI32_DLL)
 
 $(XXD_EXE): $(XXD_SRC)
 	@mkdir -p $(dir $@)

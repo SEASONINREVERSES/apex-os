@@ -1,15 +1,16 @@
-name: Apex OS M45 Chunk 2 (WO3 + WO4)
+name: Apex OS M45 Chunk 2 (WO3 + WO4 + WO5)
 
 on:
   push:
     branches: [ m45-chunk2-hardening ]
+  workflow_dispatch:
 
 permissions:
   contents: read
   actions: read
 
 jobs:
-  wo3-and-wo4-apex:
+  wo3-wo4-wo5-apex:
     runs-on: ubuntu-26.04
     steps:
       - name: Checkout repository (full history for WO 3 baseline commit check)
@@ -21,6 +22,13 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y gcc-multilib gcc-mingw-w64-x86-64 binutils-mingw-w64-x86-64 nasm mtools grub-pc-bin xorriso qemu-system-x86 python3 python3-pil fonts-dejavu-core dosfstools bison flex gawk pkg-config gnupg curl xz-utils
+
+      - name: Run host loader unit tests (64-bit and 32-bit incl. RELOCS_STRIPPED)
+        run: |
+          set -euo pipefail
+          make host-check
+          gcc -m32 -O2 -Wall -Wextra -Werror -Ipublic/include tools/host_ldrtest.c lib/apex_ldr/ldr.c -o build/host/host_ldrtest32
+          ./build/host/host_ldrtest32
 
       - name: Fetch pinned upstream M16 and M27 inputs
         run: |
@@ -76,6 +84,18 @@ jobs:
           } > /tmp/m45-out/host_versions.txt
           cat /tmp/m45-out/host_versions.txt
 
+      - name: Verify WO 5 core DLL ABI contracts on final disk template and synthetic add-export suite
+        run: |
+          set -euo pipefail
+          VER="$(tr -d '[:space:]' < VERSION)"
+          OUT_DIR="build/amd64/release-v${VER}"
+          mkdir -p /tmp/m45-out/wo5
+          python3 -B tools/verify_dll_contracts.py \
+            --disk-template "${OUT_DIR}/apex-os-v${VER}-disk-template.img" \
+            --contracts-dir base/subsys/contracts \
+            --test-add-export build/amd64/kernel32_pe64.elf build/amd64/kernel32_pe64.bin base/subsys/contracts/kernel32.exports.json \
+            --out-json /tmp/m45-out/wo5/wo5_dll_contracts_report.json
+
       - name: Run M30 4-boot exact-media qualification
         run: |
           set -euo pipefail
@@ -111,7 +131,7 @@ jobs:
           EOF
           )
 
-      - name: Run strict Option A WO 4 qualification on Apex QEMU
+      - name: Run post-WO-5 strict Option A WO 4 qualification (exact same Run #2 fixtures)
         run: |
           set -euo pipefail
           VER="$(tr -d '[:space:]' < VERSION)"
@@ -122,14 +142,27 @@ jobs:
             --kernel-elf build/amd64/apex_krnl64.elf \
             --fixtures-dir /tmp/wo4-fixtures \
             --expected-build-id "git-${GITHUB_SHA}" \
-            --out-dir /tmp/m45-out/wo4-pre-wo5 \
-            --label pre_wo5 \
+            --out-dir /tmp/m45-out/wo4-post-wo5 \
+            --label post_wo5 \
             --timeout 120
 
-      - name: Upload M45 Chunk 2 logs and reports
+      - name: Run WO 5 unwind assessment, non-shipping GDI32 native-link spike, and guest conflict probe
+        run: |
+          set -euo pipefail
+          VER="$(tr -d '[:space:]' < VERSION)"
+          OUT_DIR="build/amd64/release-v${VER}"
+          python3 -B tools/m45_wo5/run_wo5_assessments.py \
+            --iso "${OUT_DIR}/apex-os-v${VER}-amd64.iso" \
+            --disk-template "${OUT_DIR}/apex-os-v${VER}-disk-template.img" \
+            --shipped-gdi32 build/amd64/GDI32.DLL \
+            --fixtures-dir /tmp/wo4-fixtures \
+            --out-dir /tmp/m45-out/wo5 \
+            --timeout 120
+
+      - name: Upload M45 Chunk 2 post-WO-5 logs and reports
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: m45-wo3-wo4-pre-wo5-${{ github.sha }}
+          name: m45-chunk2-post-wo5-${{ github.sha }}
           retention-days: 30
           path: /tmp/m45-out/

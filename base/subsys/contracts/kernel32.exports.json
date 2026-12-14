@@ -1,0 +1,562 @@
+{
+  "schema": "apex-core-dll-abi-contract-v1",
+  "baseline_release": "v0.4.5",
+  "baseline_release_dll_sha256": "aeb5edaf160e07bc52a8bf315910d63cb89f3782bd9dc3e9e243f1534bf5b51d",
+  "dll_name": "KERNEL32.DLL",
+  "image_base": "0x180000000",
+  "ordinal_policy": "append_only_never_renumber_never_recycle",
+  "ordinal_base": 1,
+  "high_water_mark": 108,
+  "expected_section_count": 3,
+  "expected_sections": [
+    ".text",
+    ".data",
+    ".edata"
+  ],
+  "expected_characteristics": "0x2023",
+  "expected_dll_characteristics": "0x0100",
+  "forbidden_imports": [],
+  "retired_ordinals": [],
+  "exports": [
+    {
+      "ordinal": 1,
+      "name": "CloseHandle",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 2,
+      "name": "CreateDirectoryA",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 3,
+      "name": "CreateEventA",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 4,
+      "name": "CreateFileA",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 5,
+      "name": "CreateMutexA",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 6,
+      "name": "CreatePipe",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 7,
+      "name": "CreateProcessA",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 8,
+      "name": "CreateSemaphoreA",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 9,
+      "name": "CreateThread",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 10,
+      "name": "DecodePointer",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 11,
+      "name": "DeleteCriticalSection",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 12,
+      "name": "DeleteFileA",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 13,
+      "name": "EncodePointer",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 14,
+      "name": "EnterCriticalSection",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 15,
+      "name": "ExitProcess",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 16,
+      "name": "ExitThread",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 17,
+      "name": "FindClose",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 18,
+      "name": "FindFirstFileA",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 19,
+      "name": "FindNextFileA",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 20,
+      "name": "FlushFileBuffers",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 21,
+      "name": "FreeEnvironmentStringsA",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 22,
+      "name": "FreeEnvironmentStringsW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 23,
+      "name": "FreeLibrary",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 24,
+      "name": "GetACP",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 25,
+      "name": "GetCPInfo",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 26,
+      "name": "GetCommandLineA",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 27,
+      "name": "GetCommandLineW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 28,
+      "name": "GetConsoleMode",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 29,
+      "name": "GetConsoleOutputCP",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 30,
+      "name": "GetCurrentDirectoryA",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 31,
+      "name": "GetCurrentProcess",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 32,
+      "name": "GetCurrentProcessId",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 33,
+      "name": "GetCurrentThreadId",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 34,
+      "name": "GetEnvironmentStrings",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 35,
+      "name": "GetEnvironmentStringsW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 36,
+      "name": "GetExitCodeProcess",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 37,
+      "name": "GetFileAttributesA",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 38,
+      "name": "GetFileSize",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 39,
+      "name": "GetFileSizeEx",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 40,
+      "name": "GetFileType",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 41,
+      "name": "GetFullPathNameA",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 42,
+      "name": "GetLastError",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 43,
+      "name": "GetModuleFileNameA",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 44,
+      "name": "GetModuleFileNameW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 45,
+      "name": "GetModuleHandleA",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 46,
+      "name": "GetModuleHandleW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 47,
+      "name": "GetProcAddress",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 48,
+      "name": "GetProcessHeap",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 49,
+      "name": "GetStartupInfoA",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 50,
+      "name": "GetStdHandle",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 51,
+      "name": "GetSystemTimeAsFileTime",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 52,
+      "name": "GetTickCount",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 53,
+      "name": "GetTickCount64",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 54,
+      "name": "GetVersion",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 55,
+      "name": "GetVersionExA",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 56,
+      "name": "HeapAlloc",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 57,
+      "name": "HeapCreate",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 58,
+      "name": "HeapDestroy",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 59,
+      "name": "HeapFree",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 60,
+      "name": "HeapReAlloc",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 61,
+      "name": "InitializeCriticalSection",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 62,
+      "name": "IsDBCSLeadByteEx",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 63,
+      "name": "IsProcessorFeaturePresent",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 64,
+      "name": "IsValidCodePage",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 65,
+      "name": "LeaveCriticalSection",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 66,
+      "name": "LoadLibraryA",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 67,
+      "name": "MoveFileA",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 68,
+      "name": "MoveFileExA",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 69,
+      "name": "MultiByteToWideChar",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 70,
+      "name": "OutputDebugStringA",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 71,
+      "name": "QueryPerformanceCounter",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 72,
+      "name": "RaiseException",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 73,
+      "name": "ReadFile",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 74,
+      "name": "ReleaseMutex",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 75,
+      "name": "ReleaseSemaphore",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 76,
+      "name": "RemoveDirectoryA",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 77,
+      "name": "ResetEvent",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 78,
+      "name": "RtlAddFunctionTable",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 79,
+      "name": "RtlCaptureContext",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 80,
+      "name": "RtlLookupFunctionEntry",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 81,
+      "name": "RtlVirtualUnwind",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 82,
+      "name": "SetConsoleMode",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 83,
+      "name": "SetCurrentDirectoryA",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 84,
+      "name": "SetEndOfFile",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 85,
+      "name": "SetEvent",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 86,
+      "name": "SetFilePointer",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 87,
+      "name": "SetFilePointerEx",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 88,
+      "name": "SetHandleInformation",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 89,
+      "name": "SetLastError",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 90,
+      "name": "SetUnhandledExceptionFilter",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 91,
+      "name": "Sleep",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 92,
+      "name": "SwitchToThread",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 93,
+      "name": "TerminateProcess",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 94,
+      "name": "TlsAlloc",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 95,
+      "name": "TlsFree",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 96,
+      "name": "TlsGetValue",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 97,
+      "name": "TlsSetValue",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 98,
+      "name": "UnhandledExceptionFilter",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 99,
+      "name": "VirtualAlloc",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 100,
+      "name": "VirtualFree",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 101,
+      "name": "VirtualProtect",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 102,
+      "name": "VirtualQuery",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 103,
+      "name": "WaitForMultipleObjects",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 104,
+      "name": "WaitForSingleObject",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 105,
+      "name": "WideCharToMultiByte",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 106,
+      "name": "WriteConsoleA",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 107,
+      "name": "WriteConsoleW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 108,
+      "name": "WriteFile",
+      "kind": "CODE"
+    }
+  ]
+}
