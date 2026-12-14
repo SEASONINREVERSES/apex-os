@@ -149,7 +149,7 @@ def parse_pe_summary(path: Path) -> dict:
                 thunk_rva = oft if oft != 0 else ft
                 toff = rva_to_off(thunk_rva)
                 assert toff is not None
-                syms = imports.setdefault(dll, [])
+                syms = imports.setdefault(dll.upper(), [])
                 while True:
                     val = struct.unpack_from("<Q", data, toff)[0]
                     toff += 8
