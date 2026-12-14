@@ -16,12 +16,17 @@ on:
 
 permissions:
   contents: read
+  packages: read
+
+env:
+  BUILD_CONTAINER: ghcr.io/seasoninreverses/apex-os-build@sha256:b725d44aa8be14a2413cf87c458ecbd2fcff080c9c7c076d110a24d703eab596
+  SOURCE_DATE_EPOCH: '1796515200'
 
 jobs:
-  rc-qualification:
-    name: Exact-Media Release Candidate Qualification
+  wo7-reproducible-rc-build:
+    name: WO7 Digest-Pinned Clean Double-Build & Manifest Gate
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -40,149 +45,276 @@ jobs:
           fi
           echo "[RC OK] VERSION matches '${ACTUAL_VER}'"
 
-      - name: Install build and qualification dependencies
-        run: |
-          set -euo pipefail
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            gcc-multilib gcc-mingw-w64-x86-64 nasm mtools dosfstools e2fsprogs \
-            grub-pc-bin xorriso qemu-system-x86 python3 python3-pil python3-yaml \
-            fonts-dejavu-core adwaita-icon-theme zlib1g-dev curl \
-            bison flex gawk pkg-config gnupg xz-utils
+      - name: Login to GHCR and pull digest-pinned build container
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Record commit and toolchain versions
+      - name: Pull digest-pinned container & record observed tool versions
         run: |
           set -euo pipefail
           mkdir -p build/rc
-          {
-            echo "commit=$(git rev-parse HEAD)"
-            echo "version=$(tr -d ' \r\n' < VERSION)"
-            echo "date_utc=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-            echo "gcc=$(gcc --version | head -n1)"
-            echo "mingw=$(x86_64-w64-mingw32-gcc --version | head -n1)"
-            echo "nasm=$(nasm -v)"
-            echo "qemu=$(qemu-system-x86_64 --version | head -n1)"
-            echo "python3=$(python3 --version)"
-            echo "grub-mkrescue=$(grub-mkrescue --version | head -n1)"
-            echo "xorriso=$(xorriso -version 2>&1 | head -n1)"
-          } | tee build/rc/toolchain_versions.txt
+          docker pull "${BUILD_CONTAINER}"
+          docker run --rm --network=none "${BUILD_CONTAINER}" cat /etc/apex-build-container-versions.json \
+            | tee build/rc/wo7_container_versions.json
+          echo "container_digest=${BUILD_CONTAINER}" | tee build/rc/wo7_container_digest.txt
 
-      - name: Verify M31 reuse controls & manifest
-        run: |
-          set -euo pipefail
-          bash -n tools/fetch_reactos_pin.sh
-          python3 -B tools/verify_m31_reuse_controls.py --self-test
-          python3 -B tools/verify_m31_reuse_controls.py --repo-root .
+      - name: Cache verified upstream GNU GRUB 2.14 source tarball
+        uses: actions/cache@v4
+        with:
+          path: third_party/grub-2.14-dist
+          key: ${{ runner.os }}-grub-2.14-dist-bc8d3c73535b-v1
 
-      - name: Run native Stage-1 host, ASan+UBSan, and -m32 checks
-        run: |
-          set -euo pipefail
-          make host-check
-          mkdir -p build/host_asan build/host32
-          gcc -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer \
-            -Wall -Wextra -Werror -std=c11 -Ipublic/include \
-            tools/host_ldrtest.c lib/apex_ldr/ldr.c -o build/host_asan/host_ldrtest
-          gcc -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer \
-            -Wall -Wextra -Werror -std=c11 -Ipublic/include \
-            tools/host_ldrfuzz.c lib/apex_ldr/ldr.c -o build/host_asan/host_ldrfuzz
-          gcc -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer \
-            -Wall -Wextra -Werror -std=c11 -Ipublic/include -Ibase/ntos/mm \
-            tools/host_pe32test.c base/ntos/mm/pe.c -o build/host_asan/host_pe32test
-          ./build/host_asan/host_ldrtest
-          ./build/host_asan/host_ldrfuzz
-          ./build/host_asan/host_pe32test
-          gcc -m32 -O2 -Wall -Wextra -Werror -std=c11 -Ipublic/include \
-            tools/host_ldrtest.c lib/apex_ldr/ldr.c -o build/host32/host_ldrtest32
-          gcc -m32 -O2 -Wall -Wextra -Werror -std=c11 -Ipublic/include \
-            tools/host_ldrfuzz.c lib/apex_ldr/ldr.c -o build/host32/host_ldrfuzz32
-          gcc -m32 -O2 -Wall -Wextra -Werror -std=c11 -Ipublic/include -Ibase/ntos/mm \
-            tools/host_pe32test.c base/ntos/mm/pe.c -o build/host32/host_pe32test32
-          ./build/host32/host_ldrtest32
-          ./build/host32/host_ldrfuzz32
-          ./build/host32/host_pe32test32
-
-      - name: Fetch pinned unmodified upstream utilities (M16 + M27)
+      - name: Pre-fetch & verify declared upstream inputs outside offline builds
         run: |
           set -euo pipefail
           bash tools/fetch_m16_xxd.sh
           bash tools/fetch_m27_utils.sh
-
-      - name: Verify M31-T04 clean double-build & build full AMD64 release
-        run: |
-          set -euo pipefail
-          RC_TMP="${RUNNER_TEMP:-/tmp}/apex_rc_meta"
-          rm -rf "${RC_TMP}"
-          cp -a build/rc "${RC_TMP}"
-          make ARCH=amd64 clean
-          make ARCH=amd64 build/amd64/apex_krnl64.elf
-          SHA1="$(sha256sum build/amd64/apex_krnl64.elf | awk '{print $1}')"
-          make ARCH=amd64 clean
-          make ARCH=amd64 build/amd64/apex_krnl64.elf
-          SHA2="$(sha256sum build/amd64/apex_krnl64.elf | awk '{print $1}')"
-          if [ "${SHA1}" != "${SHA2}" ]; then
-            echo "[RC FAIL] Clean double-build mismatch: ${SHA1} vs ${SHA2}" >&2
-            exit 1
-          fi
-          make ARCH=amd64 clean
-          mkdir -p build/rc
-          cp -a "${RC_TMP}/." build/rc/
-          rm -rf "${RC_TMP}"
-          echo "double_build_sha256=${SHA1}" | tee build/rc/double_build_sha256.txt
-          make ARCH=amd64 all
-          make ARCH=i386 build/apex_krnl.elf
-
-      - name: Verify M43 hardening, provenance & ELF <8 MiB bound
-        env:
-          VER: ${{ inputs.expected_version }}
-        run: |
-          set -euo pipefail
-          python3 -B tools/verify_m43_release_audit.py --self-test
-          python3 -B tools/verify_m43_release_audit.py \
-            --repo-root . \
-            --expected-version "${VER}" \
-            --require-elf \
-            --elf build/amd64/apex_krnl64.elf \
-            --release-notes "docs/RELEASE_NOTES_v${VER}.md"
-
-      - name: Cache verified upstream GNU GRUB 2.14 tarball and i386-pc prefix
-        uses: actions/cache@v4
-        with:
-          path: |
-            third_party/grub-2.14-dist
-            third_party/grub-2.14-prefix
-          key: ${{ runner.os }}-grub-2.14-bc8d3c73535b-i386-pc-ttext-v2
-
-      - name: Verify pinned unmodified upstream GNU GRUB 2.14 (OpenPGP + SHA-256)
-        run: |
-          set -euo pipefail
           bash -n tools/fetch_m44_grub.sh
           bash tools/fetch_m44_grub.sh --self-test
-          bash tools/fetch_m44_grub.sh \
-            --prefix "$PWD/third_party/grub-2.14-prefix" \
-            --cache-dir "$PWD/third_party/grub-2.14-dist"
-          echo "pinned_grub_mkrescue=$("$PWD/third_party/grub-2.14-prefix/bin/grub-mkrescue" --version | head -n1)" | tee -a build/rc/toolchain_versions.txt
+          bash tools/fetch_m44_grub.sh --verify-only --cache-dir "$PWD/third_party/grub-2.14-dist"
+          python3 - << 'PY'
+          import hashlib, json
+          from pathlib import Path
 
-      - name: Build & checksum-verify exact-media release bundle
+          def sha256(p: Path) -> str:
+              h = hashlib.sha256()
+              with p.open("rb") as f:
+                  for c in iter(lambda: f.read(1024 * 1024), b""):
+                      h.update(c)
+              return h.hexdigest()
+
+          inputs = {}
+          for rel in [
+              "VERSION",
+              "tools/release_payload_manifest.json",
+              "third_party/grub-2.14-dist/grub-2.14.tar.xz",
+              "third_party/grub-2.14-dist/grub-2.14.tar.xz.sig",
+              "third_party/grub-2.14-dist/grub_gpg_proof.json",
+          ]:
+              p = Path(rel)
+              if p.is_file():
+                  inputs[rel] = {"size": p.stat().st_size, "sha256": sha256(p)}
+          for root_rel in ("third_party/xxd", "third_party/zlib-1.3.2", "third_party/md4c-0.6.0"):
+              rp = Path(root_rel)
+              if rp.is_dir():
+                  h = hashlib.sha256()
+                  cnt = 0
+                  for fp in sorted(rp.rglob("*")):
+                      if fp.is_file():
+                          h.update(fp.relative_to(rp).as_posix().encode("utf-8"))
+                          h.update(b"\0")
+                          h.update(sha256(fp).encode("ascii"))
+                          h.update(b"\n")
+                          cnt += 1
+                  inputs[root_rel] = {"files": cnt, "tree_sha256": h.hexdigest()}
+          Path("build/rc/input_hashes.json").write_text(json.dumps(inputs, indent=2) + "\n", encoding="utf-8")
+          print(json.dumps(inputs, indent=2))
+          PY
+
+      - name: Run Clean Build 1 & Clean Build 2 in independent workspaces (--network=none, zero live apt-get)
         env:
           VER: ${{ inputs.expected_version }}
         run: |
           set -euo pipefail
-          export PATH="$PWD/third_party/grub-2.14-prefix/bin:$PATH"
-          OUT_DIR="build/amd64/release-v${VER}"
-          python3 -B tools/build_release_bundle.py --self-test
-          python3 -B tools/build_release_bundle.py --repo-root . --build-dir build/amd64 --out-dir "${OUT_DIR}"
-          (cd "${OUT_DIR}" && sha256sum -c "apex-os-v${VER}-SHA256SUMS.txt")
-          python3 -B tools/verify_m43_release_audit.py \
-            --repo-root . \
-            --expected-version "${VER}" \
-            --require-elf \
-            --elf build/amd64/apex_krnl64.elf \
-            --release-notes "docs/RELEASE_NOTES_v${VER}.md" \
-            --checksums "${OUT_DIR}/apex-os-v${VER}-SHA256SUMS.txt"
-          echo "=== SHA256SUMS (${VER}) ==="
-          cat "${OUT_DIR}/apex-os-v${VER}-SHA256SUMS.txt"
+          WS1="${RUNNER_TEMP}/wo7_ws1"
+          WS2="${RUNNER_TEMP}/wo7_ws2"
+          rm -rf "${WS1}" "${WS2}"
+          mkdir -p "${WS1}" "${WS2}"
 
-      - name: Run 4-boot exact-media qualification in path with spaces
+          # Clone identical tracked source tree + verified declared third_party inputs into 2 independent workspaces
+          git archive HEAD | tar -x -C "${WS1}"
+          git archive HEAD | tar -x -C "${WS2}"
+          cp -a third_party "${WS1}/"
+          cp -a third_party "${WS2}/"
+
+          echo "=== WO7 CLEAN BUILD 1 (offline digest-pinned container) ==="
+          docker run --rm --network=none \
+            -e SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH}" \
+            -e TZ=UTC \
+            -e VER="${VER}" \
+            -v "${WS1}:/work" \
+            -w /work \
+            "${BUILD_CONTAINER}" \
+            bash -euo pipefail -c '
+              python3 -B tools/verify_m31_reuse_controls.py --self-test
+              python3 -B tools/verify_m31_reuse_controls.py --repo-root .
+
+              make host-check
+              mkdir -p build/host_asan build/host32
+              gcc -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer \
+                -Wall -Wextra -Werror -std=c11 -Ipublic/include \
+                tools/host_ldrtest.c lib/apex_ldr/ldr.c -o build/host_asan/host_ldrtest
+              gcc -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer \
+                -Wall -Wextra -Werror -std=c11 -Ipublic/include \
+                tools/host_ldrfuzz.c lib/apex_ldr/ldr.c -o build/host_asan/host_ldrfuzz
+              gcc -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer \
+                -Wall -Wextra -Werror -std=c11 -Ipublic/include -Ibase/ntos/mm \
+                tools/host_pe32test.c base/ntos/mm/pe.c -o build/host_asan/host_pe32test
+              ./build/host_asan/host_ldrtest
+              ./build/host_asan/host_ldrfuzz
+              ./build/host_asan/host_pe32test
+              gcc -m32 -O2 -Wall -Wextra -Werror -std=c11 -Ipublic/include \
+                tools/host_ldrtest.c lib/apex_ldr/ldr.c -o build/host32/host_ldrtest32
+              gcc -m32 -O2 -Wall -Wextra -Werror -std=c11 -Ipublic/include \
+                tools/host_ldrfuzz.c lib/apex_ldr/ldr.c -o build/host32/host_ldrfuzz32
+              gcc -m32 -O2 -Wall -Wextra -Werror -std=c11 -Ipublic/include -Ibase/ntos/mm \
+                tools/host_pe32test.c base/ntos/mm/pe.c -o build/host32/host_pe32test32
+              ./build/host32/host_ldrtest32
+              ./build/host32/host_ldrfuzz32
+              ./build/host32/host_pe32test32
+
+              bash tools/fetch_m44_grub.sh \
+                --prefix /work/third_party/grub-2.14-prefix \
+                --cache-dir /work/third_party/grub-2.14-dist
+              export PATH="/work/third_party/grub-2.14-prefix/bin:$PATH"
+
+              make ARCH=amd64 all
+              make ARCH=i386 build/apex_krnl.elf
+
+              OUT_DIR="build/amd64/release-v${VER}"
+              python3 -B tools/build_release_bundle.py --self-test
+              python3 -B tools/build_release_bundle.py --repo-root . --build-dir build/amd64 --out-dir "${OUT_DIR}"
+              (cd "${OUT_DIR}" && sha256sum -c "apex-os-v${VER}-SHA256SUMS.txt")
+
+              python3 -B tools/verify_m43_release_audit.py --self-test
+              python3 -B tools/verify_m43_release_audit.py \
+                --repo-root . \
+                --expected-version "${VER}" \
+                --require-elf \
+                --elf build/amd64/apex_krnl64.elf \
+                --release-notes "docs/RELEASE_NOTES_v${VER}.md" \
+                --checksums "${OUT_DIR}/apex-os-v${VER}-SHA256SUMS.txt"
+            '
+
+          echo "=== WO7 CLEAN BUILD 2 (second independent workspace, offline digest-pinned container) ==="
+          docker run --rm --network=none \
+            -e SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH}" \
+            -e TZ=UTC \
+            -e VER="${VER}" \
+            -v "${WS2}:/work" \
+            -w /work \
+            "${BUILD_CONTAINER}" \
+            bash -euo pipefail -c '
+              bash tools/fetch_m44_grub.sh \
+                --prefix /work/third_party/grub-2.14-prefix \
+                --cache-dir /work/third_party/grub-2.14-dist
+              export PATH="/work/third_party/grub-2.14-prefix/bin:$PATH"
+
+              make ARCH=amd64 all
+              OUT_DIR="build/amd64/release-v${VER}"
+              python3 -B tools/build_release_bundle.py --repo-root . --build-dir build/amd64 --out-dir "${OUT_DIR}"
+              (cd "${OUT_DIR}" && sha256sum -c "apex-os-v${VER}-SHA256SUMS.txt")
+            '
+
+          echo "=== WO7 FAIL-CLOSED REPRODUCIBILITY & MANIFEST COMPARISON ==="
+          docker run --rm --network=none \
+            -v "${WS1}:/ws1:ro" \
+            -v "${WS2}:/ws2:ro" \
+            -v "$PWD/build/rc:/out" \
+            -v "$PWD/tools:/tools:ro" \
+            "${BUILD_CONTAINER}" \
+            python3 -B /tools/m45_wo7/verify_wo7_repro.py \
+              --manifest /tools/release_payload_manifest.json \
+              --version "${VER}" \
+              --build1-dir "/ws1/build/amd64/release-v${VER}" \
+              --build2-dir "/ws2/build/amd64/release-v${VER}" \
+              --kernel1 /ws1/build/amd64/apex_krnl64.elf \
+              --kernel2 /ws2/build/amd64/apex_krnl64.elf \
+              --container-digest "${BUILD_CONTAINER}" \
+              --host-qemu-version "recorded-in-qualification-job" \
+              --input-hashes-json /out/input_hashes.json \
+              --tool-versions-json /out/wo7_container_versions.json \
+              --out-report /out/wo7_repro_report.json
+
+          # Retain ONE exact immutable qualified output bundle (Build 1) for downstream qualification & promotion
+          mkdir -p "build/amd64/release-v${VER}"
+          cp -a "${WS1}/build/amd64/release-v${VER}/." "build/amd64/release-v${VER}/"
+          (cd "build/amd64/release-v${VER}" && sha256sum -c "apex-os-v${VER}-SHA256SUMS.txt")
+          sha256sum "${WS1}/build/amd64/apex_krnl64.elf" | awk '{print "double_build_sha256=" $1}' | tee build/rc/double_build_sha256.txt
+          cp -a "${WS1}/third_party/grub-2.14-dist/grub_gpg_proof.json" build/rc/grub_gpg_proof.json
+
+      - name: Upload exact immutable release candidate bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: rc-release-bundle-v${{ inputs.expected_version }}
+          if-no-files-found: error
+          path: |
+            build/amd64/release-v${{ inputs.expected_version }}/apex-os-v${{ inputs.expected_version }}-amd64.tar.gz
+            build/amd64/release-v${{ inputs.expected_version }}/apex-os-v${{ inputs.expected_version }}-amd64.zip
+            build/amd64/release-v${{ inputs.expected_version }}/apex-os-v${{ inputs.expected_version }}-amd64.iso
+            build/amd64/release-v${{ inputs.expected_version }}/apex-os-v${{ inputs.expected_version }}-disk-template.img
+            build/amd64/release-v${{ inputs.expected_version }}/apex-os-v${{ inputs.expected_version }}-SHA256SUMS.txt
+
+      - name: Upload WO7 reproducibility & provenance metadata
+        uses: actions/upload-artifact@v4
+        with:
+          name: wo7-repro-metadata-v${{ inputs.expected_version }}
+          if-no-files-found: error
+          path: |
+            build/rc/wo7_repro_report.json
+            build/rc/wo7_container_versions.json
+            build/rc/wo7_container_digest.txt
+            build/rc/input_hashes.json
+            build/rc/double_build_sha256.txt
+            build/rc/grub_gpg_proof.json
+
+  wo6-and-m30-qualification:
+    name: Exact-Media M30 + Mandatory WO6 Lifecycle & Post-Fault Desktop Gate
+    needs: wo7-reproducible-rc-build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download exact immutable RC bundle and WO7 metadata
+        uses: actions/download-artifact@v4
+        with:
+          name: rc-release-bundle-v${{ inputs.expected_version }}
+          path: build/amd64/release-v${{ inputs.expected_version }}
+
+      - name: Download WO7 reproducibility metadata
+        uses: actions/download-artifact@v4
+        with:
+          name: wo7-repro-metadata-v${{ inputs.expected_version }}
+          path: build/rc
+
+      - name: Verify immutable RC bundle SHA-256 pre-qualification
+        env:
+          VER: ${{ inputs.expected_version }}
+        run: |
+          set -euo pipefail
+          (cd "build/amd64/release-v${VER}" && sha256sum -c "apex-os-v${VER}-SHA256SUMS.txt")
+
+      - name: Install host QEMU & FAT32 verification tools (qualification runtime only)
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 mtools dosfstools python3
+          qemu-system-x86_64 --version | head -n1 | tee build/rc/host_qemu_version.txt
+
+      - name: Login to GHCR and build independent WO6 stock MinGW-w64 fixtures
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Compile WO6 fixtures in isolated temp dir (stock MinGW-w64, no -nostdlib, no repo headers)
+        run: |
+          set -euo pipefail
+          mkdir -p build/wo6_fixtures
+          docker pull "${BUILD_CONTAINER}"
+          docker run --rm --network=none \
+            -v "$PWD/tools/m45_wo6:/src:ro" \
+            -v "$PWD/build/wo6_fixtures:/out" \
+            "${BUILD_CONTAINER}" \
+            python3 -B /src/build_wo6_fixtures.py --src-dir /src --out-dir /out
+
+      - name: Run M30 4-boot exact-media qualification in path with spaces
         env:
           VER: ${{ inputs.expected_version }}
           QEMU_TIMEOUT: ${{ inputs.timeout_seconds || '120' }}
@@ -206,28 +338,41 @@ jobs:
             build/amd64/m30-qual/qemu_m30_boot3_missing.log \
             build/amd64/m30-qual/qemu_m30_boot4_diag.log
 
-      - name: Upload exact-media release candidate bundle
-        uses: actions/upload-artifact@v4
-        with:
-          name: rc-release-bundle-v${{ inputs.expected_version }}
-          if-no-files-found: error
-          path: |
-            build/amd64/release-v${{ inputs.expected_version }}/apex-os-v${{ inputs.expected_version }}-amd64.tar.gz
-            build/amd64/release-v${{ inputs.expected_version }}/apex-os-v${{ inputs.expected_version }}-amd64.zip
-            build/amd64/release-v${{ inputs.expected_version }}/apex-os-v${{ inputs.expected_version }}-amd64.iso
-            build/amd64/release-v${{ inputs.expected_version }}/apex-os-v${{ inputs.expected_version }}-disk-template.img
-            build/amd64/release-v${{ inputs.expected_version }}/apex-os-v${{ inputs.expected_version }}-SHA256SUMS.txt
+      - name: Run mandatory WO6 lifecycle, fault-containment & same-boot post-fault desktop gate
+        env:
+          VER: ${{ inputs.expected_version }}
+          QEMU_TIMEOUT: ${{ inputs.timeout_seconds || '120' }}
+        run: |
+          set -euo pipefail
+          OUT_DIR="build/amd64/release-v${VER}"
+          python3 -B tools/m45_wo6/run_wo6_lifecycle.py --self-test
+          python3 -B tools/m45_wo6/run_wo6_lifecycle.py \
+            --iso "${OUT_DIR}/apex-os-v${VER}-amd64.iso" \
+            --disk-template "${OUT_DIR}/apex-os-v${VER}-disk-template.img" \
+            --fixtures-dir build/wo6_fixtures \
+            --out-dir build/amd64/wo6-qual \
+            --cycles 6 \
+            --timeout "${QEMU_TIMEOUT}"
 
-      - name: Upload RC qualification logs & toolchain record
+      - name: Re-verify immutable RC bundle SHA-256 post-qualification
+        env:
+          VER: ${{ inputs.expected_version }}
+        run: |
+          set -euo pipefail
+          (cd "build/amd64/release-v${VER}" && sha256sum -c "apex-os-v${VER}-SHA256SUMS.txt")
+
+      - name: Upload RC qualification logs, WO6 gate report & WO7 provenance
         uses: actions/upload-artifact@v4
         with:
           name: rc-qualification-artifacts-v${{ inputs.expected_version }}
           if-no-files-found: error
           path: |
-            build/rc/toolchain_versions.txt
-            build/rc/double_build_sha256.txt
-            third_party/grub-2.14-dist/grub_gpg_proof.json
+            build/rc/*
+            build/wo6_fixtures/wo6_fixtures_manifest.json
             build/amd64/m30-qual/*.log
+            build/amd64/wo6-qual/wo6_lifecycle_report.json
+            build/amd64/wo6-qual/qemu_wo6_lifecycle.log
+            build/amd64/wo6-qual/*.ppm
 
       - name: Publish RC qualification summary
         env:
@@ -239,8 +384,12 @@ jobs:
             echo ""
             echo "- **Commit:** \`$(git rev-parse HEAD)\`"
             echo "- **Tag status:** **Not auto-tagged** (publish manually after review using the release publish script)."
+            echo "- **WO 7 Pinned Build Container:** \`${BUILD_CONTAINER}\`"
+            echo "- **Host QEMU Version:** \`$(cat build/rc/host_qemu_version.txt)\`"
             echo "- **Double-build:** \`$(cat build/rc/double_build_sha256.txt)\`"
-            echo "- **Exact-media 4-boot qualification:** PASS (\`--m30\` + \`--m30-self-test\`)"
+            echo "- **WO 7 Clean Double-Build & Manifest Gate:** PASS (independent workspaces, \`--network=none\`, zero live \`apt-get\`)"
+            echo "- **M30 Exact-Media 4-Boot Qualification:** PASS (\`--m30\` + \`--m30-self-test\`)"
+            echo "- **WO 6 Mandatory Lifecycle, Fault-Containment & Same-Boot Post-Fault Desktop Gate:** PASS"
             echo ""
             echo "### SHA-256 Manifest"
             echo ""
