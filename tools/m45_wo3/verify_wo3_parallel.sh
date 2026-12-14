@@ -74,7 +74,7 @@ test -f build/amd64/generated/kernel32.def && test -f build/amd64/generated/kern
 
 rm -f build/amd64/generated/native_pe64_image.h
 make -j"${NPROC}" ARCH=amd64 build/amd64/generated/native_pe64_image.h
-test -f build/amd64/generated/native_pe64_image.h && test -f build/amd64/NATIVE.EXE
+test -f build/amd64/generated/native_pe64_image.h && test -f build/amd64/native_hello64.exe
 echo "[WO3] Deleted-sibling regeneration PASS (apex_fonts_data.h, kernel32.def, native_pe64_image.h)"
 
 # 5. Shared-header-triggered consumer rebuild via -MMD -MP depfiles
