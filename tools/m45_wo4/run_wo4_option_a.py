@@ -635,15 +635,25 @@ def main() -> int:
         fi_nodll = manifest["fixtures"]["S2NODLL.EXE"]
         if f"[PS64] Loaded PE bytes path=\\QUAL\\S2NODLL.EXE bytes={fi_nodll['bytes']} sha256={fi_nodll['sha256']}" not in s_nodll:
             nodll_errs.append("S2NODLL missing Loaded PE bytes telemetry")
-        if "(S2MISS99.DLL!MissingFn)" not in s_nodll or "[LDR64] Import resolution failed:" not in s_nodll:
-            nodll_errs.append("S2NODLL missing S2MISS99.DLL!MissingFn failure line")
+        nodll_pat = re.search(
+            r"\[LDR64\] Import resolution failed: NTSTATUS=(0x[0-9A-Fa-f]+) \(S2MISS99\.DLL!<dll-load>\)",
+            s_nodll,
+        )
+        if not nodll_pat or nodll_pat.group(1).upper() != "0X00000000C0000034":
+            nodll_errs.append("S2NODLL missing 0xC0000034 (S2MISS99.DLL!<dll-load>) failure line")
         if "[PS64] Launching Ring 3 PE32+" in s_nodll or EXPECTED_STDOUT in s_nodll or NEG_SENTINEL in s_nodll:
             nodll_errs.append("S2NODLL unexpectedly entered Ring 3 or emitted marker")
-        if "entered=0" not in s_nodll or "[QUAL64] path=\\QUAL\\S2NODLL.EXE" not in s_nodll:
-            nodll_errs.append("S2NODLL missing entered=0 [QUAL64] line")
+        if "[QUAL64] path=\\QUAL\\S2NODLL.EXE load_status=0x00000000C0000034 exit_status=0x00000000C0000001 entered=0" not in s_nodll:
+            nodll_errs.append("S2NODLL unexpected [QUAL64] status line")
         if nodll_errs:
             m_errs.extend([f"step[3] S2NODLL: {e}" for e in nodll_errs])
-        step_results.append({"step": 3, "command": opt_cmds[3], "passed": len(nodll_errs) == 0, "errors": nodll_errs})
+        step_results.append({
+            "step": 3,
+            "command": opt_cmds[3],
+            "passed": len(nodll_errs) == 0,
+            "errors": nodll_errs,
+            "import_fail_status": nodll_pat.group(1) if nodll_pat else None,
+        })
 
         # Step 5: S2NOSYM.EXE (must prove KERNEL32.DLL resolved & loaded with matching SHA-256 BEFORE failing on ApexMissingSymM45)
         s_nosym = m_slices[5]["output"]
@@ -726,8 +736,13 @@ def main() -> int:
         if iso_after_nk != iso_sha_before:
             nk_errs.append("ISO SHA-256 changed after no_kernel32 boot")
         s_nk = nk_slices[0]["output"]
-        if "[LDR64] Import resolution failed: NTSTATUS=0x00000000C0000034 (KERNEL32.DLL!" not in s_nk:
-            nk_errs.append("no_kernel32 missing 0xC0000034 KERNEL32.DLL import failure")
+        nk_pat = re.search(
+            r"\[LDR64\] Import resolution failed: NTSTATUS=(0x[0-9A-Fa-f]+) \(KERNEL32\.DLL!<dll-load>\)",
+            s_nk,
+            re.IGNORECASE,
+        )
+        if not nk_pat or nk_pat.group(1).upper() != "0X00000000C0000034":
+            nk_errs.append("no_kernel32 missing 0xC0000034 (KERNEL32.dll!<dll-load>) import failure")
         if "[PS64] Launching Ring 3 PE32+" in s_nk or EXPECTED_STDOUT in s_nk or "entered=0" not in s_nk:
             nk_errs.append("no_kernel32 did not fail closed before Ring 3 entry")
         if nk_errs:
@@ -739,6 +754,7 @@ def main() -> int:
             "inventory_diff": nok32_diff,
             "iso_sha256_after": iso_after_nk,
             "vm_exit_code": nk_rc,
+            "import_fail_status": nk_pat.group(1) if nk_pat else None,
             "passed": len(nk_errs) == 0,
             "errors": nk_errs,
         }
