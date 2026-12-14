@@ -493,6 +493,99 @@ static void evict_module_region64(uintptr_t base, ULONG size) {
 static uint32_t g_NextLdrTxId64   = 0U;
 static uint32_t g_ActiveLdrTxId64 = 0U;
 
+/* Original freestanding FIPS 180-4 SHA-256 formatter for loader/PE telemetry (M45 WO 4). */
+static inline uint32_t sha256_rotr32(uint32_t x, uint32_t n) {
+    return (x >> n) | (x << (32U - n));
+}
+
+static void sha256_compress_block(uint32_t st[8], const uint8_t blk[64]) {
+    static const uint32_t k[64] = {
+        0x428a2f98U, 0x71374491U, 0xb5c0fbcfU, 0xe9b5dba5U,
+        0x3956c25bU, 0x59f111f1U, 0x923f82a4U, 0xab1c5ed5U,
+        0xd807aa98U, 0x12835b01U, 0x243185beU, 0x550c7dc3U,
+        0x72be5d74U, 0x80deb1feU, 0x9bdc06a7U, 0xc19bf174U,
+        0xe49b69c1U, 0xefbe4786U, 0x0fc19dc6U, 0x240ca1ccU,
+        0x2de92c6fU, 0x4a7484aaU, 0x5cb0a9dcU, 0x76f988daU,
+        0x983e5152U, 0xa831c66dU, 0xb00327c8U, 0xbf597fc7U,
+        0xc6e00bf3U, 0xd5a79147U, 0x06ca6351U, 0x14292967U,
+        0x27b70a85U, 0x2e1b2138U, 0x4d2c6dfcU, 0x53380d13U,
+        0x650a7354U, 0x766a0abbU, 0x81c2c92eU, 0x92722c85U,
+        0xa2bfe8a1U, 0xa81a664bU, 0xc24b8b70U, 0xc76c51a3U,
+        0xd192e819U, 0xd6990624U, 0xf40e3585U, 0x106aa070U,
+        0x19a4c116U, 0x1e376c08U, 0x2748774cU, 0x34b0bcb5U,
+        0x391c0cb3U, 0x4ed8aa4aU, 0x5b9cca4fU, 0x682e6ff3U,
+        0x748f82eeU, 0x78a5636fU, 0x84c87814U, 0x8cc70208U,
+        0x90befffaU, 0xa4506cebU, 0xbef9a3f7U, 0xc67178f2U
+    };
+    uint32_t w[64];
+    for (uint32_t i = 0; i < 16U; ++i) {
+        SIZE_T o = (SIZE_T)i * 4U;
+        w[i] = ((uint32_t)blk[o] << 24) |
+               ((uint32_t)blk[o + 1U] << 16) |
+               ((uint32_t)blk[o + 2U] << 8) |
+               ((uint32_t)blk[o + 3U]);
+    }
+    for (uint32_t i = 16U; i < 64U; ++i) {
+        uint32_t s0 = sha256_rotr32(w[i - 15U], 7U) ^ sha256_rotr32(w[i - 15U], 18U) ^ (w[i - 15U] >> 3);
+        uint32_t s1 = sha256_rotr32(w[i - 2U], 17U) ^ sha256_rotr32(w[i - 2U], 19U) ^ (w[i - 2U] >> 10);
+        w[i] = w[i - 16U] + s0 + w[i - 7U] + s1;
+    }
+    uint32_t a = st[0], b = st[1], c = st[2], d = st[3];
+    uint32_t e = st[4], f = st[5], g = st[6], h = st[7];
+    for (uint32_t i = 0; i < 64U; ++i) {
+        uint32_t S1 = sha256_rotr32(e, 6U) ^ sha256_rotr32(e, 11U) ^ sha256_rotr32(e, 25U);
+        uint32_t ch = (e & f) ^ ((~e) & g);
+        uint32_t t1 = h + S1 + ch + k[i] + w[i];
+        uint32_t S0 = sha256_rotr32(a, 2U) ^ sha256_rotr32(a, 13U) ^ sha256_rotr32(a, 22U);
+        uint32_t maj = (a & b) ^ (a & c) ^ (b & c);
+        uint32_t t2 = S0 + maj;
+        h = g; g = f; f = e; e = d + t1;
+        d = c; c = b; b = a; a = t1 + t2;
+    }
+    st[0] += a; st[1] += b; st[2] += c; st[3] += d;
+    st[4] += e; st[5] += f; st[6] += g; st[7] += h;
+}
+
+void Pe64FormatSha256(const uint8_t *data, SIZE_T len, char out_hex[65]) {
+    static const char hex[] = "0123456789abcdef";
+    uint32_t st[8] = {
+        0x6a09e667U, 0xbb67ae85U, 0x3c6ef372U, 0xa54ff53aU,
+        0x510e527fU, 0x9b05688cU, 0x1f83d9abU, 0x5be0cd19U
+    };
+    SIZE_T off = 0;
+    while (data && len - off >= 64U) {
+        sha256_compress_block(st, data + off);
+        off += 64U;
+    }
+    uint8_t tail[64];
+    volatile uint8_t *vtail = tail;
+    for (SIZE_T i = 0; i < 64U; ++i) vtail[i] = 0U;
+    SIZE_T rem = data ? (len - off) : 0U;
+    for (SIZE_T i = 0; i < rem; ++i) tail[i] = data[off + i];
+    tail[rem] = 0x80U;
+    if (rem >= 56U) {
+        sha256_compress_block(st, tail);
+        for (SIZE_T i = 0; i < 64U; ++i) vtail[i] = 0U;
+    }
+    uint64_t bit_len = (uint64_t)(data ? len : 0U) * 8ULL;
+    for (SIZE_T i = 0; i < 8U; ++i) {
+        tail[63U - i] = (uint8_t)((bit_len >> (i * 8U)) & 0xFFULL);
+    }
+    sha256_compress_block(st, tail);
+    for (SIZE_T i = 0; i < 8U; ++i) {
+        uint32_t v = st[i];
+        out_hex[i * 8U + 0U] = hex[(v >> 28) & 0xFU];
+        out_hex[i * 8U + 1U] = hex[(v >> 24) & 0xFU];
+        out_hex[i * 8U + 2U] = hex[(v >> 20) & 0xFU];
+        out_hex[i * 8U + 3U] = hex[(v >> 16) & 0xFU];
+        out_hex[i * 8U + 4U] = hex[(v >> 12) & 0xFU];
+        out_hex[i * 8U + 5U] = hex[(v >> 8)  & 0xFU];
+        out_hex[i * 8U + 6U] = hex[(v >> 4)  & 0xFU];
+        out_hex[i * 8U + 7U] = hex[v & 0xFU];
+    }
+    out_hex[64] = '\0';
+}
+
 static NTSTATUS on_demand_load_dll64(PCSTR dll_name, PAPEX_LDR_MODULE *out_mod) {
     if (!dll_name || !out_mod) return STATUS_INVALID_PARAMETER;
     PCSTR resolved = LdrResolveApiSet(dll_name);
@@ -531,6 +624,9 @@ static NTSTATUS on_demand_load_dll64(PCSTR dll_name, PAPEX_LDR_MODULE *out_mod) 
         return st;
     }
 
+    char dll_sha[65];
+    Pe64FormatSha256(raw, sz, dll_sha);
+
     PE64_LOADED_IMAGE dll_img;
     st = Pe64LoadImage(raw, sz, &dll_img);
     ExFreePoolWithTag(raw, LDR64_FAT_TAG);
@@ -554,6 +650,10 @@ static NTSTATUS on_demand_load_dll64(PCSTR dll_name, PAPEX_LDR_MODULE *out_mod) 
     Hal64Puts(path);
     Hal64Puts(" @ ");
     Hal64PrintHex(dll_img.ImageBase);
+    Hal64Puts(" bytes=");
+    Hal64PrintDec((uint64_t)sz);
+    Hal64Puts(" sha256=");
+    Hal64Puts(dll_sha);
     Hal64Puts("\n");
     return STATUS_SUCCESS;
 }
@@ -574,7 +674,19 @@ NTSTATUS Pe64LoadImage(const uint8_t *raw_pe, SIZE_T raw_size, PE64_LOADED_IMAGE
     const COFF_HDR  *coff = (const COFF_HDR  *)(raw_pe + nt_off + 4U);
     const OPT_HDR64 *opt  = (const OPT_HDR64 *)(raw_pe + nt_off + 4U + sizeof(COFF_HDR));
 
-    if (sig != 0x00004550U || coff->Machine != 0x8664U || opt->Magic != 0x020BU) {
+    if (sig != 0x00004550U) {
+        return STATUS_INVALID_PARAMETER;
+    }
+    if (coff->Machine != 0x8664U) {
+        Hal64Puts("[LDR64] Unsupported PE machine: ");
+        Hal64PrintHex((uint64_t)coff->Machine);
+        Hal64Puts(" (expected 0x8664)\n");
+        return STATUS_INVALID_PARAMETER;
+    }
+    if (opt->Magic != 0x020BU) {
+        Hal64Puts("[LDR64] Unsupported PE optional magic: ");
+        Hal64PrintHex((uint64_t)opt->Magic);
+        Hal64Puts(" (expected 0x20B)\n");
         return STATUS_INVALID_PARAMETER;
     }
     if (coff->SizeOfOptionalHeader < sizeof(OPT_HDR64) || coff->NumberOfSections > 96U) {

@@ -200,6 +200,15 @@ static NTSTATUS launch_disk_pe64_ex(PCSTR path, NTSTATUS *out_exit) {
         Hal64Puts(" from FAT32 disk.\n");
         return fs_st;
     }
+    char pe_sha[65];
+    Pe64FormatSha256(pe_buf, pe_sz, pe_sha);
+    Hal64Puts("[PS64] Loaded PE bytes path=");
+    Hal64Puts(path);
+    Hal64Puts(" bytes=");
+    Hal64PrintDec((uint64_t)pe_sz);
+    Hal64Puts(" sha256=");
+    Hal64Puts(pe_sha);
+    Hal64Puts("\n");
     NTSTATUS exit_st = STATUS_UNSUCCESSFUL;
     NTSTATUS run_st = Ps64RunNativePeImage(pe_buf, pe_sz, path, &exit_st);
     ExFreePoolWithTag(pe_buf, FAT_POOL_TAG);
@@ -1501,6 +1510,35 @@ static void mount_hive_and_exec_disk64(void) {
     }
 }
 
+#ifndef APEX_BUILD_ID
+#define APEX_BUILD_ID "unknown"
+#endif
+
+static BOOLEAN is_qual_upper_char64(char c) {
+    return ((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-') ? TRUE : FALSE;
+}
+
+/* Strictly allow flat uppercase 8.3 .EXE paths directly inside \QUAL\ (no traversal or subdirs). */
+static BOOLEAN is_valid_qual_pe_path64(PCSTR p) {
+    static const char prefix[] = "\\QUAL\\";
+    if (!p) return FALSE;
+    for (SIZE_T i = 0; i < 6U; ++i) {
+        if (p[i] != prefix[i]) return FALSE;
+    }
+    SIZE_T idx = 6U;
+    SIZE_T stem_len = 0U;
+    while (p[idx] && p[idx] != '.') {
+        if (!is_qual_upper_char64(p[idx]) || stem_len >= 8U) return FALSE;
+        stem_len++;
+        idx++;
+    }
+    if (stem_len == 0U || p[idx] != '.') return FALSE;
+    if (p[idx + 1U] != 'E' || p[idx + 2U] != 'X' || p[idx + 3U] != 'E' || p[idx + 4U] != '\0') {
+        return FALSE;
+    }
+    return TRUE;
+}
+
 static void run_prompt64(void) {
     char line[64];
     Hal64Puts("\n[PHASE 8 AMD64 GRAPHICAL SERVER READY] Type 'cmd', 'guiapp', 'gui', or 'help'.\n");
@@ -1943,6 +1981,31 @@ static void run_prompt64(void) {
             NTSTATUS exit_st = STATUS_UNSUCCESSFUL;
             Ps64RunNativePeImage(g_NativePe64Image, sizeof(g_NativePe64Image), "native_hello64.exe", &exit_st);
             Hal64Puts("[PS64] ExitStatus="); Hal64PrintHex((uint64_t)(uint32_t)exit_st); Hal64Puts("\n");
+        } else if (line[0] == 'r' && line[1] == 'u' && line[2] == 'n' &&
+                   line[3] == '-' && line[4] == 'p' && line[5] == 'e' &&
+                   (line[6] == '\0' || line[6] == ' ')) {
+            PCSTR arg = (line[6] == ' ') ? &line[7] : "";
+            if (g_BootMode64 != APEX_BOOT_DIAG) {
+                Hal64Puts("[QUAL64] REJECT reason=not_diag_mode path=");
+                Hal64Puts(arg);
+                Hal64Puts(" load_status=0x00000000C0000022 exit_status=0x00000000C0000022 entered=0\n");
+            } else if (!is_valid_qual_pe_path64(arg)) {
+                Hal64Puts("[QUAL64] REJECT reason=invalid_path path=");
+                Hal64Puts(arg);
+                Hal64Puts(" load_status=0x00000000C000000D exit_status=0x00000000C000000D entered=0\n");
+            } else {
+                NTSTATUS exit_st = STATUS_UNSUCCESSFUL;
+                NTSTATUS load_st = launch_disk_pe64_ex(arg, &exit_st);
+                int entered = NT_SUCCESS(load_st) ? 1 : 0;
+                Hal64Puts("[QUAL64] path=");
+                Hal64Puts(arg);
+                Hal64Puts(" load_status=");
+                Hal64PrintHex((uint64_t)(uint32_t)load_st);
+                Hal64Puts(" exit_status=");
+                Hal64PrintHex((uint64_t)(uint32_t)exit_st);
+                Hal64Puts(" entered=");
+                Hal64Puts(entered ? "1\n" : "0\n");
+            }
         } else if (str_eq(line, "ci-exit")) {
             if (g_BootAllTestsPass64) {
                 Hal64Puts("[CI64] Guest completion signal: PASS (isa-debug-exit=33)\n");
@@ -1982,6 +2045,7 @@ void KiSystemStartup64(uint64_t multiboot_magic, uint64_t mbi_phys, uint64_t ker
     Hal64Puts(" cmdline=\"");
     Hal64Puts(g_BootCmdline64);
     Hal64Puts("\"\n");
+    Hal64Puts("[BOOT64] build_id=" APEX_BUILD_ID " version=" APEX_VERSION_STRING "\n");
     if (g_BootMode64 != APEX_BOOT_TEST) {
         Hal64Puts("[RELEASE64] BOOT_MODE=");
         Hal64Puts(boot_mode_name64(g_BootMode64));

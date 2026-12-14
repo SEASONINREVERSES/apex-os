@@ -1,0 +1,202 @@
+name: Apex OS M45 Chunk 2 (WO3 + WO4)
+
+on:
+  push:
+    branches: [ m45-chunk2-hardening ]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  build-wo4-fixtures:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install MinGW-w64 x86_64 cross-compiler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-mingw-w64-x86-64 binutils-mingw-w64-x86-64
+
+      - name: Build independent WO 4 external AMD64 PE fixtures
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/wo4-fixtures
+          python3 -B tools/m45_wo4/build_wo4_fixtures.py --out-dir /tmp/wo4-fixtures
+          dpkg-query -W -f='${Package}=${Version}\n' gcc-mingw-w64-x86-64 binutils-mingw-w64-x86-64 mingw-w64-x86-64-dev > /tmp/wo4-fixtures/mingw_packages.txt
+          cat /tmp/wo4-fixtures/mingw_packages.txt
+
+      - name: Upload built WO 4 fixtures
+        uses: actions/upload-artifact@v4
+        with:
+          name: m45-wo4-fixtures-${{ github.sha }}
+          retention-days: 30
+          if-no-files-found: error
+          path: /tmp/wo4-fixtures/
+
+  wo4-windows-ref:
+    needs: build-wo4-fixtures
+    runs-on: windows-latest
+    steps:
+      - name: Download exact built WO 4 fixtures
+        uses: actions/download-artifact@v4
+        with:
+          name: m45-wo4-fixtures-${{ github.sha }}
+          path: wo4-fixtures
+
+      - name: Run exact S2POS.EXE bytes on Windows reference runner
+        shell: pwsh
+        run: |
+          $exe = Resolve-Path "wo4-fixtures\S2POS.EXE"
+          $sha = (Get-FileHash -Algorithm SHA256 -Path $exe).Hash.ToLowerInvariant()
+          $manifest = Get-Content "wo4-fixtures\wo4_fixtures_manifest.json" -Raw | ConvertFrom-Json
+          $expectedSha = $manifest.fixtures.'S2POS.EXE'.sha256
+          if ($sha -ne $expectedSha) {
+            throw "SHA-256 mismatch: got $sha expected $expectedSha"
+          }
+          $stdoutFile = "wo4-fixtures\windows_s2pos_stdout.txt"
+          $stderrFile = "wo4-fixtures\windows_s2pos_stderr.txt"
+          $proc = Start-Process -FilePath $exe -NoNewWindow -Wait -PassThru -RedirectStandardOutput $stdoutFile -RedirectStandardError $stderrFile
+          $stdout = Get-Content -Path $stdoutFile -Raw
+          $stderr = if (Test-Path $stderrFile) { Get-Content -Path $stderrFile -Raw } else { "" }
+          $osVer = [System.Environment]::OSVersion.VersionString
+          $res = [ordered]@{
+            runner_os = $env:RUNNER_OS
+            image_os = $env:ImageOS
+            image_version = $env:ImageVersion
+            os_version = $osVer
+            s2pos_bytes = (Get-Item $exe).Length
+            s2pos_sha256 = $sha
+            matches_manifest = ($sha -eq $expectedSha)
+            exit_code = $proc.ExitCode
+            stdout = $stdout
+            stderr = $stderr
+            passed = ($sha -eq $expectedSha -and $proc.ExitCode -eq 37 -and $stdout.Trim() -eq "[WO4_S2POS_STDOUT] apex-m45-step2-ok")
+          }
+          $res | ConvertTo-Json -Depth 5 | Set-Content -Path "wo4-fixtures\windows_ref_report.json" -Encoding UTF8
+          Get-Content "wo4-fixtures\windows_ref_report.json"
+          if (-not $res.passed) {
+            throw "Windows reference execution failed"
+          }
+
+      - name: Upload Windows reference report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: m45-wo4-windows-ref-${{ github.sha }}
+          retention-days: 30
+          path: |
+            wo4-fixtures/windows_ref_report.json
+            wo4-fixtures/windows_s2pos_stdout.txt
+            wo4-fixtures/windows_s2pos_stderr.txt
+
+  wo3-and-wo4-apex:
+    needs: build-wo4-fixtures
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository (full history for WO 3 baseline commit check)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install cross-build, FAT32, and QEMU dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-multilib gcc-mingw-w64-x86-64 binutils-mingw-w64-x86-64 nasm mtools grub-pc-bin xorriso qemu-system-x86 python3 python3-pil fonts-dejavu-core dosfstools bison flex gawk pkg-config gnupg curl xz-utils
+
+      - name: Fetch pinned upstream M16 and M27 inputs
+        run: |
+          set -euo pipefail
+          bash tools/fetch_m16_xxd.sh
+          bash tools/fetch_m27_utils.sh
+
+      - name: Verify M31 reuse controls and WO 3 parallel build integrity
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/m45-out
+          python3 -B tools/verify_m31_reuse_controls.py
+          bash tools/m45_wo3/verify_wo3_parallel.sh /tmp/m45-out/wo3
+
+      - name: Cache verified upstream GNU GRUB 2.14 tarball and i386-pc prefix
+        uses: actions/cache@v4
+        with:
+          path: |
+            third_party/grub-2.14-dist
+            third_party/grub-2.14-prefix
+          key: ${{ runner.os }}-grub-2.14-bc8d3c73535b-i386-pc-ttext-v2
+
+      - name: Prepare GRUB 2.14 stages and build candidate release bundle
+        run: |
+          set -euo pipefail
+          bash tools/fetch_m44_grub.sh \
+            --prefix "$PWD/third_party/grub-2.14-prefix" \
+            --cache-dir "$PWD/third_party/grub-2.14-dist"
+          bash tools/build_m44_grub_stages.sh \
+            --prefix "$PWD/third_party/grub-2.14-prefix" \
+            --out-dir build/amd64
+          export PATH="$PWD/third_party/grub-2.14-prefix/bin:$PATH"
+          VER="$(tr -d '[:space:]' < VERSION)"
+          OUT_DIR="build/amd64/release-v${VER}"
+          python3 -B tools/build_release_bundle.py --repo-root . --build-dir build/amd64 --out-dir "${OUT_DIR}"
+          (cd "${OUT_DIR}" && sha256sum -c "apex-os-v${VER}-SHA256SUMS.txt")
+          python3 -B tools/verify_m43_release_audit.py \
+            --repo-root . \
+            --expected-version "${VER}" \
+            --require-elf \
+            --elf build/amd64/apex_krnl64.elf \
+            --release-notes "docs/RELEASE_NOTES_v${VER}.md" \
+            --checksums "${OUT_DIR}/apex-os-v${VER}-SHA256SUMS.txt"
+          cp "${OUT_DIR}/apex-os-v${VER}-SHA256SUMS.txt" /tmp/m45-out/
+          qemu-system-x86_64 --version | head -n 1 > /tmp/m45-out/host_versions.txt
+          make --version | head -n 1 >> /tmp/m45-out/host_versions.txt
+          gcc --version | head -n 1 >> /tmp/m45-out/host_versions.txt
+          x86_64-w64-mingw32-gcc --version | head -n 1 >> /tmp/m45-out/host_versions.txt
+          fsck.fat --version >> /tmp/m45-out/host_versions.txt || true
+          cat /tmp/m45-out/host_versions.txt
+
+      - name: Run M30 4-boot exact-media qualification
+        run: |
+          set -euo pipefail
+          VER="$(tr -d '[:space:]' < VERSION)"
+          OUT_DIR="build/amd64/release-v${VER}"
+          python3 -B tools/run_m30_qualification.py \
+            --bundle-tar "${OUT_DIR}/apex-os-v${VER}-amd64.tar.gz" \
+            --bundle-zip "${OUT_DIR}/apex-os-v${VER}-amd64.zip" \
+            --out-dir /tmp/m45-out/m30-qual \
+            --timeout 120
+          bash tools/verify_qemu_log.sh --m30 \
+            /tmp/m45-out/m30-qual/qemu_m30_boot1_release.log \
+            /tmp/m45-out/m30-qual/qemu_m30_boot2_reopen.log \
+            /tmp/m45-out/m30-qual/qemu_m30_boot3_missing.log \
+            /tmp/m45-out/m30-qual/qemu_m30_boot4_diag.log
+
+      - name: Download exact built WO 4 fixtures
+        uses: actions/download-artifact@v4
+        with:
+          name: m45-wo4-fixtures-${{ github.sha }}
+          path: /tmp/wo4-fixtures
+
+      - name: Run strict Option A WO 4 qualification on Apex QEMU
+        run: |
+          set -euo pipefail
+          VER="$(tr -d '[:space:]' < VERSION)"
+          OUT_DIR="build/amd64/release-v${VER}"
+          python3 -B tools/m45_wo4/run_wo4_option_a.py \
+            --iso "${OUT_DIR}/apex-os-v${VER}-amd64.iso" \
+            --disk-template "${OUT_DIR}/apex-os-v${VER}-disk-template.img" \
+            --kernel-elf build/amd64/apex_krnl64.elf \
+            --fixtures-dir /tmp/wo4-fixtures \
+            --expected-build-id "git-${GITHUB_SHA}" \
+            --out-dir /tmp/m45-out/wo4-pre-wo5 \
+            --label pre_wo5 \
+            --timeout 120
+
+      - name: Upload M45 Chunk 2 logs and reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: m45-wo3-wo4-pre-wo5-${{ github.sha }}
+          retention-days: 30
+          path: /tmp/m45-out/
