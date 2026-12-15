@@ -1,0 +1,160 @@
+name: Apex OS M45 WO8 Windows PE Qt Qualification
+
+on:
+  workflow_dispatch:
+    inputs:
+      expected_version:
+        description: "Expected Apex OS VERSION file value"
+        required: true
+        default: "0.4.5"
+        type: string
+  push:
+    branches:
+      - m45-chunk2-hardening
+    paths:
+      - "tools/m45_wo8/**"
+      - "docs/WO8_PE_QT_QUALIFICATION_CONTRACT.md"
+      - ".github/workflows/m45-wo8-qt-qual.yml"
+
+permissions:
+  contents: read
+  packages: read
+
+env:
+  BUILD_CONTAINER: ghcr.io/seasoninreverses/apex-os-build@sha256:b725d44aa8be14a2413cf87c458ecbd2fcff080c9c7c076d110a24d703eab596
+
+jobs:
+  wo8-windows-reference:
+    name: WO8 Job 1 — Pinned Windows x64/MinGW-w64 PE Qt Reference
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup MSYS2 MINGW64 + upstream Qt 5 Base
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: false
+          install: >-
+            mingw-w64-x86_64-gcc
+            mingw-w64-x86_64-pkg-config
+            mingw-w64-x86_64-qt5-base
+
+      - name: Build & run pinned WO8QT.EXE Windows reference
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          python tools/m45_wo8/run_wo8_windows_ref.py `
+            --src tools/m45_wo8/wo8_qt_ref.cpp `
+            --mingw-root C:\msys64\mingw64 `
+            --out-dir build/wo8-win-ref
+
+      - name: Upload Windows reference bundle & proof artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: wo8-windows-reference-bundle
+          if-no-files-found: error
+          path: |
+            build/wo8-win-ref/wo8_windows_ref_report.json
+            build/wo8-win-ref/wo8_win_before.png
+            build/wo8-win-ref/wo8_win_after.png
+            build/wo8-win-ref/wo8_win_app.log
+            build/wo8-win-ref/wo8_qt_plugins.log
+            build/wo8-win-ref/bundle/**
+
+  wo8-apex-probe-and-gap-audit:
+    name: WO8 Job 2 — PE Closure Gap Audit & Live Apex OS Probe
+    needs: wo8-windows-reference
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Download exact Windows reference bundle from Job 1
+        uses: actions/download-artifact@v4
+        with:
+          name: wo8-windows-reference-bundle
+          path: build/wo8-win-ref
+
+      - name: Login to GHCR and pull digest-pinned WO7 build container
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build immutable Apex OS RC bundle in digest-pinned container (--network=none)
+        env:
+          VER: ${{ inputs.expected_version || '0.4.5' }}
+        run: |
+          set -euo pipefail
+          docker pull "${BUILD_CONTAINER}"
+          mkdir -p build/wo8-rc
+          SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          GIT_SHA="$(git rev-parse HEAD)"
+          docker run --rm --network=none \
+            -e SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH}" \
+            -e APEX_GIT_SHA="${GIT_SHA}" \
+            -v "$PWD:/workspace" \
+            -w /workspace \
+            "${BUILD_CONTAINER}" \
+            bash -euo pipefail -c '
+              make ARCH=amd64 RELEASE=1
+              python3 -B tools/build_release_bundle.py \
+                --version "'"${VER}"'" \
+                --out-dir "build/wo8-rc/release-v'"${VER}"'" \
+                --manifest tools/release_payload_manifest.json
+            '
+          (cd "build/wo8-rc/release-v${VER}" && sha256sum -c "apex-os-v${VER}-SHA256SUMS.txt")
+
+      - name: Install host QEMU & FAT32 tools (qualification runtime only)
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 mtools dosfstools python3
+
+      - name: Run PE32+ Qt closure & Apex OS gap audit
+        env:
+          VER: ${{ inputs.expected_version || '0.4.5' }}
+        run: |
+          set -euo pipefail
+          python3 -B tools/m45_wo8/audit_qt_pe_closure.py --self-test
+          python3 -B tools/m45_wo8/audit_qt_pe_closure.py \
+            --bundle-dir build/wo8-win-ref/bundle \
+            --disk-template "build/wo8-rc/release-v${VER}/apex-os-v${VER}-disk-template.img" \
+            --out-report build/wo8-apex/wo8_pe_closure_audit.json
+
+      - name: Run live Apex OS QEMU probe on exact pinned WO8QT.EXE (\QUAL\ staging only)
+        env:
+          VER: ${{ inputs.expected_version || '0.4.5' }}
+        run: |
+          set -euo pipefail
+          EXE_SHA="$(python3 -c 'import json; print(json.load(open("build/wo8-win-ref/wo8_windows_ref_report.json"))["fixture"]["sha256"])')"
+          python3 -B tools/m45_wo8/run_wo8_apex_probe.py --self-test
+          python3 -B tools/m45_wo8/run_wo8_apex_probe.py \
+            --iso "build/wo8-rc/release-v${VER}/apex-os-v${VER}-amd64.iso" \
+            --disk-template "build/wo8-rc/release-v${VER}/apex-os-v${VER}-disk-template.img" \
+            --wo8-exe build/wo8-win-ref/bundle/WO8QT.EXE \
+            --expected-exe-sha256 "${EXE_SHA}" \
+            --out-dir build/wo8-apex \
+            --timeout 120
+          (cd "build/wo8-rc/release-v${VER}" && sha256sum -c "apex-os-v${VER}-SHA256SUMS.txt")
+
+      - name: Upload WO8 qualification reports & logs
+        uses: actions/upload-artifact@v4
+        with:
+          name: wo8-apex-qualification-report
+          if-no-files-found: error
+          path: |
+            build/wo8-win-ref/wo8_windows_ref_report.json
+            build/wo8-win-ref/wo8_win_before.png
+            build/wo8-win-ref/wo8_win_after.png
+            build/wo8-apex/wo8_pe_closure_audit.json
+            build/wo8-apex/wo8_apex_probe_report.json
+            build/wo8-apex/qemu_wo8_probe.log
+            build/wo8-apex/*.ppm
