@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""
+r"""
 Apex OS M45 WO 8 — Live Apex OS QEMU Probe for Pinned Windows PE Qt Fixture.
 
 Strictly honors the WO 8 contract:
   - Consumes the exact immutable RC ISO + disk template (SHA-256 verified pre/post).
   - Stages ONLY \QUAL\WO8QT.EXE on a disposable copy of the disk template
-    (all 14 \APEX\ files untouched, verified via mdir + fsck.fat -n).
+    (all 14 \APEX\ files untouched, verified via mdir/SHA-256 + fsck.fat -n).
   - Runs `run-pe \QUAL\WO8QT.EXE` in Apex OS (QEMU), captures exact [QUAL64] and
     [QUAL64_STATS] telemetry, classifies failure explicitly in Sol's 4-stage taxonomy
     (loader | plugin | rendering | input), verifies zero kernel pool/PFN/handle leaks,
@@ -23,7 +23,6 @@ import re
 import shutil
 import subprocess
 import sys
-import tempfile
 import time
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -89,14 +88,14 @@ def stage_wo8_qual_disk(disk_template: Path, out_disk: Path, exe_path: Path) -> 
     shutil.copy2(disk_template, out_disk)
     img_spec = f"{out_disk}@@{PART_OFFSET}"
 
-    apex_before = wo6.list_fat32_dir(out_disk, "/APEX")
-    wo6.run_mtools(["mmd", "-D", "o", "-i", img_spec, "::/QUAL"])
-    wo6.run_mtools(["mcopy", "-o", "-i", img_spec, str(exe_path), "::/QUAL/WO8QT.EXE"])
+    apex_before = wo6.hash_apex_dir(out_disk)
+    subprocess.run(["mmd", "-D", "o", "-i", img_spec, "::/QUAL"], check=True, capture_output=True, text=True)
+    subprocess.run(["mcopy", "-o", "-i", img_spec, str(exe_path), "::/QUAL/WO8QT.EXE"], check=True, capture_output=True, text=True)
 
-    apex_after = wo6.list_fat32_dir(out_disk, "/APEX")
+    apex_after = wo6.hash_apex_dir(out_disk)
     if apex_before != apex_after:
         raise AssertionError(f"Option A staging violated \\APEX\\ immutability: {apex_before} != {apex_after}")
-    wo6.check_fat32_clean(out_disk)
+    fsck_pre = wo6.run_fsck_fat(out_disk)
     return {
         "staging_dir": "\\QUAL\\",
         "staged_file": "WO8QT.EXE",
@@ -105,6 +104,7 @@ def stage_wo8_qual_disk(disk_template: Path, out_disk: Path, exe_path: Path) -> 
         "apex_dir_count": len(apex_after),
         "apex_dir_untouched": True,
         "fsck_fat_pre_clean": True,
+        "fsck_fat_pre_summary": fsck_pre,
     }
 
 
@@ -272,12 +272,13 @@ def main() -> int:
     tmpl_sha_after = sha256_file(disk_tmpl)
     if iso_sha_after != iso_sha_before or tmpl_sha_after != tmpl_sha_before:
         raise AssertionError("Immutable RC bundle modified during WO 8 probe!")
-    wo6.check_fat32_clean(scratch_disk)
+    fsck_post = wo6.run_fsck_fat(scratch_disk)
 
     report["rc_bundle_inputs"]["iso_sha256_after"] = iso_sha_after  # type: ignore[index]
     report["rc_bundle_inputs"]["disk_template_sha256_after"] = tmpl_sha_after  # type: ignore[index]
     report["rc_bundle_inputs"]["immutable_bundle_verified"] = True  # type: ignore[index]
     report["option_a_staging"]["fsck_fat_post_clean"] = True  # type: ignore[index]
+    report["option_a_staging"]["fsck_fat_post_summary"] = fsck_post  # type: ignore[index]
     report["qemu_exit_code"] = rc
 
     out_report = out_dir / "wo8_apex_probe_report.json"
