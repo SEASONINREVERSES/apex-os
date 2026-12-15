@@ -100,8 +100,10 @@ def resolve_mingw_dll_closure(exe_path: Path, mingw_bin: Path, extra_roots: list
 
 
 def configure_win32_ctypes() -> tuple[ctypes.WinDLL, ctypes.WinDLL, ctypes.WinDLL, ctypes.WinDLL]:
-    kernel32, psapi, _, _ = configure_win32_ctypes()
-    _, _, user32, gdi32 = configure_win32_ctypes()
+    kernel32 = ctypes.windll.kernel32
+    psapi = ctypes.windll.psapi
+    user32 = ctypes.windll.user32
+    gdi32 = ctypes.windll.gdi32
 
     kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
     kernel32.OpenProcess.restype = wintypes.HANDLE
@@ -144,8 +146,7 @@ def configure_win32_ctypes() -> tuple[ctypes.WinDLL, ctypes.WinDLL, ctypes.WinDL
 
 def capture_window_rgb(hwnd: int) -> tuple[int, int, bytes]:
     """Capture a Win32 window's RGB pixels via PrintWindow + GetDIBits."""
-    user32 = ctypes.windll.user32
-    gdi32 = ctypes.windll.gdi32
+    _, _, user32, gdi32 = configure_win32_ctypes()
 
     class RECT(ctypes.Structure):
         _fields_ = [("left", wintypes.LONG), ("top", wintypes.LONG),
@@ -219,8 +220,7 @@ def capture_window_rgb(hwnd: int) -> tuple[int, int, bytes]:
 
 def enum_process_modules(pid: int) -> list[str]:
     """Return list of loaded module file paths in a live Windows process."""
-    kernel32 = ctypes.windll.kernel32
-    psapi = ctypes.windll.psapi
+    kernel32, psapi, _, _ = configure_win32_ctypes()
 
     PROCESS_QUERY_INFORMATION = 0x0400
     PROCESS_VM_READ = 0x0010
