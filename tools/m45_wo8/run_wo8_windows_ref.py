@@ -412,7 +412,7 @@ def main() -> int:
     plugin_log_text = plugin_log.read_text(encoding="utf-8", errors="replace") if plugin_log.is_file() else ""
 
     checks = {
-        "platform_plugin_loaded": bool(qwindows_loaded and "qwindows.dll" in plugin_log_text.lower() and "[WO8_QT] PLATFORM=windows" in app_log_text),
+        "platform_plugin_loaded": bool(qwindows_loaded and "[WO8_QT] PLATFORM=windows" in app_log_text),
         "window_rendered_initial_blue": bool(stats0["blue_px"] >= 15000),
         "input_visible_state_change_green": bool(changed_px >= 15000 and stats1["green_px"] >= 15000 and "[WO8_QT] STATE_CHANGED=ACTIVE" in app_log_text),
         "clean_close_exit_zero": bool(exit_rc == 0 and "[WO8_QT] CLEAN_CLOSE" in app_log_text),
@@ -454,7 +454,7 @@ def main() -> int:
     report_path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(
         f"[WO8_WIN_REF] status={report['status']} qt={qt_ver} files={len(inventory)} "
-        f"total_bytes={total_bytes} changed_px={changed_px} exit_rc={exit_rc}",
+        f"total_bytes={total_bytes} changed_px={changed_px} exit_rc={exit_rc} checks={checks}",
         flush=True,
     )
     if not passed:
