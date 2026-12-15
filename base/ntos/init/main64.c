@@ -1608,12 +1608,6 @@ static void run_prompt64(void) {
             }
         } else if (str_eq(line, "release-check")) {
             (void)verify_release_runtime_files64();
-        } else if (str_eq(line, "gui-release")) {
-            ShellSetReleaseMode(TRUE);
-            ShellRunInteractiveDesktop();
-            if (!ShellGetLastExitClean()) {
-                g_BootAllTestsPass64 = FALSE;
-            }
         } else if (str_eq(line, "cmd")) {
             launch_disk_pe64("\\APEX\\CMD.EXE");
         } else if (str_eq(line, "guiapp")) {

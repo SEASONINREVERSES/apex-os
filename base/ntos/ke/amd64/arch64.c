@@ -5348,6 +5348,10 @@ cleanup:
     ps64_reset_all_pipes();
     ps64_reset_all_sync_objs();
     Mm64DestroyAddressSpace(proc_cr3);
+    /* Ring 3 CPU exceptions enter via an IDT interrupt gate (IF=0) and unwind via
+     * KiReturnFromUserMode64 without IRETQ; explicitly re-enable hardware IRQs here
+     * so post-fault serial/PS2/PIT/desktop responsiveness is preserved in the same boot. */
+    __asm__ __volatile__ ("sti" ::: "memory");
     if (NT_SUCCESS(st) && out_exit) *out_exit = exit_st;
     return st;
 }
