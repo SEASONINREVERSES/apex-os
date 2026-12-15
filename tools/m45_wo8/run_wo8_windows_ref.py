@@ -223,6 +223,10 @@ def main() -> int:
 
     src_path = Path(args.src).resolve()
     mingw_root = Path(args.mingw_root).resolve()
+    if not (mingw_root / "bin" / "g++.exe").is_file():
+        found = shutil.which("qmake") or shutil.which("g++")
+        if found:
+            mingw_root = Path(found).resolve().parent.parent
     mingw_bin = mingw_root / "bin"
     out_dir = Path(args.out_dir).resolve()
     bundle_dir = out_dir / "bundle"
@@ -231,9 +235,14 @@ def main() -> int:
 
     gxx = mingw_bin / "g++.exe"
     pkg_config = mingw_bin / "pkg-config.exe"
-    qwindows_src = mingw_root / "share" / "qt5" / "plugins" / "platforms" / "qwindows.dll"
+    qmake = mingw_bin / "qmake.exe"
+    if qmake.is_file():
+        qt_plugins = Path(run_cmd([str(qmake), "-query", "QT_INSTALL_PLUGINS"]))
+        qwindows_src = qt_plugins / "platforms" / "qwindows.dll"
+    else:
+        qwindows_src = mingw_root / "share" / "qt5" / "plugins" / "platforms" / "qwindows.dll"
     if not qwindows_src.is_file():
-        raise FileNotFoundError(f"Expected upstream qwindows.dll at {qwindows_src}")
+        raise FileNotFoundError(f"Expected upstream qwindows.dll at {qwindows_src} (mingw_root={mingw_root})")
 
     env = os.environ.copy()
     env["PATH"] = f"{mingw_bin};{env.get('PATH', '')}"

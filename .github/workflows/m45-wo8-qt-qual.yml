@@ -43,13 +43,12 @@ jobs:
             mingw-w64-x86_64-qt5-base
 
       - name: Build & run pinned WO8QT.EXE Windows reference
-        shell: pwsh
+        shell: msys2 {0}
         run: |
-          $ErrorActionPreference = "Stop"
-          python tools/m45_wo8/run_wo8_windows_ref.py `
-            --src tools/m45_wo8/wo8_qt_ref.cpp `
-            --mingw-root C:\msys64\mingw64 `
-            --out-dir build/wo8-win-ref
+          set -euo pipefail
+          MINGW_WIN="$(cygpath -w /mingw64)"
+          echo "Resolved MINGW64 root: ${MINGW_WIN}"
+          python3 tools/m45_wo8/run_wo8_windows_ref.py             --src tools/m45_wo8/wo8_qt_ref.cpp             --mingw-root "${MINGW_WIN}"             --out-dir build/wo8-win-ref
 
       - name: Upload Windows reference bundle & proof artifacts
         uses: actions/upload-artifact@v4
