@@ -87,6 +87,19 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Cache verified upstream GNU GRUB 2.14 source tarball
+        uses: actions/cache@v4
+        with:
+          path: third_party/grub-2.14-dist
+          key: ${{ runner.os }}-grub-2.14-dist-bc8d3c73535b-v1
+
+      - name: Pre-fetch & verify declared upstream inputs outside offline build
+        run: |
+          set -euo pipefail
+          bash tools/fetch_m16_xxd.sh
+          bash tools/fetch_m27_utils.sh
+          bash tools/fetch_m44_grub.sh --verify-only --cache-dir "$PWD/third_party/grub-2.14-dist"
+
       - name: Build immutable Apex OS RC bundle in digest-pinned container (--network=none)
         env:
           VER: ${{ inputs.expected_version || '0.4.5' }}
@@ -95,19 +108,23 @@ jobs:
           docker pull "${BUILD_CONTAINER}"
           mkdir -p build/wo8-rc
           SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
-          GIT_SHA="$(git rev-parse HEAD)"
           docker run --rm --network=none \
             -e SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH}" \
-            -e APEX_GIT_SHA="${GIT_SHA}" \
+            -e TZ=UTC \
+            -e VER="${VER}" \
             -v "$PWD:/workspace" \
             -w /workspace \
             "${BUILD_CONTAINER}" \
             bash -euo pipefail -c '
-              make ARCH=amd64 RELEASE=1
+              bash tools/fetch_m44_grub.sh \
+                --prefix /workspace/third_party/grub-2.14-prefix \
+                --cache-dir /workspace/third_party/grub-2.14-dist
+              export PATH="/workspace/third_party/grub-2.14-prefix/bin:$PATH"
+              make ARCH=amd64 all
               python3 -B tools/build_release_bundle.py \
-                --version "'"${VER}"'" \
-                --out-dir "build/wo8-rc/release-v'"${VER}"'" \
-                --manifest tools/release_payload_manifest.json
+                --repo-root . \
+                --build-dir build/amd64 \
+                --out-dir "build/wo8-rc/release-v${VER}"
             '
           (cd "build/wo8-rc/release-v${VER}" && sha256sum -c "apex-os-v${VER}-SHA256SUMS.txt")
 
