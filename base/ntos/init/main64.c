@@ -114,6 +114,11 @@ static void parse_multiboot_cmdline64(uint64_t multiboot_magic, uint64_t mbi_phy
     }
     g_BootCmdline64[n] = '\0';
 
+    if (cmdline_has_token(g_BootCmdline64, "apex_virtio_gpu=fail")) {
+        VideoSetVirtioGpuMode(VIDEO_VIRTIO_FAIL);
+    } else if (cmdline_has_token(g_BootCmdline64, "apex_virtio_gpu=off")) {
+        VideoSetVirtioGpuMode(VIDEO_VIRTIO_OFF);
+    }
     if (cmdline_has_token(g_BootCmdline64, "apex_mode=release")) {
         g_BootMode64 = APEX_BOOT_RELEASE;
     } else if (cmdline_has_token(g_BootCmdline64, "apex_mode=diag")) {
@@ -2141,7 +2146,19 @@ void KiSystemStartup64(uint64_t multiboot_magic, uint64_t mbi_phys, uint64_t ker
 
     /* BGA 800x600x32 Video Miniport, PS/2 Input, win32k.sys & SCM on amd64 */
     if (NT_SUCCESS(VideoMiniportInitialize(800U, 600U))) {
-        Hal64Puts("[VIDEO64] BGA 800x600x32 linear framebuffer mapped at 0xFFFF900000000000.\n");
+        PVIDEO_MODE_INFO vm = VideoGetModeInfo();
+        if (vm && vm->Backend == VideoBackendVirtioGpu2d) {
+            uint8_t vb = 0, vd = 0, vf = 0;
+            VirtioGpuGetPciLocation(&vb, &vd, &vf);
+            Hal64Puts("[VIDEO64] backend=virtio-gpu-2d mode=800x600x32 pci=");
+            Hal64PrintDec(vb); Hal64PutChar(':'); Hal64PrintDec(vd); Hal64PutChar('.'); Hal64PrintDec(vf);
+            Hal64Puts(" resource_id=1 scanout=0\n");
+        } else {
+            Hal64Puts("[VIDEO64] backend=bga-lfb mode=800x600x32 lfb=0xFFFF900000000000 fallback_reason=");
+            Hal64Puts(VideoGetFallbackReason());
+            Hal64Puts("\n");
+            Hal64Puts("[VIDEO64] BGA 800x600x32 linear framebuffer mapped at 0xFFFF900000000000.\n");
+        }
     } else if (g_BootMode64 == APEX_BOOT_RELEASE) {
         Hal64Puts("[RELEASE64] VIDEO_FALLBACK=headless (boot with -vga std for desktop)\n");
     }

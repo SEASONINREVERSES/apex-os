@@ -30,6 +30,7 @@
 #define PCI_CONFIG_DATA          0x0CFCU
 
 static VIDEO_MODE_INFO g_VideoMode;
+static PCSTR           g_FallbackReason = "none";
 
 static inline void outw(uint16_t port, uint16_t val) {
     __asm__ __volatile__ ("outw %0, %1" : : "a"(val), "Nd"(port));
@@ -91,6 +92,19 @@ NTSTATUS VideoMiniportInitialize(ULONG width, ULONG height) {
     g_VideoMode.PhysBase       = 0;
     g_VideoMode.Framebuffer    = NULL;
     g_VideoMode.HardwareBacked = FALSE;
+    g_VideoMode.Backend        = VideoBackendNone;
+    g_FallbackReason           = "none";
+
+#ifdef __x86_64__
+    {
+        BOOLEAN virtio_failed = FALSE;
+        if (NT_SUCCESS(VirtioGpuInitialize(width, height, &g_VideoMode, &virtio_failed))) {
+            g_FallbackReason = "none";
+            return STATUS_SUCCESS;
+        }
+        g_FallbackReason = virtio_failed ? "init_failed" : "no_device";
+    }
+#endif
 
     uint16_t bga_id   = bga_read(VBE_DISPI_INDEX_ID);
     uint32_t lfb_phys = find_bga_lfb_phys();
@@ -122,6 +136,7 @@ NTSTATUS VideoMiniportInitialize(ULONG width, ULONG height) {
         g_VideoMode.PhysBase       = lfb_phys;
         g_VideoMode.Framebuffer    = (uint32_t *)(uintptr_t)VIDEO_FB_VA_BASE;
         g_VideoMode.HardwareBacked = TRUE;
+        g_VideoMode.Backend        = VideoBackendBga;
 
         PDRIVER_OBJECT drv = IoCreateDriver("bga_vbe.sys");
         if (drv) {
@@ -136,4 +151,20 @@ NTSTATUS VideoMiniportInitialize(ULONG width, ULONG height) {
 
 PVIDEO_MODE_INFO VideoGetModeInfo(void) {
     return &g_VideoMode;
+}
+
+PCSTR VideoGetFallbackReason(void) {
+    return g_FallbackReason;
+}
+
+void VideoPresentRect(LONG x, LONG y, LONG w, LONG h) {
+    if (g_VideoMode.Backend == VideoBackendVirtioGpu2d) {
+        VirtioGpuPresentRect(x, y, w, h);
+    }
+}
+
+void VideoPresentFull(void) {
+    if (g_VideoMode.Backend == VideoBackendVirtioGpu2d) {
+        VirtioGpuPresentRect(0, 0, (LONG)g_VideoMode.Width, (LONG)g_VideoMode.Height);
+    }
 }

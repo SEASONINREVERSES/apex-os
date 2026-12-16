@@ -1,0 +1,101 @@
+name: M46 Virtio-GPU 2D & BGA Fallback Qualification
+
+on:
+  push:
+    branches:
+      - m46-virtio-gpu-2d
+  workflow_dispatch:
+
+env:
+  BUILD_CONTAINER: ghcr.io/seasoninreverses/apex-os-build@sha256:b725d44aa8be14a2413cf87c458ecbd2fcff080c9c7c076d110a24d703eab596
+
+jobs:
+  m46-virtio-gpu-qual:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Login to GHCR and pull digest-pinned WO7 build container
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Cache verified upstream GNU GRUB 2.14 source tarball
+        uses: actions/cache@v4
+        with:
+          path: third_party/grub-2.14-dist
+          key: ${{ runner.os }}-grub-2.14-dist-bc8d3c73535b-v1
+
+      - name: Pre-fetch & verify declared upstream inputs
+        run: |
+          set -euo pipefail
+          bash tools/fetch_m16_xxd.sh
+          bash tools/fetch_m27_utils.sh
+          bash tools/fetch_m44_grub.sh --verify-only --cache-dir "$PWD/third_party/grub-2.14-dist"
+
+      - name: Build AMD64 bundle, host_m46test (ASan+UBSan), and WO6 fixtures in offline container
+        run: |
+          set -euo pipefail
+          docker pull "${BUILD_CONTAINER}"
+          VER="$(tr -d '[:space:]' < VERSION)"
+          SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          APEX_BUILD_ID="git-$(git rev-parse HEAD)"
+          mkdir -p build/m46-rc build/m46-wo6-fixtures
+          docker run --rm --network=none \
+            -e SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH}" \
+            -e APEX_BUILD_ID="${APEX_BUILD_ID}" \
+            -e TZ=UTC \
+            -e VER="${VER}" \
+            -v "$PWD:/workspace" \
+            -w /workspace \
+            "${BUILD_CONTAINER}" \
+            bash -euo pipefail -c '
+              make host-check
+              gcc -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer \
+                -Wall -Wextra -Werror -std=c11 -Ipublic/include -DAPEX_HOST_BUILD \
+                tools/host_m46test.c drivers/video/virtio_gpu.c drivers/bus/pci_bus.c \
+                -o build/host/host_m46test_asan
+              ./build/host/host_m46test_asan
+
+              bash tools/fetch_m44_grub.sh \
+                --prefix /workspace/third_party/grub-2.14-prefix \
+                --cache-dir /workspace/third_party/grub-2.14-dist
+              export PATH="/workspace/third_party/grub-2.14-prefix/bin:$PATH"
+              make -j4 ARCH=amd64 all
+              python3 -B tools/build_release_bundle.py \
+                --repo-root . \
+                --build-dir build/amd64 \
+                --out-dir "build/m46-rc/release-v${VER}"
+              python3 -B tools/m45_wo6/build_wo6_fixtures.py \
+                --out-dir build/m46-wo6-fixtures
+            '
+
+      - name: Install host QEMU & FAT32 tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 mtools dosfstools python3
+
+      - name: Run M46-T02..M46-T07 live QEMU QMP qualification
+        run: |
+          set -euo pipefail
+          VER="$(tr -d '[:space:]' < VERSION)"
+          python3 -B tools/m46_virtio_gpu/run_m46_qual.py \
+            --iso "build/m46-rc/release-v${VER}/apex-os-v${VER}-amd64.iso" \
+            --kernel build/amd64/apex_krnl64.elf \
+            --disk-template "build/m46-rc/release-v${VER}/apex-os-v${VER}-disk-template.img" \
+            --wo6-fixtures-dir build/m46-wo6-fixtures \
+            --out-dir build/m46-qual-out
+
+      - name: Upload M46 qualification artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: m46-virtio-gpu-qual-artifacts
+          path: build/m46-qual-out

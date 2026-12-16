@@ -48,19 +48,40 @@ typedef struct _MSG {
     ULONG Time;
 } MSG, *PMSG;
 
+typedef enum _VIDEO_BACKEND_TYPE {
+    VideoBackendNone        = 0,
+    VideoBackendBga         = 1,
+    VideoBackendVirtioGpu2d = 2
+} VIDEO_BACKEND_TYPE;
+
+#define VIDEO_VIRTIO_AUTO 0U
+#define VIDEO_VIRTIO_FAIL 1U
+#define VIDEO_VIRTIO_OFF  2U
+
 typedef struct _VIDEO_MODE_INFO {
-    ULONG     Width;
-    ULONG     Height;
-    ULONG     PitchBytes;
-    ULONG     Bpp;
-    ULONG     PhysBase;
-    uint32_t *Framebuffer;
-    BOOLEAN   HardwareBacked;
+    ULONG              Width;
+    ULONG              Height;
+    ULONG              PitchBytes;
+    ULONG              Bpp;
+    ULONG              PhysBase;
+    uint32_t          *Framebuffer;
+    BOOLEAN            HardwareBacked;
+    VIDEO_BACKEND_TYPE Backend;
 } VIDEO_MODE_INFO, *PVIDEO_MODE_INFO;
 
-/* BGA / VBE Video Miniport */
+/* Video Miniport (Virtio-GPU 2D with BGA / VBE fallback) */
 NTSTATUS         VideoMiniportInitialize(ULONG width, ULONG height);
 PVIDEO_MODE_INFO VideoGetModeInfo(void);
+void             VideoPresentRect(LONG x, LONG y, LONG w, LONG h);
+void             VideoPresentFull(void);
+void             VideoSetVirtioGpuMode(ULONG mode);
+ULONG            VideoGetVirtioGpuMode(void);
+PCSTR            VideoGetFallbackReason(void);
+NTSTATUS         VirtioGpuInitialize(ULONG width, ULONG height, PVIDEO_MODE_INFO out_mode, BOOLEAN *out_init_failed);
+void             VirtioGpuPresentRect(LONG x, LONG y, LONG w, LONG h);
+BOOLEAN          VirtioGpuIsActive(void);
+ULONG            VirtioGpuGetFlushCount(void);
+void             VirtioGpuGetPciLocation(uint8_t *out_bus, uint8_t *out_dev, uint8_t *out_func);
 
 /* PS/2 Keyboard & Mouse Input Driver */
 #define PS2_MOD_SHIFT  0x01U
