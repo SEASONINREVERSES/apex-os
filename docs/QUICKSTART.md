@@ -2,7 +2,7 @@
 
 This guide walks through downloading, verifying, booting, and using the published **[Apex OS `v0.4.5` (AMD64 Developer Preview)](https://github.com/SEASONINREVERSES/apex-os/releases/tag/v0.4.5)** VM release bundle.
 
-> **Scope note:** `v0.4.5` is a QEMU virtual machine developer preview — **not** a bare-metal PC OS. It has **no persistent user accounts or passwords**, **no live Internet networking** (QEMU RTL8139 networking is qualified only against an isolated peer in CI), **playback-only** Intel ICH AC'97 audio, and **no upstream Wine or Qt runtime**. Keep **ISO preview mode** (this bundle) separate from **disposable VM disk installation & ISO-detached `ext2` boot** (Section 7).
+> **Scope note:** `v0.4.5` is a QEMU virtual machine developer preview — **not** a bare-metal PC OS. It has **no persistent user accounts or passwords**, **no live Internet networking or Ring 3 Winsock TCP/DNS/DHCP** (QEMU RTL8139 is qualified only for isolated-peer UDP in CI), **playback-only** Intel ICH AC'97 audio, and **no upstream Wine or Qt runtime**. Keep **ISO preview mode** (this bundle) separate from **disposable VM disk installation & ISO-detached `ext2` boot** (Section 7).
 
 ## 1. Prerequisites
 
