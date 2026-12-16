@@ -131,12 +131,13 @@ typedef struct __attribute__((packed)) _VIRTIO_GPU_MEM_ENTRY {
     uint32_t padding;
 } VIRTIO_GPU_MEM_ENTRY;
 
-typedef struct __attribute__((packed)) _VIRTIO_GPU_ATTACH_BACKING_1 {
+#define VIRTIO_GPU_MAX_FB_CHUNKS 4U
+typedef struct __attribute__((packed)) _VIRTIO_GPU_ATTACH_BACKING_N {
     VIRTIO_GPU_CTRL_HDR  hdr;
     uint32_t             resource_id;
     uint32_t             nr_entries;
-    VIRTIO_GPU_MEM_ENTRY entry;
-} VIRTIO_GPU_ATTACH_BACKING_1;
+    VIRTIO_GPU_MEM_ENTRY entries[VIRTIO_GPU_MAX_FB_CHUNKS];
+} VIRTIO_GPU_ATTACH_BACKING_N;
 
 typedef struct __attribute__((packed)) _VIRTIO_GPU_SET_SCANOUT {
     VIRTIO_GPU_CTRL_HDR hdr;
@@ -184,7 +185,9 @@ typedef struct _VIRTIO_GPU_STATE {
     ULONG                         Width;
     ULONG                         Height;
     ULONG                         FbPages;
-    uint64_t                      FbPhys;
+    ULONG                         FbChunkCount;
+    uint64_t                      FbChunkPhys[VIRTIO_GPU_MAX_FB_CHUNKS];
+    ULONG                         FbChunkPages[VIRTIO_GPU_MAX_FB_CHUNKS];
     uint32_t                     *FbVa;
     volatile VIRTIO_PCI_COMMON_CFG *CommonCfg;
     SIZE_T                        CommonLen;
@@ -331,11 +334,15 @@ static void virtio_gpu_cleanup(void) {
         }
         g_VirtioGpu.FbVa = NULL;
     }
-    if (g_VirtioGpu.FbPhys != 0ULL && g_VirtioGpu.FbPages > 0U) {
-        Mm64FreeContiguousPhys(g_VirtioGpu.FbPhys, g_VirtioGpu.FbPages);
-        g_VirtioGpu.FbPhys  = 0ULL;
-        g_VirtioGpu.FbPages = 0U;
+    for (ULONG c = 0; c < g_VirtioGpu.FbChunkCount && c < VIRTIO_GPU_MAX_FB_CHUNKS; ++c) {
+        if (g_VirtioGpu.FbChunkPhys[c] != 0ULL && g_VirtioGpu.FbChunkPages[c] > 0U) {
+            Mm64FreeContiguousPhys(g_VirtioGpu.FbChunkPhys[c], g_VirtioGpu.FbChunkPages[c]);
+            g_VirtioGpu.FbChunkPhys[c]  = 0ULL;
+            g_VirtioGpu.FbChunkPages[c] = 0U;
+        }
     }
+    g_VirtioGpu.FbChunkCount = 0U;
+    g_VirtioGpu.FbPages      = 0U;
     if (g_VirtioGpu.DescPhys != 0ULL)  { Mm64FreeContiguousPhys(g_VirtioGpu.DescPhys, 1U);  g_VirtioGpu.DescPhys  = 0ULL; }
     if (g_VirtioGpu.AvailPhys != 0ULL) { Mm64FreeContiguousPhys(g_VirtioGpu.AvailPhys, 1U); g_VirtioGpu.AvailPhys = 0ULL; }
     if (g_VirtioGpu.UsedPhys != 0ULL)  { Mm64FreeContiguousPhys(g_VirtioGpu.UsedPhys, 1U);  g_VirtioGpu.UsedPhys  = 0ULL; }
@@ -546,41 +553,72 @@ NTSTATUS VirtioGpuInitialize(ULONG width, ULONG height, PVIDEO_MODE_INFO out_mod
         return STATUS_UNSUCCESSFUL;
     }
 
-    /* 3. Allocate backing RAM framebuffer and map at VIDEO_FB_VA_BASE */
+    /* 3. Allocate page-backed RAM framebuffer in <=256-page chunks and map at VIDEO_FB_VA_BASE */
     ULONG fb_bytes = width * height * 4U;
     ULONG fb_pages = (fb_bytes + PAGE_SIZE - 1U) >> PAGE_SHIFT;
-    g_VirtioGpu.FbPhys = Mm64AllocContiguousPhys(fb_pages, 0xFFFFFFFFULL, 0ULL);
-    if (g_VirtioGpu.FbPhys == 0ULL) {
+    ULONG rem_pages = fb_pages;
+    ULONG mapped_pages = 0U;
+    while (rem_pages > 0U && g_VirtioGpu.FbChunkCount < VIRTIO_GPU_MAX_FB_CHUNKS) {
+        ULONG chunk_pages = (rem_pages > 256U) ? 256U : rem_pages;
+        uint64_t cphys = Mm64AllocContiguousPhys(chunk_pages, 0xFFFFFFFFULL, 0ULL);
+        if (cphys == 0ULL) {
+            Hal64Puts("[VIRTIO_GPU] fail=alloc_fb_chunk\n");
+            for (ULONG q = 0; q < mapped_pages; ++q) {
+                Mm64UnmapPage(VIDEO_FB_VA_BASE + ((uint64_t)q << PAGE_SHIFT));
+            }
+            virtio_gpu_cleanup();
+            return STATUS_INSUFFICIENT_RESOURCES;
+        }
+        ULONG ci = g_VirtioGpu.FbChunkCount++;
+        g_VirtioGpu.FbChunkPhys[ci]  = cphys;
+        g_VirtioGpu.FbChunkPages[ci] = chunk_pages;
+        vgpu_zero(vgpu_phys_to_va(cphys), (SIZE_T)chunk_pages << PAGE_SHIFT);
+        for (ULONG p = 0; p < chunk_pages; ++p) {
+            NTSTATUS st = Mm64MapPage(VIDEO_FB_VA_BASE + ((uint64_t)(mapped_pages + p) << PAGE_SHIFT),
+                                      cphys + ((uint64_t)p << PAGE_SHIFT),
+                                      0x03ULL);
+            if (!NT_SUCCESS(st)) {
+                Hal64Puts("[VIRTIO_GPU] fail=map_fb_page\n");
+                for (ULONG q = 0; q < mapped_pages + p; ++q) {
+                    Mm64UnmapPage(VIDEO_FB_VA_BASE + ((uint64_t)q << PAGE_SHIFT));
+                }
+                virtio_gpu_cleanup();
+                return st;
+            }
+        }
+        mapped_pages += chunk_pages;
+        rem_pages -= chunk_pages;
+    }
+    if (rem_pages != 0U) {
+        Hal64Puts("[VIRTIO_GPU] fail=fb_too_many_chunks\n");
+        for (ULONG q = 0; q < mapped_pages; ++q) {
+            Mm64UnmapPage(VIDEO_FB_VA_BASE + ((uint64_t)q << PAGE_SHIFT));
+        }
         virtio_gpu_cleanup();
         return STATUS_INSUFFICIENT_RESOURCES;
     }
     g_VirtioGpu.FbPages = fb_pages;
-    vgpu_zero(vgpu_phys_to_va(g_VirtioGpu.FbPhys), (SIZE_T)fb_pages << PAGE_SHIFT);
+    g_VirtioGpu.FbVa    = (uint32_t *)(uintptr_t)VIDEO_FB_VA_BASE;
 
-    for (ULONG i = 0; i < fb_pages; ++i) {
-        NTSTATUS st = Mm64MapPage(VIDEO_FB_VA_BASE + ((uint64_t)i << PAGE_SHIFT),
-                                  g_VirtioGpu.FbPhys + ((uint64_t)i << PAGE_SHIFT),
-                                  0x03ULL);
-        if (!NT_SUCCESS(st)) {
-            for (ULONG q = 0; q < i; ++q) {
-                Mm64UnmapPage(VIDEO_FB_VA_BASE + ((uint64_t)q << PAGE_SHIFT));
-            }
-            virtio_gpu_cleanup();
-            return st;
-        }
-    }
-    g_VirtioGpu.FbVa = (uint32_t *)(uintptr_t)VIDEO_FB_VA_BASE;
-
-    /* 4. RESOURCE_ATTACH_BACKING */
-    VIRTIO_GPU_ATTACH_BACKING_1 attach_cmd;
+    /* 4. RESOURCE_ATTACH_BACKING (scatter-gather chunks) */
+    VIRTIO_GPU_ATTACH_BACKING_N attach_cmd;
     vgpu_zero(&attach_cmd, sizeof(attach_cmd));
-    attach_cmd.hdr.type     = VIRTIO_GPU_CMD_RESOURCE_ATTACH_BACKING;
-    attach_cmd.resource_id  = VIRTIO_GPU_RESOURCE_ID_PRIMARY;
-    attach_cmd.nr_entries   = 1U;
-    attach_cmd.entry.addr   = g_VirtioGpu.FbPhys;
-    attach_cmd.entry.length = (uint32_t)fb_bytes;
-    if (!virtio_gpu_submit_cmd(&attach_cmd, sizeof(attach_cmd), &ok_resp, sizeof(ok_resp)) ||
+    attach_cmd.hdr.type    = VIRTIO_GPU_CMD_RESOURCE_ATTACH_BACKING;
+    attach_cmd.resource_id = VIRTIO_GPU_RESOURCE_ID_PRIMARY;
+    attach_cmd.nr_entries  = (uint32_t)g_VirtioGpu.FbChunkCount;
+    ULONG rem_bytes = fb_bytes;
+    for (ULONG c = 0; c < g_VirtioGpu.FbChunkCount; ++c) {
+        ULONG cbytes = g_VirtioGpu.FbChunkPages[c] << PAGE_SHIFT;
+        if (cbytes > rem_bytes) cbytes = rem_bytes;
+        attach_cmd.entries[c].addr   = g_VirtioGpu.FbChunkPhys[c];
+        attach_cmd.entries[c].length = (uint32_t)cbytes;
+        rem_bytes -= cbytes;
+    }
+    uint32_t attach_len = (uint32_t)(sizeof(VIRTIO_GPU_CTRL_HDR) + 8U +
+                                     g_VirtioGpu.FbChunkCount * sizeof(VIRTIO_GPU_MEM_ENTRY));
+    if (!virtio_gpu_submit_cmd(&attach_cmd, attach_len, &ok_resp, sizeof(ok_resp)) ||
         ok_resp.type != VIRTIO_GPU_RESP_OK_NODATA) {
+        Hal64Puts("[VIRTIO_GPU] fail=attach_backing\n");
         virtio_gpu_cleanup();
         return STATUS_UNSUCCESSFUL;
     }
@@ -614,7 +652,7 @@ NTSTATUS VirtioGpuInitialize(ULONG width, ULONG height, PVIDEO_MODE_INFO out_mod
         out_mode->Height         = height;
         out_mode->Bpp            = 32U;
         out_mode->PitchBytes     = width * 4U;
-        out_mode->PhysBase       = (ULONG)(g_VirtioGpu.FbPhys & 0xFFFFFFFFULL);
+        out_mode->PhysBase       = (ULONG)(g_VirtioGpu.FbChunkPhys[0] & 0xFFFFFFFFULL);
         out_mode->Framebuffer    = g_VirtioGpu.FbVa;
         out_mode->HardwareBacked = TRUE;
         out_mode->Backend        = VideoBackendVirtioGpu2d;

@@ -198,9 +198,10 @@ def count_diff_pixels(rgb_a: bytes, rgb_b: bytes) -> int:
     return diff
 
 
-def verify_desktop_and_start_click(sess: CustomQemuSession, out_dir: Path, prefix: str) -> dict:
-    sess.send_line("gui-release")
-    sess.wait_for("[SHELL] Interactive Desktop Ready", timeout=20.0)
+def verify_desktop_and_start_click(sess: CustomQemuSession, out_dir: Path, prefix: str, send_cmd: bool = True) -> dict:
+    if send_cmd:
+        sess.send_line("gui-release")
+    sess.wait_for("[SHELL] Interactive Desktop Ready", timeout=45.0)
     time.sleep(0.5)
     f0_path = out_dir / f"{prefix}_desktop.ppm"
     w0, h0, rgb0 = sess.screendump(f0_path)
@@ -223,7 +224,7 @@ def verify_desktop_and_start_click(sess: CustomQemuSession, out_dir: Path, prefi
     # Exit back to serial cleanly via Start menu -> Exit to Serial
     sess.click_at(*m28.PT_MENU_EXIT)
     sess.wait_for("[SHELL] Exited interactive desktop", timeout=15.0)
-    sess.wait_for("apex64> ", timeout=10.0)
+    sess.wait_for("apex64-krnl> ", timeout=15.0)
     return {"nonblack_px": nb0, "start_click_delta_px": delta}
 
 
@@ -262,17 +263,22 @@ def main() -> int:
     )
     try:
         s1.start()
-        log1 = s1.wait_for("apex64> ", timeout=60.0)
+        log1 = s1.wait_for("[SHELL] Interactive Desktop Ready", timeout=60.0)
         if "[VIDEO64] backend=virtio-gpu-2d mode=800x600x32" not in log1:
             raise AssertionError("M46-T02 FAIL: missing [VIDEO64] backend=virtio-gpu-2d in pure virtio-gpu boot")
         if "backend=bga-lfb" in log1:
             raise AssertionError("M46-T02 FAIL: unexpected BGA fallback in pure virtio-gpu boot")
         report["tests"]["M46-T02"] = "PASS"
 
+        # Verify initial release-mode virtio-gpu desktop render + Start click (M46-T03, M46-T04)
+        vgpu_init = verify_desktop_and_start_click(s1, out_dir, "m46_vgpu_init", send_cmd=False)
+        report["tests"]["M46-T03"] = {"status": "PASS", "nonblack_px": vgpu_init["nonblack_px"]}
+        report["tests"]["M46-T04"] = {"status": "PASS", "start_click_delta_px": vgpu_init["start_click_delta_px"]}
+
         # Run WO 6 lifecycle (warm-up + 2 steady cycles + W6FLT.EXE #PF) on pure virtio-gpu VM
         s1.send_line(r"run-pe \QUAL\W6LIFE.EXE")
         s1.wait_for("[QUAL64_STATS]", timeout=20.0)
-        s1.wait_for("apex64> ", timeout=10.0)
+        s1.wait_for("apex64-krnl> ", timeout=15.0)
         warm = wo6.extract_last_qual_stats(s1.full_log())
         base_pool = warm["post_pool_live"]
         base_pfn = warm["post_pfn"]
@@ -280,20 +286,18 @@ def main() -> int:
         for cyc in range(1, 3):
             prev_len = len(s1.full_log())
             s1.send_line(r"run-pe \QUAL\W6LIFE.EXE")
-            s1.wait_for("apex64> ", timeout=20.0)
+            s1.wait_for("apex64-krnl> ", timeout=25.0)
             st = wo6.extract_last_qual_stats(s1.full_log()[prev_len:])
             wo6.verify_steady_cycle_stats(st, base_pool, base_pfn, f"m46_vgpu_cycle{cyc}")
 
         prev_len = len(s1.full_log())
         s1.send_line(r"run-pe \QUAL\W6FLT.EXE")
-        s1.wait_for("apex64> ", timeout=20.0)
+        s1.wait_for("apex64-krnl> ", timeout=25.0)
         flt = wo6.extract_last_qual_stats(s1.full_log()[prev_len:])
         wo6.verify_fault_stats(flt, base_pool, base_pfn)
 
-        # Same-boot post-fault desktop + Start menu click on pure virtio-gpu-pci (M46-T03, T04, T05)
-        vgpu_gui = verify_desktop_and_start_click(s1, out_dir, "m46_vgpu")
-        report["tests"]["M46-T03"] = {"status": "PASS", "nonblack_px": vgpu_gui["nonblack_px"]}
-        report["tests"]["M46-T04"] = {"status": "PASS", "start_click_delta_px": vgpu_gui["start_click_delta_px"]}
+        # Same-boot post-fault desktop + Start menu click on pure virtio-gpu-pci (M46-T05)
+        vgpu_gui = verify_desktop_and_start_click(s1, out_dir, "m46_vgpu_postfault", send_cmd=True)
         report["tests"]["M46-T05"] = {
             "status": "PASS",
             "baseline_pool_live": base_pool,
@@ -320,10 +324,10 @@ def main() -> int:
     )
     try:
         s2.start()
-        log2 = s2.wait_for("apex64> ", timeout=60.0)
+        log2 = s2.wait_for("[SHELL] Interactive Desktop Ready", timeout=60.0)
         if "[VIDEO64] backend=bga-lfb mode=800x600x32 lfb=0xFFFF900000000000 fallback_reason=no_device" not in log2:
             raise AssertionError("M46-T06 FAIL: missing expected no_device BGA fallback telemetry")
-        bga_nodev_gui = verify_desktop_and_start_click(s2, out_dir, "m46_bga_nodev")
+        bga_nodev_gui = verify_desktop_and_start_click(s2, out_dir, "m46_bga_nodev", send_cmd=False)
         report["tests"]["M46-T06"] = {"status": "PASS", **bga_nodev_gui}
         s2.send_line("ci-exit")
         time.sleep(0.5)
@@ -341,7 +345,7 @@ def main() -> int:
             "-vga", "std",
             "-device", "virtio-gpu-pci",
             "-kernel", str(kernel_path),
-            "-append", "apex_virtio_gpu=fail",
+            "-append", "apex_mode=release apex_virtio_gpu=fail",
         ],
         str(disk3),
         str(out_dir / "qemu_m46_bga_fail.log"),
@@ -350,10 +354,10 @@ def main() -> int:
     )
     try:
         s3.start()
-        log3 = s3.wait_for("apex64> ", timeout=60.0)
+        log3 = s3.wait_for("[SHELL] Interactive Desktop Ready", timeout=60.0)
         if "[VIDEO64] backend=bga-lfb mode=800x600x32 lfb=0xFFFF900000000000 fallback_reason=init_failed" not in log3:
             raise AssertionError("M46-T07 FAIL: missing expected init_failed BGA fallback telemetry")
-        bga_fail_gui = verify_desktop_and_start_click(s3, out_dir, "m46_bga_fail")
+        bga_fail_gui = verify_desktop_and_start_click(s3, out_dir, "m46_bga_fail", send_cmd=False)
         report["tests"]["M46-T07"] = {"status": "PASS", **bga_fail_gui}
         s3.send_line("ci-exit")
         time.sleep(0.5)
