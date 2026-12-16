@@ -2,17 +2,17 @@
 r"""
 M46 — Virtio-GPU 2D Display & BGA Fallback Qualification Harness (`M46-T02`..`M46-T07`).
 
-Executes three live QEMU QMP qualification boots against the built AMD64 kernel/ISO + disk template:
+Executes three live QEMU QMP qualification boots against the built AMD64 ISO + disk template:
   1. Pure Virtio-GPU 2D (`-vga none -device virtio-gpu-pci`) — ZERO BGA hardware present:
      - M46-T02: Verifies serial `[VIDEO64] backend=virtio-gpu-2d mode=800x600x32`
-     - M46-T03: Enters desktop (`gui-release`), captures QMP 800x600 PPM (non-black)
+     - M46-T03: Verifies release desktop (`[SHELL] READY wnd=2`), captures QMP 800x600 PPM (non-black)
      - M46-T04: Clicks Start menu `(42, 585)` via QMP, verifies `>= 20,000` changed pixels
      - M46-T05: Runs WO 6 lifecycle (warm-up + 2 steady cycles + W6FLT.EXE #PF containment)
-                and verifies same-boot desktop Start menu + `\APEX\EXTM28.EXE` clean exit
+                and verifies same-boot post-fault desktop render + Start menu click
   2. No-Device BGA Fallback (`-vga std`):
      - M46-T06: Verifies serial `[VIDEO64] backend=bga-lfb ... fallback_reason=no_device`
                 + QMP desktop render + Start menu click (`>= 20,000` changed px)
-  3. Init-Failure BGA Fallback (`-kernel <elf> -append "apex_virtio_gpu=fail" -vga std -device virtio-gpu-pci`):
+  3. Init-Failure BGA Fallback (`-vga std -device virtio-gpu-pci` with GRUB cmdline `apex_virtio_gpu=fail`):
      - M46-T07: Verifies serial `[VIDEO64] backend=bga-lfb ... fallback_reason=init_failed`
                 + QMP desktop render + Start menu click (`>= 20,000` changed px)
 """
@@ -23,7 +23,6 @@ import json
 import os
 import queue
 import shutil
-import socket
 import subprocess
 import sys
 import tempfile
@@ -53,12 +52,11 @@ class CustomQemuSession:
         self.sock_dir = tempfile.mkdtemp(prefix=f"apex_{tag}_")
         self.qmp_sock = os.path.join(self.sock_dir, "qmp.sock")
         self.proc = None
-        self.qmp = None
+        self.qmp: m28.QmpClient | None = None
+        self.mouse: m28.MouseDriver | None = None
         self.rx_q: queue.Queue = queue.Queue()
         self.log_chunks: list[str] = []
         self.log_f = None
-        self.cur_x = m28.ORIGIN_X
-        self.cur_y = m28.ORIGIN_Y
 
     def start(self) -> None:
         self.log_f = open(self.log_path, "w", encoding="utf-8", errors="replace")
@@ -86,6 +84,7 @@ class CustomQemuSession:
             if os.path.exists(self.qmp_sock):
                 try:
                     self.qmp = m28.QmpClient(self.qmp_sock)
+                    self.mouse = m28.MouseDriver(self.qmp, m28.ORIGIN_X, m28.ORIGIN_Y)
                     return
                 except OSError:
                     pass
@@ -108,56 +107,43 @@ class CustomQemuSession:
     def full_log(self) -> str:
         return "".join(self.log_chunks)
 
-    def wait_for(self, needle: str, timeout: float = 45.0) -> str:
+    def wait_for(self, needle: str, timeout: float = 45.0, start_offset: int = 0) -> str:
         buf = self.full_log()
-        if needle in buf:
+        if needle in buf[start_offset:]:
             return buf
         deadline = time.time() + timeout
         while time.time() < deadline:
             try:
-                chunk = self.rx_q.get(timeout=0.2)
-                buf += chunk
-                if needle in buf:
-                    return buf
+                _ = self.rx_q.get(timeout=0.2)
             except queue.Empty:
                 if self.proc and self.proc.poll() is not None:
                     break
+            buf = self.full_log()
+            if needle in buf[start_offset:]:
+                return buf
         raise RuntimeError(f"[{self.tag}] Timed out waiting for {needle!r}. Tail:\n{buf[-1500:]}")
 
-    def send_line(self, line: str) -> None:
+    def send_raw(self, data: str) -> None:
         assert self.proc and self.proc.stdin
-        self.proc.stdin.write((line + "\n").encode("ascii"))
+        self.proc.stdin.write(data.encode("ascii"))
         self.proc.stdin.flush()
+
+    def send_line(self, line: str) -> None:
+        self.send_raw(line + "\n")
 
     def screendump(self, ppm_path: Path) -> tuple[int, int, bytes]:
         assert self.qmp
-        self.qmp.cmd("screendump", {"filename": str(ppm_path)})
-        time.sleep(0.25)
-        return m28.read_ppm_p6(str(ppm_path))
+        raw = self.qmp.screendump(str(ppm_path))
+        return m28.parse_ppm_p6(raw)
+
+    def reset_mouse_origin(self) -> None:
+        assert self.mouse
+        self.mouse.x = m28.ORIGIN_X
+        self.mouse.y = m28.ORIGIN_Y
 
     def click_at(self, tx: int, ty: int) -> None:
-        assert self.qmp
-        dx = tx - self.cur_x
-        dy = ty - self.cur_y
-        while dx != 0 or dy != 0:
-            sx = max(-m28.MAX_REL_STEP, min(m28.MAX_REL_STEP, dx))
-            sy = max(-m28.MAX_REL_STEP, min(m28.MAX_REL_STEP, dy))
-            events = []
-            if sx != 0:
-                events.append({"type": "rel", "data": {"axis": "x", "value": sx}})
-            if sy != 0:
-                events.append({"type": "rel", "data": {"axis": "y", "value": sy}})
-            self.qmp.cmd("input-send-event", {"events": events})
-            self.cur_x += sx
-            self.cur_y += sy
-            dx -= sx
-            dy -= sy
-            time.sleep(0.03)
-        time.sleep(0.12)
-        self.qmp.cmd("input-send-event", {"events": [{"type": "btn", "data": {"down": True, "button": "left"}}]})
-        time.sleep(0.08)
-        self.qmp.cmd("input-send-event", {"events": [{"type": "btn", "data": {"down": False, "button": "left"}}]})
-        time.sleep(0.25)
+        assert self.mouse
+        self.mouse.click(tx, ty)
 
     def close(self) -> int:
         rc = -1
@@ -200,9 +186,13 @@ def count_diff_pixels(rgb_a: bytes, rgb_b: bytes) -> int:
 
 def verify_desktop_and_start_click(sess: CustomQemuSession, out_dir: Path, prefix: str, send_cmd: bool = True) -> dict:
     if send_cmd:
+        off = len(sess.full_log())
         sess.send_line("gui-release")
-    sess.wait_for("[SHELL] Interactive Desktop Ready", timeout=45.0)
-    time.sleep(0.5)
+        sess.wait_for("[SHELL] READY wnd=2", timeout=45.0, start_offset=off)
+    # Kernel resets PS/2 mouse position to (ORIGIN_X, ORIGIN_Y) right before [SHELL] READY wnd=2
+    sess.reset_mouse_origin()
+    time.sleep(0.4)
+
     f0_path = out_dir / f"{prefix}_desktop.ppm"
     w0, h0, rgb0 = sess.screendump(f0_path)
     if (w0, h0) != (800, 600):
@@ -211,8 +201,11 @@ def verify_desktop_and_start_click(sess: CustomQemuSession, out_dir: Path, prefi
     if nb0 < 200000:
         raise AssertionError(f"{prefix}: desktop frame appears blank/black (nonblack={nb0})")
 
+    off_sm = len(sess.full_log())
     sess.click_at(*m28.PT_START_BTN)
-    time.sleep(0.4)
+    sess.wait_for("[SHELL] START_MENU open=1", timeout=15.0, start_offset=off_sm)
+    time.sleep(0.25)
+
     f1_path = out_dir / f"{prefix}_startmenu.ppm"
     w1, h1, rgb1 = sess.screendump(f1_path)
     if (w1, h1) != (800, 600):
@@ -222,9 +215,10 @@ def verify_desktop_and_start_click(sess: CustomQemuSession, out_dir: Path, prefi
         raise AssertionError(f"{prefix}: Start menu click delta too small ({delta} px < 20000)")
 
     # Exit back to serial cleanly via Start menu -> Exit to Serial
+    off_ex = len(sess.full_log())
     sess.click_at(*m28.PT_MENU_EXIT)
-    sess.wait_for("[SHELL] Exited interactive desktop", timeout=15.0)
-    sess.wait_for("apex64-krnl> ", timeout=15.0)
+    sess.wait_for("[SHELL] EXIT clean=1", timeout=20.0, start_offset=off_ex)
+    sess.wait_for("apex64-krnl>", timeout=20.0, start_offset=off_ex)
     return {"nonblack_px": nb0, "start_click_delta_px": delta}
 
 
@@ -242,7 +236,7 @@ def main() -> int:
     out_dir = Path(args.out_dir).resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
     iso_path = Path(args.iso).resolve()
-    kernel_path = Path(args.kernel).resolve()
+    _ = Path(args.kernel).resolve()
     disk_tmpl = Path(args.disk_template).resolve()
     fixtures_dir = Path(args.wo6_fixtures_dir).resolve()
 
@@ -263,7 +257,7 @@ def main() -> int:
     )
     try:
         s1.start()
-        log1 = s1.wait_for("[SHELL] Interactive Desktop Ready", timeout=60.0)
+        log1 = s1.wait_for("[SHELL] READY wnd=2", timeout=60.0)
         if "[VIDEO64] backend=virtio-gpu-2d mode=800x600x32" not in log1:
             raise AssertionError("M46-T02 FAIL: missing [VIDEO64] backend=virtio-gpu-2d in pure virtio-gpu boot")
         if "backend=bga-lfb" in log1:
@@ -276,24 +270,27 @@ def main() -> int:
         report["tests"]["M46-T04"] = {"status": "PASS", "start_click_delta_px": vgpu_init["start_click_delta_px"]}
 
         # Run WO 6 lifecycle (warm-up + 2 steady cycles + W6FLT.EXE #PF) on pure virtio-gpu VM
+        off = len(s1.full_log())
         s1.send_line(r"run-pe \QUAL\W6LIFE.EXE")
-        s1.wait_for("[QUAL64_STATS]", timeout=20.0)
-        s1.wait_for("apex64-krnl> ", timeout=15.0)
-        warm = wo6.extract_last_qual_stats(s1.full_log())
+        s1.wait_for("[QUAL64_STATS]", timeout=25.0, start_offset=off)
+        s1.wait_for("apex64-krnl>", timeout=20.0, start_offset=off)
+        warm = wo6.extract_last_qual_stats(s1.full_log()[off:])
         base_pool = warm["post_pool_live"]
         base_pfn = warm["post_pfn"]
 
         for cyc in range(1, 3):
-            prev_len = len(s1.full_log())
+            off = len(s1.full_log())
             s1.send_line(r"run-pe \QUAL\W6LIFE.EXE")
-            s1.wait_for("apex64-krnl> ", timeout=25.0)
-            st = wo6.extract_last_qual_stats(s1.full_log()[prev_len:])
+            s1.wait_for("[QUAL64_STATS]", timeout=25.0, start_offset=off)
+            s1.wait_for("apex64-krnl>", timeout=20.0, start_offset=off)
+            st = wo6.extract_last_qual_stats(s1.full_log()[off:])
             wo6.verify_steady_cycle_stats(st, base_pool, base_pfn, f"m46_vgpu_cycle{cyc}")
 
-        prev_len = len(s1.full_log())
+        off = len(s1.full_log())
         s1.send_line(r"run-pe \QUAL\W6FLT.EXE")
-        s1.wait_for("apex64-krnl> ", timeout=25.0)
-        flt = wo6.extract_last_qual_stats(s1.full_log()[prev_len:])
+        s1.wait_for("[QUAL64_STATS]", timeout=25.0, start_offset=off)
+        s1.wait_for("apex64-krnl>", timeout=20.0, start_offset=off)
+        flt = wo6.extract_last_qual_stats(s1.full_log()[off:])
         wo6.verify_fault_stats(flt, base_pool, base_pfn)
 
         # Same-boot post-fault desktop + Start menu click on pure virtio-gpu-pci (M46-T05)
@@ -324,7 +321,7 @@ def main() -> int:
     )
     try:
         s2.start()
-        log2 = s2.wait_for("[SHELL] Interactive Desktop Ready", timeout=60.0)
+        log2 = s2.wait_for("[SHELL] READY wnd=2", timeout=60.0)
         if "[VIDEO64] backend=bga-lfb mode=800x600x32 lfb=0xFFFF900000000000 fallback_reason=no_device" not in log2:
             raise AssertionError("M46-T06 FAIL: missing expected no_device BGA fallback telemetry")
         bga_nodev_gui = verify_desktop_and_start_click(s2, out_dir, "m46_bga_nodev", send_cmd=False)
@@ -341,12 +338,7 @@ def main() -> int:
     shutil.copy2(disk_tmpl, disk3)
     s3 = CustomQemuSession(
         args.qemu,
-        [
-            "-vga", "std",
-            "-device", "virtio-gpu-pci",
-            "-kernel", str(kernel_path),
-            "-append", "apex_mode=release apex_virtio_gpu=fail",
-        ],
+        ["-vga", "std", "-device", "virtio-gpu-pci", "-cdrom", str(iso_path), "-boot", "d"],
         str(disk3),
         str(out_dir / "qemu_m46_bga_fail.log"),
         args.timeout,
@@ -354,7 +346,16 @@ def main() -> int:
     )
     try:
         s3.start()
-        log3 = s3.wait_for("[SHELL] Interactive Desktop Ready", timeout=60.0)
+        # Enter GRUB serial command line and pass apex_virtio_gpu=fail to multiboot cmdline
+        s3.wait_for("for a command-line.", timeout=20.0)
+        s3.send_raw("c")
+        s3.wait_for("grub>", timeout=10.0)
+        off_g = len(s3.full_log())
+        s3.send_raw("multiboot /boot/apex_krnl64.elf apex_mode=release apex_virtio_gpu=fail\r")
+        s3.wait_for("grub>", timeout=15.0, start_offset=off_g)
+        s3.send_raw("boot\r")
+
+        log3 = s3.wait_for("[SHELL] READY wnd=2", timeout=60.0)
         if "[VIDEO64] backend=bga-lfb mode=800x600x32 lfb=0xFFFF900000000000 fallback_reason=init_failed" not in log3:
             raise AssertionError("M46-T07 FAIL: missing expected init_failed BGA fallback telemetry")
         bga_fail_gui = verify_desktop_and_start_click(s3, out_dir, "m46_bga_fail", send_cmd=False)

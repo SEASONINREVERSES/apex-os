@@ -158,13 +158,22 @@ PCSTR VideoGetFallbackReason(void) {
 }
 
 void VideoPresentRect(LONG x, LONG y, LONG w, LONG h) {
+#ifdef __x86_64__
     if (g_VideoMode.Backend == VideoBackendVirtioGpu2d) {
         VirtioGpuPresentRect(x, y, w, h);
     }
+#else
+    (void)x;
+    (void)y;
+    (void)w;
+    (void)h;
+#endif
 }
 
 void VideoPresentFull(void) {
+#ifdef __x86_64__
     if (g_VideoMode.Backend == VideoBackendVirtioGpu2d) {
         VirtioGpuPresentRect(0, 0, (LONG)g_VideoMode.Width, (LONG)g_VideoMode.Height);
     }
+#endif
 }
