@@ -2,19 +2,20 @@
 r"""
 M46 — Virtio-GPU 2D Display & BGA Fallback Qualification Harness (`M46-T02`..`M46-T07`).
 
-Executes three live QEMU QMP qualification boots against the built AMD64 ISO + disk template:
-  1. Pure Virtio-GPU 2D (`-vga none -device virtio-gpu-pci`) — ZERO BGA hardware present:
-     - M46-T02: Verifies serial `[VIDEO64] backend=virtio-gpu-2d mode=800x600x32`
-     - M46-T03: Verifies release desktop (`[SHELL] READY wnd=2`), captures QMP 800x600 PPM (non-black)
-     - M46-T04: Clicks Start menu `(42, 585)` via QMP, verifies `>= 20,000` changed pixels
-     - M46-T05: Runs WO 6 lifecycle (warm-up + 2 steady cycles + W6FLT.EXE #PF containment)
-                and verifies same-boot post-fault desktop render + Start menu click
-  2. No-Device BGA Fallback (`-vga std`):
-     - M46-T06: Verifies serial `[VIDEO64] backend=bga-lfb ... fallback_reason=no_device`
-                + QMP desktop render + Start menu click (`>= 20,000` changed px)
-  3. Init-Failure BGA Fallback (`-vga std -device virtio-gpu-pci` with GRUB cmdline `apex_virtio_gpu=fail`):
-     - M46-T07: Verifies serial `[VIDEO64] backend=bga-lfb ... fallback_reason=init_failed`
-                + QMP desktop render + Start menu click (`>= 20,000` changed px)
+Executes four live QEMU QMP qualification boots against the built AMD64 ISO + disk template:
+  1a. Pure Virtio-GPU 2D Release Boot (`-vga none -device virtio-gpu-pci`) — ZERO BGA hardware present:
+      - M46-T02: Verifies serial `[VIDEO64] backend=virtio-gpu-2d mode=800x600x32`
+      - M46-T03: Verifies release desktop (`[SHELL] READY wnd=2`), captures QMP 800x600 PPM (non-black)
+      - M46-T04: Clicks Start menu `(42, 585)` via QMP, verifies `>= 20,000` changed pixels
+  1b. Pure Virtio-GPU 2D Diag + WO 6 Lifecycle Boot (`-vga none -device virtio-gpu-pci`, GRUB `d`):
+      - M46-T05: Runs WO 6 lifecycle (warm-up + 2 steady cycles + W6FLT.EXE #PF containment)
+                 and verifies same-boot post-fault `gui-release` desktop render + Start menu click
+  2.  No-Device BGA Fallback (`-vga std`):
+      - M46-T06: Verifies serial `[VIDEO64] backend=bga-lfb ... fallback_reason=no_device`
+                 + QMP desktop render + Start menu click (`>= 20,000` changed px)
+  3.  Init-Failure BGA Fallback (`-vga std -device virtio-gpu-pci` with GRUB cmdline `apex_virtio_gpu=fail`):
+      - M46-T07: Verifies serial `[VIDEO64] backend=bga-lfb ... fallback_reason=init_failed`
+                 + QMP desktop render + Start menu click (`>= 20,000` changed px)
 """
 from __future__ import annotations
 
@@ -243,7 +244,7 @@ def main() -> int:
     report: dict = {"schema": "apex-m46-qual-v1", "tests": {}}
 
     # =========================================================================
-    # BOOT 1: Pure Virtio-GPU 2D (-vga none -device virtio-gpu-pci) -> T02..T05
+    # BOOT 1a: Pure Virtio-GPU 2D Release Boot (-vga none -device virtio-gpu-pci) -> T02..T04
     # =========================================================================
     disk1 = out_dir / "m46_virtio_disk.img"
     wo6.stage_option_a_disk(disk_tmpl, disk1, fixtures_dir)
@@ -268,43 +269,67 @@ def main() -> int:
         vgpu_init = verify_desktop_and_start_click(s1, out_dir, "m46_vgpu_init", send_cmd=False)
         report["tests"]["M46-T03"] = {"status": "PASS", "nonblack_px": vgpu_init["nonblack_px"]}
         report["tests"]["M46-T04"] = {"status": "PASS", "start_click_delta_px": vgpu_init["start_click_delta_px"]}
+        s1.send_line("ci-exit")
+        time.sleep(0.5)
+    finally:
+        s1.close()
+
+    # =========================================================================
+    # BOOT 1b: Pure Virtio-GPU 2D Diag + WO 6 Lifecycle + Post-Fault Desktop -> M46-T05
+    # =========================================================================
+    s1b = CustomQemuSession(
+        args.qemu,
+        ["-vga", "none", "-device", "virtio-gpu-pci", "-cdrom", str(iso_path), "-boot", "d"],
+        str(disk1),
+        str(out_dir / "qemu_m46_virtio_gpu_wo6.log"),
+        args.timeout,
+        "m46_vgpu_wo6",
+    )
+    try:
+        s1b.start()
+        s1b.wait_for("Diagnostic Serial Shell", timeout=25.0)
+        time.sleep(0.15)
+        s1b.send_raw("d")
+        log1b = s1b.wait_for("apex64-krnl>", timeout=45.0)
+        if "[VIDEO64] backend=virtio-gpu-2d mode=800x600x32" not in log1b:
+            raise AssertionError("M46-T05 FAIL: missing [VIDEO64] backend=virtio-gpu-2d in diag boot")
 
         # Run WO 6 lifecycle (warm-up + 2 steady cycles + W6FLT.EXE #PF) on pure virtio-gpu VM
-        off = len(s1.full_log())
-        s1.send_line(r"run-pe \QUAL\W6LIFE.EXE")
-        s1.wait_for("[QUAL64_STATS]", timeout=25.0, start_offset=off)
-        s1.wait_for("apex64-krnl>", timeout=20.0, start_offset=off)
-        warm = wo6.extract_last_qual_stats(s1.full_log()[off:])
+        off = len(s1b.full_log())
+        s1b.send_line(r"run-pe \QUAL\W6LIFE.EXE")
+        s1b.wait_for("[QUAL64_STATS]", timeout=30.0, start_offset=off)
+        s1b.wait_for("apex64-krnl>", timeout=20.0, start_offset=off)
+        warm = wo6.extract_last_qual_stats(s1b.full_log()[off:])
         base_pool = warm["post_pool_live"]
         base_pfn = warm["post_pfn"]
 
         for cyc in range(1, 3):
-            off = len(s1.full_log())
-            s1.send_line(r"run-pe \QUAL\W6LIFE.EXE")
-            s1.wait_for("[QUAL64_STATS]", timeout=25.0, start_offset=off)
-            s1.wait_for("apex64-krnl>", timeout=20.0, start_offset=off)
-            st = wo6.extract_last_qual_stats(s1.full_log()[off:])
+            off = len(s1b.full_log())
+            s1b.send_line(r"run-pe \QUAL\W6LIFE.EXE")
+            s1b.wait_for("[QUAL64_STATS]", timeout=30.0, start_offset=off)
+            s1b.wait_for("apex64-krnl>", timeout=20.0, start_offset=off)
+            st = wo6.extract_last_qual_stats(s1b.full_log()[off:])
             wo6.verify_steady_cycle_stats(st, base_pool, base_pfn, f"m46_vgpu_cycle{cyc}")
 
-        off = len(s1.full_log())
-        s1.send_line(r"run-pe \QUAL\W6FLT.EXE")
-        s1.wait_for("[QUAL64_STATS]", timeout=25.0, start_offset=off)
-        s1.wait_for("apex64-krnl>", timeout=20.0, start_offset=off)
-        flt = wo6.extract_last_qual_stats(s1.full_log()[off:])
+        off = len(s1b.full_log())
+        s1b.send_line(r"run-pe \QUAL\W6FLT.EXE")
+        s1b.wait_for("[QUAL64_STATS]", timeout=30.0, start_offset=off)
+        s1b.wait_for("apex64-krnl>", timeout=20.0, start_offset=off)
+        flt = wo6.extract_last_qual_stats(s1b.full_log()[off:])
         wo6.verify_fault_stats(flt, base_pool, base_pfn)
 
         # Same-boot post-fault desktop + Start menu click on pure virtio-gpu-pci (M46-T05)
-        vgpu_gui = verify_desktop_and_start_click(s1, out_dir, "m46_vgpu_postfault", send_cmd=True)
+        vgpu_gui = verify_desktop_and_start_click(s1b, out_dir, "m46_vgpu_postfault", send_cmd=True)
         report["tests"]["M46-T05"] = {
             "status": "PASS",
             "baseline_pool_live": base_pool,
             "fault_cr2": hex(flt["fault_cr2"]),
             "same_boot_desktop_delta_px": vgpu_gui["start_click_delta_px"],
         }
-        s1.send_line("ci-exit")
+        s1b.send_line("ci-exit")
         time.sleep(0.5)
     finally:
-        s1.close()
+        s1b.close()
 
     # =========================================================================
     # BOOT 2: No-Device BGA Fallback (-vga std) -> M46-T06
@@ -347,7 +372,8 @@ def main() -> int:
     try:
         s3.start()
         # Enter GRUB serial command line and pass apex_virtio_gpu=fail to multiboot cmdline
-        s3.wait_for("for a command-line.", timeout=20.0)
+        s3.wait_for("Diagnostic Serial Shell", timeout=25.0)
+        time.sleep(0.15)
         s3.send_raw("c")
         s3.wait_for("grub>", timeout=10.0)
         off_g = len(s3.full_log())
