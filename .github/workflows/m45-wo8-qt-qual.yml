@@ -108,8 +108,10 @@ jobs:
           docker pull "${BUILD_CONTAINER}"
           mkdir -p build/wo8-rc
           SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          APEX_BUILD_ID="git-$(git rev-parse HEAD)"
           docker run --rm --network=none \
             -e SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH}" \
+            -e APEX_BUILD_ID="${APEX_BUILD_ID}" \
             -e TZ=UTC \
             -e VER="${VER}" \
             -v "$PWD:/workspace" \

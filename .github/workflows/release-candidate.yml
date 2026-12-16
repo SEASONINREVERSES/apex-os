@@ -122,6 +122,8 @@ jobs:
           WS1="${RUNNER_TEMP}/wo7_ws1"
           WS2="${RUNNER_TEMP}/wo7_ws2"
           rm -rf "${WS1}" "${WS2}"
+          SOURCE_SHA="$(git rev-parse HEAD)"
+          APEX_BUILD_ID="git-${SOURCE_SHA}"
           mkdir -p "${WS1}" "${WS2}"
 
           # Clone identical tracked source tree + verified declared third_party inputs into 2 independent workspaces
@@ -133,6 +135,7 @@ jobs:
           echo "=== WO7 CLEAN BUILD 1 (offline digest-pinned container) ==="
           docker run --rm --network=none \
             -e SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH}" \
+            -e APEX_BUILD_ID="${APEX_BUILD_ID}" \
             -e TZ=UTC \
             -e VER="${VER}" \
             -v "${WS1}:/work" \
@@ -192,6 +195,7 @@ jobs:
           echo "=== WO7 CLEAN BUILD 2 (second independent workspace, offline digest-pinned container) ==="
           docker run --rm --network=none \
             -e SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH}" \
+            -e APEX_BUILD_ID="${APEX_BUILD_ID}" \
             -e TZ=UTC \
             -e VER="${VER}" \
             -v "${WS2}:/work" \
@@ -208,6 +212,19 @@ jobs:
               python3 -B tools/build_release_bundle.py --repo-root . --build-dir build/amd64 --out-dir "${OUT_DIR}"
               (cd "${OUT_DIR}" && sha256sum -c "apex-os-v${VER}-SHA256SUMS.txt")
             '
+
+          echo "=== M46 CARRYOVER: VERIFY DETERMINISTIC BUILD_ID IN BOTH OFFLINE ELFS ==="
+          for k in "${WS1}/build/amd64/apex_krnl64.elf" "${WS2}/build/amd64/apex_krnl64.elf"; do
+            grep -a -q "build_id=${APEX_BUILD_ID} version=${VER}" "$k" || {
+              echo "ERROR: missing expected build_id=${APEX_BUILD_ID} in $k" >&2
+              exit 1
+            }
+            if grep -a -q "git-nogit" "$k"; then
+              echo "ERROR: found stale git-nogit in $k" >&2
+              exit 1
+            fi
+          done
+          echo "Verified build_id=${APEX_BUILD_ID} embedded identically in both offline ELFs."
 
           echo "=== WO7 FAIL-CLOSED REPRODUCIBILITY & MANIFEST COMPARISON ==="
           docker run --rm --network=none \
