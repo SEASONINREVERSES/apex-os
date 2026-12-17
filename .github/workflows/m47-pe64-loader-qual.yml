@@ -1,0 +1,139 @@
+name: M47 PE64 Loader, VMM & Storage Qualification
+
+on:
+  push:
+    branches:
+      - m47-pe64-loader-storage
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+env:
+  BUILD_CONTAINER: ghcr.io/seasoninreverses/apex-os-build@sha256:b725d44aa8be14a2413cf87c458ecbd2fcff080c9c7c076d110a24d703eab596
+
+jobs:
+  m47-pe64-loader-qual:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Login to GHCR and pull digest-pinned WO7 build container
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Cache verified upstream GNU GRUB 2.14 source tarball
+        uses: actions/cache@v4
+        with:
+          path: third_party/grub-2.14-dist
+          key: ${{ runner.os }}-grub-2.14-dist-bc8d3c73535b-v1
+
+      - name: Pre-fetch & verify declared upstream inputs
+        run: |
+          set -euo pipefail
+          bash tools/fetch_m16_xxd.sh
+          bash tools/fetch_m27_utils.sh
+          bash tools/fetch_m44_grub.sh --verify-only --cache-dir "$PWD/third_party/grub-2.14-dist"
+
+      - name: Build AMD64 bundle, M47 ASan/UBSan host tests, and M47 MinGW-w64 fixtures in offline container
+        run: |
+          set -euo pipefail
+          docker pull "${BUILD_CONTAINER}"
+          VER="$(tr -d '[:space:]' < VERSION)"
+          SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          APEX_BUILD_ID="git-$(git rev-parse HEAD)"
+          mkdir -p build/m47-rc build/m47-fixtures
+          docker run --rm --network=none \
+            -e SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH}" \
+            -e APEX_BUILD_ID="${APEX_BUILD_ID}" \
+            -e TZ=UTC \
+            -e VER="${VER}" \
+            -v "$PWD:/workspace" \
+            -w /workspace \
+            "${BUILD_CONTAINER}" \
+            bash -euo pipefail -c '
+              make host-check
+
+              # ASan + UBSan on all 4 M47 host unit suites
+              ASAN_FLAGS="-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -Wall -Wextra -Werror -std=c11 -Ipublic/include -DAPEX_HOST_BUILD"
+              gcc $ASAN_FLAGS tools/host_m47_lfntest.c drivers/fs/fat32.c -o build/host/host_m47_lfntest_asan
+              ./build/host/host_m47_lfntest_asan
+              gcc $ASAN_FLAGS tools/host_m47_vmmtest.c drivers/fs/fat32.c lib/apex_ldr/ldr.c -o build/host/host_m47_vmmtest_asan
+              ./build/host/host_m47_vmmtest_asan
+              gcc $ASAN_FLAGS tools/host_m47_ldrtest.c lib/apex_ldr/ldr.c -o build/host/host_m47_ldrtest_asan
+              ./build/host/host_m47_ldrtest_asan
+              gcc $ASAN_FLAGS tools/host_m47_unwtest.c -o build/host/host_m47_unwtest_asan
+              ./build/host/host_m47_unwtest_asan
+
+              bash tools/fetch_m44_grub.sh \
+                --prefix /workspace/third_party/grub-2.14-prefix \
+                --cache-dir /workspace/third_party/grub-2.14-dist
+              export PATH="/workspace/third_party/grub-2.14-prefix/bin:$PATH"
+              make -j4 ARCH=amd64 all
+              python3 -B tools/build_release_bundle.py \
+                --repo-root . \
+                --build-dir build/amd64 \
+                --out-dir "build/m47-rc/release-v${VER}"
+              python3 -B tools/m47_qual/build_m47_fixtures.py \
+                --out-dir build/m47-fixtures
+            '
+
+      - name: Upload M47 compiled fixtures for Windows NT parity job
+        uses: actions/upload-artifact@v4
+        with:
+          name: m47-compiled-fixtures
+          path: build/m47-fixtures
+
+      - name: Install host QEMU & FAT32 tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 mtools dosfstools python3
+
+      - name: Run M47-T01..M47-T06 live QEMU qualification on disposable 128 MiB FAT32 volume
+        run: |
+          set -euo pipefail
+          VER="$(tr -d '[:space:]' < VERSION)"
+          python3 -B tools/m47_qual/run_m47_qual.py \
+            --iso "build/m47-rc/release-v${VER}/apex-os-v${VER}-amd64.iso" \
+            --disk-template "build/m47-rc/release-v${VER}/apex-os-v${VER}-disk-template.img" \
+            --m47-fixtures-dir build/m47-fixtures \
+            --out-dir build/m47-qual-out
+
+      - name: Upload M47 qualification artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: m47-pe64-loader-qual-artifacts
+          path: build/m47-qual-out
+
+  m47-windows-nt-parity:
+    needs: m47-pe64-loader-qual
+    runs-on: windows-latest
+    steps:
+      - name: Download M47 compiled MinGW-w64 fixtures
+        uses: actions/download-artifact@v4
+        with:
+          name: m47-compiled-fixtures
+          path: m47-fixtures
+
+      - name: Run M47QUAL.EXE on native Windows NT for baseline parity
+        shell: pwsh
+        run: |
+          Set-Location m47-fixtures
+          $out = .\M47QUAL.EXE
+          $rc = $LASTEXITCODE
+          $out | ForEach-Object { Write-Host $_ }
+          if ($rc -ne 0) {
+            throw "M47QUAL.EXE failed on Windows NT with exit code $rc"
+          }
+          if (-not ($out -match '\[M47_QUAL\] ALL_PASS 6/6')) {
+            throw "Missing [M47_QUAL] ALL_PASS 6/6 marker on Windows NT"
+          }

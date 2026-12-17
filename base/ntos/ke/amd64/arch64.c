@@ -5259,6 +5259,20 @@ NTSTATUS Ps64RunNativePeImageEx(const uint8_t *raw_pe, SIZE_T raw_size, PCSTR na
 
     LdrInitialize();
     Pe64ResetDynamicLoadState();
+    if (name && name[0] == '\\') {
+        Pe64SetSearchDirFromExePath(name);
+    } else {
+        Pe64SetSearchDirectory("");
+    }
+    {
+        PCSTR sdir = Pe64GetSearchDirectory();
+        SIZE_T si = 0U;
+        while (sdir && sdir[si] && si + 1U < sizeof(g_UserProcs64[0].SearchDir)) {
+            g_UserProcs64[0].SearchDir[si] = sdir[si];
+            si++;
+        }
+        g_UserProcs64[0].SearchDir[si] = '\0';
+    }
     ps64_set_proc_cmdline(0U, cmdline, name);
 
     NTSTATUS exit_st = STATUS_UNSUCCESSFUL;
