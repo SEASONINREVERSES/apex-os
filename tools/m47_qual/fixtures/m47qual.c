@@ -230,7 +230,6 @@ static int test_t06_partial_load_rollback(void) {
 }
 
 int main(void) {
-    setvbuf(stdout, NULL, _IONBF, 0);
     int ok = 1;
     ok &= test_t01_lfn_and_antishadow();
     ok &= test_t02_huge_34mib();
@@ -240,8 +239,10 @@ int main(void) {
     ok &= test_t06_partial_load_rollback();
     if (ok) {
         printf("[M47_QUAL] ALL_PASS 6/6\n");
+        fflush(stdout);
         return 0;
     }
     printf("[M47_QUAL] SUITE_FAIL\n");
+    fflush(stdout);
     return 1;
 }
