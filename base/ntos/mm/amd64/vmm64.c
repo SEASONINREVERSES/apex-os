@@ -351,6 +351,42 @@ uint64_t Mm64QueryPteFlags(uint64_t va) {
     return fl;
 }
 
+/* M47-2: Wide user DLL rebase arena (0x160000000..0x200000000 = 2.5 GiB, 64 KiB granularity) */
+static NTSTATUS mm64_alloc_rebase_region(SIZE_T size, uint64_t flags, uint64_t *out_base) {
+    if (!out_base || size == 0 || size > (64ULL * 1024ULL * 1024ULL)) {
+        return STATUS_INVALID_PARAMETER;
+    }
+    uint64_t aligned_sz = ((uint64_t)size + PAGE_SIZE - 1ULL) & ~(PAGE_SIZE - 1ULL);
+    const uint64_t va_min = 0x0000000160000000ULL;
+    const uint64_t va_max = 0x0000000200000000ULL;
+
+    KLOCK_STATE64 ls;
+    Ke64AcquireSpinLockIrqSave(&g_VmmLock64, DISPATCH_LEVEL, &ls);
+    NTSTATUS res = STATUS_NO_MEMORY;
+    for (uint64_t cand = va_min; cand + aligned_sz <= va_max; ) {
+        BOOLEAN free_ok = TRUE;
+        uint64_t busy_off = 0ULL;
+        for (uint64_t off = 0ULL; off < aligned_sz; off += PAGE_SIZE) {
+            if (mm64_query_pte_flags_locked(cand + off) != 0ULL) {
+                free_ok = FALSE;
+                busy_off = off;
+                break;
+            }
+        }
+        if (free_ok) {
+            res = mm64_alloc_user_region_locked(cand, (SIZE_T)aligned_sz, flags);
+            if (NT_SUCCESS(res)) {
+                *out_base = cand;
+            }
+            break;
+        }
+        uint64_t next_cand = (cand + busy_off + 0x10000ULL) & ~0xFFFFULL;
+        cand = (next_cand > cand) ? next_cand : (cand + 0x10000ULL);
+    }
+    Ke64ReleaseSpinLockIrqRestore(&g_VmmLock64, &ls);
+    return res;
+}
+
 /*
  * Atomic two-pass Mm64ProtectUserRegion:
  *   Pass 1 (preflight): verify every page in [start, end) is mapped (non-large 4 KiB PTE).
@@ -586,6 +622,117 @@ void Pe64FormatSha256(const uint8_t *data, SIZE_T len, char out_hex[65]) {
     out_hex[64] = '\0';
 }
 
+/* =========================================================================
+ * M47-2: Fixture-Scoped Private DLL Lookup & \APEX\ Core Anti-Shadowing
+ * ========================================================================= */
+static char g_Pe64SearchDir[256];
+
+static BOOLEAN pe64_ieq_ascii(PCSTR a, PCSTR b) {
+    if (!a || !b) return FALSE;
+    while (*a && *b) {
+        char ca = *a, cb = *b;
+        if (ca >= 'A' && ca <= 'Z') ca = (char)(ca + ('a' - 'A'));
+        if (cb >= 'A' && cb <= 'Z') cb = (char)(cb + ('a' - 'A'));
+        if (ca != cb) return FALSE;
+        a++; b++;
+    }
+    return (*a == '\0' && *b == '\0') ? TRUE : FALSE;
+}
+
+static BOOLEAN pe64_is_core_os_dll(PCSTR name) {
+    if (!name) return FALSE;
+    /* Strip any directory prefix when checking core OS DLL identity */
+    PCSTR base = name;
+    for (PCSTR p = name; *p; ++p) {
+        if (*p == '\\' || *p == '/') base = p + 1;
+    }
+    return (pe64_ieq_ascii(base, "ntdll.dll")    ||
+            pe64_ieq_ascii(base, "kernel32.dll") ||
+            pe64_ieq_ascii(base, "user32.dll")   ||
+            pe64_ieq_ascii(base, "gdi32.dll")    ||
+            pe64_ieq_ascii(base, "advapi32.dll") ||
+            pe64_ieq_ascii(base, "ws2_32.dll")) ? TRUE : FALSE;
+}
+
+void Pe64SetSearchDirectory(PCSTR dir) {
+    if (!dir || dir[0] == '\0') {
+        g_Pe64SearchDir[0] = '\0';
+        return;
+    }
+    SIZE_T i = 0U;
+    while (dir[i] && i + 1U < sizeof(g_Pe64SearchDir)) {
+        char c = (dir[i] == '/') ? '\\' : dir[i];
+        g_Pe64SearchDir[i++] = c;
+    }
+    while (i > 1U && g_Pe64SearchDir[i - 1U] == '\\') i--;
+    g_Pe64SearchDir[i] = '\0';
+    if (pe64_ieq_ascii(g_Pe64SearchDir, "\\APEX") ||
+        (g_Pe64SearchDir[0] == '\\' && g_Pe64SearchDir[1] == '\0')) {
+        g_Pe64SearchDir[0] = '\0';
+    }
+}
+
+void Pe64SetSearchDirFromExePath(PCSTR exe_path) {
+    if (!exe_path || exe_path[0] == '\0') {
+        g_Pe64SearchDir[0] = '\0';
+        return;
+    }
+    SIZE_T last_sep = 0U;
+    BOOLEAN has_sep = FALSE;
+    for (SIZE_T i = 0U; exe_path[i]; ++i) {
+        if (exe_path[i] == '\\' || exe_path[i] == '/') {
+            last_sep = i;
+            has_sep = TRUE;
+        }
+    }
+    if (!has_sep || last_sep == 0U) {
+        g_Pe64SearchDir[0] = '\0';
+        return;
+    }
+    char dir_buf[256];
+    SIZE_T n = (last_sep < sizeof(dir_buf) - 1U) ? last_sep : (sizeof(dir_buf) - 1U);
+    for (SIZE_T i = 0U; i < n; ++i) dir_buf[i] = exe_path[i];
+    dir_buf[n] = '\0';
+    Pe64SetSearchDirectory(dir_buf);
+}
+
+PCSTR Pe64GetSearchDirectory(void) {
+    return g_Pe64SearchDir;
+}
+
+static void pe64_resolve_dll_disk_path(PCSTR resolved, char out_path[320]) {
+    if (!resolved || !out_path) return;
+    /* 1. Anti-shadowing: core OS DLLs ALWAYS resolve from \APEX\ */
+    if (!pe64_is_core_os_dll(resolved) && g_Pe64SearchDir[0] != '\0') {
+        SIZE_T idx = 0U;
+        for (SIZE_T i = 0U; g_Pe64SearchDir[i] && idx + 2U < 320U; ++i) {
+            out_path[idx++] = g_Pe64SearchDir[i];
+        }
+        out_path[idx++] = '\\';
+        for (SIZE_T i = 0U; resolved[i] && idx + 1U < 320U; ++i) {
+            char c = (resolved[i] == '/') ? '\\' : resolved[i];
+            out_path[idx++] = c;
+        }
+        out_path[idx] = '\0';
+        ULONG attr = 0U;
+        if (NT_SUCCESS(Fat32GetAttributes(out_path, &attr, NULL)) &&
+            (attr & FAT32_ATTR_DIRECTORY) == 0U) {
+            return;
+        }
+    }
+
+    /* 2. Default \APEX\<DLL_NAME> (uppercase for canonical log parity) */
+    const char *prefix = "\\APEX\\";
+    SIZE_T idx = 0U;
+    while (prefix[idx]) { out_path[idx] = prefix[idx]; idx++; }
+    for (SIZE_T i = 0U; resolved[i] && idx + 1U < 320U; ++i) {
+        char c = (resolved[i] == '/') ? '\\' : resolved[i];
+        if (c >= 'a' && c <= 'z') c = (char)(c - ('a' - 'A'));
+        out_path[idx++] = c;
+    }
+    out_path[idx] = '\0';
+}
+
 static NTSTATUS on_demand_load_dll64(PCSTR dll_name, PAPEX_LDR_MODULE *out_mod) {
     if (!dll_name || !out_mod) return STATUS_INVALID_PARAMETER;
     PCSTR resolved = LdrResolveApiSet(dll_name);
@@ -604,32 +751,12 @@ static NTSTATUS on_demand_load_dll64(PCSTR dll_name, PAPEX_LDR_MODULE *out_mod) 
     loading_slot->TxId     = g_ActiveLdrTxId64;
     loading_slot->OwnerTid = Ke64GetCurrentUserTid();
 
-    /* Build \APEX\<DLL_NAME> path (uppercase 8.3 FAT32) */
-    char path[64];
-    const char *prefix = "\\APEX\\";
-    SIZE_T idx = 0;
-    while (prefix[idx]) { path[idx] = prefix[idx]; idx++; }
-    for (SIZE_T i = 0; resolved[i] && idx + 1U < sizeof(path); ++i) {
-        char c = resolved[i];
-        if (c >= 'a' && c <= 'z') c = (char)(c - ('a' - 'A'));
-        path[idx++] = c;
-    }
-    path[idx] = '\0';
-
-    uint8_t *raw = NULL;
-    SIZE_T   sz  = 0;
-    st = Fat32ReadWholeFile(path, &raw, &sz);
-    if (!NT_SUCCESS(st)) {
-        LdrAbortModuleLoad(loading_slot, NULL);
-        return st;
-    }
-
-    char dll_sha[65];
-    Pe64FormatSha256(raw, sz, dll_sha);
+    char path[320];
+    pe64_resolve_dll_disk_path(resolved, path);
 
     PE64_LOADED_IMAGE dll_img;
-    st = Pe64LoadImage(raw, sz, &dll_img);
-    ExFreePoolWithTag(raw, LDR64_FAT_TAG);
+    SIZE_T sz = 0U;
+    st = Pe64LoadImageFromFile(path, &dll_img, &sz);
     if (!NT_SUCCESS(st)) {
         LdrAbortModuleLoad(loading_slot, NULL);
         return st;
@@ -652,9 +779,7 @@ static NTSTATUS on_demand_load_dll64(PCSTR dll_name, PAPEX_LDR_MODULE *out_mod) 
     Hal64PrintHex(dll_img.ImageBase);
     Hal64Puts(" bytes=");
     Hal64PrintDec((uint64_t)sz);
-    Hal64Puts(" sha256=");
-    Hal64Puts(dll_sha);
-    Hal64Puts("\n");
+    Hal64Puts(" paged=1\n");
     return STATUS_SUCCESS;
 }
 
@@ -770,15 +895,7 @@ NTSTATUS Pe64LoadImage(const uint8_t *raw_pe, SIZE_T raw_size, PE64_LOADED_IMAGE
             Hal64Puts("\n");
             return STATUS_INVALID_PARAMETER;
         }
-        for (uint64_t slot = 0; slot < 8ULL; ++slot) {
-            uint64_t cand = 0x0000000160000000ULL + (slot * 0x00200000ULL);
-            if (cand + (uint64_t)opt->SizeOfImage > MM_USER_PROBE_ADDRESS64) break;
-            st = Mm64AllocUserRegion(cand, opt->SizeOfImage, PAGE64_USER | PAGE64_RW | PAGE64_NX);
-            if (NT_SUCCESS(st)) {
-                load_base = cand;
-                break;
-            }
-        }
+        st = mm64_alloc_rebase_region(opt->SizeOfImage, PAGE64_USER | PAGE64_RW | PAGE64_NX, &load_base);
         if (!NT_SUCCESS(st)) return st;
     }
 
@@ -859,16 +976,253 @@ fail_rollback:
     return fail_st;
 }
 
+/* M47-2: Page-Backed Streaming PE64 Loader (supports >2 MiB .. >=34 MiB images with O(1) pool) */
+NTSTATUS Pe64LoadImageFromFile(PCSTR path, PE64_LOADED_IMAGE *out_info, SIZE_T *out_file_size) {
+    if (!path || !out_info) return STATUS_INVALID_PARAMETER;
+
+    FAT32_READ_HANDLE rh;
+    NTSTATUS st = Fat32OpenReadFile(path, &rh);
+    if (!NT_SUCCESS(st)) return st;
+    if (out_file_size) *out_file_size = (SIZE_T)rh.FileSize;
+    if (rh.FileSize < sizeof(DOS_HDR)) return STATUS_INVALID_PARAMETER;
+
+    DOS_HDR dos;
+    ULONG got = 0U;
+    st = Fat32ReadFileRange(&rh, 0U, &dos, (ULONG)sizeof(DOS_HDR), &got);
+    if (!NT_SUCCESS(st) || got != (ULONG)sizeof(DOS_HDR)) {
+        return NT_SUCCESS(st) ? STATUS_INVALID_PARAMETER : st;
+    }
+    if (dos.e_magic != 0x5A4DU || dos.e_lfanew < (int32_t)sizeof(DOS_HDR)) {
+        return STATUS_INVALID_PARAMETER;
+    }
+    ULONG nt_off = (ULONG)dos.e_lfanew;
+    ULONG nt_min = 4U + (ULONG)sizeof(COFF_HDR) + (ULONG)sizeof(OPT_HDR64);
+    if (nt_off >= rh.FileSize || rh.FileSize - nt_off < nt_min) {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    uint8_t nt_buf[4U + sizeof(COFF_HDR) + sizeof(OPT_HDR64)];
+    st = Fat32ReadFileRange(&rh, nt_off, nt_buf, nt_min, &got);
+    if (!NT_SUCCESS(st) || got != nt_min) {
+        return NT_SUCCESS(st) ? STATUS_INVALID_PARAMETER : st;
+    }
+    uint32_t sig = *(const uint32_t *)nt_buf;
+    const COFF_HDR  *coff_p = (const COFF_HDR  *)(nt_buf + 4U);
+    const OPT_HDR64 *opt_p  = (const OPT_HDR64 *)(nt_buf + 4U + sizeof(COFF_HDR));
+    if (sig != 0x00004550U || coff_p->Machine != 0x8664U || opt_p->Magic != 0x020BU) {
+        return STATUS_INVALID_PARAMETER;
+    }
+    if (coff_p->SizeOfOptionalHeader < sizeof(OPT_HDR64) || coff_p->NumberOfSections > 96U) {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    ULONG size_of_headers = opt_p->SizeOfHeaders;
+    ULONG size_of_image   = opt_p->SizeOfImage;
+    uint64_t pref_base    = opt_p->ImageBase;
+    uint32_t entry_rva    = opt_p->AddressOfEntryPoint;
+    uint16_t subsystem    = opt_p->Subsystem;
+    uint16_t coff_chars   = coff_p->Characteristics;
+    uint16_t num_secs     = coff_p->NumberOfSections;
+    ULONG sec_off         = nt_off + 4U + (ULONG)sizeof(COFF_HDR) + (ULONG)coff_p->SizeOfOptionalHeader;
+
+    if (size_of_image < PAGE_SIZE || size_of_image > (64U * 1024U * 1024U)) {
+        return STATUS_INVALID_PARAMETER;
+    }
+    if (size_of_headers == 0U || size_of_headers > 65536U ||
+        size_of_headers > size_of_image || size_of_headers > rh.FileSize) {
+        return STATUS_INVALID_PARAMETER;
+    }
+    if (sec_off > size_of_headers || (ULONG)num_secs * (ULONG)sizeof(SEC_HDR) > size_of_headers - sec_off) {
+        return STATUS_INVALID_PARAMETER;
+    }
+    if ((pref_base & (PAGE_SIZE - 1ULL)) != 0ULL ||
+        pref_base < 0x10000ULL ||
+        pref_base >= MM_USER_PROBE_ADDRESS64 ||
+        (uint64_t)size_of_image > MM_USER_PROBE_ADDRESS64 - pref_base) {
+        return STATUS_INVALID_PARAMETER;
+    }
+    BOOLEAN is_dll = ((coff_chars & 0x2000U) != 0U) ? TRUE : FALSE;
+    if ((!is_dll || entry_rva != 0U) && entry_rva >= size_of_image) {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    /* Read full PE headers (<= 64 KiB) to validate section table before mapping */
+    uint8_t *hdr_buf = (uint8_t *)ExAllocatePoolWithTag(size_of_headers, LDR64_FAT_TAG);
+    if (!hdr_buf) return STATUS_NO_MEMORY;
+    st = Fat32ReadFileRange(&rh, 0U, hdr_buf, size_of_headers, &got);
+    if (!NT_SUCCESS(st) || got != size_of_headers) {
+        ExFreePoolWithTag(hdr_buf, LDR64_FAT_TAG);
+        return NT_SUCCESS(st) ? STATUS_INVALID_PARAMETER : st;
+    }
+
+    const SEC_HDR *sec_v = (const SEC_HDR *)(hdr_buf + sec_off);
+    uint64_t hdr_end_aligned = ((uint64_t)size_of_headers + PAGE_SIZE - 1ULL) & ~(PAGE_SIZE - 1ULL);
+    BOOLEAN entry_in_exec = FALSE;
+    for (uint16_t s = 0; s < num_secs; ++s) {
+        uint64_t va   = sec_v[s].VirtualAddress;
+        uint64_t vsz  = sec_v[s].VirtualSize;
+        uint64_t rsz  = sec_v[s].SizeOfRawData;
+        uint64_t rptr = sec_v[s].PointerToRawData;
+        uint64_t span = (vsz > rsz) ? vsz : rsz;
+        if ((sec_v[s].Characteristics & 0xA0000000U) == 0xA0000000U) {
+            ExFreePoolWithTag(hdr_buf, LDR64_FAT_TAG);
+            return STATUS_INVALID_PARAMETER;
+        }
+        if (va < hdr_end_aligned || va > size_of_image || span > (uint64_t)size_of_image - va) {
+            ExFreePoolWithTag(hdr_buf, LDR64_FAT_TAG);
+            return STATUS_INVALID_PARAMETER;
+        }
+        if (rsz > 0ULL && (rptr > (uint64_t)rh.FileSize || rsz > (uint64_t)rh.FileSize - rptr)) {
+            ExFreePoolWithTag(hdr_buf, LDR64_FAT_TAG);
+            return STATUS_INVALID_PARAMETER;
+        }
+        if (span > 0ULL) {
+            uint64_t s_pg_start = va & ~(PAGE_SIZE - 1ULL);
+            uint64_t s_pg_end   = (va + span + PAGE_SIZE - 1ULL) & ~(PAGE_SIZE - 1ULL);
+            for (uint16_t prev = 0; prev < s; ++prev) {
+                uint64_t p_span = (sec_v[prev].VirtualSize > sec_v[prev].SizeOfRawData)
+                                ? sec_v[prev].VirtualSize : sec_v[prev].SizeOfRawData;
+                if (p_span == 0ULL) continue;
+                uint64_t p_pg_start = (uint64_t)sec_v[prev].VirtualAddress & ~(PAGE_SIZE - 1ULL);
+                uint64_t p_pg_end   = ((uint64_t)sec_v[prev].VirtualAddress + p_span + PAGE_SIZE - 1ULL) & ~(PAGE_SIZE - 1ULL);
+                if (s_pg_start < p_pg_end && p_pg_start < s_pg_end) {
+                    ExFreePoolWithTag(hdr_buf, LDR64_FAT_TAG);
+                    return STATUS_INVALID_PARAMETER;
+                }
+            }
+        }
+        if (entry_rva >= va && entry_rva < va + span &&
+            (sec_v[s].Characteristics & 0x20000000U) != 0U) {
+            entry_in_exec = TRUE;
+        }
+    }
+    if ((!is_dll || entry_rva != 0U) && !entry_in_exec) {
+        ExFreePoolWithTag(hdr_buf, LDR64_FAT_TAG);
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    /* Map entire image RW+NX (page-backed from PFN; rebase via wide VA arena if relocatable) */
+    uint64_t load_base = pref_base;
+    st = Mm64AllocUserRegion(load_base, size_of_image, PAGE64_USER | PAGE64_RW | PAGE64_NX);
+    if (!NT_SUCCESS(st)) {
+        if ((coff_chars & IMAGE_FILE_RELOCS_STRIPPED) != 0U) {
+            ExFreePoolWithTag(hdr_buf, LDR64_FAT_TAG);
+            Hal64Puts("[LDR64] Refusing rebase of fixed-base image (RELOCS_STRIPPED) preferred=");
+            Hal64PrintHex(pref_base);
+            Hal64Puts("\n");
+            return STATUS_INVALID_PARAMETER;
+        }
+        st = mm64_alloc_rebase_region(size_of_image, PAGE64_USER | PAGE64_RW | PAGE64_NX, &load_base);
+        if (!NT_SUCCESS(st)) {
+            ExFreePoolWithTag(hdr_buf, LDR64_FAT_TAG);
+            return st;
+        }
+    }
+
+    uint8_t *dst_base = (uint8_t *)(uintptr_t)load_base;
+    for (ULONG i = 0U; i < size_of_headers; ++i) {
+        dst_base[i] = hdr_buf[i];
+    }
+    /* Free header pool buffer BEFORE streaming sections or recursing into imports */
+    ExFreePoolWithTag(hdr_buf, LDR64_FAT_TAG);
+    hdr_buf = NULL;
+
+    const SEC_HDR *sec = (const SEC_HDR *)(dst_base + sec_off);
+    APEX_LDR_SNAPSHOT pre_snap;
+    LdrSnapshotState(&pre_snap);
+    NTSTATUS fail_st = STATUS_UNSUCCESSFUL;
+
+    /* Stream each section's raw bytes directly from FAT32 into mapped user pages */
+    for (uint16_t s = 0; s < num_secs; ++s) {
+        ULONG rsz  = sec[s].SizeOfRawData;
+        ULONG rptr = sec[s].PointerToRawData;
+        ULONG va   = sec[s].VirtualAddress;
+        if (rsz == 0U) continue;
+        ULONG done = 0U;
+        while (done < rsz) {
+            ULONG chunk = (rsz - done > 16384U) ? 16384U : (rsz - done);
+            ULONG got_c = 0U;
+            st = Fat32ReadFileRange(&rh, rptr + done, dst_base + va + done, chunk, &got_c);
+            if (!NT_SUCCESS(st) || got_c != chunk) {
+                fail_st = !NT_SUCCESS(st) ? st : STATUS_INVALID_PARAMETER;
+                goto fail_rollback;
+            }
+            done += got_c;
+        }
+    }
+
+    /* Apply bounds-checked PE32+ relocations (active when load_base != pref_base) */
+    NTSTATUS rel_st = LdrApplyRelocationsEx((uintptr_t)dst_base, (SIZE_T)size_of_image, (uintptr_t)pref_base);
+    if (!NT_SUCCESS(rel_st)) {
+        Hal64Puts("[LDR64] Relocation failed: NTSTATUS=");
+        Hal64PrintHex((uint64_t)(uint32_t)rel_st);
+        Hal64Puts("\n");
+        fail_st = rel_st;
+        goto fail_rollback;
+    }
+
+    ULONG bound_cnt = 0U;
+    NTSTATUS imp_st = LdrResolveImportsEx((uintptr_t)dst_base, (SIZE_T)size_of_image, on_demand_load_dll64, &bound_cnt);
+    if (!NT_SUCCESS(imp_st)) {
+        PCSTR mdll = NULL, msym = NULL;
+        LdrGetLastMissingImport(&mdll, &msym);
+        Hal64Puts("[LDR64] Import resolution failed: NTSTATUS=");
+        Hal64PrintHex((uint64_t)(uint32_t)imp_st);
+        if (mdll && mdll[0]) {
+            Hal64Puts(" (");
+            Hal64Puts(mdll);
+            Hal64Puts("!");
+            Hal64Puts((msym && msym[0]) ? msym : "?");
+            Hal64Puts(")");
+        }
+        Hal64Puts("\n");
+        fail_st = imp_st;
+        goto fail_rollback;
+    }
+    if (bound_cnt > 0U) {
+        Hal64Puts("[LDR64] Bound "); Hal64PrintDec(bound_cnt); Hal64Puts(" PE32+ IAT imports.\n");
+    }
+
+    /* Apply final strict W^X / NX per-section protections */
+    st = Mm64ProtectUserRegion(load_base, size_of_headers, PAGE64_USER | PAGE64_NX);
+    if (!NT_SUCCESS(st)) { fail_st = st; goto fail_rollback; }
+    for (uint16_t s = 0; s < num_secs; ++s) {
+        uint64_t span = (sec[s].VirtualSize > sec[s].SizeOfRawData) ? sec[s].VirtualSize : sec[s].SizeOfRawData;
+        if (span == 0ULL) continue;
+        uint64_t prot = PAGE64_USER;
+        if ((sec[s].Characteristics & 0x20000000U) != 0U) {
+            prot = PAGE64_USER;
+        } else if ((sec[s].Characteristics & 0x80000000U) != 0U) {
+            prot = PAGE64_USER | PAGE64_RW | PAGE64_NX;
+        } else {
+            prot = PAGE64_USER | PAGE64_NX;
+        }
+        st = Mm64ProtectUserRegion(load_base + sec[s].VirtualAddress, (SIZE_T)span, prot);
+        if (!NT_SUCCESS(st)) { fail_st = st; goto fail_rollback; }
+    }
+
+    out_info->ImageBase   = load_base;
+    out_info->EntryPoint  = load_base + entry_rva;
+    out_info->SizeOfImage = size_of_image;
+    out_info->Subsystem   = subsystem;
+    return STATUS_SUCCESS;
+
+fail_rollback:
+    LdrRollbackState(&pre_snap, evict_module_region64);
+    Mm64FreeUserRegion(load_base, size_of_image);
+    return fail_st;
+}
+
 /* Milestone 12: User VM Auto-Allocator & Runtime Dynamic DLL Loader (Ring 3 DllMain outside kernel locks) */
 NTSTATUS Mm64AllocUserRegionAuto(uint64_t preferred_va, SIZE_T size, uint64_t flags, uint64_t *out_base) {
-    if (!out_base || size == 0 || size > (16ULL * 1024ULL * 1024ULL)) {
+    if (!out_base || size == 0 || size > (64ULL * 1024ULL * 1024ULL)) {
         return STATUS_INVALID_PARAMETER;
     }
     if ((flags & PAGE64_RW) != 0 && (flags & PAGE64_NX) == 0) {
         return STATUS_INVALID_PARAMETER;
     }
     uint64_t aligned_sz = ((uint64_t)size + PAGE_SIZE - 1ULL) & ~(PAGE_SIZE - 1ULL);
-    if (aligned_sz == 0 || aligned_sz > (16ULL * 1024ULL * 1024ULL)) {
+    if (aligned_sz == 0 || aligned_sz > (64ULL * 1024ULL * 1024ULL)) {
         return STATUS_INVALID_PARAMETER;
     }
 
@@ -935,6 +1289,7 @@ typedef struct _APEX_PENDING_DYN_LOAD {
 static APEX_PENDING_DYN_LOAD g_PendingDynLoads[APEX_MAX_PENDING_DYN_LOADS];
 
 void Pe64ResetDynamicLoadState(void) {
+    g_Pe64SearchDir[0] = '\0';
     g_NextLdrTxId64   = 0U;
     g_ActiveLdrTxId64 = 0U;
     for (ULONG i = 0; i < APEX_MAX_PENDING_DYN_LOADS; ++i) {
@@ -1017,29 +1372,19 @@ static NTSTATUS pe64_dynamic_load_dll_locked(PCSTR dll_name, APEX_LDR64_LOAD_INF
     loading_slot->OwnerTid = cur_tid;
     loading_slot->TxId     = tx_id;
 
-    char path[64];
-    const char *prefix = "\\APEX\\";
-    SIZE_T idx = 0;
-    while (prefix[idx]) { path[idx] = prefix[idx]; idx++; }
-    for (SIZE_T i = 0; resolved[i] && idx + 1U < sizeof(path); ++i) {
-        char c = resolved[i];
-        if (c >= 'a' && c <= 'z') c = (char)(c - ('a' - 'A'));
-        path[idx++] = c;
-    }
-    path[idx] = '\0';
+    char path[320];
+    pe64_resolve_dll_disk_path(resolved, path);
 
-    uint8_t *raw = NULL;
-    SIZE_T   sz  = 0;
-    st = Fat32ReadWholeFile(path, &raw, &sz);
-    if (!NT_SUCCESS(st)) {
+    ULONG attr_chk = 0U;
+    if (!NT_SUCCESS(Fat32GetAttributes(path, &attr_chk, NULL)) ||
+        (attr_chk & FAT32_ATTR_DIRECTORY) != 0U) {
         LdrRollbackTransaction(tx_id, evict_module_region64);
         g_ActiveLdrTxId64 = 0U;
         return STATUS_DLL_NOT_FOUND;
     }
 
     PE64_LOADED_IMAGE dll_img;
-    st = Pe64LoadImage(raw, sz, &dll_img);
-    ExFreePoolWithTag(raw, LDR64_FAT_TAG);
+    st = Pe64LoadImageFromFile(path, &dll_img, NULL);
     if (!NT_SUCCESS(st)) {
         LdrRollbackTransaction(tx_id, evict_module_region64);
         g_ActiveLdrTxId64 = 0U;
