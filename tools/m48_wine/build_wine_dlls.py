@@ -71,7 +71,20 @@ def generate_apex_implibs(repo: Path, workdir: Path, dlltool: str) -> tuple[Path
         lib_path = workdir / f"libapex_{name}.a"
         def_path.write_text("\n".join(def_lines) + "\n", encoding="utf-8")
         run_cmd(
-            [dlltool, "-m", "i386:x86-64", "-d", str(def_path), "-l", str(lib_path), "-D", dll_name],
+            [
+                dlltool,
+                "--deterministic-libraries",
+                "--temp-prefix",
+                f"apex_{name}",
+                "-m",
+                "i386:x86-64",
+                "-d",
+                def_path.name,
+                "-l",
+                lib_path.name,
+                "-D",
+                dll_name,
+            ],
             cwd=workdir,
         )
         libs.append(lib_path)
@@ -206,14 +219,13 @@ def build_once(
         "-Wl,--dynamicbase",
         "-Wl,--nxcompat",
         "-Wl,--high-entropy-va",
-        "-Wl,--enable-auto-image-base",
         "-Wl,--gc-sections",
     ]
 
     # Compile shim once
     shim_obj = out_dir / "apex_wine_shim.o"
     run_cmd(
-        [gcc, *common_cflags, "-c", str(shim_dir / "apex_wine_shim.c"), "-o", str(shim_obj)],
+        [gcc, *common_cflags, "-c", str(shim_dir / "apex_wine_shim.c"), "-o", shim_obj.name],
         cwd=out_dir,
         env=env,
     )
@@ -222,12 +234,12 @@ def build_once(
     path_obj = out_dir / "wine_path.o"
     str_obj = out_dir / "wine_string.o"
     run_cmd(
-        [gcc, *common_cflags, "-c", str(wine_kb / "path.c"), "-o", str(path_obj)],
+        [gcc, *common_cflags, "-c", str(wine_kb / "path.c"), "-o", path_obj.name],
         cwd=out_dir,
         env=env,
     )
     run_cmd(
-        [gcc, *common_cflags, "-c", str(wine_kb / "string.c"), "-o", str(str_obj)],
+        [gcc, *common_cflags, "-c", str(wine_kb / "string.c"), "-o", str_obj.name],
         cwd=out_dir,
         env=env,
     )
@@ -238,14 +250,14 @@ def build_once(
             *common_ldflags,
             "-Wl,--image-base,0x192000000",
             str(shim_dir / "shlwapi_exports.def"),
-            str(path_obj),
-            str(str_obj),
-            str(shim_obj),
-            str(lib_k32),
-            str(lib_crt),
+            path_obj.name,
+            str_obj.name,
+            shim_obj.name,
+            lib_k32.name,
+            lib_crt.name,
             "-lgcc",
             "-o",
-            str(shlwapi_dll),
+            shlwapi_dll.name,
         ],
         cwd=out_dir,
         env=env,
@@ -254,7 +266,7 @@ def build_once(
     # 2. VERSION.DLL (Wine 10.0 version.c)
     ver_obj = out_dir / "wine_version.o"
     run_cmd(
-        [gcc, *common_cflags, "-c", str(wine_kb / "version.c"), "-o", str(ver_obj)],
+        [gcc, *common_cflags, "-c", str(wine_kb / "version.c"), "-o", ver_obj.name],
         cwd=out_dir,
         env=env,
     )
@@ -265,13 +277,13 @@ def build_once(
             *common_ldflags,
             "-Wl,--image-base,0x194000000",
             str(shim_dir / "version_exports.def"),
-            str(ver_obj),
-            str(shim_obj),
-            str(lib_k32),
-            str(lib_crt),
+            ver_obj.name,
+            shim_obj.name,
+            lib_k32.name,
+            lib_crt.name,
             "-lgcc",
             "-o",
-            str(version_dll),
+            version_dll.name,
         ],
         cwd=out_dir,
         env=env,
