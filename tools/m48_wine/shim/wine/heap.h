@@ -30,16 +30,4 @@ static inline BOOL heap_free(void *mem)
     return HeapFree(GetProcessHeap(), 0, mem);
 }
 
-static inline WCHAR *heap_strdupAtoW(const char *str)
-{
-    int len;
-    WCHAR *ret;
-    if (!str) return NULL;
-    len = MultiByteToWideChar(CP_ACP, 0, str, -1, NULL, 0);
-    if (len <= 0) return NULL;
-    ret = (WCHAR *)heap_alloc((SIZE_T)len * sizeof(WCHAR));
-    if (ret) MultiByteToWideChar(CP_ACP, 0, str, -1, ret, len);
-    return ret;
-}
-
 #endif /* APEX_WINE_HEAP_H */

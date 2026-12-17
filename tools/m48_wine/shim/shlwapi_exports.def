@@ -2,7 +2,7 @@ LIBRARY SHLWAPI.DLL
 EXPORTS
     ChrCmpIA
     ChrCmpIW
-    HashData
+    HashData = wine_HashData
     PathAddBackslashA
     PathAddBackslashW
     PathAddExtensionA

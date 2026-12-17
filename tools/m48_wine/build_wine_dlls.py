@@ -195,6 +195,7 @@ def build_once(
         "-D_WIN32_WINNT=0x0A00",
         "-DWINVER=0x0A00",
         "-D__WINESRC__",
+        "-D_SHLWAPI_",
         "-DNtCurrentTeb=apex_wine_current_teb",
         "-I", str(shim_dir),
     ]
@@ -222,7 +223,7 @@ def build_once(
     path_obj = out_dir / "wine_path.o"
     str_obj = out_dir / "wine_string.o"
     run_cmd(
-        [gcc, *common_cflags, "-c", str(wine_kb / "path.c"), "-o", str(path_obj)],
+        [gcc, *common_cflags, "-DPathQuoteSpacesA=wine_PathQuoteSpacesA", "-DPathQuoteSpacesW=wine_PathQuoteSpacesW", "-DHashData=wine_HashData", "-c", str(wine_kb / "path.c"), "-o", str(path_obj)],
         cwd=out_dir,
         env=env,
     )
