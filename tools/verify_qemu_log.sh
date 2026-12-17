@@ -452,7 +452,7 @@ verify_m20_log() {
     )
     local m
     for m in "${req[@]}"; do
-        if ! printf '%s\n' "${clean}" | grep -Fq "${m}"; then
+        if ! grep -Fq "${m}" <<< "${clean}"; then
             echo "[VERIFY_QEMU_M20] FAIL: missing required marker: ${m}" >&2
             return 1
         fi
@@ -466,7 +466,7 @@ verify_m20_log() {
         '[CI64] Guest completion signal: FAIL'
     )
     for m in "${bad[@]}"; do
-        if printf '%s\n' "${clean}" | grep -Fq "${m}"; then
+        if grep -Fq "${m}" <<< "${clean}"; then
             echo "[VERIFY_QEMU_M20] FAIL: forbidden error marker present: ${m}" >&2
             return 1
         fi
@@ -539,7 +539,7 @@ verify_m21_log() {
     local clean_b1
     clean_b1="$(tr -d '\r' < "${boot1}")"
     for m in "${required_b1[@]}"; do
-        if ! printf '%s\n' "${clean_b1}" | grep -Fq "${m}"; then
+        if ! grep -Fq "${m}" <<< "${clean_b1}"; then
             echo "[VERIFY_QEMU_M21] Missing required Boot 1 marker: ${m}" >&2
             return 1
         fi
@@ -675,7 +675,7 @@ verify_m23_log() {
     )
     local m
     for m in "${required[@]}"; do
-        if ! printf '%s\n' "${clean}" | grep -Fq "${m}"; then
+        if ! grep -Fq "${m}" <<< "${clean}"; then
             echo "[VERIFY_QEMU_M23] Missing required marker: ${m}" >&2
             return 1
         fi
@@ -687,7 +687,7 @@ verify_m23_log() {
         '*** STOP:'
     )
     for m in "${forbidden[@]}"; do
-        if printf '%s\n' "${clean}" | grep -Fq "${m}"; then
+        if grep -Fq "${m}" <<< "${clean}"; then
             echo "[VERIFY_QEMU_M23] Forbidden error marker found: ${m}" >&2
             return 1
         fi
@@ -825,7 +825,7 @@ verify_m24_log() {
     )
     local m
     for m in "${required[@]}"; do
-        if ! printf '%s\n' "${clean}" | grep -Fq "${m}"; then
+        if ! grep -Fq "${m}" <<< "${clean}"; then
             echo "[VERIFY_QEMU_M24] Missing required marker: ${m}" >&2
             return 1
         fi
@@ -838,7 +838,7 @@ verify_m24_log() {
         'DOUBLE KERNEL EXCEPTION'
     )
     for m in "${forbidden[@]}"; do
-        if printf '%s\n' "${clean}" | grep -Fq "${m}"; then
+        if grep -Fq "${m}" <<< "${clean}"; then
             echo "[VERIFY_QEMU_M24] Forbidden error marker found: ${m}" >&2
             return 1
         fi
@@ -998,7 +998,7 @@ verify_m25_log() {
     )
     local m
     for m in "${required[@]}"; do
-        if ! printf '%s\n' "${clean}" | grep -Fq "${m}"; then
+        if ! grep -Fq "${m}" <<< "${clean}"; then
             echo "[VERIFY_QEMU_M25] Missing required Boot 1 marker: ${m}" >&2
             return 1
         fi
@@ -1012,7 +1012,7 @@ verify_m25_log() {
         'DOUBLE KERNEL EXCEPTION'
     )
     for m in "${forbidden[@]}"; do
-        if printf '%s\n' "${clean}" | grep -Fq "${m}"; then
+        if grep -Fq "${m}" <<< "${clean}"; then
             echo "[VERIFY_QEMU_M25] Forbidden error marker found in Boot 1 log: ${m}" >&2
             return 1
         fi
@@ -1053,13 +1053,13 @@ verify_m25_log() {
             '[CI64] Guest completion signal: PASS (isa-debug-exit=33)'
         )
         for m in "${preq[@]}"; do
-            if ! printf '%s\n' "${pclean}" | grep -Fq "${m}"; then
+            if ! grep -Fq "${m}" <<< "${pclean}"; then
                 echo "[VERIFY_QEMU_M25] Missing required Boot 2 persistence marker: ${m}" >&2
                 return 1
             fi
         done
         for m in "${forbidden[@]}"; do
-            if printf '%s\n' "${pclean}" | grep -Fq "${m}"; then
+            if grep -Fq "${m}" <<< "${pclean}"; then
                 echo "[VERIFY_QEMU_M25] Forbidden error marker found in Boot 2 log: ${m}" >&2
                 return 1
             fi
@@ -1192,7 +1192,7 @@ verify_m26_log() {
     )
     local m
     for m in "${required[@]}"; do
-        if ! printf '%s\n' "${clean}" | grep -Fq "${m}"; then
+        if ! grep -Fq "${m}" <<< "${clean}"; then
             echo "[VERIFY_QEMU_M26] Missing required marker: ${m}" >&2
             return 1
         fi
@@ -1205,7 +1205,7 @@ verify_m26_log() {
         'DOUBLE KERNEL EXCEPTION'
     )
     for m in "${forbidden[@]}"; do
-        if printf '%s\n' "${clean}" | grep -Fq "${m}"; then
+        if grep -Fq "${m}" <<< "${clean}"; then
             echo "[VERIFY_QEMU_M26] Forbidden error marker found: ${m}" >&2
             return 1
         fi
@@ -1329,7 +1329,7 @@ verify_m27_log() {
     )
     local m
     for m in "${req_fixed[@]}"; do
-        if ! printf '%s\n' "${clean}" | grep -Fq "${m}"; then
+        if ! grep -Fq "${m}" <<< "${clean}"; then
             echo "[VERIFY_QEMU_M27] Missing required Boot 1 marker: ${m}" >&2
             return 1
         fi
@@ -1356,7 +1356,7 @@ verify_m27_log() {
         'DOUBLE KERNEL EXCEPTION'
     )
     for m in "${forbidden[@]}"; do
-        if printf '%s\n' "${clean}" | grep -Fq "${m}"; then
+        if grep -Fq "${m}" <<< "${clean}"; then
             echo "[VERIFY_QEMU_M27] Forbidden error marker found in Boot 1 log: ${m}" >&2
             return 1
         fi
@@ -1400,13 +1400,13 @@ verify_m27_log() {
             '[CI64] Guest completion signal: PASS (isa-debug-exit=33)'
         )
         for m in "${preq[@]}"; do
-            if ! printf '%s\n' "${pclean}" | grep -Fq "${m}"; then
+            if ! grep -Fq "${m}" <<< "${pclean}"; then
                 echo "[VERIFY_QEMU_M27] Missing required Boot 2 persistence marker: ${m}" >&2
                 return 1
             fi
         done
         for m in "${forbidden[@]}"; do
-            if printf '%s\n' "${pclean}" | grep -Fq "${m}"; then
+            if grep -Fq "${m}" <<< "${pclean}"; then
                 echo "[VERIFY_QEMU_M27] Forbidden error marker found in Boot 2 log: ${m}" >&2
                 return 1
             fi
@@ -1539,11 +1539,11 @@ verify_m28_log() {
 
     # Reject fatal/fail markers in either boot
     for bad in '[EXTM28_FAIL]' 'BugCheck' 'KERNEL PANIC' 'clean=0' 'leaks=1'; do
-        if printf '%s\n' "${c1}" | grep -Fq "${bad}"; then
+        if grep -Fq "${bad}" <<< "${c1}"; then
             echo "[VERIFY_QEMU_M28] FAIL: forbidden marker '${bad}' in Boot 1 log" >&2
             return 1
         fi
-        if printf '%s\n' "${c2}" | grep -Fq "${bad}"; then
+        if grep -Fq "${bad}" <<< "${c2}"; then
             echo "[VERIFY_QEMU_M28] FAIL: forbidden marker '${bad}' in Boot 2 log" >&2
             return 1
         fi
@@ -1574,7 +1574,7 @@ verify_m28_log() {
     )
     local m
     for m in "${req_b1[@]}"; do
-        if ! printf '%s\n' "${c1}" | grep -Fq "${m}"; then
+        if ! grep -Fq "${m}" <<< "${c1}"; then
             echo "[VERIFY_QEMU_M28] FAIL: Boot 1 missing required marker: ${m}" >&2
             return 1
         fi
@@ -1604,7 +1604,7 @@ verify_m28_log() {
         '[SHELL] EXIT clean=1'
     )
     for m in "${req_b2[@]}"; do
-        if ! printf '%s\n' "${c2}" | grep -Fq "${m}"; then
+        if ! grep -Fq "${m}" <<< "${c2}"; then
             echo "[VERIFY_QEMU_M28] FAIL: Boot 2 missing required marker: ${m}" >&2
             return 1
         fi
@@ -1775,11 +1775,11 @@ verify_m29_log() {
 
     local bad
     for bad in '[M29_FAIL]' '[EXTM29_64] FAIL' 'BugCheck' 'KERNEL PANIC' 'leaks=1'; do
-        if printf '%s\n' "${c1}" | grep -Fq "${bad}"; then
+        if grep -Fq "${bad}" <<< "${c1}"; then
             echo "[VERIFY_QEMU_M29] FAIL: forbidden marker '${bad}' in Boot 1 log" >&2
             return 1
         fi
-        if printf '%s\n' "${c2}" | grep -Fq "${bad}"; then
+        if grep -Fq "${bad}" <<< "${c2}"; then
             echo "[VERIFY_QEMU_M29] FAIL: forbidden marker '${bad}' in Boot 2 log" >&2
             return 1
         fi
@@ -1799,7 +1799,7 @@ verify_m29_log() {
     )
     local m
     for m in "${req_b1[@]}"; do
-        if ! printf '%s\n' "${c1}" | grep -Fq "${m}"; then
+        if ! grep -Fq "${m}" <<< "${c1}"; then
             echo "[VERIFY_QEMU_M29] FAIL: Boot 1 missing required marker: ${m}" >&2
             return 1
         fi
@@ -1820,7 +1820,7 @@ verify_m29_log() {
         '[CI64] Guest completion signal: PASS (isa-debug-exit=33)'
     )
     for m in "${req_b2[@]}"; do
-        if ! printf '%s\n' "${c2}" | grep -Fq "${m}"; then
+        if ! grep -Fq "${m}" <<< "${c2}"; then
             echo "[VERIFY_QEMU_M29] FAIL: Boot 2 missing required marker: ${m}" >&2
             return 1
         fi
@@ -1988,7 +1988,7 @@ verify_m30_log() {
     )
     local m
     for m in "${req_b1[@]}"; do
-        if ! printf '%s\n' "${c1}" | grep -Fq -- "${m}"; then
+        if ! grep -Fq -- "${m}" <<< "${c1}"; then
             echo "[VERIFY_QEMU_M30] FAIL: boot1 missing marker: ${m}" >&2
             return 1
         fi
@@ -2005,7 +2005,7 @@ verify_m30_log() {
         '[CI64] Guest completion signal: PASS (isa-debug-exit=33)'
     )
     for m in "${req_b2[@]}"; do
-        if ! printf '%s\n' "${c2}" | grep -Fq -- "${m}"; then
+        if ! grep -Fq -- "${m}" <<< "${c2}"; then
             echo "[VERIFY_QEMU_M30] FAIL: boot2 missing marker: ${m}" >&2
             return 1
         fi
@@ -2021,7 +2021,7 @@ verify_m30_log() {
         '[CI64] Guest completion signal: FAIL (isa-debug-exit=35)'
     )
     for m in "${req_b3[@]}"; do
-        if ! printf '%s\n' "${c3}" | grep -Fq -- "${m}"; then
+        if ! grep -Fq -- "${m}" <<< "${c3}"; then
             echo "[VERIFY_QEMU_M30] FAIL: boot3 missing marker: ${m}" >&2
             return 1
         fi
@@ -2037,7 +2037,7 @@ verify_m30_log() {
         '[CI64] Guest completion signal: PASS (isa-debug-exit=33)'
     )
     for m in "${req_b4[@]}"; do
-        if ! printf '%s\n' "${c4}" | grep -Fq -- "${m}"; then
+        if ! grep -Fq -- "${m}" <<< "${c4}"; then
             echo "[VERIFY_QEMU_M30] FAIL: boot4 missing marker: ${m}" >&2
             return 1
         fi
@@ -2067,7 +2067,7 @@ verify_m30_log() {
             b4) content="${c4}" ;;
         esac
         for m in "${bad_markers[@]}"; do
-            if printf '%s\n' "${content}" | grep -Fq -- "${m}"; then
+            if grep -Fq -- "${m}" <<< "${content}"; then
                 echo "[VERIFY_QEMU_M30] FAIL: ${label} contains forbidden marker: ${m}" >&2
                 return 1
             fi
@@ -2243,7 +2243,7 @@ verify_m32_log() {
     c="$(tr -d '\r' < "${log_file}")"
 
     for bad in '[M32] FAIL:' 'BugCheck' 'KERNEL PANIC' 'leaks=1' 'pci=0 '; do
-        if printf '%s\n' "${c}" | grep -Fq "${bad}"; then
+        if grep -Fq "${bad}" <<< "${c}"; then
             echo "[VERIFY_QEMU_M32] FAIL: forbidden marker '${bad}' in log" >&2
             return 1
         fi
@@ -2256,7 +2256,7 @@ verify_m32_log() {
         'ros_null=OK mmio=OK dma_sgl=OK irq_dpc_wi=OK locks=OK leaks=0'
     )
     for m in "${req[@]}"; do
-        if ! printf '%s\n' "${c}" | grep -Fq "${m}"; then
+        if ! grep -Fq "${m}" <<< "${c}"; then
             echo "[VERIFY_QEMU_M32] FAIL: missing required marker: ${m}" >&2
             return 1
         fi
@@ -2339,7 +2339,7 @@ verify_m33_log() {
     local c
     c="$(tr -d '\r' < "${log_file}")"
     for bad in '[M33] FAIL:' 'BugCheck' 'KERNEL PANIC' 'leaks=1'; do
-        if printf '%s\n' "${c}" | grep -Fq "${bad}"; then
+        if grep -Fq "${bad}" <<< "${c}"; then
             echo "[VERIFY_QEMU_M33] FAIL: forbidden marker '${bad}' in log" >&2
             return 1
         fi
@@ -2349,7 +2349,7 @@ verify_m33_log() {
         '[M33_GFX_PASS] surf=OK rop3=OK overlap=OK rgn=OK user_wm=OK dirty=OK leaks=0'
     )
     for m in "${req[@]}"; do
-        if ! printf '%s\n' "${c}" | grep -Fq "${m}"; then
+        if ! grep -Fq "${m}" <<< "${c}"; then
             echo "[VERIFY_QEMU_M33] FAIL: missing required marker: ${m}" >&2
             return 1
         fi
