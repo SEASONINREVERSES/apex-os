@@ -103,13 +103,12 @@ VOID    WINAPI RtlFreeUnicodeString(PUNICODE_STRING str);
 WCHAR   WINAPI RtlDowncaseUnicodeChar(WCHAR ch);
 NTSTATUS WINAPI RtlUnicodeToMultiByteN(CHAR *dst, DWORD dstlen, DWORD *reslen,
                                        const WCHAR *src, DWORD srclen);
-NTSTATUS WINAPI RtlUnicodeToMultiByteSize(DWORD *size, const WCHAR *str, DWORD len);
+/* RtlUnicodeToMultiByteSize declared in winternl.h */
 PIMAGE_NT_HEADERS WINAPI RtlImageNtHeader(HMODULE mod);
 NTSTATUS WINAPI LdrFindResource_U(HMODULE mod, const LDR_RESOURCE_INFO *info,
                                   ULONG level, const IMAGE_RESOURCE_DATA_ENTRY **entry);
 NTSTATUS WINAPI RtlGetVersion(RTL_OSVERSIONINFOEXW *info);
-BOOL    WINAPI RtlGetProductInfo(DWORD major, DWORD minor, DWORD sp_major,
-                                 DWORD sp_minor, DWORD *type);
+/* RtlGetProductInfo declared in winnt.h */
 NTSTATUS WINAPI RtlQueryInformationActivationContext(ULONG flags, HANDLE handle,
                                                      PVOID subinst, ULONG infoclass,
                                                      PVOID buf, SIZE_T buflen, SIZE_T *written);

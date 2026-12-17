@@ -229,7 +229,7 @@ NTSTATUS WINAPI RtlUnicodeToMultiByteN(CHAR *dst, DWORD dstlen, DWORD *reslen,
     return STATUS_SUCCESS;
 }
 
-NTSTATUS WINAPI RtlUnicodeToMultiByteSize(DWORD *size, const WCHAR *str, DWORD len)
+NTSTATUS NTAPI RtlUnicodeToMultiByteSize(PULONG size, PWCH str, ULONG len)
 {
     int nchars = (int)(len / sizeof(WCHAR));
     int out = 0;
@@ -440,8 +440,8 @@ NTSTATUS WINAPI LdrFindResource_U(HMODULE mod, const LDR_RESOURCE_INFO *info,
     return STATUS_RESOURCE_DATA_NOT_FOUND;
 }
 
-BOOL WINAPI RtlGetProductInfo(DWORD major, DWORD minor, DWORD sp_major,
-                              DWORD sp_minor, DWORD *type)
+BOOLEAN NTAPI RtlGetProductInfo(DWORD major, DWORD minor, DWORD sp_major,
+                                DWORD sp_minor, PDWORD type)
 {
     (void)major; (void)minor; (void)sp_major; (void)sp_minor;
     if (type) *type = 0;
@@ -506,16 +506,16 @@ LSTATUS WINAPI RegCloseKey(HKEY key)
 }
 
 /* VerInstallFileA/W: explicitly fail-clean (never silent success) */
-DWORD WINAPI VerInstallFileA(DWORD flags, LPCSTR src, LPCSTR dst, LPCSTR srcdir,
-                             LPCSTR dstdir, LPCSTR curdir, LPSTR tmp, PUINT tmplen)
+DWORD WINAPI VerInstallFileA(DWORD flags, LPSTR src, LPSTR dst, LPSTR srcdir,
+                             LPSTR dstdir, LPSTR curdir, LPSTR tmp, PUINT tmplen)
 {
     (void)flags; (void)src; (void)dst; (void)srcdir; (void)dstdir; (void)curdir; (void)tmp; (void)tmplen;
     SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
     return VIF_SRCOLD;
 }
 
-DWORD WINAPI VerInstallFileW(DWORD flags, LPCWSTR src, LPCWSTR dst, LPCWSTR srcdir,
-                             LPCWSTR dstdir, LPCWSTR curdir, LPWSTR tmp, PUINT tmplen)
+DWORD WINAPI VerInstallFileW(DWORD flags, LPWSTR src, LPWSTR dst, LPWSTR srcdir,
+                             LPWSTR dstdir, LPWSTR curdir, LPWSTR tmp, PUINT tmplen)
 {
     (void)flags; (void)src; (void)dst; (void)srcdir; (void)dstdir; (void)curdir; (void)tmp; (void)tmplen;
     SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
