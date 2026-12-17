@@ -501,6 +501,7 @@ void EngPresentFrame(uint32_t *saved_hw_fb) {
     g_BackbufferValid = TRUE;
     g_LastCursorX = -1;
     g_LastCursorY = -1;
+    VideoPresentFull();
 }
 
 BOOLEAN EngUpdateCursorOverlay(LONG prev_mx, LONG prev_my, LONG mx, LONG my, uint32_t accent) {
@@ -533,6 +534,10 @@ BOOLEAN EngUpdateCursorOverlay(LONG prev_mx, LONG prev_my, LONG mx, LONG my, uin
     draw_cursor(mx, my, accent);
     g_LastCursorX = mx;
     g_LastCursorY = my;
+    if (rx >= 0 && ry >= 0) {
+        VideoPresentRect(rx, ry, 10, 12);
+    }
+    VideoPresentRect(mx, my, 10, 12);
     return TRUE;
 }
 
@@ -703,7 +708,7 @@ void Win32kDumpState(void) {
     HalDisplayString("  Active Theme          : "); HalDisplayString(th->Name); HalDisplayString("\n");
     HalDisplayString("  Display Mode          : "); HalPrintDec(vm->Width); HalDisplayString("x");
     HalPrintDec(vm->Height); HalDisplayString("x"); HalPrintDec(vm->Bpp);
-    HalDisplayString(vm->HardwareBacked ? " (BGA Linear FB)\n" : " (Headless)\n");
+    HalDisplayString(vm->Backend == VideoBackendVirtioGpu2d ? " (Virtio-GPU 2D)\n" : (vm->HardwareBacked ? " (BGA Linear FB)\n" : " (Headless)\n"));
     HalDisplayString("  GDI Raster Ops        : "); HalPrintDec(g_GdiDrawOps); HalDisplayString("\n");
 }
 

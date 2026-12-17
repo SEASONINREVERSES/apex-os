@@ -40,4 +40,5 @@ void Win32kShowSplashScreen(void) {
 #endif
     EngDrawRect(w / 2 - 140, h / 2 + 46, 280, 1, th->AccentColor);
     EngDrawText(w / 2 - 100, h / 2 + 60, "STARTING GRAPHICAL SHELL", 0xFFE2E8F0U, 0);
+    VideoPresentFull();
 }
