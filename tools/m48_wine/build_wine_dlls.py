@@ -223,7 +223,7 @@ def build_once(
     path_obj = out_dir / "wine_path.o"
     str_obj = out_dir / "wine_string.o"
     run_cmd(
-        [gcc, *common_cflags, "-DPathQuoteSpacesA=wine_PathQuoteSpacesA", "-DPathQuoteSpacesW=wine_PathQuoteSpacesW", "-DHashData=wine_HashData", "-c", str(wine_kb / "path.c"), "-o", str(path_obj)],
+        [gcc, *common_cflags, "-c", str(wine_kb / "path.c"), "-o", str(path_obj)],
         cwd=out_dir,
         env=env,
     )
