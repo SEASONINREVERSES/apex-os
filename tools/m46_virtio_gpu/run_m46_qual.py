@@ -10,6 +10,7 @@ Executes four live QEMU QMP qualification boots against the built AMD64 ISO + di
   1b. Pure Virtio-GPU 2D Diag + WO 6 Lifecycle Boot (`-vga none -device virtio-gpu-pci`, GRUB `d`):
       - M46-T05: Runs WO 6 lifecycle (warm-up + 2 steady cycles + W6FLT.EXE #PF containment)
                  and verifies same-boot post-fault `gui-release` desktop render + Start menu click
+                 + independent `\APEX\EXTM28.EXE` launch/clean-exit + desktop restore
   2.  No-Device BGA Fallback (`-vga std`):
       - M46-T06: Verifies serial `[VIDEO64] backend=bga-lfb ... fallback_reason=no_device`
                  + QMP desktop render + Start menu click (`>= 20,000` changed px)
@@ -185,7 +186,13 @@ def count_diff_pixels(rgb_a: bytes, rgb_b: bytes) -> int:
     return diff
 
 
-def verify_desktop_and_start_click(sess: CustomQemuSession, out_dir: Path, prefix: str, send_cmd: bool = True) -> dict:
+def verify_desktop_and_start_click(
+    sess: CustomQemuSession,
+    out_dir: Path,
+    prefix: str,
+    send_cmd: bool = True,
+    verify_extm28: bool = False,
+) -> dict:
     if send_cmd:
         off = len(sess.full_log())
         sess.send_line("gui-release")
@@ -215,12 +222,43 @@ def verify_desktop_and_start_click(sess: CustomQemuSession, out_dir: Path, prefi
     if delta < 20000:
         raise AssertionError(f"{prefix}: Start menu click delta too small ({delta} px < 20000)")
 
+    result: dict = {"nonblack_px": nb0, "start_click_delta_px": delta}
+
+    if verify_extm28:
+        # Launch independent app (\APEX\EXTM28.EXE DOC STUDIO) via Start menu
+        off_app = len(sess.full_log())
+        sess.click_at(*m28.PT_MENU_EXTM28)
+        sess.wait_for("[EXTM28_READY]", timeout=30.0, start_offset=off_app)
+        time.sleep(0.35)
+
+        assert sess.qmp
+        f2_path = out_dir / f"{prefix}_extm28.ppm"
+        raw_app = sess.qmp.screendump(str(f2_path))
+        m28.validate_app_idle(raw_app)
+
+        # Close EXTM28.EXE cleanly via window close button
+        off_cls = len(sess.full_log())
+        sess.click_at(*m28.PT_WIN_CLOSE)
+        sess.wait_for("[EXTM28_EXIT] code=0 gdi_wins=0 gdi_brushes=0 gdi_dcs=0", timeout=25.0, start_offset=off_cls)
+        sess.wait_for("[SHELL] DESKTOP_RESTORED app=EXTM28.EXE clean=1", timeout=20.0, start_offset=off_cls)
+        time.sleep(0.25)
+
+        # Re-open Start menu before exiting back to serial
+        off_sm2 = len(sess.full_log())
+        sess.click_at(*m28.PT_START_BTN)
+        sess.wait_for("[SHELL] START_MENU open=1", timeout=15.0, start_offset=off_sm2)
+        time.sleep(0.25)
+
+        result["independent_app"] = "\\APEX\\EXTM28.EXE"
+        result["extm28_clean_exit"] = True
+        result["desktop_restored_clean"] = True
+
     # Exit back to serial cleanly via Start menu -> Exit to Serial
     off_ex = len(sess.full_log())
     sess.click_at(*m28.PT_MENU_EXIT)
     sess.wait_for("[SHELL] EXIT clean=1", timeout=20.0, start_offset=off_ex)
     sess.wait_for("apex64-krnl>", timeout=20.0, start_offset=off_ex)
-    return {"nonblack_px": nb0, "start_click_delta_px": delta}
+    return result
 
 
 def main() -> int:
@@ -318,13 +356,18 @@ def main() -> int:
         flt = wo6.extract_last_qual_stats(s1b.full_log()[off:])
         wo6.verify_fault_stats(flt, base_pool, base_pfn)
 
-        # Same-boot post-fault desktop + Start menu click on pure virtio-gpu-pci (M46-T05)
-        vgpu_gui = verify_desktop_and_start_click(s1b, out_dir, "m46_vgpu_postfault", send_cmd=True)
+        # Same-boot post-fault desktop + Start menu click + EXTM28.EXE parity on pure virtio-gpu-pci (M46-T05)
+        vgpu_gui = verify_desktop_and_start_click(
+            s1b, out_dir, "m46_vgpu_postfault", send_cmd=True, verify_extm28=True
+        )
         report["tests"]["M46-T05"] = {
             "status": "PASS",
             "baseline_pool_live": base_pool,
             "fault_cr2": hex(flt["fault_cr2"]),
             "same_boot_desktop_delta_px": vgpu_gui["start_click_delta_px"],
+            "independent_app": vgpu_gui["independent_app"],
+            "extm28_clean_exit": vgpu_gui["extm28_clean_exit"],
+            "desktop_restored_clean": vgpu_gui["desktop_restored_clean"],
         }
         s1b.send_line("ci-exit")
         time.sleep(0.5)
