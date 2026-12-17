@@ -32,7 +32,8 @@ HOST_M39TEST  := $(HOST_DIR)/host_m39test
 HOST_M41TEST  := $(HOST_DIR)/host_m41test
 HOST_M42TEST  := $(HOST_DIR)/host_m42test
 HOST_M46TEST  := $(HOST_DIR)/host_m46test
-HOST_TOOLS    := $(HOST_MKHIVE) $(HOST_TJFUTIL) $(HOST_SEHTEST) $(HOST_SPECGEN) $(HOST_APEXTEST) $(HOST_LDRTEST) $(HOST_K32TEST) $(HOST_W32TEST) $(HOST_COMPAT15D) $(HOST_M32TEST) $(HOST_M33TEST) $(HOST_M34TEST) $(HOST_M35TEST) $(HOST_M36TEST) $(HOST_M37TEST) $(HOST_M38TEST) $(HOST_M39TEST) $(HOST_M41TEST) $(HOST_M42TEST) $(HOST_M46TEST)
+HOST_M47TEST  := $(HOST_DIR)/host_m47_lfntest
+HOST_TOOLS    := $(HOST_MKHIVE) $(HOST_TJFUTIL) $(HOST_SEHTEST) $(HOST_SPECGEN) $(HOST_APEXTEST) $(HOST_LDRTEST) $(HOST_K32TEST) $(HOST_W32TEST) $(HOST_COMPAT15D) $(HOST_M32TEST) $(HOST_M33TEST) $(HOST_M34TEST) $(HOST_M35TEST) $(HOST_M36TEST) $(HOST_M37TEST) $(HOST_M38TEST) $(HOST_M39TEST) $(HOST_M41TEST) $(HOST_M42TEST) $(HOST_M46TEST) $(HOST_M47TEST)
 
 ifeq ($(RELAY),1)
 SPECGEN_RELAY_FLAG := --relay
@@ -165,6 +166,11 @@ $(HOST_M46TEST): tools/host_m46test.c drivers/video/virtio_gpu.c drivers/bus/pci
 	$(HOST_CC) $(HOST_CFLAGS) -DAPEX_HOST_BUILD tools/host_m46test.c drivers/video/virtio_gpu.c drivers/bus/pci_bus.c -o $@
 	@echo "[HOST STAGE 1 OK] Built native host_m46test (M46 Virtio-GPU 2D Capability & Mode Tests)"
 
+$(HOST_M47TEST): tools/host_m47_lfntest.c drivers/fs/fat32.c public/include/apex_io.h
+	@mkdir -p $(HOST_DIR)
+	$(HOST_CC) $(HOST_CFLAGS) -DAPEX_HOST_BUILD tools/host_m47_lfntest.c drivers/fs/fat32.c -o $@
+	@echo "[HOST STAGE 1 OK] Built native host_m47_lfntest (M47 Read-Only FAT32 LFN & Streaming Reader)"
+
 host-check: $(HOST_TOOLS)
 	$(HOST_TJFUTIL) --self-test
 	$(HOST_SEHTEST)
@@ -184,6 +190,8 @@ host-check: $(HOST_TOOLS)
 	$(HOST_M41TEST)
 	$(HOST_M42TEST)
 	$(HOST_M46TEST)
+	$(HOST_M47TEST)
+	python3 tools/m47_qual/check_media_capacity.py --self-test
 	python3 tools/stage_compat_runtime.py --manifest mergedcomponents/wine_tier_manifest.inf --out-json build/compat_stage_manifest.json --out-header build/generated/apex_compat_manifest.h
 
 

@@ -298,4 +298,21 @@ NTSTATUS Fat32EnumDirectory(PCSTR dir_path, PCSTR pattern,
 BOOLEAN  Fat32IsValid83Segment(PCSTR seg, SIZE_T len);
 BOOLEAN  Fat32MatchWildcard(PCSTR pattern, PCSTR name);
 
+/* Milestone 47: Read-only VFAT LFN lookup & streaming range reads */
+#define FAT32_MAX_LFN_SEGMENT       255U
+#define FAT32_MAX_LFN_DEPTH         16U
+
+typedef struct _FAT32_READ_HANDLE {
+    ULONG FirstCluster;
+    ULONG FileSize;
+    ULONG CurCluster;
+    ULONG CurClusterIndex;
+    ULONG ClusterBytes;
+} FAT32_READ_HANDLE;
+
+BOOLEAN  Fat32IsValidLfnSegment(PCSTR seg, SIZE_T len);
+NTSTATUS Fat32OpenReadFile(PCSTR path, FAT32_READ_HANDLE *out_handle);
+NTSTATUS Fat32ReadFileRange(FAT32_READ_HANDLE *handle, ULONG offset,
+                            void *dst, ULONG length, ULONG *out_read);
+
 #endif /* APEX_IO_H */
