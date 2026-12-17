@@ -196,7 +196,6 @@ def build_once(
         "-DWINVER=0x0A00",
         "-D__WINESRC__",
         "-D_SHLWAPI_",
-        "-DNtCurrentTeb=apex_wine_current_teb",
         "-I", str(shim_dir),
     ]
     common_ldflags = [

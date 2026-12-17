@@ -32,6 +32,7 @@ static inline const char *apex_wine_dbg_nop_wn(const void *s, int n) {
 #define debugstr_wn(s, n)  apex_wine_dbg_nop_wn(s, n)
 #define debugstr_an(s, n)  apex_wine_dbg_nop_wn(s, n)
 
+#define TRACE_ON(ch) (0)
 #define TRACE(...) do { } while (0)
 #define WARN(...)  do { } while (0)
 #define FIXME(...) do { } while (0)

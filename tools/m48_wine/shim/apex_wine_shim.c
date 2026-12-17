@@ -17,22 +17,20 @@
 #include <string.h>
 #include "kernelbase.h"
 
-/* Minimal static TEB for NtCurrentTeb()->CurrentLocale */
-typedef struct _APEX_MIN_TEB {
-    void *Reserved1[12];
-    void *ProcessEnvironmentBlock;
-    LCID  CurrentLocale;
-} APEX_MIN_TEB;
-
-static APEX_MIN_TEB g_apex_min_teb = {
-    { 0 }, NULL, MAKELCID(MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_US), SORT_DEFAULT)
+/* Minimal static PEB/TEB for NtCurrentTeb()->Peb and CurrentLocale */
+static APEX_WINE_PEB g_apex_wine_peb = { NULL, NULL };
+static APEX_WINE_TEB g_apex_wine_teb = {
+    &g_apex_wine_peb,
+    MAKELCID(MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_US), SORT_DEFAULT)
 };
 
-/* Override NtCurrentTeb() when linked inside Wine PE64 DLLs */
-struct _TEB * WINAPI apex_wine_current_teb(void)
+APEX_WINE_TEB * WINAPI apex_wine_current_teb(void)
 {
-    return (struct _TEB *)&g_apex_min_teb;
+    return &g_apex_wine_teb;
 }
+
+const WCHAR system_dir[] = L"C:\\APEX";
+const WCHAR windows_dir[] = L"C:\\APEX";
 
 BOOL apex_wine_set_ntstatus(NTSTATUS status)
 {

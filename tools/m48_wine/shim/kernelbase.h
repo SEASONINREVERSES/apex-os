@@ -113,4 +113,23 @@ NTSTATUS WINAPI RtlQueryInformationActivationContext(ULONG flags, HANDLE handle,
                                                      PVOID subinst, ULONG infoclass,
                                                      PVOID buf, SIZE_T buflen, SIZE_T *written);
 
+
+/* Minimal PEB/TEB projection for unmodified Wine 10.0 version.c */
+typedef struct _APEX_WINE_PEB {
+    void *ActivationContextData;
+    void *ImageBaseAddress;
+} APEX_WINE_PEB;
+
+typedef struct _APEX_WINE_TEB {
+    APEX_WINE_PEB *Peb;
+    LCID CurrentLocale;
+} APEX_WINE_TEB;
+
+APEX_WINE_TEB * WINAPI apex_wine_current_teb(void);
+#undef NtCurrentTeb
+#define NtCurrentTeb() apex_wine_current_teb()
+
+extern const WCHAR system_dir[];
+extern const WCHAR windows_dir[];
+
 #endif /* APEX_WINE_KERNELBASE_H */
