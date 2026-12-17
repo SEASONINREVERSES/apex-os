@@ -85,6 +85,7 @@ typedef struct _PS64_USER_PROCESS {
     uint32_t         SyncHandleMask;
     char             CmdLine[256];
     char             Cwd[128];
+    char             SearchDir[256];
     APEX64_FILE_SLOT FileHandles[APEX64_MAX_FILE_HANDLES];
     APEX64_FIND_SLOT FindHandles[APEX64_MAX_FIND_HANDLES];
     APEX_LDR_MODULE  LdrModules[APEX_LDR_MAX_MODULES];
@@ -1107,6 +1108,7 @@ static void ps64_init_proc_slot(uint32_t pidx) {
     pr->SyncHandleMask      = 0U;
     pr->CmdLine[0]          = '\0';
     ps64_copy_cwd(pr->Cwd, "\\APEX");
+    pr->SearchDir[0] = '\0';
     for (ULONG i = 0; i < APEX64_MAX_FILE_HANDLES; ++i) {
         pr->FileHandles[i].InUse       = FALSE;
         pr->FileHandles[i].Writable    = FALSE;
@@ -3607,14 +3609,28 @@ static int64_t ki_dispatch_syscall64_impl(uint64_t ordinal, uint64_t a0, uint64_
         }
 
         case SYSCALL64_LDR_LOAD_DLL: {
-            ps64_sync_ldr_for_proc(ps64_current_proc_idx());
-            char dll_k[64];
+            uint32_t ldr_pidx = ps64_current_proc_idx();
+            ps64_sync_ldr_for_proc(ldr_pidx);
+            Pe64SetSearchDirectory(g_UserProcs64[ldr_pidx].SearchDir);
+            char dll_k[260];
             if (!copy_user_cstr64(a0, dll_k, sizeof(dll_k)) || a1 == 0) {
                 return STATUS_INVALID_PARAMETER;
             }
             APEX_LDR64_LOAD_INFO info;
             info.ImageBase = 0; info.EntryPoint = 0; info.SizeOfImage = 0; info.NeedsDllMain = 0;
-            NTSTATUS st = Pe64DynamicLoadDll(dll_k, &info);
+            NTSTATUS st;
+            if (a2 == 1ULL) {
+                PCSTR resolved = LdrResolveApiSet(dll_k);
+                PAPEX_LDR_MODULE existing = LdrFindModuleByName(resolved);
+                if (!existing) return STATUS_DLL_NOT_FOUND;
+                info.ImageBase   = (uint64_t)existing->ImageBase;
+                info.EntryPoint  = (uint64_t)existing->EntryPoint;
+                info.SizeOfImage = existing->SizeOfImage;
+                info.NeedsDllMain = 0U;
+                st = STATUS_SUCCESS;
+            } else {
+                st = Pe64DynamicLoadDll(dll_k, &info);
+            }
             if (st == STATUS_PENDING || !NT_SUCCESS(st)) return st;
             volatile NTSTATUS cp_st = STATUS_SUCCESS;
             APEX_TRY {
@@ -4404,10 +4420,9 @@ static int64_t ki_dispatch_syscall64_impl(uint64_t ordinal, uint64_t a0, uint64_
                 Ke64ReleaseSpinLockIrqRestore(&g_PipeLock64, &pls);
             }
 
-            /* Load child PE bytes BEFORE allocating address space or process/thread slots */
-            uint8_t *child_raw = NULL;
-            SIZE_T   child_sz  = 0U;
-            NTSTATUS fst = Fat32ReadWholeFile(norm_path, &child_raw, &child_sz);
+            /* Verify child PE exists BEFORE allocating address space or process/thread slots */
+            FAT32_READ_HANDLE child_rh_probe;
+            NTSTATUS fst = Fat32OpenReadFile(norm_path, &child_rh_probe);
             if (!NT_SUCCESS(fst)) {
                 return STATUS_OBJECT_NAME_NOT_FOUND;
             }
@@ -4425,7 +4440,6 @@ static int64_t ki_dispatch_syscall64_impl(uint64_t ordinal, uint64_t a0, uint64_
             }
             if (cidx == MAX_USER_PROCS64 || tidx == MAX_USER_THREADS64) {
                 Ke64ReleaseSpinLockIrqRestore(&g_SchedLock64, &ls);
-                ExFreePoolWithTag(child_raw, FAT_POOL_TAG);
                 return STATUS_NO_MEMORY;
             }
             ps64_init_proc_slot(cidx);
@@ -4439,7 +4453,6 @@ static int64_t ki_dispatch_syscall64_impl(uint64_t ordinal, uint64_t a0, uint64_
 
             uint64_t child_cr3 = Mm64CreateAddressSpace();
             if (child_cr3 == 0ULL) {
-                ExFreePoolWithTag(child_raw, FAT_POOL_TAG);
                 Ke64AcquireSpinLockIrqSave(&g_SchedLock64, DISPATCH_LEVEL, &ls);
                 g_UserProcs64[cidx].InUse    = FALSE;
                 g_UserProcs64[cidx].Exited   = FALSE;
@@ -4462,9 +4475,18 @@ static int64_t ki_dispatch_syscall64_impl(uint64_t ordinal, uint64_t a0, uint64_
             child_pe.EntryPoint  = 0ULL;
             child_pe.SizeOfImage = 0U;
             child_pe.Subsystem   = 0U;
-            NTSTATUS lst = Pe64LoadImage(child_raw, child_sz, &child_pe);
-            ExFreePoolWithTag(child_raw, FAT_POOL_TAG);
-            child_raw = NULL;
+            Pe64SetSearchDirFromExePath(norm_path);
+            {
+                PCSTR cdir = Pe64GetSearchDirectory();
+                SIZE_T ci = 0U;
+                while (cdir && cdir[ci] && ci + 1U < sizeof(g_UserProcs64[cidx].SearchDir)) {
+                    g_UserProcs64[cidx].SearchDir[ci] = cdir[ci];
+                    ci++;
+                }
+                g_UserProcs64[cidx].SearchDir[ci] = '\0';
+            }
+            NTSTATUS lst = Pe64LoadImageFromFile(norm_path, &child_pe, NULL);
+            Pe64SetSearchDirectory(parent->SearchDir);
 
             const uint64_t c_stack_top = 0x0000000000800000ULL;
             const uint64_t c_stack_sz  = 0x0000000000008000ULL; /* 32 KiB isolated user stack */
@@ -5249,6 +5271,20 @@ NTSTATUS Ps64RunNativePeImageEx(const uint8_t *raw_pe, SIZE_T raw_size, PCSTR na
 
     LdrInitialize();
     Pe64ResetDynamicLoadState();
+    if (name && name[0] == '\\') {
+        Pe64SetSearchDirFromExePath(name);
+    } else {
+        Pe64SetSearchDirectory("");
+    }
+    {
+        PCSTR sdir = Pe64GetSearchDirectory();
+        SIZE_T si = 0U;
+        while (sdir && sdir[si] && si + 1U < sizeof(g_UserProcs64[0].SearchDir)) {
+            g_UserProcs64[0].SearchDir[si] = sdir[si];
+            si++;
+        }
+        g_UserProcs64[0].SearchDir[si] = '\0';
+    }
     ps64_set_proc_cmdline(0U, cmdline, name);
 
     NTSTATUS exit_st = STATUS_UNSUCCESSFUL;

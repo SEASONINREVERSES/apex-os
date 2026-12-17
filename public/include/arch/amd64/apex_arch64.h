@@ -153,6 +153,10 @@ typedef struct _PE64_LOADED_IMAGE {
 } PE64_LOADED_IMAGE;
 
 NTSTATUS Pe64LoadImage(const uint8_t *raw_pe, SIZE_T raw_size, PE64_LOADED_IMAGE *out_info);
+NTSTATUS Pe64LoadImageFromFile(PCSTR path, PE64_LOADED_IMAGE *out_info, SIZE_T *out_file_size);
+void     Pe64SetSearchDirectory(PCSTR dir);
+void     Pe64SetSearchDirFromExePath(PCSTR exe_path);
+PCSTR    Pe64GetSearchDirectory(void);
 void     Pe64FormatSha256(const uint8_t *data, SIZE_T len, char out_hex[65]);
 typedef struct _APEX_USER_FAULT_INFO {
     BOOLEAN  Faulted;

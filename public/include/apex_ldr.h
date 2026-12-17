@@ -42,6 +42,8 @@ typedef struct _APEX_LDR_MODULE {
     ULONG              RefCount;
     uint64_t           OwnerTid;
     uint32_t           TxId;
+    uint32_t           InitOrder;
+    uint32_t           TlsIndex;
     char               Name[APEX_LDR_MAX_NAME_LEN];
 } APEX_LDR_MODULE, *PAPEX_LDR_MODULE;
 
@@ -126,5 +128,31 @@ NTSTATUS         LdrResolveImportsEx(uintptr_t image_base, SIZE_T image_size,
                                      ULONG *out_resolved_count);
 
 void             LdrGetLastMissingImport(PCSTR *out_dll, PCSTR *out_sym);
+
+/* Milestone 47: Topological DllMain ordering, PE32+ TLS (dir 9), and .pdata (dir 3) */
+#define APEX_LDR_MAX_TLS_CALLBACKS 64U
+
+typedef struct _APEX_TLS_DIR_INFO {
+    BOOLEAN  HasTls;
+    uint64_t RawDataStart;
+    SIZE_T   RawDataSize;
+    SIZE_T   ZeroFillSize;
+    uint64_t AddressOfIndex;
+    uint64_t CallbacksVa;
+    ULONG    CallbackCount;
+} APEX_TLS_DIR_INFO;
+
+ULONG            LdrGetPendingInitOrder(PAPEX_LDR_MODULE *out_mods, ULONG max_mods);
+ULONG            LdrGetDetachOrder(PAPEX_LDR_MODULE *out_mods, ULONG max_mods);
+NTSTATUS         LdrParseTlsDirectory64(uintptr_t image_base, SIZE_T image_size,
+                                        APEX_TLS_DIR_INFO *out_info);
+NTSTATUS         LdrInitThreadTlsBlock64(const APEX_TLS_DIR_INFO *tls_info,
+                                         uint32_t tls_index,
+                                         void *tls_block, SIZE_T tls_block_cap);
+NTSTATUS         LdrParseExceptionDirectory64(uintptr_t image_base, SIZE_T image_size,
+                                              uintptr_t *out_pdata_va, ULONG *out_entry_count);
+const IMAGE_RUNTIME_FUNCTION_ENTRY *LdrLookupRuntimeFunction64(
+                                              uintptr_t image_base, SIZE_T image_size,
+                                              uint64_t control_pc);
 
 #endif /* APEX_LDR_H */

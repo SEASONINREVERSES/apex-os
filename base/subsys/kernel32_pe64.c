@@ -8,6 +8,7 @@
  * the process's already-mapped RW+NX PEB64 page (GS:[0x60]).
  */
 #include <stdint.h>
+#include "../../public/include/apex_seh_x64.h"
 #include <stddef.h>
 
 #define SYSCALL64_DISPLAY_STRING     0x0000ULL
@@ -729,6 +730,131 @@ void *HeapReAlloc(void *hHeap, uint32_t dwFlags, void *lpMem, size_t dwBytes) {
     return new_mem;
 }
 
+static APEX_SEH_REGISTRY g_k32_seh_reg;
+
+/* =========================================================================
+ * Milestone 47: Ring 3 PE32+ Static TLS (IMAGE_DIRECTORY_ENTRY_TLS, dir 9)
+ * ========================================================================= */
+#define K32_MAX_STATIC_TLS_MODS 64U
+
+typedef void (__attribute__((ms_abi)) *K32_TLS_CALLBACK_FN)(void *DllHandle, uint32_t Reason, void *Reserved);
+
+typedef struct _K32_TLS_DIR64 {
+    uint64_t StartAddressOfRawData;
+    uint64_t EndAddressOfRawData;
+    uint64_t AddressOfIndex;
+    uint64_t AddressOfCallBacks;
+    uint32_t SizeOfZeroFill;
+    uint32_t Characteristics;
+} K32_TLS_DIR64;
+
+typedef struct _K32_TLS_MOD_RECORD {
+    uint32_t InUse;
+    uint32_t TlsIndex;
+    uint64_t ImageBase;
+    uint64_t CallbacksVa;
+    void    *TlsBlock;
+} K32_TLS_MOD_RECORD;
+
+static void              *g_k32_tls_ptrs[K32_MAX_STATIC_TLS_MODS];
+static K32_TLS_MOD_RECORD g_k32_tls_mods[K32_MAX_STATIC_TLS_MODS];
+
+static void k32_set_teb_tls_ptr(void *tls_array) {
+    uint64_t val = (uint64_t)(uintptr_t)tls_array;
+    __asm__ __volatile__ ("movq %0, %%gs:0x58" : : "r"(val) : "memory");
+}
+
+static void k32_invoke_tls_callbacks(uint64_t image_base, uint64_t callbacks_va, uint32_t reason) {
+    if (callbacks_va == 0ULL) return;
+    const uint64_t *cbs = (const uint64_t *)(uintptr_t)callbacks_va;
+    for (uint32_t i = 0U; i < 64U; ++i) {
+        uint64_t cb = cbs[i];
+        if (cb == 0ULL) break;
+        K32_TLS_CALLBACK_FN fn = (K32_TLS_CALLBACK_FN)(uintptr_t)cb;
+        fn((void *)(uintptr_t)image_base, reason, NULL);
+    }
+}
+
+static void k32_tls_attach_module(uint64_t image_base) {
+    if (image_base == 0ULL) return;
+    for (uint32_t i = 0U; i < K32_MAX_STATIC_TLS_MODS; ++i) {
+        if (g_k32_tls_mods[i].InUse && g_k32_tls_mods[i].ImageBase == image_base) return;
+    }
+    const uint8_t *base = (const uint8_t *)(uintptr_t)image_base;
+    uint16_t mz = (uint16_t)((uint16_t)base[0] | ((uint16_t)base[1] << 8));
+    if (mz != 0x5A4DU) return;
+    int32_t lfanew = *(const int32_t *)(const void *)(base + 0x3C);
+    if (lfanew < 0x40 || lfanew > 0x4000) return;
+    const uint8_t *nt = base + (uint32_t)lfanew;
+    if (nt[0] != 'P' || nt[1] != 'E' || nt[2] != 0 || nt[3] != 0) return;
+    const uint8_t *opt = nt + 24U;
+    uint16_t opt_magic = *(const uint16_t *)(const void *)opt;
+    if (opt_magic != 0x020BU) return;
+    uint32_t num_dirs = *(const uint32_t *)(const void *)(opt + 108U);
+    if (num_dirs <= 9U) return;
+    const uint8_t *dd9 = opt + 112U + (9U * 8U);
+    uint32_t tls_rva = *(const uint32_t *)(const void *)dd9;
+    uint32_t tls_sz  = *(const uint32_t *)(const void *)(dd9 + 4U);
+    if (tls_rva == 0U || tls_sz < sizeof(K32_TLS_DIR64)) return;
+
+    const K32_TLS_DIR64 *dir = (const K32_TLS_DIR64 *)(const void *)(base + tls_rva);
+    uint64_t raw_sz = 0ULL;
+    if (dir->EndAddressOfRawData > dir->StartAddressOfRawData && dir->StartAddressOfRawData != 0ULL) {
+        raw_sz = dir->EndAddressOfRawData - dir->StartAddressOfRawData;
+    }
+    uint64_t total_sz = raw_sz + (uint64_t)dir->SizeOfZeroFill;
+    if (total_sz < 16ULL) total_sz = 16ULL;
+    if (total_sz > (1024ULL * 1024ULL)) return;
+
+    uint32_t slot = K32_MAX_STATIC_TLS_MODS;
+    for (uint32_t i = 0U; i < K32_MAX_STATIC_TLS_MODS; ++i) {
+        if (!g_k32_tls_mods[i].InUse) { slot = i; break; }
+    }
+    if (slot == K32_MAX_STATIC_TLS_MODS) return;
+
+    void *blk = HeapAlloc(GetProcessHeap(), 0x00000008U, (size_t)total_sz);
+    if (!blk) return;
+    if (raw_sz > 0ULL && dir->StartAddressOfRawData != 0ULL) {
+        const uint8_t *src = (const uint8_t *)(uintptr_t)dir->StartAddressOfRawData;
+        uint8_t *dst = (uint8_t *)blk;
+        for (uint64_t k = 0ULL; k < raw_sz; ++k) dst[k] = src[k];
+    }
+
+    uint32_t tls_idx = slot;
+    g_k32_tls_ptrs[tls_idx] = blk;
+    if (dir->AddressOfIndex != 0ULL) {
+        *(uint32_t *)(uintptr_t)dir->AddressOfIndex = tls_idx;
+    }
+    k32_set_teb_tls_ptr(g_k32_tls_ptrs);
+
+    g_k32_tls_mods[slot].InUse       = 1U;
+    g_k32_tls_mods[slot].TlsIndex    = tls_idx;
+    g_k32_tls_mods[slot].ImageBase   = image_base;
+    g_k32_tls_mods[slot].CallbacksVa = dir->AddressOfCallBacks;
+    g_k32_tls_mods[slot].TlsBlock    = blk;
+
+    k32_invoke_tls_callbacks(image_base, dir->AddressOfCallBacks, 1U);
+}
+
+static void k32_tls_detach_module(uint64_t image_base) {
+    if (image_base == 0ULL) return;
+    for (uint32_t i = 0U; i < K32_MAX_STATIC_TLS_MODS; ++i) {
+        if (g_k32_tls_mods[i].InUse && g_k32_tls_mods[i].ImageBase == image_base) {
+            uint64_t cbs = g_k32_tls_mods[i].CallbacksVa;
+            void    *blk = g_k32_tls_mods[i].TlsBlock;
+            uint32_t idx = g_k32_tls_mods[i].TlsIndex;
+            k32_invoke_tls_callbacks(image_base, cbs, 0U);
+            g_k32_tls_mods[i].InUse       = 0U;
+            g_k32_tls_mods[i].ImageBase   = 0ULL;
+            g_k32_tls_mods[i].CallbacksVa = 0ULL;
+            g_k32_tls_mods[i].TlsBlock    = NULL;
+            if (idx < K32_MAX_STATIC_TLS_MODS) g_k32_tls_ptrs[idx] = NULL;
+            if (blk) HeapFree(GetProcessHeap(), 0U, blk);
+            return;
+        }
+    }
+}
+
 /* =========================================================================
  * Milestone 12: Runtime Dynamic Loader APIs (LoadLibraryA / GetProcAddress / FreeLibrary / GetModuleHandleA)
  * ========================================================================= */
@@ -756,14 +882,25 @@ void *LoadLibraryA(const char *lpLibFileName) {
         return NULL;
     }
 
+    (void)ApexSehRegisterPeModule(&g_k32_seh_reg, info.ImageBase);
+    k32_tls_attach_module(info.ImageBase);
+
     if (info.NeedsDllMain && info.EntryPoint != 0ULL) {
         /* Execute DllMain(DLL_PROCESS_ATTACH) in Ring 3 completely outside kernel locks */
         K32_DLLMAIN_FN entry = (K32_DLLMAIN_FN)(uintptr_t)info.EntryPoint;
         int32_t ok = entry((void *)(uintptr_t)info.ImageBase, 1U, NULL);
+        if (ok == 0) {
+            k32_tls_detach_module(info.ImageBase);
+            ApexSehRemoveFunctionTableByBase(&g_k32_seh_reg, info.ImageBase);
+        }
         int32_t fin_st = (int32_t)apex_syscall4(SYSCALL64_LDR_FINISH_LOAD,
                                                 info.ImageBase,
                                                 (ok != 0) ? 1ULL : 0ULL, 0, 0);
         if (ok == 0 || fin_st < 0) {
+            if (ok != 0) {
+                k32_tls_detach_module(info.ImageBase);
+                ApexSehRemoveFunctionTableByBase(&g_k32_seh_reg, info.ImageBase);
+            }
             k32_set_err((ok == 0) ? ERROR_DLL_INIT_FAILED : ntstatus_to_win32_err(fin_st));
             return NULL;
         }
@@ -812,6 +949,8 @@ int32_t FreeLibrary(void *hLibModule) {
             K32_DLLMAIN_FN entry = (K32_DLLMAIN_FN)(uintptr_t)detach_ep;
             entry(hLibModule, 0U, NULL);
         }
+        k32_tls_detach_module((uint64_t)(uintptr_t)hLibModule);
+        ApexSehRemoveFunctionTableByBase(&g_k32_seh_reg, (uint64_t)(uintptr_t)hLibModule);
         int32_t fin_st = (int32_t)apex_syscall4(SYSCALL64_LDR_UNLOAD_DLL,
                                                 (uint64_t)(uintptr_t)hLibModule,
                                                 0ULL, 1ULL, 0);
@@ -831,8 +970,21 @@ void *GetModuleHandleA(const char *lpModuleName) {
         k32_set_err(ERROR_SUCCESS);
         return (void *)(uintptr_t)img_base;
     }
-    k32_set_err(ERROR_MOD_NOT_FOUND);
-    return NULL;
+    if (lpModuleName[0] == '\0') {
+        k32_set_err(ERROR_MOD_NOT_FOUND);
+        return NULL;
+    }
+    K32_LDR_LOAD_INFO info;
+    info.ImageBase = 0ULL; info.EntryPoint = 0ULL; info.SizeOfImage = 0U; info.NeedsDllMain = 0U;
+    int32_t st = (int32_t)apex_syscall4(SYSCALL64_LDR_LOAD_DLL,
+                                        (uint64_t)(uintptr_t)lpModuleName,
+                                        (uint64_t)(uintptr_t)&info, 1ULL, 0ULL);
+    if (st < 0 || info.ImageBase == 0ULL) {
+        k32_set_err(ERROR_MOD_NOT_FOUND);
+        return NULL;
+    }
+    k32_set_err(ERROR_SUCCESS);
+    return (void *)(uintptr_t)info.ImageBase;
 }
 
 /* =========================================================================
@@ -1246,28 +1398,71 @@ size_t VirtualQuery(const void *lpAddress, void *lpBuffer, size_t dwLength) {
     return sizeof(K32_MBI);
 }
 
-__attribute__((ms_abi))
-int32_t RtlAddFunctionTable(void *FunctionTable, uint32_t EntryCount, uint64_t BaseAddress) {
-    (void)FunctionTable; (void)EntryCount; (void)BaseAddress;
-    return 1;
+static void k32_ensure_main_exe_pdata(void) {
+    if (!g_k32_seh_reg.MainExeRegistered) {
+        g_k32_seh_reg.MainExeRegistered = 1U;
+        uint8_t *peb = k32_get_peb();
+        if (peb != NULL) {
+            uint64_t img_base = *(const uint64_t *)(peb + 0x10U);
+            if (img_base != 0ULL) {
+                (void)ApexSehRegisterPeModule(&g_k32_seh_reg, img_base);
+            }
+        }
+    }
 }
 
 __attribute__((ms_abi))
-void RtlCaptureContext(void *ContextRecord) { (void)ContextRecord; }
+int32_t RtlAddFunctionTable(void *FunctionTable, uint32_t EntryCount, uint64_t BaseAddress) {
+    return ApexSehAddFunctionTable(&g_k32_seh_reg, FunctionTable, EntryCount, BaseAddress);
+}
+
+__attribute__((ms_abi))
+void RtlCaptureContext(void *ContextRecord) {
+    if (!ContextRecord) return;
+    uint8_t *ctx = (uint8_t *)ContextRecord;
+    uint64_t *regs = (uint64_t *)(ctx + APEX_CTX64_OFF_RAX);
+    uint64_t rbx_v = 0, rbp_v = 0, rsi_v = 0, rdi_v = 0;
+    uint64_t r12_v = 0, r13_v = 0, r14_v = 0, r15_v = 0, rsp_v = 0;
+    __asm__ __volatile__ (
+        "movq %%rbx, %0\n\t"
+        "movq %%rbp, %1\n\t"
+        "movq %%rsi, %2\n\t"
+        "movq %%rdi, %3\n\t"
+        "movq %%r12, %4\n\t"
+        "movq %%r13, %5\n\t"
+        "movq %%r14, %6\n\t"
+        "movq %%r15, %7\n\t"
+        "movq %%rsp, %8\n\t"
+        : "=m"(rbx_v), "=m"(rbp_v), "=m"(rsi_v), "=m"(rdi_v),
+          "=m"(r12_v), "=m"(r13_v), "=m"(r14_v), "=m"(r15_v), "=m"(rsp_v)
+        : : "memory"
+    );
+    *(uint32_t *)(ctx + APEX_CTX64_OFF_CONTEXT_FLAGS) = 0x0010000BU; /* CONTEXT_AMD64 | CONTROL | INTEGER */
+    regs[3]  = rbx_v;
+    regs[4]  = rsp_v;
+    regs[5]  = rbp_v;
+    regs[6]  = rsi_v;
+    regs[7]  = rdi_v;
+    regs[12] = r12_v;
+    regs[13] = r13_v;
+    regs[14] = r14_v;
+    regs[15] = r15_v;
+    *(uint64_t *)(ctx + APEX_CTX64_OFF_RIP) = (uint64_t)(uintptr_t)__builtin_return_address(0);
+}
 
 __attribute__((ms_abi))
 void *RtlLookupFunctionEntry(uint64_t ControlPc, uint64_t *ImageBase, void *HistoryTable) {
-    (void)ControlPc; (void)ImageBase; (void)HistoryTable;
-    return NULL;
+    (void)HistoryTable;
+    k32_ensure_main_exe_pdata();
+    return (void *)ApexSehLookupFunctionEntry(&g_k32_seh_reg, ControlPc, ImageBase);
 }
 
 __attribute__((ms_abi))
 void *RtlVirtualUnwind(uint32_t HandlerType, uint64_t ImageBase, uint64_t ControlPc,
                        void *FunctionEntry, void *ContextRecord, void **HandlerData,
                        uint64_t *EstablisherFrame, void *ContextPointers) {
-    (void)HandlerType; (void)ImageBase; (void)ControlPc; (void)FunctionEntry;
-    (void)ContextRecord; (void)HandlerData; (void)EstablisherFrame; (void)ContextPointers;
-    return NULL;
+    return ApexSehVirtualUnwind(HandlerType, ImageBase, ControlPc, FunctionEntry,
+                                ContextRecord, HandlerData, EstablisherFrame, ContextPointers);
 }
 
 __attribute__((ms_abi))
