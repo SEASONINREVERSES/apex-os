@@ -1,68 +1,55 @@
-# Apex OS Release Process (`v0.4.0` Policy)
+# Apex OS Release Process (Post-M45 Policy)
 
-This document defines how an Apex OS AMD64 release candidate is built, qualified, tagged, and published as a GitHub prerelease.
+This document defines how an Apex OS AMD64 release candidate is built, qualified, and — upon explicit project owner (JW) authorization — tagged and published as a GitHub pre-release.
 
-## 1. Core Principles
+> **Final Publication Record for `v0.4.5`:** [Release `v0.4.5`](https://github.com/SEASONINREVERSES/apex-os/releases/tag/v0.4.5) (published `2026-12-14T08:21:33Z`, annotated tag `02783a7` → `60093b9`, shipping the designated `3f562b1` / RC Run #5 bundle plus GPL corresponding source).
 
-1. **Qualify what ships:** Test the exact packaged VM bundle (`.tar.gz` / `.zip`, ISO, and pristine FAT32 disk template) extracted as a user would — never test one binary layout and publish a different rebuild.
-2. **Separate evidence stages:** Explicitly track what is **implemented** (in source), **verified** (CI + local walkthrough on the exact candidate commit), and **published** (tagged in Git and uploaded to GitHub Releases with re-download SHA-256 parity).
-3. **Never tag prematurely:** Bump `VERSION` to the target release string (`0.4.0`) on the final candidate commit *before* creating the Git tag `v0.4.0`, so the qualified bundle embeds final version strings and hashes. Create and push the annotated tag only after every required gate passes.
-4. **Never silently replace published assets:** Once a release tag and assets are published, do not overwrite them in place. Any post-release fix requires a new version/tag (e.g., `v0.4.1`).
+## 1. Core Principles & Non-Negotiable Rules
 
-## 2. Release Assets
+1. **Qualify the exact designated immutable bundle:** Publish **only** the exact immutable bundle produced and qualified by a single passing `release-candidate.yml` run. **Never substitute a local rebuild, a Fast Gate (`ci.yml`) artifact, or a different RC run.**
+2. **Bundle upload or green Fast Gate is NOT RC qualification:** A green Fast Gate (`ci.yml`) run or an uploaded `m30-release-bundle` / `rc-release-bundle-*` artifact proves nothing by itself until all dependent qualification jobs on that **same RC run** succeed.
+3. **Require dependent M30 and mandatory WO 6 checks on the same run:** Every JW-authorized release publication requires a passing `release-candidate.yml` run where Job 1 (WO 7 digest-pinned offline clean double-build) and dependent Job 2 (**exact-media M30 4-boot qualification** AND **mandatory WO 6 lifecycle, `#PF` containment & same-boot post-fault desktop gate**) both pass against the exact same immutable bundle.
+4. **Verify pre- and post-qualification hashes:** Record and verify SHA-256 digests of the immutable RC bundle (`iso` and `disk-template.img`) **before** qualification and **after** qualification (proving zero mutation of the immutable inputs), plus full `SHA256SUMS` verification.
+5. **Re-download parity verification after upload:** After uploading release assets to GitHub Releases, re-download every published asset into a clean temporary directory and assert byte-for-byte SHA-256 parity against the uploaded files.
+6. **Never auto-tag or silently replace published assets:** Workflows never create Git tags. Tagging and publication require explicit JW authorization. Once published, never overwrite release tags or binaries in place; any follow-up fix requires a new version/tag.
+7. **Corresponding-source & license compliance:** Any release distributing copyleft binaries (such as unmodified GNU GRUB `2.14` `GPL-3.0-or-later` and unmodified ReactOS `null.c` `GPL-2.0-or-later`, plus future `LGPL` Wine/Qt binaries) must ship matching corresponding source, license texts (`COPYING.GPL-2.0`, `COPYING.GPL-3.0`, notices), and a signed/hashed provenance manifest.
 
-`tools/build_release_bundle.py` builds the following files under `build/amd64/release-v0.4.0/`:
+## 2. Standard Release Bundle Assets
+
+`tools/build_release_bundle.py` builds the release bundle under `build/amd64/release-v<VERSION>/`:
 
 | Asset | Role |
-|---|---|
-| `apex-os-v0.4.0-amd64.tar.gz` | Primary Linux/POSIX downloadable VM bundle |
-| `apex-os-v0.4.0-amd64.zip` | ZIP archive with identical bytes and Unix `0755` bit on `launch-apex-os.sh` |
-| `apex-os-v0.4.0-amd64.iso` | Standalone boot ISO (identical SHA-256 to the ISO inside both archives) |
-| `apex-os-v0.4.0-disk-template.img` | Standalone pristine 16 MiB MBR+FAT32 runtime disk template |
-| `apex-os-v0.4.0-SHA256SUMS.txt` | Top-level `sha256sum -c` checksum manifest for all four assets above |
+| :--- | :--- |
+| `apex-os-v<VERSION>-amd64.tar.gz` | Primary Linux/POSIX downloadable VM bundle |
+| `apex-os-v<VERSION>-amd64.zip` | ZIP archive with identical payload bytes and Unix `0755` bit on `launch-apex-os.sh` |
+| `apex-os-v<VERSION>-amd64.iso` | Standalone boot ISO (identical SHA-256 to the ISO inside both archives) |
+| `apex-os-v<VERSION>-disk-template.img` | Standalone pristine `16 MiB` MBR + strict-8.3 FAT32 runtime disk template |
+| `apex-os-v<VERSION>-SHA256SUMS.txt` | Top-level `sha256sum -c` checksum manifest for all four binary assets above |
 
-Inside `apex-os-v0.4.0-amd64/`:
-- `apex-os-v0.4.0-amd64.iso`
-- `apex-os-v0.4.0-disk-template.img`
-- `launch-apex-os.sh` (Linux/POSIX tested launcher)
-- `launch-apex-os.bat` (Windows convenience launcher; explicitly noted untested on Windows host in CI)
-- `QUICKSTART.md`
-- `LICENSE`, `THIRD_PARTY_LICENSES.md`, `NOTICES.txt`
-- `MANIFEST.json` (provenance, commit SHA, tool versions, VM config, release-vs-regression disk diff)
-- `SHA256SUMS`
+Inside `apex-os-v<VERSION>-amd64/`:
+- `apex-os-v<VERSION>-amd64.iso`, `apex-os-v<VERSION>-disk-template.img`
+- `launch-apex-os.sh` (CI-qualified Linux/POSIX launcher) and `launch-apex-os.bat` (Windows convenience launcher, untested in CI)
+- `QUICKSTART.md`, `LICENSE`, `THIRD_PARTY_LICENSES.md`, `NOTICES.txt`, `MANIFEST.json`, `SHA256SUMS`
 
-## 3. Required Qualification Gates Before Tagging (`v0.4.0`)
+Published releases additionally attach corresponding source & provenance archives (e.g., for `v0.4.5`: `apex-os-3f562b1-corresponding-source.tar.gz`, `grub-2.14.tar.xz`, `grub-2.14.tar.xz.sig`, `COPYING.GPL-2.0`, `COPYING.GPL-3.0`, `ros-null-drv-NOTICE.txt`, qualification artifacts, and `apex-os-v0.4.5-SOURCE-AND-PROVENANCE-SHA256SUMS.txt`).
 
-1. **Automated CI regression + exact-media qualification (`M30-T02`, `T04–T11`, `T13`):**
-   - Full M1–M29 AMD64 suite green (`RELEASE` + `RELAY=1` kernels, `331` DLL exports, `GDI32.DLL` strictly `2` PE sections, zero `KeUserModeCallback`, zero upstream utility patches).
-   - `make ARCH=i386` build-only smoke + `-m32` host/PE32 tests (`host_pe32test`, `host_ldrtest`, `host_ldrfuzz`) green (retained under Option 2 policy through `v0.4.0`).
-   - `tools/build_release_bundle.py --self-test` (`9/9`) and bundle build with rootless `fsck.fat -n` on the pristine template.
-   - `tools/run_m30_qualification.py --self-test` (`6/6`) and live 4-boot qualification against the extracted `.tar.gz` inside a **path containing spaces** (plus `.zip` parity).
-   - `tools/verify_qemu_log.sh --m30` and `--m30-self-test` (`10/10`).
-2. **i386 preservation repository verification (`M30-T03` — hard gate):**
-   - Export via `bash tools/export_i386_preservation_repo.sh` from strict ancestry rooted at `i386-freeze-v0.2.38c` (`42b154ea93884e05ad7ede6e60aeb91dc2568467`).
-   - Publish `https://github.com/SEASONINREVERSES/apex-os-i386` (archival).
-   - Independently verify via `bash tools/publish_v040_release.sh --verify-archive-only`.
-3. **Human new-user walkthrough (`M30-T12`):**
-   - Download the CI artifact bundle (`m30-release-bundle`), follow `QUICKSTART.md` verbatim, record findings in `docs/RELEASE_CHECKLIST_v0.4.0.md`.
+## 3. Required Qualification Gates Before Owner-Authorized Publication
 
-## 4. Tagging, Prerelease Publication & Parity Check (`M30-T14`)
+1. **Same-run Release Candidate Qualification (`release-candidate.yml`):**
+   - **Job 1 (`wo7-reproducible-rc-build`):** `VERSION == expected_version`, digest-pinned build container (`--network=none`, zero live `apt-get`), OpenPGP-verified GNU GRUB `2.14`, two independent clean builds producing byte-identical `apex_krnl64.elf`, ISO, disk template, `.tar.gz`, and `.zip`, plus manifest & provenance upload (`wo7-repro-metadata-v<VERSION>`).
+   - **Job 2 (dependent on Job 1):** Downloads the exact immutable `rc-release-bundle-v<VERSION>`, records **pre-qualification SHA-256 hashes**, runs **M30 4-boot exact-media qualification** in a path with spaces, runs the **mandatory WO 6 lifecycle, `#PF` containment & same-boot post-fault desktop gate** (`docs/WO6_LIFECYCLE_CONTRACT.md`, staging strictly in disposable `\QUAL\` with `\APEX\` untouched), and re-verifies **post-qualification SHA-256 hashes**.
+2. **Supporting CI Gates on the Same Candidate Commit:**
+   - Fast Gate (`ci.yml`) green (incl. M44 GRUB `2.14`, M44-06 GUI installer QMP, M44-04 3-VM ISO-detached `ext2` boot, M44-08/09 RTL8139 + AC'97, parameterized `verify_m43_release_audit.py`, and Option 2 `ARCH=i386` / `-m32` checks).
+   - M45 Chunk 2 (`m45-chunk2.yml`) WO 3/4/5 checks green (ABI contract & fixed-base refusal enforcement) and any milestone-specific gates (e.g., `m46-virtio-gpu.yml` once merged).
+3. **Owner Promotion Checklist:**
+   - Download the exact immutable bundle from the passing RC run (no substitute rebuild).
+   - Verify local pre-upload SHA-256 sums and corresponding-source archives.
+   - Only after explicit JW approval: create & push the annotated tag, publish the GitHub Release, and run **re-download SHA-256 parity verification** against every uploaded asset.
 
-Once all gates pass:
+## 4. Historical Reference: `v0.4.0` Publisher Script (`tools/publish_v040_release.sh`)
 
-1. Download the exact qualified `m30-release-bundle` artifact from the passing CI run into a local directory (e.g. `./dist-v0.4.0`). Do **not** rebuild locally.
-2. Dry-run the guarded publisher:
-   ```bash
-   bash tools/publish_v040_release.sh --bundle-dir ./dist-v0.4.0 --commit <QUALIFIED_SHA> --dry-run
-   ```
-3. Publish the annotated tag `v0.4.0` and GitHub **prerelease**:
-   ```bash
-   bash tools/publish_v040_release.sh --bundle-dir ./dist-v0.4.0 --commit <QUALIFIED_SHA>
-   ```
-   The script automatically:
-   - Re-verifies `M30-T03` (`i386-freeze-v0.2.38c` → `42b154ea93884e05ad7ede6e60aeb91dc2568467`).
-   - Verifies clean working tree, exact `HEAD == --commit`, `VERSION == 0.4.0`, and local `SHA256SUMS`.
-   - Refuses to overwrite any existing local or remote `v0.4.0` tag.
-   - Creates annotated tag `v0.4.0`, pushes it, and runs `gh release create v0.4.0 --prerelease`.
-   - Re-downloads every uploaded asset into a fresh temp directory and asserts byte-for-byte SHA-256 parity against the uploaded files.
-4. Record the final commit SHA, CI run URL, asset SHA-256 digests, and verified GitHub Release URL in `docs/RELEASE_CHECKLIST_v0.4.0.md` and `docs/RELEASE_NOTES_v0.4.0.md` (in a post-release documentation note or release body update — without replacing published binaries).
+> **Historical notice:** The `v0.4.0` / `v0.4.1` publisher scripts (`tools/publish_v040_release.sh`, `tools/publish_v041_release.sh`) and `M30-T12`/`M30-T14` walkthrough steps below are **historical `v0.4.0`–`v0.4.1` instructions** preserved for provenance. They predate M44 GPL corresponding-source packaging and M45 WO 6/WO 7 RC qualification and **must not** be used verbatim to publish post-M45 releases.
+
+Historically for `v0.4.0`:
+- `bash tools/publish_v040_release.sh --verify-archive-only` verified `M30-T03` (`SEASONINREVERSES/apex-os-i386` tag `i386-freeze-v0.2.38c` → `42b154ea93884e05ad7ede6e60aeb91dc2568467`).
+- `bash tools/publish_v040_release.sh --bundle-dir ./dist-v0.4.0 --commit <QUALIFIED_SHA> [--dry-run]` checked clean working tree, `VERSION == 0.4.0`, `SHA256SUMS`, refused overwriting an existing `v0.4.0` tag, published the prerelease, and re-downloaded assets to verify byte-for-byte SHA-256 parity.

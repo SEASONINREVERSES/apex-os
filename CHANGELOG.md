@@ -1,5 +1,24 @@
 # Changelog
 
+## [Unreleased] - Post-`v0.4.5` (`M45` Merged on `main`; `M46` Open PR #2)
+
+### M46 (Open PR #2 on `m46-virtio-gpu-2d` — Unmerged / Unreleased)
+- Implemented PCI `virtio-gpu-pci` 2D (`800x600x32`, `B8G8R8X8_UNORM`, 2D-only — no 3D or dynamic resize) display scanout (`drivers/video/virtio_gpu.c`) with automatic Bochs BGA fallback (`no_device` and `apex_virtio_gpu=fail`/`off`), deterministic offline `APEX_BUILD_ID` (`[BOOT64] build_id=git-<sha> version=0.4.5`), `host_m46test` (`9/9` + ASan/UBSan), dedicated workflow `.github/workflows/m46-virtio-gpu.yml`, and M46–M48 design specifications ([PR #2](https://github.com/SEASONINREVERSES/apex-os/pull/2), head `f76d811`).
+- **Separated qualification evidence:** [M46 Run `49866969791`](https://github.com/SEASONINREVERSES/apex-os/actions/runs/49866969791) (`f76d811`, `m46-virtio-gpu.yml`) passed `M46-T01`–`T07` (`W6LIFE.EXE` + `W6FLT.EXE` `CR2=0x1000` + Start-menu delta `50,466` px on `virtio-gpu`; independent post-fault `EXTM28.EXE` launch & clean exit on `virtio-gpu` is currently **`unverified`**). [RC Run `49858132059`](https://github.com/SEASONINREVERSES/apex-os/actions/runs/49858132059) (`5ddd3d4`, `release-candidate.yml`) passed offline WO 7 double-build media + M30 + mandatory BGA WO 6 (incl. `EXTM28.EXE` clean exit) + `M46-T08` (`build_id=git-5ddd3d413dbc75569c47476dbd68bbd9dfef9584`). Diff `5ddd3d4..f76d811` touches only `tools/m46_virtio_gpu/run_m46_qual.py` (consumed only by `m46-virtio-gpu.yml`).
+
+### M45 — Third-Party Audit Remediation (Merged to `main` at `104667f`, PR #1, 2026-12-15 — `VERSION=0.4.5` Held, Untagged)
+- Merged M45 candidate `38534d6f01dda5909616a53c3c2eb1c08f394d35` to `main` at `104667fccfa5f04507c045664d96d8b737287cf0` via [PR #1](https://github.com/SEASONINREVERSES/apex-os/pull/1) (tree-identical to `38534d6`, frozen `v0.4.5` tag untouched).
+- **WO 3 (Build System):** Migrated `Makefile` multi-output rules to grouped targets (`&:`) with depfile tracking — post-M45 AMD64 builds require **GNU Make `4.3+`**.
+- **WO 4 & WO 5 (Parity & ABI Enforcement):** Added independent Windows/Apex PE64 parity and guest SHA-256 provenance verification, locked 331 core DLL ABI contract enforcement, and `IMAGE_FILE_RELOCS_STRIPPED` fixed-base refusal ([Chunk 2 Run `49541592315`](https://github.com/SEASONINREVERSES/apex-os/actions/runs/49541592315) PASS).
+- **WO 6 (Lifecycle & Fault Containment):** Added mandatory `W6LIFE.EXE`/`W6FLT.EXE` steady-state zero-leak lifecycle (`POOL64_SIZE` `2 MiB`), `#PF` containment (`CR2=0x1000`), IRQ unwind fix (`sti` restoration on `Ps64RunNativePeImageEx` unwind), and same-boot post-fault BGA desktop + `EXTM28.EXE` clean-exit gate (`docs/WO6_LIFECYCLE_CONTRACT.md`).
+- **WO 7 (Hermetic Double-Build Media Reproducibility):** Upgraded `release-candidate.yml` to digest-pinned offline container (`--network=none`) double-build producing byte-identical kernel ELF, ISO, disk template, `.tar.gz`, and `.zip` ([RC Run `49544491695`](https://github.com/SEASONINREVERSES/apex-os/actions/runs/49544491695) PASS; [CI Run `49544577309`](https://github.com/SEASONINREVERSES/apex-os/actions/runs/49544577309) PASS).
+- **WO 8 (Scoped PE Qt Qualification):** Verified Windows x64/MinGW-w64 Qt 5.15.19 reference (`WO8QT.EXE` + `qwindows.dll`) passed all 5 criteria while Apex OS stopped cleanly at `loader` before entry under strict `\QUAL\` staging (`\APEX\` untouched); Option 2 closed M45 assessment ([WO 8 Run `49541592242`](https://github.com/SEASONINREVERSES/apex-os/actions/runs/49541592242) PASS; `docs/WO8_PE_QT_QUALIFICATION_CONTRACT.md`). Upstream Qt and Wine remain unqualified and deferred to `v0.5.0`.
+
+## [0.4.5] - 2026-12-14 (Published GitHub Latest Pre-Release)
+
+- **Published GitHub Release:** [Release `v0.4.5`](https://github.com/SEASONINREVERSES/apex-os/releases/tag/v0.4.5) published `2026-12-14T08:21:33Z` (annotated tag `02783a7` → commit `60093b9`; 13 assets incl. GPL corresponding source; shipped binaries built from designated commit `3f562b1` / [RC Run #5 `49166917593`](https://github.com/SEASONINREVERSES/apex-os/actions/runs/49166917593)). Published `v0.4.5` evidence establishes kernel ELF repeatability, not byte-identical published media (full media double-build repeatability was added subsequently in post-release M45 WO 7).
+- *Historical pre-publication M44 Phase A/B/D entry preserved verbatim below.*
+
 ## [Unreleased] - M44 Release Readiness (`v0.4.5` Finalized — Unpublished on `m44-release-readiness`, 2026-12-14 UTC)
 
 ### Summary
