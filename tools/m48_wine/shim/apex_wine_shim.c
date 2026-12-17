@@ -568,13 +568,13 @@ BOOL WINAPI DllMain(HINSTANCE hinst, DWORD reason, LPVOID reserved)
 
 /* ── Win32 lstr* / CharNextA / CharPrevA Helpers ────────────────────────── */
 
-LPSTR WINAPI CharNextA(LPCSTR lpsz)
+__attribute__((weak)) LPSTR WINAPI CharNextA(LPCSTR lpsz)
 {
     if (!lpsz) return NULL;
     return (LPSTR)(*lpsz ? (lpsz + 1) : lpsz);
 }
 
-LPSTR WINAPI CharPrevA(LPCSTR start, LPCSTR cur)
+__attribute__((weak)) LPSTR WINAPI CharPrevA(LPCSTR start, LPCSTR cur)
 {
     if (!cur || !start || cur <= start) return (LPSTR)start;
     return (LPSTR)(cur - 1);
@@ -633,14 +633,14 @@ LPWSTR WINAPI lstrcpynW(LPWSTR dst, LPCWSTR src, int n)
     return dst;
 }
 
-int WINAPI lstrcmpA(LPCSTR a, LPCSTR b)
+__attribute__((weak)) int WINAPI lstrcmpA(LPCSTR a, LPCSTR b)
 {
     if (!a) return b ? -1 : 0;
     if (!b) return 1;
     return strcmp(a, b);
 }
 
-int WINAPI lstrcmpW(LPCWSTR a, LPCWSTR b)
+__attribute__((weak)) int WINAPI lstrcmpW(LPCWSTR a, LPCWSTR b)
 {
     if (!a) return b ? -1 : 0;
     if (!b) return 1;
