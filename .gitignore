@@ -25,3 +25,5 @@ __pycache__/
 .DS_Store
 
 !apps/ext_compat/m27_data.bin
+!third_party/wine/
+!third_party/wine/UPSTREAM_PIN.json

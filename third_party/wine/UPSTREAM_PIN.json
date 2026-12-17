@@ -1,0 +1,26 @@
+{
+  "schema_version": "1.0.0",
+  "component_id": "wine-10.0",
+  "project": "Wine",
+  "release_tag": "wine-10.0",
+  "upstream_repo": "https://github.com/wine-mirror/wine",
+  "upstream_commit": "2e9cb99369e5ead9d7fe9836dcd43c05e42890bc",
+  "tarball_url": "https://dl.winehq.org/wine/source/10.0/wine-10.0.tar.xz",
+  "tarball_sha256": "c5e0b3f5f7efafb30e9cd4d9c624b85c583171d33549d933cd3402f341ac3601",
+  "license_spdx": "LGPL-2.1-or-later",
+  "license_audit_status": "VERIFIED",
+  "license_file": "COPYING.LGPL-2.1",
+  "license_file_sha256": "e237fa56668030e928551ddd60f05df5fe957f75eab874bbd017e085ed722e7c",
+  "provenance_label": "upstream-derived (LGPL-2.1-or-later; never clean-room)",
+  "vendored_root": "third_party/imported/wine-10.0",
+  "patch_dir": "patches/wine",
+  "vendored_files": {
+    "LICENSE": "62ee29c6334de7719922090246c7377d20ed941b4a5903486a7652b45c0affc0",
+    "COPYING.LIB": "e237fa56668030e928551ddd60f05df5fe957f75eab874bbd017e085ed722e7c",
+    "dlls/kernelbase/path.c": "ade370249da8004d4aad3a4a4b3533dc2afd70c0f80912f72c68a8af94c963a2",
+    "dlls/kernelbase/string.c": "001975e863d5c48ae1fb37cd415cdef6338a25cf77ce4e1d3865d6356b78da09",
+    "dlls/kernelbase/version.c": "9ff47976ec9799660af04dc7b868fafe6d49487cc3a11db80bdd1184e8720ec9",
+    "dlls/shlwapi/shlwapi.spec": "93acc83072b0df0b43d1e6d6c104397f7bc6de221f23b4f57b3905b2112c979c",
+    "dlls/version/version.spec": "6fdd66356383c2126dc51e7bc19d60c0997ef007f810b0c6d396bd49b286e8c8"
+  }
+}
