@@ -348,17 +348,20 @@ PIMAGE_NT_HEADERS WINAPI RtlImageNtHeader(HMODULE mod)
 
 NTSTATUS WINAPI RtlGetVersion(RTL_OSVERSIONINFOEXW *info)
 {
-    OSVERSIONINFOA a;
     if (!info || info->dwOSVersionInfoSize < sizeof(RTL_OSVERSIONINFOW))
         return STATUS_INVALID_PARAMETER;
-    memset(&a, 0, sizeof(a));
-    a.dwOSVersionInfoSize = sizeof(a);
-    if (!GetVersionExA(&a)) return STATUS_NOT_IMPLEMENTED;
-    info->dwMajorVersion = a.dwMajorVersion;
-    info->dwMinorVersion = a.dwMinorVersion;
-    info->dwBuildNumber  = a.dwBuildNumber;
-    info->dwPlatformId   = a.dwPlatformId;
+    info->dwMajorVersion = 10;
+    info->dwMinorVersion = 0;
+    info->dwBuildNumber  = 19041;
+    info->dwPlatformId   = VER_PLATFORM_WIN32_NT;
     info->szCSDVersion[0] = 0;
+    if (info->dwOSVersionInfoSize >= sizeof(RTL_OSVERSIONINFOEXW)) {
+        info->wServicePackMajor = 0;
+        info->wServicePackMinor = 0;
+        info->wSuiteMask        = 0;
+        info->wProductType      = VER_NT_WORKSTATION;
+        info->wReserved         = 0;
+    }
     return STATUS_SUCCESS;
 }
 
@@ -798,6 +801,31 @@ long wcstol(const wchar_t *nptr, wchar_t **endptr, int base)
     }
     if (endptr) *endptr = (wchar_t *)(any ? s : nptr);
     return (long)(sign * (long)acc);
+}
+
+int strnicmp(const char *a, const char *b, size_t n)
+{
+    while (n--) {
+        unsigned char ca = (unsigned char)*a++;
+        unsigned char cb = (unsigned char)*b++;
+        if (ca >= 'A' && ca <= 'Z') ca = (unsigned char)(ca + ('a' - 'A'));
+        if (cb >= 'A' && cb <= 'Z') cb = (unsigned char)(cb + ('a' - 'A'));
+        if (ca != cb || ca == 0) return (int)ca - (int)cb;
+    }
+    return 0;
+}
+
+int wcscmp(const wchar_t *a, const wchar_t *b)
+{
+    while (*a && *a == *b) { a++; b++; }
+    return (int)*a - (int)*b;
+}
+
+wchar_t *wcscpy(wchar_t *dst, const wchar_t *src)
+{
+    wchar_t *p = dst;
+    while ((*p++ = *src++) != 0) {}
+    return dst;
 }
 
 /* ── __imp_* Import Thunk Pointers for dllimport-declared MinGW Headers ─── */
