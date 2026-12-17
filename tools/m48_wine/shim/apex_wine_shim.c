@@ -565,3 +565,305 @@ BOOL WINAPI DllMain(HINSTANCE hinst, DWORD reason, LPVOID reserved)
     (void)reserved;
     return TRUE;
 }
+
+/* ── Win32 lstr* / CharNextA / CharPrevA Helpers ────────────────────────── */
+
+LPSTR WINAPI CharNextA(LPCSTR lpsz)
+{
+    if (!lpsz) return NULL;
+    return (LPSTR)(*lpsz ? (lpsz + 1) : lpsz);
+}
+
+LPSTR WINAPI CharPrevA(LPCSTR start, LPCSTR cur)
+{
+    if (!cur || !start || cur <= start) return (LPSTR)start;
+    return (LPSTR)(cur - 1);
+}
+
+int WINAPI lstrlenA(LPCSTR s)
+{
+    int n = 0;
+    if (!s) return 0;
+    while (s[n]) n++;
+    return n;
+}
+
+int WINAPI lstrlenW(LPCWSTR s)
+{
+    int n = 0;
+    if (!s) return 0;
+    while (s[n]) n++;
+    return n;
+}
+
+LPWSTR WINAPI lstrcpyW(LPWSTR dst, LPCWSTR src)
+{
+    LPWSTR p = dst;
+    if (!dst || !src) return NULL;
+    while ((*p++ = *src++) != 0) {}
+    return dst;
+}
+
+LPWSTR WINAPI lstrcatW(LPWSTR dst, LPCWSTR src)
+{
+    LPWSTR p = dst;
+    if (!dst || !src) return NULL;
+    while (*p) p++;
+    while ((*p++ = *src++) != 0) {}
+    return dst;
+}
+
+LPSTR WINAPI lstrcpynA(LPSTR dst, LPCSTR src, int n)
+{
+    int i;
+    if (!dst || n <= 0) return dst;
+    if (!src) { dst[0] = '\0'; return dst; }
+    for (i = 0; i < n - 1 && src[i]; i++) dst[i] = src[i];
+    dst[i] = '\0';
+    return dst;
+}
+
+LPWSTR WINAPI lstrcpynW(LPWSTR dst, LPCWSTR src, int n)
+{
+    int i;
+    if (!dst || n <= 0) return dst;
+    if (!src) { dst[0] = 0; return dst; }
+    for (i = 0; i < n - 1 && src[i]; i++) dst[i] = src[i];
+    dst[i] = 0;
+    return dst;
+}
+
+int WINAPI lstrcmpA(LPCSTR a, LPCSTR b)
+{
+    if (!a) return b ? -1 : 0;
+    if (!b) return 1;
+    return strcmp(a, b);
+}
+
+int WINAPI lstrcmpW(LPCWSTR a, LPCWSTR b)
+{
+    if (!a) return b ? -1 : 0;
+    if (!b) return 1;
+    while (*a && *a == *b) { a++; b++; }
+    return (int)*a - (int)*b;
+}
+
+/* ── Freestanding Wide-Char CRT Helpers (not in locked MSVCRT.DLL subset) ─ */
+
+wint_t towupper(wint_t ch)
+{
+    if (ch >= L'a' && ch <= L'z') return (wint_t)(ch - (L'a' - L'A'));
+    return ch;
+}
+
+wint_t towlower(wint_t ch)
+{
+    if (ch >= L'A' && ch <= L'Z') return (wint_t)(ch + (L'a' - L'A'));
+    return ch;
+}
+
+int iswctype(wint_t c, wctype_t desc)
+{
+    if (c > 0x7F) return 0;
+    if ((desc & _UPPER) && c >= 'A' && c <= 'Z') return 1;
+    if ((desc & _LOWER) && c >= 'a' && c <= 'z') return 1;
+    if ((desc & _DIGIT) && c >= '0' && c <= '9') return 1;
+    if ((desc & _SPACE) && (c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\v' || c == '\f')) return 1;
+    if ((desc & _HEX) && ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'))) return 1;
+    if ((desc & _PUNCT) && c > 0x20 && c < 0x7F &&
+        !(c >= 'A' && c <= 'Z') && !(c >= 'a' && c <= 'z') && !(c >= '0' && c <= '9')) return 1;
+    if ((desc & _CONTROL) && (c < 0x20 || c == 0x7F)) return 1;
+    if ((desc & _BLANK) && (c == ' ' || c == '\t')) return 1;
+    return 0;
+}
+
+size_t wcsnlen(const wchar_t *s, size_t maxlen)
+{
+    size_t n = 0;
+    while (n < maxlen && s[n]) n++;
+    return n;
+}
+
+int wcsncmp(const wchar_t *a, const wchar_t *b, size_t n)
+{
+    while (n--) {
+        if (*a != *b || *a == 0) return (int)*a - (int)*b;
+        a++; b++;
+    }
+    return 0;
+}
+
+int wcsnicmp(const wchar_t *a, const wchar_t *b, size_t n)
+{
+    while (n--) {
+        wint_t ca = towlower(*a), cb = towlower(*b);
+        if (ca != cb || ca == 0) return (int)ca - (int)cb;
+        a++; b++;
+    }
+    return 0;
+}
+
+int _wcsnicmp(const wchar_t *a, const wchar_t *b, size_t n)
+{
+    return wcsnicmp(a, b, n);
+}
+
+int _wcsicmp(const wchar_t *a, const wchar_t *b)
+{
+    for (;;) {
+        wint_t ca = towlower(*a), cb = towlower(*b);
+        if (ca != cb || ca == 0) return (int)ca - (int)cb;
+        a++; b++;
+    }
+}
+
+int wcsicmp(const wchar_t *a, const wchar_t *b)
+{
+    return _wcsicmp(a, b);
+}
+
+wchar_t *wcschr(const wchar_t *s, wchar_t c)
+{
+    for (;; s++) {
+        if (*s == c) return (wchar_t *)s;
+        if (*s == 0) return NULL;
+    }
+}
+
+wchar_t *wcsrchr(const wchar_t *s, wchar_t c)
+{
+    const wchar_t *last = NULL;
+    for (;; s++) {
+        if (*s == c) last = s;
+        if (*s == 0) return (wchar_t *)last;
+    }
+}
+
+size_t wcsspn(const wchar_t *s, const wchar_t *accept)
+{
+    size_t n = 0;
+    while (s[n] && wcschr(accept, s[n])) n++;
+    return n;
+}
+
+size_t wcscspn(const wchar_t *s, const wchar_t *reject)
+{
+    size_t n = 0;
+    while (s[n] && !wcschr(reject, s[n])) n++;
+    return n;
+}
+
+wchar_t *wcspbrk(const wchar_t *s, const wchar_t *accept)
+{
+    while (*s) {
+        if (wcschr(accept, *s)) return (wchar_t *)s;
+        s++;
+    }
+    return NULL;
+}
+
+wchar_t *wcsstr(const wchar_t *haystack, const wchar_t *needle)
+{
+    size_t nlen = 0;
+    while (needle[nlen]) nlen++;
+    if (nlen == 0) return (wchar_t *)haystack;
+    for (; *haystack; haystack++) {
+        if (*haystack == *needle && wcsncmp(haystack, needle, nlen) == 0)
+            return (wchar_t *)haystack;
+    }
+    return NULL;
+}
+
+long wcstol(const wchar_t *nptr, wchar_t **endptr, int base)
+{
+    const wchar_t *s = nptr;
+    long sign = 1;
+    unsigned long acc = 0;
+    int any = 0;
+    while (*s == L' ' || *s == L'\t' || *s == L'\r' || *s == L'\n') s++;
+    if (*s == L'-') { sign = -1; s++; }
+    else if (*s == L'+') { s++; }
+    if ((base == 0 || base == 16) && s[0] == L'0' && (s[1] == L'x' || s[1] == L'X')) {
+        s += 2; base = 16;
+    } else if (base == 0) {
+        base = (*s == L'0') ? 8 : 10;
+    }
+    for (; *s; s++) {
+        int d;
+        if (*s >= L'0' && *s <= L'9') d = *s - L'0';
+        else if (*s >= L'a' && *s <= L'z') d = *s - L'a' + 10;
+        else if (*s >= L'A' && *s <= L'Z') d = *s - L'A' + 10;
+        else break;
+        if (d >= base) break;
+        acc = acc * (unsigned long)base + (unsigned long)d;
+        any = 1;
+    }
+    if (endptr) *endptr = (wchar_t *)(any ? s : nptr);
+    return (long)(sign * (long)acc);
+}
+
+/* ── __imp_* Import Thunk Pointers for dllimport-declared MinGW Headers ─── */
+
+#define APEX_IMP(fn) void *__imp_##fn = (void *)(fn)
+
+APEX_IMP(CharNextA);
+APEX_IMP(CharPrevA);
+APEX_IMP(CompareStringA);
+APEX_IMP(CompareStringOrdinal);
+APEX_IMP(CompareStringW);
+APEX_IMP(CreateFileW);
+APEX_IMP(ExpandEnvironmentStringsW);
+APEX_IMP(FindResourceExW);
+APEX_IMP(FindResourceW);
+APEX_IMP(FreeResource);
+APEX_IMP(GetFileAttributesW);
+APEX_IMP(GetFullPathNameW);
+APEX_IMP(GetSystemDefaultLangID);
+APEX_IMP(GetSystemDirectoryA);
+APEX_IMP(GetThreadLocale);
+APEX_IMP(GetUserDefaultLangID);
+APEX_IMP(GetWindowsDirectoryA);
+APEX_IMP(InitOnceExecuteOnce);
+APEX_IMP(IsDBCSLeadByte);
+APEX_IMP(LCMapStringW);
+APEX_IMP(LdrFindResource_U);
+APEX_IMP(LoadLibraryExW);
+APEX_IMP(LoadLibraryW);
+APEX_IMP(LoadResource);
+APEX_IMP(LocalAlloc);
+APEX_IMP(LocalFree);
+APEX_IMP(LockResource);
+APEX_IMP(RegCloseKey);
+APEX_IMP(RegEnumValueW);
+APEX_IMP(RegOpenKeyExW);
+APEX_IMP(RegQueryValueExW);
+APEX_IMP(RtlCreateUnicodeStringFromAsciiz);
+APEX_IMP(RtlDowncaseUnicodeChar);
+APEX_IMP(RtlFreeUnicodeString);
+APEX_IMP(RtlGetProductInfo);
+APEX_IMP(RtlGetVersion);
+APEX_IMP(RtlImageNtHeader);
+APEX_IMP(RtlQueryInformationActivationContext);
+APEX_IMP(RtlUnicodeToMultiByteN);
+APEX_IMP(RtlUnicodeToMultiByteSize);
+APEX_IMP(SearchPathA);
+APEX_IMP(SearchPathW);
+APEX_IMP(SetErrorMode);
+APEX_IMP(SizeofResource);
+APEX_IMP(StrCpyNA);
+APEX_IMP(VerInstallFileA);
+APEX_IMP(VerInstallFileW);
+APEX_IMP(VerLanguageNameA);
+APEX_IMP(iswctype);
+APEX_IMP(lstrcatW);
+APEX_IMP(lstrcmpA);
+APEX_IMP(lstrcmpW);
+APEX_IMP(lstrcpyW);
+APEX_IMP(lstrcpynA);
+APEX_IMP(lstrcpynW);
+APEX_IMP(lstrlenA);
+APEX_IMP(lstrlenW);
+APEX_IMP(towlower);
+APEX_IMP(towupper);
+APEX_IMP(_wcsicmp);
+APEX_IMP(_wcsnicmp);
