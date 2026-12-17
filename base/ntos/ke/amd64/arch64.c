@@ -2780,6 +2780,12 @@ static int64_t ki_dispatch_syscall64_impl(uint64_t ordinal, uint64_t a0, uint64_
                 if (!dc) return STATUS_INVALID_HANDLE;
                 if (a1 == 0ULL) {
                     if (dc->IsMemDc) return STATUS_INVALID_HANDLE;
+                    LONG cx = 0, cy = 0, cw = 0, ch = 0;
+                    if (VideoGetModeInfo()->HardwareBacked &&
+                        Win32kGetWindowClientRect(dc->Hwnd, &cx, &cy, &cw, &ch) &&
+                        cw > 0 && ch > 0) {
+                        VideoPresentRect(cx, cy, cw, ch);
+                    }
                 } else if (a1 == 1ULL) {
                     if (!dc->IsMemDc) return STATUS_INVALID_HANDLE;
                     gui64_dc_unselect_bitmap(pidx, dc);
