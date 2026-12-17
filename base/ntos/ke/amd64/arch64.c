@@ -3618,7 +3618,19 @@ static int64_t ki_dispatch_syscall64_impl(uint64_t ordinal, uint64_t a0, uint64_
             }
             APEX_LDR64_LOAD_INFO info;
             info.ImageBase = 0; info.EntryPoint = 0; info.SizeOfImage = 0; info.NeedsDllMain = 0;
-            NTSTATUS st = Pe64DynamicLoadDll(dll_k, &info);
+            NTSTATUS st;
+            if (a2 == 1ULL) {
+                PCSTR resolved = LdrResolveApiSet(dll_k);
+                PAPEX_LDR_MODULE existing = LdrFindModuleByName(resolved);
+                if (!existing) return STATUS_DLL_NOT_FOUND;
+                info.ImageBase   = (uint64_t)existing->ImageBase;
+                info.EntryPoint  = (uint64_t)existing->EntryPoint;
+                info.SizeOfImage = existing->SizeOfImage;
+                info.NeedsDllMain = 0U;
+                st = STATUS_SUCCESS;
+            } else {
+                st = Pe64DynamicLoadDll(dll_k, &info);
+            }
             if (st == STATUS_PENDING || !NT_SUCCESS(st)) return st;
             volatile NTSTATUS cp_st = STATUS_SUCCESS;
             APEX_TRY {

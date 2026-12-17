@@ -970,8 +970,21 @@ void *GetModuleHandleA(const char *lpModuleName) {
         k32_set_err(ERROR_SUCCESS);
         return (void *)(uintptr_t)img_base;
     }
-    k32_set_err(ERROR_MOD_NOT_FOUND);
-    return NULL;
+    if (lpModuleName[0] == '\0') {
+        k32_set_err(ERROR_MOD_NOT_FOUND);
+        return NULL;
+    }
+    K32_LDR_LOAD_INFO info;
+    info.ImageBase = 0ULL; info.EntryPoint = 0ULL; info.SizeOfImage = 0U; info.NeedsDllMain = 0U;
+    int32_t st = (int32_t)apex_syscall4(SYSCALL64_LDR_LOAD_DLL,
+                                        (uint64_t)(uintptr_t)lpModuleName,
+                                        (uint64_t)(uintptr_t)&info, 1ULL, 0ULL);
+    if (st < 0 || info.ImageBase == 0ULL) {
+        k32_set_err(ERROR_MOD_NOT_FOUND);
+        return NULL;
+    }
+    k32_set_err(ERROR_SUCCESS);
+    return (void *)(uintptr_t)info.ImageBase;
 }
 
 /* =========================================================================
