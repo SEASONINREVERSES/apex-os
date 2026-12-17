@@ -165,7 +165,10 @@ APEX_DLL_POLICY LdrGetDllLoadPolicy(PCSTR dll_name) {
 /* =========================================================================
  * Loaded Module Registry (PEB->Ldr Backing Store)
  * ========================================================================= */
+static uint32_t g_LdrNextInitOrder = 1U;
+
 void LdrInitialize(void) {
+    g_LdrNextInitOrder = 1U;
     for (ULONG i = 0; i < APEX_LDR_MAX_MODULES; ++i) {
         g_LdrModules[i].InUse         = FALSE;
         g_LdrModules[i].State         = APEX_LDR_STATE_FREE;
@@ -175,6 +178,10 @@ void LdrInitialize(void) {
         g_LdrModules[i].EntryPoint    = 0;
         g_LdrModules[i].SizeOfImage   = 0;
         g_LdrModules[i].RefCount      = 0;
+        g_LdrModules[i].OwnerTid      = 0ULL;
+        g_LdrModules[i].TxId          = 0U;
+        g_LdrModules[i].InitOrder     = 0U;
+        g_LdrModules[i].TlsIndex      = 0xFFFFFFFFU;
         g_LdrModules[i].Name[0]       = '\0';
     }
 }
@@ -248,6 +255,8 @@ NTSTATUS LdrBeginModuleLoad(PCSTR name, PAPEX_LDR_MODULE *out_slot) {
             g_LdrModules[i].RefCount      = 0U;
             g_LdrModules[i].OwnerTid      = 0ULL;
             g_LdrModules[i].TxId          = 0U;
+            g_LdrModules[i].InitOrder     = 0U;
+            g_LdrModules[i].TlsIndex      = 0xFFFFFFFFU;
             str_copy_safe(g_LdrModules[i].Name, resolved, APEX_LDR_MAX_NAME_LEN);
             *out_slot = &g_LdrModules[i];
             return STATUS_SUCCESS;
@@ -273,6 +282,7 @@ NTSTATUS LdrCommitModuleLoad(PAPEX_LDR_MODULE slot,
     slot->EntryPoint    = entry_point;
     slot->SizeOfImage   = size_of_image;
     slot->RefCount      = 1U;
+    slot->InitOrder     = g_LdrNextInitOrder++;
     slot->State         = APEX_LDR_STATE_LOADED;
     return STATUS_SUCCESS;
 }
@@ -333,6 +343,7 @@ NTSTATUS LdrStageLoadingModule(PAPEX_LDR_MODULE slot,
     slot->ImageBase     = image_base;
     slot->EntryPoint    = entry_point;
     slot->SizeOfImage   = size_of_image;
+    slot->InitOrder     = g_LdrNextInitOrder++;
     slot->RefCount      = 0U;
     return STATUS_SUCCESS;
 }
@@ -1045,4 +1056,216 @@ NTSTATUS LdrResolveImports(uintptr_t image_base,
     SIZE_T sz = infer_image_size(image_base);
     if (sz == 0) return STATUS_INVALID_PARAMETER;
     return LdrResolveImportsEx(image_base, sz, on_demand_loader, out_resolved_count);
+}
+
+/* =========================================================================
+ * Milestone 47: Topological DllMain Ordering, PE32+ TLS (dir 9), & .pdata (dir 3)
+ * ========================================================================= */
+ULONG LdrGetPendingInitOrder(PAPEX_LDR_MODULE *out_mods, ULONG max_mods) {
+    if (!out_mods || max_mods == 0U) return 0U;
+    ULONG cnt = 0U;
+    for (ULONG i = 0U; i < APEX_LDR_MAX_MODULES && cnt < max_mods; ++i) {
+        if (g_LdrModules[i].InUse &&
+            g_LdrModules[i].State == APEX_LDR_STATE_LOADED &&
+            !g_LdrModules[i].DllMainCalled) {
+            out_mods[cnt++] = &g_LdrModules[i];
+        }
+    }
+    /* Insertion sort ascending by InitOrder (dependencies before dependents) */
+    for (ULONG i = 1U; i < cnt; ++i) {
+        PAPEX_LDR_MODULE key = out_mods[i];
+        ULONG j = i;
+        while (j > 0U && out_mods[j - 1U]->InitOrder > key->InitOrder) {
+            out_mods[j] = out_mods[j - 1U];
+            j--;
+        }
+        out_mods[j] = key;
+    }
+    return cnt;
+}
+
+ULONG LdrGetDetachOrder(PAPEX_LDR_MODULE *out_mods, ULONG max_mods) {
+    if (!out_mods || max_mods == 0U) return 0U;
+    ULONG cnt = 0U;
+    for (ULONG i = 0U; i < APEX_LDR_MAX_MODULES && cnt < max_mods; ++i) {
+        if (g_LdrModules[i].InUse &&
+            g_LdrModules[i].State == APEX_LDR_STATE_LOADED &&
+            g_LdrModules[i].DllMainCalled) {
+            out_mods[cnt++] = &g_LdrModules[i];
+        }
+    }
+    /* Insertion sort descending by InitOrder (dependents before dependencies) */
+    for (ULONG i = 1U; i < cnt; ++i) {
+        PAPEX_LDR_MODULE key = out_mods[i];
+        ULONG j = i;
+        while (j > 0U && out_mods[j - 1U]->InitOrder < key->InitOrder) {
+            out_mods[j] = out_mods[j - 1U];
+            j--;
+        }
+        out_mods[j] = key;
+    }
+    return cnt;
+}
+
+static BOOLEAN pe_va_in_image(const PE_IMAGE_VIEW *v, uint64_t va, uint64_t len) {
+    uint64_t base = (uint64_t)v->Base;
+    if (va < base) return FALSE;
+    uint64_t rva = va - base;
+    return pe_view_range_ok(v, rva, len);
+}
+
+NTSTATUS LdrParseTlsDirectory64(uintptr_t image_base, SIZE_T image_size,
+                                APEX_TLS_DIR_INFO *out_info) {
+    if (!out_info || image_base == 0 || image_size == 0) return STATUS_INVALID_PARAMETER;
+    out_info->HasTls         = FALSE;
+    out_info->RawDataStart   = 0ULL;
+    out_info->RawDataSize    = 0U;
+    out_info->ZeroFillSize   = 0U;
+    out_info->AddressOfIndex = 0ULL;
+    out_info->CallbacksVa    = 0ULL;
+    out_info->CallbackCount  = 0U;
+
+    PE_IMAGE_VIEW v = { image_base, image_size };
+    BOOLEAN is64 = FALSE;
+    uint32_t tls_rva = 0U, tls_sz = 0U;
+    if (!pe_get_data_dir(&v, IMAGE_DIRECTORY_ENTRY_TLS, &is64, &tls_rva, &tls_sz)) {
+        return STATUS_INVALID_PARAMETER;
+    }
+    if (!is64) return STATUS_INVALID_PARAMETER;
+    if (tls_rva == 0U || tls_sz == 0U) {
+        return STATUS_SUCCESS; /* Module has no TLS directory */
+    }
+    if (tls_sz < sizeof(IMAGE_TLS_DIRECTORY64) ||
+        !pe_view_range_ok(&v, tls_rva, sizeof(IMAGE_TLS_DIRECTORY64))) {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    const IMAGE_TLS_DIRECTORY64 *td =
+        (const IMAGE_TLS_DIRECTORY64 *)(v.Base + (uintptr_t)tls_rva);
+    uint64_t raw_start = rd_u64(&td->StartAddressOfRawData);
+    uint64_t raw_end   = rd_u64(&td->EndAddressOfRawData);
+    uint64_t idx_va    = rd_u64(&td->AddressOfIndex);
+    uint64_t cbs_va    = rd_u64(&td->AddressOfCallBacks);
+    uint32_t zero_fill = rd_u32(&td->SizeOfZeroFill);
+
+    if (raw_end < raw_start) return STATUS_INVALID_PARAMETER;
+    uint64_t raw_sz = raw_end - raw_start;
+    if (raw_sz > 0ULL && !pe_va_in_image(&v, raw_start, raw_sz)) {
+        return STATUS_INVALID_PARAMETER;
+    }
+    if (idx_va == 0ULL || !pe_va_in_image(&v, idx_va, sizeof(uint32_t))) {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    ULONG cb_cnt = 0U;
+    if (cbs_va != 0ULL) {
+        for (;;) {
+            if (!pe_va_in_image(&v, cbs_va + (uint64_t)cb_cnt * sizeof(uint64_t), sizeof(uint64_t))) {
+                return STATUS_INVALID_PARAMETER;
+            }
+            uint64_t fn_va = rd_u64((const void *)(uintptr_t)(cbs_va + (uint64_t)cb_cnt * sizeof(uint64_t)));
+            if (fn_va == 0ULL) break;
+            if (!pe_va_in_image(&v, fn_va, 1ULL)) {
+                return STATUS_INVALID_PARAMETER;
+            }
+            cb_cnt++;
+            if (cb_cnt > APEX_LDR_MAX_TLS_CALLBACKS) {
+                return STATUS_INVALID_PARAMETER;
+            }
+        }
+    }
+
+    out_info->HasTls         = TRUE;
+    out_info->RawDataStart   = raw_start;
+    out_info->RawDataSize    = (SIZE_T)raw_sz;
+    out_info->ZeroFillSize   = (SIZE_T)zero_fill;
+    out_info->AddressOfIndex = idx_va;
+    out_info->CallbacksVa    = cbs_va;
+    out_info->CallbackCount  = cb_cnt;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS LdrInitThreadTlsBlock64(const APEX_TLS_DIR_INFO *tls_info,
+                                 uint32_t tls_index,
+                                 void *tls_block, SIZE_T tls_block_cap) {
+    if (!tls_info || !tls_info->HasTls) return STATUS_INVALID_PARAMETER;
+    SIZE_T total = tls_info->RawDataSize + tls_info->ZeroFillSize;
+    if (total < tls_info->RawDataSize) return STATUS_INVALID_PARAMETER; /* overflow */
+    if (total > 0U && (!tls_block || tls_block_cap < total)) {
+        return (NTSTATUS)0xC0000023L; /* STATUS_BUFFER_TOO_SMALL */
+    }
+
+    uint8_t *dst = (uint8_t *)tls_block;
+    const uint8_t *src = (const uint8_t *)(uintptr_t)tls_info->RawDataStart;
+    for (SIZE_T i = 0U; i < tls_info->RawDataSize; ++i) {
+        dst[i] = src[i];
+    }
+    for (SIZE_T i = 0U; i < tls_info->ZeroFillSize; ++i) {
+        dst[tls_info->RawDataSize + i] = 0U;
+    }
+    if (tls_info->AddressOfIndex != 0ULL) {
+        wr_u32((void *)(uintptr_t)tls_info->AddressOfIndex, tls_index);
+    }
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS LdrParseExceptionDirectory64(uintptr_t image_base, SIZE_T image_size,
+                                      uintptr_t *out_pdata_va, ULONG *out_entry_count) {
+    if (!out_pdata_va || !out_entry_count || image_base == 0 || image_size == 0) {
+        return STATUS_INVALID_PARAMETER;
+    }
+    *out_pdata_va    = 0;
+    *out_entry_count = 0U;
+
+    PE_IMAGE_VIEW v = { image_base, image_size };
+    BOOLEAN is64 = FALSE;
+    uint32_t exc_rva = 0U, exc_sz = 0U;
+    if (!pe_get_data_dir(&v, IMAGE_DIRECTORY_ENTRY_EXCEPTION, &is64, &exc_rva, &exc_sz)) {
+        return STATUS_INVALID_PARAMETER;
+    }
+    if (!is64) return STATUS_INVALID_PARAMETER;
+    if (exc_rva == 0U || exc_sz == 0U) {
+        return STATUS_SUCCESS;
+    }
+    if ((exc_sz % (uint32_t)sizeof(IMAGE_RUNTIME_FUNCTION_ENTRY)) != 0U ||
+        !pe_view_range_ok(&v, exc_rva, exc_sz)) {
+        return STATUS_INVALID_PARAMETER;
+    }
+    *out_pdata_va    = v.Base + (uintptr_t)exc_rva;
+    *out_entry_count = exc_sz / (uint32_t)sizeof(IMAGE_RUNTIME_FUNCTION_ENTRY);
+    return STATUS_SUCCESS;
+}
+
+const IMAGE_RUNTIME_FUNCTION_ENTRY *LdrLookupRuntimeFunction64(
+    uintptr_t image_base, SIZE_T image_size, uint64_t control_pc) {
+    if (image_base == 0 || image_size == 0) return NULL;
+    uint64_t base64 = (uint64_t)image_base;
+    if (control_pc < base64 || control_pc - base64 >= (uint64_t)image_size) {
+        return NULL;
+    }
+    uint32_t target_rva = (uint32_t)(control_pc - base64);
+
+    uintptr_t pdata_va = 0;
+    ULONG count = 0U;
+    if (!NT_SUCCESS(LdrParseExceptionDirectory64(image_base, image_size, &pdata_va, &count)) ||
+        pdata_va == 0 || count == 0U) {
+        return NULL;
+    }
+
+    const IMAGE_RUNTIME_FUNCTION_ENTRY *tbl = (const IMAGE_RUNTIME_FUNCTION_ENTRY *)pdata_va;
+    /* Binary search (standard PE32+ .pdata is sorted by BeginAddress) */
+    ULONG lo = 0U, hi = count;
+    while (lo < hi) {
+        ULONG mid = lo + ((hi - lo) >> 1);
+        uint32_t beg = rd_u32(&tbl[mid].BeginAddress);
+        uint32_t end = rd_u32(&tbl[mid].EndAddress);
+        if (target_rva < beg) {
+            hi = mid;
+        } else if (target_rva >= end) {
+            lo = mid + 1U;
+        } else {
+            return &tbl[mid];
+        }
+    }
+    return NULL;
 }

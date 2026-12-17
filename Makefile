@@ -34,7 +34,8 @@ HOST_M42TEST  := $(HOST_DIR)/host_m42test
 HOST_M46TEST  := $(HOST_DIR)/host_m46test
 HOST_M47TEST  := $(HOST_DIR)/host_m47_lfntest
 HOST_M47VMM   := $(HOST_DIR)/host_m47_vmmtest
-HOST_TOOLS    := $(HOST_MKHIVE) $(HOST_TJFUTIL) $(HOST_SEHTEST) $(HOST_SPECGEN) $(HOST_APEXTEST) $(HOST_LDRTEST) $(HOST_K32TEST) $(HOST_W32TEST) $(HOST_COMPAT15D) $(HOST_M32TEST) $(HOST_M33TEST) $(HOST_M34TEST) $(HOST_M35TEST) $(HOST_M36TEST) $(HOST_M37TEST) $(HOST_M38TEST) $(HOST_M39TEST) $(HOST_M41TEST) $(HOST_M42TEST) $(HOST_M46TEST) $(HOST_M47TEST) $(HOST_M47VMM)
+HOST_M47LDR   := $(HOST_DIR)/host_m47_ldrtest
+HOST_TOOLS    := $(HOST_MKHIVE) $(HOST_TJFUTIL) $(HOST_SEHTEST) $(HOST_SPECGEN) $(HOST_APEXTEST) $(HOST_LDRTEST) $(HOST_K32TEST) $(HOST_W32TEST) $(HOST_COMPAT15D) $(HOST_M32TEST) $(HOST_M33TEST) $(HOST_M34TEST) $(HOST_M35TEST) $(HOST_M36TEST) $(HOST_M37TEST) $(HOST_M38TEST) $(HOST_M39TEST) $(HOST_M41TEST) $(HOST_M42TEST) $(HOST_M46TEST) $(HOST_M47TEST) $(HOST_M47VMM) $(HOST_M47LDR)
 
 ifeq ($(RELAY),1)
 SPECGEN_RELAY_FLAG := --relay
@@ -177,6 +178,11 @@ $(HOST_M47VMM): tools/host_m47_vmmtest.c drivers/fs/fat32.c lib/apex_ldr/ldr.c p
 	$(HOST_CC) $(HOST_CFLAGS) -DAPEX_HOST_BUILD tools/host_m47_vmmtest.c drivers/fs/fat32.c lib/apex_ldr/ldr.c -o $@
 	@echo "[HOST STAGE 1 OK] Built native host_m47_vmmtest (M47-2 35 MiB Streaming PE64 & Reloc Tests)"
 
+$(HOST_M47LDR): tools/host_m47_ldrtest.c lib/apex_ldr/ldr.c public/include/apex_ldr.h public/include/apex_pe.h
+	@mkdir -p $(HOST_DIR)
+	$(HOST_CC) $(HOST_CFLAGS) -DAPEX_HOST_BUILD tools/host_m47_ldrtest.c lib/apex_ldr/ldr.c -o $@
+	@echo "[HOST STAGE 1 OK] Built native host_m47_ldrtest (M47-4 Topological DllMain, TLS Dir 9 & .pdata Dir 3)"
+
 host-check: $(HOST_TOOLS)
 	$(HOST_TJFUTIL) --self-test
 	$(HOST_SEHTEST)
@@ -198,6 +204,7 @@ host-check: $(HOST_TOOLS)
 	$(HOST_M46TEST)
 	$(HOST_M47TEST)
 	$(HOST_M47VMM)
+	$(HOST_M47LDR)
 	python3 tools/m47_qual/check_media_capacity.py --self-test
 	python3 tools/stage_compat_runtime.py --manifest mergedcomponents/wine_tier_manifest.inf --out-json build/compat_stage_manifest.json --out-header build/generated/apex_compat_manifest.h
 

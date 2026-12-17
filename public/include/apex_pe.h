@@ -12,6 +12,7 @@
 #define IMAGE_NUMBEROF_DIRECTORY_ENTRIES 16U
 #define IMAGE_DIRECTORY_ENTRY_EXPORT     0U
 #define IMAGE_DIRECTORY_ENTRY_IMPORT     1U
+#define IMAGE_DIRECTORY_ENTRY_EXCEPTION  3U
 #define IMAGE_DIRECTORY_ENTRY_BASERELOC  5U
 #define IMAGE_DIRECTORY_ENTRY_TLS        9U
 
@@ -118,6 +119,21 @@ typedef struct __attribute__((packed)) _IMAGE_BASE_RELOCATION {
     uint32_t VirtualAddress;
     uint32_t SizeOfBlock;
 } IMAGE_BASE_RELOCATION, *PIMAGE_BASE_RELOCATION;
+
+typedef struct __attribute__((packed)) _IMAGE_TLS_DIRECTORY64 {
+    uint64_t StartAddressOfRawData;
+    uint64_t EndAddressOfRawData;
+    uint64_t AddressOfIndex;
+    uint64_t AddressOfCallBacks;
+    uint32_t SizeOfZeroFill;
+    uint32_t Characteristics;
+} IMAGE_TLS_DIRECTORY64, *PIMAGE_TLS_DIRECTORY64;
+
+typedef struct __attribute__((packed)) _IMAGE_RUNTIME_FUNCTION_ENTRY {
+    uint32_t BeginAddress;
+    uint32_t EndAddress;
+    uint32_t UnwindData;
+} IMAGE_RUNTIME_FUNCTION_ENTRY, *PIMAGE_RUNTIME_FUNCTION_ENTRY;
 
 typedef struct __attribute__((packed)) _IMAGE_EXPORT_DIRECTORY {
     uint32_t Characteristics;
