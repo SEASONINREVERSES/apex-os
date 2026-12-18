@@ -254,13 +254,15 @@ static inline void k32_set_err(uint32_t err) {
 }
 
 static int win32_prot_to_pte(uint32_t flProtect, uint64_t *out_pte) {
-    switch (flProtect) {
+    switch (flProtect & 0xFFU) {
         case PAGE_READONLY:
             *out_pte = PAGE64_USER | PAGE64_NX;
             return 1;
         case PAGE_READWRITE:
+        case 0x08U: /* PAGE_WRITECOPY */
             *out_pte = PAGE64_USER | PAGE64_RW | PAGE64_NX;
             return 1;
+        case 0x10U: /* PAGE_EXECUTE */
         case PAGE_EXECUTE_READ:
             *out_pte = PAGE64_USER;
             return 1;
@@ -481,17 +483,23 @@ int32_t VirtualProtect(void *lpAddress, size_t dwSize, uint32_t flNewProtect, ui
         k32_set_err(ERROR_INVALID_PARAMETER);
         return 0;
     }
-    uint64_t new_pte = 0ULL;
-    if (!win32_prot_to_pte(flNewProtect, &new_pte)) {
-        k32_set_err(ERROR_INVALID_PARAMETER);
-        return 0;
-    }
     uint64_t old_pte = 0ULL;
     int32_t qst = (int32_t)apex_syscall4(SYSCALL64_QUERY_VM_PROT,
                                          (uint64_t)(uintptr_t)lpAddress,
                                          (uint64_t)(uintptr_t)&old_pte, 0, 0);
     if (qst < 0) {
         k32_set_err(ntstatus_to_win32_err(qst));
+        return 0;
+    }
+    uint64_t new_pte = 0ULL;
+    uint32_t base_prot = flNewProtect & 0xFFU;
+    if ((base_prot == PAGE_EXECUTE_READWRITE || base_prot == 0x80U /* PAGE_EXECUTE_WRITECOPY */) &&
+        (old_pte & PAGE64_NX) != 0ULL) {
+        /* MinGW-w64 pseudo-reloc requests PAGE_EXECUTE_READWRITE on NX .rdata sections;
+         * preserve strict W^X by granting RW+NX on already non-executable pages. */
+        new_pte = PAGE64_USER | PAGE64_RW | PAGE64_NX;
+    } else if (!win32_prot_to_pte(flNewProtect, &new_pte)) {
+        k32_set_err(ERROR_INVALID_PARAMETER);
         return 0;
     }
     int32_t pst = (int32_t)apex_syscall4(SYSCALL64_PROTECT_VM,
@@ -1386,11 +1394,23 @@ size_t VirtualQuery(const void *lpAddress, void *lpBuffer, size_t dwLength) {
     K32_MBI *mbi = (K32_MBI *)lpBuffer;
     uint64_t base = ((uint64_t)(uintptr_t)lpAddress) & ~4095ULL;
     uint32_t prot = pte_to_win32_prot(pte);
+    uint64_t reg_size = 4096ULL;
+    const uint64_t max_scan = 16ULL * 1024ULL * 1024ULL;
+    while (reg_size < max_scan) {
+        uint64_t next_pte = 0ULL;
+        int32_t nst = (int32_t)apex_syscall4(SYSCALL64_QUERY_VM_PROT,
+                                             base + reg_size,
+                                             (uint64_t)(uintptr_t)&next_pte, 0, 0);
+        if (nst < 0 || pte_to_win32_prot(next_pte) != prot) {
+            break;
+        }
+        reg_size += 4096ULL;
+    }
     mbi->BaseAddress       = base;
     mbi->AllocationBase    = base;
     mbi->AllocationProtect = prot;
     mbi->PartitionId       = 0U;
-    mbi->RegionSize        = 4096ULL;
+    mbi->RegionSize        = reg_size;
     mbi->State             = MEM_COMMIT;
     mbi->Protect           = prot;
     mbi->Type              = 0x20000U; /* MEM_PRIVATE */
