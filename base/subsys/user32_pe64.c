@@ -445,6 +445,14 @@ static int u32_poll_timer(MSG64 *lpMsg, void *hWnd, uint32_t fmin, uint32_t fmax
     return 0;
 }
 
+static int u32_has_due_timer(void) {
+    uint64_t now = u32_now_ms();
+    for (uint32_t i = 0U; i < U32_MAX_TIMERS; ++i) {
+        if (g_Timers[i].InUse && now >= g_Timers[i].NextDueMs) return 1;
+    }
+    return 0;
+}
+
 static inline void u32_set_last_error(uint32_t err) {
     __asm__ __volatile__ ("movl %0, %%gs:0x68" : : "r"(err) : "memory");
 }
@@ -3107,20 +3115,8 @@ int32_t KillTimer(void *hwnd, uint64_t uIDEvent) {
 }
 
 __attribute__((ms_abi))
-uint32_t MsgWaitForMultipleObjectsEx(uint32_t nCount, void *const *pHandles,
-                                     uint32_t dwMilliseconds, uint32_t dwWakeMask, uint32_t dwFlags) {
-    (void)nCount; (void)pHandles; (void)dwWakeMask; (void)dwFlags;
-    uint32_t wait_ms = (dwMilliseconds == 0xFFFFFFFFU) ? 20U : (dwMilliseconds > 20U ? 20U : dwMilliseconds);
-    if (wait_ms > 0U) {
-        (void)u32_syscall4(U32_SYSCALL_WAIT_EVENT, (uint64_t)wait_ms, 0ULL, 0ULL, 0ULL);
-    }
-    u32_wo8_log("MSGWAIT", (uint64_t)nCount, (uint64_t)dwMilliseconds, (uint64_t)dwWakeMask);
-    return nCount; /* WAIT_OBJECT_0 + nCount: message queue ready */
-}
-
-__attribute__((ms_abi))
 uint32_t GetQueueStatus(uint32_t flags) {
-    if (g_QuitPosted || g_CharCount > 0U) {
+    if (g_QuitPosted || g_CharCount > 0U || u32_has_due_timer()) {
         return (flags & 0x00FFU) | ((flags & 0x00FFU) << 16);
     }
     U32_KERN_MSG km;
@@ -3129,6 +3125,24 @@ uint32_t GetQueueStatus(uint32_t flags) {
         return (flags & 0x00FFU) | ((flags & 0x00FFU) << 16);
     }
     return 0U;
+}
+
+__attribute__((ms_abi))
+uint32_t MsgWaitForMultipleObjectsEx(uint32_t nCount, void *const *pHandles,
+                                     uint32_t dwMilliseconds, uint32_t dwWakeMask, uint32_t dwFlags) {
+    (void)pHandles; (void)dwFlags;
+    if (GetQueueStatus(dwWakeMask) != 0U) {
+        return nCount; /* WAIT_OBJECT_0 + nCount: message queue ready */
+    }
+    if (dwMilliseconds == 0U) {
+        return 0x00000102U; /* WAIT_TIMEOUT */
+    }
+    uint32_t wait_ms = (dwMilliseconds == 0xFFFFFFFFU) ? 20U : (dwMilliseconds > 20U ? 20U : dwMilliseconds);
+    (void)u32_syscall4(U32_SYSCALL_WAIT_EVENT, (uint64_t)wait_ms, 0ULL, 0ULL, 0ULL);
+    if (GetQueueStatus(dwWakeMask) != 0U) {
+        return nCount; /* WAIT_OBJECT_0 + nCount: message queue ready */
+    }
+    return 0x00000102U; /* WAIT_TIMEOUT */
 }
 
 __attribute__((ms_abi))
