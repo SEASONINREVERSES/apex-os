@@ -794,6 +794,11 @@ static NTSTATUS on_demand_load_dll64(PCSTR dll_name, PAPEX_LDR_MODULE *out_mod) 
     SIZE_T sz = 0U;
     st = Pe64LoadImageFromFile(path, &dll_img, &sz);
     if (!NT_SUCCESS(st)) {
+        Hal64Puts("[LDR64] Pe64LoadImageFromFile failed path=");
+        Hal64Puts(path);
+        Hal64Puts(" status=");
+        Hal64PrintHex((uint64_t)(uint32_t)st);
+        Hal64Puts("\n");
         LdrAbortModuleLoad(loading_slot, NULL);
         return st;
     }
@@ -817,6 +822,11 @@ static NTSTATUS on_demand_load_dll64(PCSTR dll_name, PAPEX_LDR_MODULE *out_mod) 
     Hal64PrintDec((uint64_t)sz);
     Hal64Puts(" paged=1\n");
     return STATUS_SUCCESS;
+}
+
+/* Windows NT PE/COFF section virtual span: VirtualSize when non-zero, else SizeOfRawData. */
+static inline uint64_t pe64_section_vspan(uint64_t vsz, uint64_t rsz) {
+    return (vsz != 0ULL) ? vsz : rsz;
 }
 
 NTSTATUS Pe64LoadImage(const uint8_t *raw_pe, SIZE_T raw_size, PE64_LOADED_IMAGE *out_info) {
@@ -886,7 +896,8 @@ NTSTATUS Pe64LoadImage(const uint8_t *raw_pe, SIZE_T raw_size, PE64_LOADED_IMAGE
         uint64_t vsz  = sec[s].VirtualSize;
         uint64_t rsz  = sec[s].SizeOfRawData;
         uint64_t rptr = sec[s].PointerToRawData;
-        uint64_t span = (vsz > rsz) ? vsz : rsz;
+        uint64_t span = pe64_section_vspan(vsz, rsz);
+        uint64_t copy_len = (vsz != 0ULL && rsz > vsz) ? vsz : rsz;
         /* Strict W^X: reject any section marked both writable and executable */
         if ((sec[s].Characteristics & 0xA0000000U) == 0xA0000000U) {
             return STATUS_INVALID_PARAMETER;
@@ -894,7 +905,7 @@ NTSTATUS Pe64LoadImage(const uint8_t *raw_pe, SIZE_T raw_size, PE64_LOADED_IMAGE
         if (va < hdr_end_aligned || va > opt->SizeOfImage || span > (uint64_t)opt->SizeOfImage - va) {
             return STATUS_INVALID_PARAMETER;
         }
-        if (rsz > 0 && (rptr > raw_size || rsz > (uint64_t)raw_size - rptr)) {
+        if (copy_len > 0 && (rptr > raw_size || copy_len > (uint64_t)raw_size - rptr)) {
             return STATUS_INVALID_PARAMETER;
         }
         /* Pairwise page-rounded overlap check to prevent section & permission aliasing */
@@ -902,8 +913,7 @@ NTSTATUS Pe64LoadImage(const uint8_t *raw_pe, SIZE_T raw_size, PE64_LOADED_IMAGE
             uint64_t s_pg_start = va & ~(PAGE_SIZE - 1ULL);
             uint64_t s_pg_end   = (va + span + PAGE_SIZE - 1ULL) & ~(PAGE_SIZE - 1ULL);
             for (uint16_t prev = 0; prev < s; ++prev) {
-                uint64_t p_span = (sec[prev].VirtualSize > sec[prev].SizeOfRawData)
-                                ? sec[prev].VirtualSize : sec[prev].SizeOfRawData;
+                uint64_t p_span = pe64_section_vspan(sec[prev].VirtualSize, sec[prev].SizeOfRawData);
                 if (p_span == 0) continue;
                 uint64_t p_pg_start = (uint64_t)sec[prev].VirtualAddress & ~(PAGE_SIZE - 1ULL);
                 uint64_t p_pg_end   = ((uint64_t)sec[prev].VirtualAddress + p_span + PAGE_SIZE - 1ULL) & ~(PAGE_SIZE - 1ULL);
@@ -941,7 +951,9 @@ NTSTATUS Pe64LoadImage(const uint8_t *raw_pe, SIZE_T raw_size, PE64_LOADED_IMAGE
     }
 
     for (uint16_t s = 0; s < coff->NumberOfSections; ++s) {
-        for (uint32_t b = 0; b < sec[s].SizeOfRawData; ++b) {
+        uint32_t copy_len = (sec[s].VirtualSize != 0U && sec[s].SizeOfRawData > sec[s].VirtualSize)
+                          ? sec[s].VirtualSize : sec[s].SizeOfRawData;
+        for (uint32_t b = 0; b < copy_len; ++b) {
             dst_base[sec[s].VirtualAddress + b] = raw_pe[sec[s].PointerToRawData + b];
         }
     }
@@ -986,7 +998,7 @@ NTSTATUS Pe64LoadImage(const uint8_t *raw_pe, SIZE_T raw_size, PE64_LOADED_IMAGE
     st = Mm64ProtectUserRegion(load_base, opt->SizeOfHeaders, PAGE64_USER | PAGE64_NX);
     if (!NT_SUCCESS(st)) { fail_st = st; goto fail_rollback; }
     for (uint16_t s = 0; s < coff->NumberOfSections; ++s) {
-        uint64_t span = (sec[s].VirtualSize > sec[s].SizeOfRawData) ? sec[s].VirtualSize : sec[s].SizeOfRawData;
+        uint64_t span = pe64_section_vspan(sec[s].VirtualSize, sec[s].SizeOfRawData);
         if (span == 0) continue;
         uint64_t prot = PAGE64_USER;
         if ((sec[s].Characteristics & 0x20000000U) != 0) {
@@ -1099,7 +1111,8 @@ NTSTATUS Pe64LoadImageFromFile(PCSTR path, PE64_LOADED_IMAGE *out_info, SIZE_T *
         uint64_t vsz  = sec_v[s].VirtualSize;
         uint64_t rsz  = sec_v[s].SizeOfRawData;
         uint64_t rptr = sec_v[s].PointerToRawData;
-        uint64_t span = (vsz > rsz) ? vsz : rsz;
+        uint64_t span = pe64_section_vspan(vsz, rsz);
+        uint64_t copy_len = (vsz != 0ULL && rsz > vsz) ? vsz : rsz;
         if ((sec_v[s].Characteristics & 0xA0000000U) == 0xA0000000U) {
             ExFreePoolWithTag(hdr_buf, LDR64_FAT_TAG);
             return STATUS_INVALID_PARAMETER;
@@ -1108,7 +1121,7 @@ NTSTATUS Pe64LoadImageFromFile(PCSTR path, PE64_LOADED_IMAGE *out_info, SIZE_T *
             ExFreePoolWithTag(hdr_buf, LDR64_FAT_TAG);
             return STATUS_INVALID_PARAMETER;
         }
-        if (rsz > 0ULL && (rptr > (uint64_t)rh.FileSize || rsz > (uint64_t)rh.FileSize - rptr)) {
+        if (copy_len > 0ULL && (rptr > (uint64_t)rh.FileSize || copy_len > (uint64_t)rh.FileSize - rptr)) {
             ExFreePoolWithTag(hdr_buf, LDR64_FAT_TAG);
             return STATUS_INVALID_PARAMETER;
         }
@@ -1116,8 +1129,7 @@ NTSTATUS Pe64LoadImageFromFile(PCSTR path, PE64_LOADED_IMAGE *out_info, SIZE_T *
             uint64_t s_pg_start = va & ~(PAGE_SIZE - 1ULL);
             uint64_t s_pg_end   = (va + span + PAGE_SIZE - 1ULL) & ~(PAGE_SIZE - 1ULL);
             for (uint16_t prev = 0; prev < s; ++prev) {
-                uint64_t p_span = (sec_v[prev].VirtualSize > sec_v[prev].SizeOfRawData)
-                                ? sec_v[prev].VirtualSize : sec_v[prev].SizeOfRawData;
+                uint64_t p_span = pe64_section_vspan(sec_v[prev].VirtualSize, sec_v[prev].SizeOfRawData);
                 if (p_span == 0ULL) continue;
                 uint64_t p_pg_start = (uint64_t)sec_v[prev].VirtualAddress & ~(PAGE_SIZE - 1ULL);
                 uint64_t p_pg_end   = ((uint64_t)sec_v[prev].VirtualAddress + p_span + PAGE_SIZE - 1ULL) & ~(PAGE_SIZE - 1ULL);
@@ -1170,13 +1182,15 @@ NTSTATUS Pe64LoadImageFromFile(PCSTR path, PE64_LOADED_IMAGE *out_info, SIZE_T *
 
     /* Stream each section's raw bytes directly from FAT32 into mapped user pages */
     for (uint16_t s = 0; s < num_secs; ++s) {
+        ULONG vsz  = sec[s].VirtualSize;
         ULONG rsz  = sec[s].SizeOfRawData;
+        ULONG copy_len = (vsz != 0U && rsz > vsz) ? vsz : rsz;
         ULONG rptr = sec[s].PointerToRawData;
         ULONG va   = sec[s].VirtualAddress;
-        if (rsz == 0U) continue;
+        if (copy_len == 0U) continue;
         ULONG done = 0U;
-        while (done < rsz) {
-            ULONG chunk = (rsz - done > 16384U) ? 16384U : (rsz - done);
+        while (done < copy_len) {
+            ULONG chunk = (copy_len - done > 16384U) ? 16384U : (copy_len - done);
             ULONG got_c = 0U;
             st = Fat32ReadFileRange(&rh, rptr + done, dst_base + va + done, chunk, &got_c);
             if (!NT_SUCCESS(st) || got_c != chunk) {
@@ -1223,7 +1237,7 @@ NTSTATUS Pe64LoadImageFromFile(PCSTR path, PE64_LOADED_IMAGE *out_info, SIZE_T *
     st = Mm64ProtectUserRegion(load_base, size_of_headers, PAGE64_USER | PAGE64_NX);
     if (!NT_SUCCESS(st)) { fail_st = st; goto fail_rollback; }
     for (uint16_t s = 0; s < num_secs; ++s) {
-        uint64_t span = (sec[s].VirtualSize > sec[s].SizeOfRawData) ? sec[s].VirtualSize : sec[s].SizeOfRawData;
+        uint64_t span = pe64_section_vspan(sec[s].VirtualSize, sec[s].SizeOfRawData);
         if (span == 0ULL) continue;
         uint64_t prot = PAGE64_USER;
         if ((sec[s].Characteristics & 0x20000000U) != 0U) {
