@@ -1402,13 +1402,21 @@ void *CreateWindowExW(uint32_t dwExStyle, const uint16_t *lpClassName, const uin
     char title_ascii[48];
     u32_wstr_to_ascii(lpWindowName, title_ascii, sizeof(title_ascii));
 
+    int is_msg_only = (hWndParent == (void *)(intptr_t)-3) ? 1 : 0; /* HWND_MESSAGE */
+    int32_t kw = rw;
+    int32_t kh = rh;
+    uint32_t kstyle = is_msg_only ? (dwStyle & ~U32_WS_VISIBLE) : dwStyle;
+    if (is_msg_only || (kstyle & U32_WS_VISIBLE) == 0U) {
+        if (kw <= 0) kw = 1;
+        if (kh <= 0) kh = 1;
+    }
     U32_CREATE_WND_REQ req;
     req.TitleAsciiPtr = (uint64_t)(uintptr_t)title_ascii;
     req.X       = rx;
     req.Y       = ry;
-    req.W       = rw;
-    req.H       = rh;
-    req.Style   = dwStyle;
+    req.W       = kw;
+    req.H       = kh;
+    req.Style   = kstyle;
     req.ExStyle = dwExStyle;
 
     uint64_t hw64 = 0ULL;
@@ -2728,6 +2736,65 @@ int32_t SystemParametersInfoW(uint32_t uiAction, uint32_t uiParam, void *pvParam
         *(int32_t *)pvParam = 0;
         return 1;
     }
+    if (uiAction == 0x0029U && pvParam && uiParam >= 500U) { /* SPI_GETNONCLIENTMETRICS */
+        typedef struct _U32_LOGFONTW {
+            int32_t  lfHeight;
+            int32_t  lfWidth;
+            int32_t  lfEscapement;
+            int32_t  lfOrientation;
+            int32_t  lfWeight;
+            uint8_t  lfItalic;
+            uint8_t  lfUnderline;
+            uint8_t  lfStrikeOut;
+            uint8_t  lfCharSet;
+            uint8_t  lfOutPrecision;
+            uint8_t  lfClipPrecision;
+            uint8_t  lfQuality;
+            uint8_t  lfPitchAndFamily;
+            uint16_t lfFaceName[32];
+        } U32_LOGFONTW;
+        typedef struct _U32_NONCLIENTMETRICSW {
+            uint32_t     cbSize;
+            int32_t      iBorderWidth;
+            int32_t      iScrollWidth;
+            int32_t      iScrollHeight;
+            int32_t      iCaptionWidth;
+            int32_t      iCaptionHeight;
+            U32_LOGFONTW lfCaptionFont;
+            int32_t      iSmCaptionWidth;
+            int32_t      iSmCaptionHeight;
+            U32_LOGFONTW lfSmCaptionFont;
+            int32_t      iMenuWidth;
+            int32_t      iMenuHeight;
+            U32_LOGFONTW lfMenuFont;
+            U32_LOGFONTW lfStatusFont;
+            U32_LOGFONTW lfMessageFont;
+        } U32_NONCLIENTMETRICSW;
+        U32_NONCLIENTMETRICSW *ncm = (U32_NONCLIENTMETRICSW *)pvParam;
+        uint32_t orig_cb = ncm->cbSize;
+        u32_zero_mem(ncm, sizeof(*ncm));
+        ncm->cbSize           = orig_cb ? orig_cb : (uint32_t)sizeof(*ncm);
+        ncm->iBorderWidth     = 1;
+        ncm->iScrollWidth     = 16;
+        ncm->iScrollHeight    = 16;
+        ncm->iCaptionWidth    = 22;
+        ncm->iCaptionHeight   = 22;
+        ncm->iSmCaptionWidth  = 18;
+        ncm->iSmCaptionHeight = 18;
+        ncm->iMenuWidth       = 19;
+        ncm->iMenuHeight      = 19;
+        U32_LOGFONTW *fonts[5] = {
+            &ncm->lfCaptionFont, &ncm->lfSmCaptionFont, &ncm->lfMenuFont,
+            &ncm->lfStatusFont, &ncm->lfMessageFont
+        };
+        static const uint16_t k_face[] = { 'S','e','g','o','e',' ','U','I',0 };
+        for (int fi = 0; fi < 5; ++fi) {
+            fonts[fi]->lfHeight = -12;
+            fonts[fi]->lfWeight = 400;
+            for (int ci = 0; k_face[ci]; ++ci) fonts[fi]->lfFaceName[ci] = k_face[ci];
+        }
+        return 1;
+    }
     return 0;
 }
 
@@ -2941,9 +3008,61 @@ __attribute__((ms_abi)) void   *RegisterPowerSettingNotification(void *a, const 
 __attribute__((ms_abi)) int32_t UnregisterPowerSettingNotification(void *a) { (void)a; return 0; }
 
 /* --- M49 Commit 9: Final 4 Qt 5.15.2 USER32.DLL append-only exports --- */
-__attribute__((ms_abi)) void   *SetWindowsHookExW(int32_t a, void *b, void *c, uint32_t d) { (void)a; (void)b; (void)c; (void)d; return NULL; }
-__attribute__((ms_abi)) int32_t UnhookWindowsHookEx(void *a) { (void)a; return 0; }
-__attribute__((ms_abi)) int64_t CallNextHookEx(void *a, int32_t b, uint64_t c, int64_t d) { (void)a; (void)b; (void)c; (void)d; return 0; }
+typedef struct _U32_HOOK_SLOT {
+    int32_t  InUse;
+    int32_t  IdHook;
+    void    *Proc;
+    uint32_t ThreadId;
+} U32_HOOK_SLOT;
+
+#define U32_MAX_HOOKS 8U
+#define U32_HOOK_HANDLE_BASE 0x484F0001ULL
+static U32_HOOK_SLOT g_Hooks[U32_MAX_HOOKS];
+
+__attribute__((ms_abi))
+void *SetWindowsHookExW(int32_t idHook, void *lpfn, void *hmod, uint32_t dwThreadId) {
+    (void)hmod;
+    if (!lpfn) {
+        u32_set_last_error(U32_ERR_INVALID_PARAMETER);
+        return NULL;
+    }
+    for (uint32_t i = 0U; i < U32_MAX_HOOKS; ++i) {
+        if (!g_Hooks[i].InUse) {
+            g_Hooks[i].InUse    = 1;
+            g_Hooks[i].IdHook   = idHook;
+            g_Hooks[i].Proc     = lpfn;
+            g_Hooks[i].ThreadId = dwThreadId;
+            u32_set_last_error(0U);
+            return (void *)(uintptr_t)(U32_HOOK_HANDLE_BASE + i);
+        }
+    }
+    u32_set_last_error(U32_ERR_NOT_ENOUGH_MEMORY);
+    return NULL;
+}
+
+__attribute__((ms_abi))
+int32_t UnhookWindowsHookEx(void *hhk) {
+    uint64_t hv = (uint64_t)(uintptr_t)hhk;
+    if (hv < U32_HOOK_HANDLE_BASE || hv >= U32_HOOK_HANDLE_BASE + U32_MAX_HOOKS) {
+        u32_set_last_error(U32_ERR_INVALID_PARAMETER);
+        return 0;
+    }
+    uint32_t idx = (uint32_t)(hv - U32_HOOK_HANDLE_BASE);
+    if (!g_Hooks[idx].InUse) {
+        u32_set_last_error(U32_ERR_INVALID_PARAMETER);
+        return 0;
+    }
+    g_Hooks[idx].InUse = 0;
+    g_Hooks[idx].Proc  = NULL;
+    u32_set_last_error(0U);
+    return 1;
+}
+
+__attribute__((ms_abi))
+int64_t CallNextHookEx(void *hhk, int32_t nCode, uint64_t wParam, int64_t lParam) {
+    (void)hhk; (void)nCode; (void)wParam; (void)lParam;
+    return 0;
+}
 __attribute__((ms_abi)) char   *CharNextExA(uint16_t cp, const char *s, uint32_t flags) {
     (void)cp; (void)flags;
     if (!s) return NULL;
