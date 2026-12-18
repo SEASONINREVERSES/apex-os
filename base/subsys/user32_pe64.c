@@ -375,6 +375,76 @@ static inline int32_t u32_syscall4(uint64_t ord, uint64_t a0, uint64_t a1, uint6
     return (int32_t)ret;
 }
 
+#define U32_WM_TIMER 0x0113U
+#define U32_MAX_TIMERS 16U
+typedef struct _U32_TIMER_SLOT {
+    uint32_t InUse;
+    uint32_t IntervalMs;
+    void    *Hwnd;
+    uint64_t Id;
+    uint64_t NextDueMs;
+    void    *TimerProc;
+} U32_TIMER_SLOT;
+static U32_TIMER_SLOT g_Timers[U32_MAX_TIMERS];
+static int g_Wo8Diag = 0;
+static uint32_t g_Wo8DiagCount = 0U;
+
+static uint64_t u32_now_ms(void) {
+    uint64_t ticks = 0ULL;
+    (void)u32_syscall4(0x0001ULL /* QUERY_SYSTEM_TIME */, (uint64_t)(uintptr_t)&ticks, 0ULL, 0ULL, 0ULL);
+    return ticks * 10ULL;
+}
+
+static void u32_wo8_log(const char *tag, uint64_t a, uint64_t b, uint64_t c) {
+    if (!g_Wo8Diag || g_Wo8DiagCount >= 45U) return;
+    g_Wo8DiagCount++;
+    char buf[96];
+    uint32_t n = 0U;
+    const char *pfx = "[U32_DIAG] ";
+    while (*pfx && n < 90U) buf[n++] = *pfx++;
+    while (*tag && n < 90U) buf[n++] = *tag++;
+    const uint64_t vals[3] = { a, b, c };
+    static const char hex[] = "0123456789ABCDEF";
+    for (int v = 0; v < 3; ++v) {
+        if (n + 19U >= sizeof(buf)) break;
+        buf[n++] = ' ';
+        for (int sh = 60; sh >= 0; sh -= 4) {
+            uint32_t nib = (uint32_t)((vals[v] >> sh) & 0xFULL);
+            if (sh <= 28 || vals[v] > 0xFFFFFFFFULL) buf[n++] = hex[nib];
+        }
+    }
+    buf[n++] = '\n';
+    buf[n] = '\0';
+    (void)u32_syscall4(0x0000ULL /* DISPLAY_STRING */, (uint64_t)(uintptr_t)buf, 0ULL, 0ULL, 0ULL);
+}
+
+static int u32_poll_timer(MSG64 *lpMsg, void *hWnd, uint32_t fmin, uint32_t fmax, uint32_t wRemoveMsg) {
+    int in_range = ((fmin == 0U && fmax == 0U) || (U32_WM_TIMER >= fmin && U32_WM_TIMER <= fmax)) ? 1 : 0;
+    if (!in_range) return 0;
+    uint64_t now = u32_now_ms();
+    for (uint32_t i = 0U; i < U32_MAX_TIMERS; ++i) {
+        if (!g_Timers[i].InUse) continue;
+        if (hWnd != NULL && g_Timers[i].Hwnd != hWnd) continue;
+        if (now >= g_Timers[i].NextDueMs) {
+            lpMsg->hwnd    = g_Timers[i].Hwnd;
+            lpMsg->message = U32_WM_TIMER;
+            lpMsg->_pad0   = 0U;
+            lpMsg->wParam  = g_Timers[i].Id;
+            lpMsg->lParam  = (int64_t)(uintptr_t)g_Timers[i].TimerProc;
+            lpMsg->time    = (uint32_t)now;
+            lpMsg->pt.x    = 0;
+            lpMsg->pt.y    = 0;
+            lpMsg->_pad1   = 0U;
+            if ((wRemoveMsg & U32_PM_REMOVE) != 0U) {
+                uint32_t iv = g_Timers[i].IntervalMs;
+                g_Timers[i].NextDueMs = now + (uint64_t)(iv > 0U ? iv : 10U);
+            }
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static inline void u32_set_last_error(uint32_t err) {
     __asm__ __volatile__ ("movl %0, %%gs:0x68" : : "r"(err) : "memory");
 }
@@ -1408,6 +1478,10 @@ void *CreateWindowExW(uint32_t dwExStyle, const uint16_t *lpClassName, const uin
 
     char title_ascii[48];
     u32_wstr_to_ascii(lpWindowName, title_ascii, sizeof(title_ascii));
+    if (title_ascii[0] == 'A' && title_ascii[1] == 'p' && title_ascii[5] == 'W' && title_ascii[6] == 'O' && title_ascii[7] == '8') {
+        g_Wo8Diag = 1;
+        u32_wo8_log("CREATE", (uint64_t)(uint32_t)dwStyle, (uint64_t)(uint32_t)rw, (uint64_t)(uint32_t)rh);
+    }
 
     int is_msg_only = (hWndParent == (void *)(intptr_t)-3) ? 1 : 0; /* HWND_MESSAGE */
     int32_t kw = rw;
@@ -1587,7 +1661,6 @@ int32_t ShowWindow(void *hwnd, int32_t nCmdShow) {
             if (nCmdShow != 4 && nCmdShow != 8) { /* !SW_SHOWNOACTIVATE && !SW_SHOWNA */
                 (void)ws->WndProc(hwnd, 0x0086U /* WM_NCACTIVATE */, 1ULL, 0);
                 (void)ws->WndProc(hwnd, 0x0006U /* WM_ACTIVATE */, 1ULL /* WA_ACTIVE */, 0);
-                (void)ws->WndProc(hwnd, 0x0007U /* WM_SETFOCUS */, 0ULL, 0);
             }
         }
     }
@@ -1678,7 +1751,14 @@ int32_t PeekMessageW(MSG64 *lpMsg, void *hWnd, uint32_t wMsgFilterMin, uint32_t 
     int32_t st = u32_syscall4(U32_SYSCALL_PEEK_MSG, (uint64_t)(uintptr_t)&km,
                               (uint64_t)(uintptr_t)hWnd,
                               (uint64_t)(wRemoveMsg & U32_PM_REMOVE), range_arg);
-    if (st != 0) return 0;
+    if (st != 0) {
+        if (u32_poll_timer(lpMsg, hWnd, wMsgFilterMin, wMsgFilterMax, wRemoveMsg)) {
+            u32_dispatch_getmsg_hooks((wRemoveMsg & U32_PM_REMOVE) ? 1ULL : 0ULL, lpMsg);
+            u32_wo8_log("TIMER", (uint64_t)(uintptr_t)lpMsg->hwnd, lpMsg->wParam, 0ULL);
+            return 1;
+        }
+        return 0;
+    }
     lpMsg->hwnd    = (void *)(uintptr_t)km.Hwnd;
     lpMsg->message = km.Message;
     lpMsg->_pad0   = 0U;
@@ -1693,6 +1773,7 @@ int32_t PeekMessageW(MSG64 *lpMsg, void *hWnd, uint32_t wMsgFilterMin, uint32_t 
         if (pws) pws->NeedsPaint = 1U;
     }
     u32_dispatch_getmsg_hooks((wRemoveMsg & U32_PM_REMOVE) ? 1ULL : 0ULL, lpMsg);
+    u32_wo8_log("PEEK", (uint64_t)(uintptr_t)lpMsg->hwnd, (uint64_t)lpMsg->message, lpMsg->wParam);
     return 1;
 }
 
@@ -1993,6 +2074,7 @@ void *BeginPaint(void *hwnd, PAINTSTRUCT64 *lpPaint) {
     lpPaint->rcPaint.top    = 0;
     lpPaint->rcPaint.right  = (int32_t)(uint32_t)(out_pkg[2] & 0xFFFFFFFFULL);
     lpPaint->rcPaint.bottom = (int32_t)(uint32_t)((out_pkg[2] >> 32) & 0xFFFFFFFFULL);
+    u32_wo8_log("BPAINT", (uint64_t)(uintptr_t)hwnd, out_pkg[0], out_pkg[2]);
     return lpPaint->hdc;
 }
 
@@ -2080,6 +2162,7 @@ void *GetDC(void *hwnd) {
     int32_t st = u32_syscall4(U32_SYSCALL_BEGIN_PAINT, (uint64_t)(uintptr_t)hwnd,
                               0ULL, 0ULL, (uint64_t)(uintptr_t)out_pkg);
     if (st < 0 || out_pkg[0] == 0ULL) return NULL;
+    u32_wo8_log("GETDC", (uint64_t)(uintptr_t)hwnd, out_pkg[0], 0ULL);
     return (void *)(uintptr_t)out_pkg[0];
 }
 
@@ -2983,13 +3066,39 @@ int32_t GetCursorInfo(U32_CURSORINFO *pci) {
 
 __attribute__((ms_abi))
 uint64_t SetTimer(void *hwnd, uint64_t nIDEvent, uint32_t uElapse, void *lpTimerFunc) {
-    (void)hwnd; (void)uElapse; (void)lpTimerFunc;
-    return (nIDEvent != 0ULL) ? nIDEvent : (g_NextTimerId++);
+    uint64_t id = (nIDEvent != 0ULL) ? nIDEvent : (g_NextTimerId++);
+    uint64_t now = u32_now_ms();
+    int free_idx = -1;
+    for (uint32_t i = 0U; i < U32_MAX_TIMERS; ++i) {
+        if (g_Timers[i].InUse && g_Timers[i].Hwnd == hwnd && g_Timers[i].Id == id) {
+            g_Timers[i].IntervalMs = uElapse;
+            g_Timers[i].NextDueMs  = now + (uint64_t)uElapse;
+            g_Timers[i].TimerProc  = lpTimerFunc;
+            u32_wo8_log("SET_TMR", (uint64_t)(uintptr_t)hwnd, id, (uint64_t)uElapse);
+            return id;
+        }
+        if (!g_Timers[i].InUse && free_idx < 0) free_idx = (int)i;
+    }
+    if (free_idx >= 0) {
+        g_Timers[free_idx].InUse      = 1U;
+        g_Timers[free_idx].Hwnd       = hwnd;
+        g_Timers[free_idx].Id         = id;
+        g_Timers[free_idx].IntervalMs = uElapse;
+        g_Timers[free_idx].NextDueMs  = now + (uint64_t)uElapse;
+        g_Timers[free_idx].TimerProc  = lpTimerFunc;
+    }
+    u32_wo8_log("SET_TMR", (uint64_t)(uintptr_t)hwnd, id, (uint64_t)uElapse);
+    return id;
 }
 
 __attribute__((ms_abi))
 int32_t KillTimer(void *hwnd, uint64_t uIDEvent) {
-    (void)hwnd; (void)uIDEvent;
+    for (uint32_t i = 0U; i < U32_MAX_TIMERS; ++i) {
+        if (g_Timers[i].InUse && g_Timers[i].Hwnd == hwnd && g_Timers[i].Id == uIDEvent) {
+            g_Timers[i].InUse = 0U;
+            return 1;
+        }
+    }
     return 1;
 }
 
