@@ -249,25 +249,38 @@ static int test_t03_version_rsrc(HMODULE hVer, const char *target_path)
     return ok;
 }
 
+static DWORD64 first_pdata_pc(HMODULE hMod)
+{
+    const IMAGE_DOS_HEADER *dos = (const IMAGE_DOS_HEADER *)hMod;
+    if (!dos || dos->e_magic != IMAGE_DOS_SIGNATURE) return 0;
+    const IMAGE_NT_HEADERS64 *nt = (const IMAGE_NT_HEADERS64 *)((const BYTE *)hMod + dos->e_lfanew);
+    if (nt->Signature != IMAGE_NT_SIGNATURE) return 0;
+    const IMAGE_DATA_DIRECTORY *exc = &nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXCEPTION];
+    if (exc->VirtualAddress == 0 || exc->Size < sizeof(M48_RUNTIME_FUNCTION)) return 0;
+    const M48_RUNTIME_FUNCTION *rf = (const M48_RUNTIME_FUNCTION *)((const BYTE *)hMod + exc->VirtualAddress);
+    if (rf->BeginAddress == 0 || rf->EndAddress <= rf->BeginAddress) return 0;
+    return (DWORD64)(uintptr_t)hMod + (DWORD64)rf->BeginAddress;
+}
+
 static int test_t04_reloc_and_unwind(HMODULE hShlwapi, HMODULE hVer)
 {
     HMODULE hK32 = GetModuleHandleA("kernel32.dll");
     fn_RtlLookupFunctionEntry pLookup = hK32 ? (fn_RtlLookupFunctionEntry)GetProcAddress(hK32, "RtlLookupFunctionEntry") : NULL;
-    void *fn_addr = (void *)GetProcAddress(hShlwapi, "PathCanonicalizeA");
-    void *ver_addr = (void *)GetProcAddress(hVer, "VerQueryValueA");
+    DWORD64 pc1 = first_pdata_pc(hShlwapi);
+    DWORD64 pc2 = first_pdata_pc(hVer);
 
     int ok = 1;
-    if (!hK32 || !pLookup || !fn_addr || !ver_addr) {
+    if (!hK32 || !pLookup || pc1 == 0 || pc2 == 0) {
         ok = 0;
     } else {
         DWORD64 img1 = 0, img2 = 0;
-        M48_RUNTIME_FUNCTION *rf1 = pLookup((DWORD64)(uintptr_t)fn_addr, &img1, NULL);
-        M48_RUNTIME_FUNCTION *rf2 = pLookup((DWORD64)(uintptr_t)ver_addr, &img2, NULL);
-        if (!rf1 || !rf2 || img1 == 0 || img2 == 0) {
+        M48_RUNTIME_FUNCTION *rf1 = pLookup(pc1, &img1, NULL);
+        M48_RUNTIME_FUNCTION *rf2 = pLookup(pc2, &img2, NULL);
+        if (!rf1 || !rf2 || img1 != (DWORD64)(uintptr_t)hShlwapi || img2 != (DWORD64)(uintptr_t)hVer) {
             ok = 0;
         }
     }
-    check("M48-T04", ok, "Wine 10.0 DLLs .pdata / RtlLookupFunctionEntry verified");
+    check("M48-T04", ok, "SHLWAPI.DLL & VERSION.DLL .pdata / RtlLookupFunctionEntry verified");
     return ok;
 }
 
