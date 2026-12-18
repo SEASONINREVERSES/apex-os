@@ -130,7 +130,7 @@ static inline uint64_t apex_t2_prng_next(uint64_t *state) {
 
 #define APEX_TIER2_DLLMAIN() \
     BOOL APEX_WINAPI DllMain(HINSTANCE hinst, DWORD reason, LPVOID reserved); \
-    static void * const _apex_reloc_anchor = (void *)(uintptr_t)&DllMain; \
+    static void * volatile _apex_reloc_anchor = (void *)(uintptr_t)&DllMain; \
     BOOL APEX_WINAPI DllMain(HINSTANCE hinst, DWORD reason, LPVOID reserved) { \
         (void)hinst; (void)reserved; \
         if (reason == 0x7FFFFFFFUL) return (BOOL)(uintptr_t)_apex_reloc_anchor; \
