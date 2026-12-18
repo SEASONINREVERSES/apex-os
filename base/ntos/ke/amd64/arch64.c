@@ -2646,12 +2646,16 @@ static int64_t ki_dispatch_syscall64_impl(uint64_t ordinal, uint64_t a0, uint64_
                 uint32_t pidx = gui64_cur_proc_idx();
                 HWND filter = (HWND)a1;
                 BOOLEAN remove = ((a2 & 1ULL) != 0ULL) ? TRUE : FALSE;
+                uint32_t fmin = (uint32_t)(a3 & 0xFFFFFFFFULL);
+                uint32_t fmax = (uint32_t)(a3 >> 32);
+                BOOLEAN has_range = (fmin != 0U || fmax != 0U) ? TRUE : FALSE;
                 gui64_drain_ps2_input(pidx);
                 GUI64_MSG_QUEUE *q = &g_GuiMsgQ64[pidx];
                 uint32_t k = 0;
                 while (k < q->Count) {
                     uint32_t idx = (q->Head + k) % APEX64_GUI_MSG_CAP;
                     HWND m_hw = (HWND)q->Items[idx].Hwnd;
+                    uint32_t m_id = q->Items[idx].Message;
                     /* Drop any stale message targeting a destroyed window */
                     if (m_hw != 0 && !gui64_find_wnd(pidx, m_hw)) {
                         for (uint32_t s = k; s + 1U < q->Count; ++s) {
@@ -2663,7 +2667,8 @@ static int64_t ki_dispatch_syscall64_impl(uint64_t ordinal, uint64_t a0, uint64_
                         q->Count--;
                         continue;
                     }
-                    if (filter == 0 || m_hw == filter) {
+                    if ((filter == 0 || m_hw == filter) &&
+                        (!has_range || (m_id >= fmin && m_id <= fmax))) {
                         APEX64_WIN_MSG out_m = q->Items[idx];
                         if (!gui64_copy_to_user(a0, &out_m, sizeof(out_m))) return STATUS_ACCESS_VIOLATION;
                         if (remove) {
@@ -2679,7 +2684,10 @@ static int64_t ki_dispatch_syscall64_impl(uint64_t ordinal, uint64_t a0, uint64_
                     }
                     k++;
                 }
-                /* Synthesize low-priority WM_PAINT in bottom-to-top z-order */
+                /* Synthesize low-priority WM_PAINT in bottom-to-top z-order (only if in range) */
+                if (has_range && (WM_PAINT < fmin || WM_PAINT > fmax)) {
+                    return STATUS_PENDING;
+                }
                 GUI64_WND *best_gw = NULL;
                 ULONG best_z = 0xFFFFFFFFU;
                 for (uint32_t i = 0; i < APEX64_MAX_GUI_WNDS; ++i) {

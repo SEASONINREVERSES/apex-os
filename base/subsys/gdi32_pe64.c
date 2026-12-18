@@ -347,7 +347,7 @@ void *CreateDIBSection(void *hdc, const void *pbmi, uint32_t usage,
     }
     const G32_BITMAPINFOHEADER *hdr = (const G32_BITMAPINFOHEADER *)pbmi;
     if (hdr->biSize < 40U || hdr->biPlanes != 1U || hdr->biBitCount != 32U ||
-        hdr->biCompression != G32_BI_RGB) {
+        (hdr->biCompression != G32_BI_RGB && hdr->biCompression != 3U)) {
         return NULL;
     }
     if (hdr->biWidth < 1 || hdr->biWidth > 1024 ||

@@ -297,6 +297,7 @@ typedef struct _U32_WND_SLOT {
     uint8_t   CtrlKind;
     uint8_t   BtnPressed;
     uint8_t   BtnHover;
+    uint8_t   NeedsPaint;
     int8_t    CtrlSlot;
     uint64_t  Hwnd;
     uint64_t  ParentHwnd;
@@ -309,6 +310,7 @@ typedef struct _U32_WND_SLOT {
     int32_t   W;
     int32_t   H;
     WNDPROC64 WndProc;
+    void     *Instance;
     void     *BgBrush;
     int64_t   UserData;
     uint16_t  Text[U32_WND_TEXT_CAP];
@@ -1349,6 +1351,7 @@ void *CreateWindowExW(uint32_t dwExStyle, const uint16_t *lpClassName, const uin
         ws->CtrlKind     = cls->BuiltInKind;
         ws->BtnPressed   = 0;
         ws->BtnHover     = 0;
+        ws->NeedsPaint   = 0;
         ws->CtrlSlot     = -1;
         ws->Hwnd         = hw64;
         ws->ParentHwnd   = ps->Hwnd;
@@ -1361,6 +1364,7 @@ void *CreateWindowExW(uint32_t dwExStyle, const uint16_t *lpClassName, const uin
         ws->W            = rw;
         ws->H            = rh;
         ws->WndProc      = cls->WndProc;
+        ws->Instance     = hInstance ? hInstance : cls->Instance;
         ws->BgBrush      = cls->BgBrush;
         ws->UserData     = 0;
         u32_wcopy(ws->Text, U32_WND_TEXT_CAP, lpWindowName);
@@ -1434,6 +1438,7 @@ void *CreateWindowExW(uint32_t dwExStyle, const uint16_t *lpClassName, const uin
     ws->CtrlKind     = cls->BuiltInKind;
     ws->BtnPressed   = 0;
     ws->BtnHover     = 0;
+    ws->NeedsPaint   = ((kstyle & U32_WS_VISIBLE) != 0U) ? 1U : 0U;
     ws->CtrlSlot     = -1;
     ws->Hwnd         = hw64;
     ws->ParentHwnd   = (uint64_t)(uintptr_t)hWndParent;
@@ -1446,6 +1451,7 @@ void *CreateWindowExW(uint32_t dwExStyle, const uint16_t *lpClassName, const uin
     ws->W            = rw;
     ws->H            = rh;
     ws->WndProc      = cls->WndProc;
+    ws->Instance     = hInstance ? hInstance : cls->Instance;
     ws->BgBrush      = cls->BgBrush;
     ws->UserData     = 0;
     u32_wcopy(ws->Text, U32_WND_TEXT_CAP, lpWindowName);
@@ -1560,6 +1566,7 @@ int32_t ShowWindow(void *hwnd, int32_t nCmdShow) {
         return prev;
     }
     uint64_t vis = (nCmdShow == 0) ? 0ULL : 1ULL;
+    if (vis) ws->NeedsPaint = 1U;
     (void)u32_syscall4(U32_SYSCALL_SHOW_WND, (uint64_t)(uintptr_t)hwnd, vis, 0ULL, 0ULL);
     return 1;
 }
@@ -1604,6 +1611,8 @@ static void u32_charq_remove_at(uint32_t k) {
     if (g_CharCount == 0U) g_CharHead = 0U;
 }
 
+static void u32_dispatch_getmsg_hooks(uint64_t remove_flag, MSG64 *lpMsg);
+
 __attribute__((ms_abi))
 int32_t PeekMessageW(MSG64 *lpMsg, void *hWnd, uint32_t wMsgFilterMin, uint32_t wMsgFilterMax, uint32_t wRemoveMsg) {
     if (!lpMsg) { u32_set_last_error(U32_ERR_INVALID_PARAMETER); return 0; }
@@ -1641,10 +1650,11 @@ int32_t PeekMessageW(MSG64 *lpMsg, void *hWnd, uint32_t wMsgFilterMin, uint32_t 
         }
         ck++;
     }
+    uint64_t range_arg = ((uint64_t)wMsgFilterMax << 32) | (uint64_t)wMsgFilterMin;
     U32_KERN_MSG km;
     int32_t st = u32_syscall4(U32_SYSCALL_PEEK_MSG, (uint64_t)(uintptr_t)&km,
                               (uint64_t)(uintptr_t)hWnd,
-                              (uint64_t)(wRemoveMsg & U32_PM_REMOVE), 0ULL);
+                              (uint64_t)(wRemoveMsg & U32_PM_REMOVE), range_arg);
     if (st != 0) return 0;
     lpMsg->hwnd    = (void *)(uintptr_t)km.Hwnd;
     lpMsg->message = km.Message;
@@ -1655,6 +1665,11 @@ int32_t PeekMessageW(MSG64 *lpMsg, void *hWnd, uint32_t wMsgFilterMin, uint32_t 
     lpMsg->pt.x    = km.PtX;
     lpMsg->pt.y    = km.PtY;
     lpMsg->_pad1   = 0U;
+    if (km.Message == U32_WM_PAINT && km.Hwnd != 0ULL) {
+        U32_WND_SLOT *pws = u32_find_wnd_u64(km.Hwnd);
+        if (pws) pws->NeedsPaint = 1U;
+    }
+    u32_dispatch_getmsg_hooks((wRemoveMsg & U32_PM_REMOVE) ? 1ULL : 0ULL, lpMsg);
     return 1;
 }
 
@@ -1938,6 +1953,7 @@ void *BeginPaint(void *hwnd, PAINTSTRUCT64 *lpPaint) {
     int32_t st = u32_syscall4(U32_SYSCALL_BEGIN_PAINT, (uint64_t)(uintptr_t)hwnd,
                               flags, bg, (uint64_t)(uintptr_t)out_pkg);
     if (st < 0 || out_pkg[0] == 0ULL) return NULL;
+    ws->NeedsPaint = 0U;
     lpPaint->hdc            = (void *)(uintptr_t)out_pkg[0];
     lpPaint->fErase         = ((flags & 2ULL) != 0ULL) ? 1 : 0;
     lpPaint->rcPaint.left   = 0;
@@ -1988,6 +2004,8 @@ int32_t InvalidateRect(void *hwnd, const RECT64 *lpRect, int32_t bErase) {
     U32_WND_SLOT *ws = u32_find_wnd(hwnd);
     if (!ws) { u32_set_last_error(U32_ERR_INVALID_WINDOW_HANDLE); return 0; }
     uint64_t target = ws->IsChild ? ws->ParentHwnd : ws->Hwnd;
+    U32_WND_SLOT *tw = u32_find_wnd_u64(target);
+    if (tw) tw->NeedsPaint = 1U;
     int32_t st = u32_syscall4(U32_SYSCALL_INVALIDATE_RECT, target,
                               bErase ? 1ULL : 0ULL, 0ULL, 0ULL);
     return (st == 0) ? 1 : 0;
@@ -2058,7 +2076,10 @@ int64_t GetWindowLongPtrW(void *hwnd, int32_t nIndex) {
     if (!ws) { u32_set_last_error(U32_ERR_INVALID_WINDOW_HANDLE); return 0; }
     if (nIndex == U32_GWLP_USERDATA) return ws->UserData;
     if (nIndex == U32_GWL_STYLE)     return (int64_t)(uint64_t)ws->Style;
+    if (nIndex == -20)               return (int64_t)(uint64_t)ws->ExStyle;
     if (nIndex == U32_GWLP_ID)       return (int64_t)(uint64_t)ws->CtrlId;
+    if (nIndex == -4)                return (int64_t)(uintptr_t)ws->WndProc;
+    if (nIndex == -6)                return (int64_t)(uintptr_t)ws->Instance;
     return 0;
 }
 
@@ -2069,6 +2090,31 @@ int64_t SetWindowLongPtrW(void *hwnd, int32_t nIndex, int64_t dwNewLong) {
     if (nIndex == U32_GWLP_USERDATA) {
         int64_t prev = ws->UserData;
         ws->UserData = dwNewLong;
+        return prev;
+    }
+    if (nIndex == U32_GWL_STYLE) {
+        int64_t prev = (int64_t)(uint64_t)ws->Style;
+        ws->Style = (uint32_t)(uint64_t)dwNewLong;
+        return prev;
+    }
+    if (nIndex == -20) {
+        int64_t prev = (int64_t)(uint64_t)ws->ExStyle;
+        ws->ExStyle = (uint32_t)(uint64_t)dwNewLong;
+        return prev;
+    }
+    if (nIndex == U32_GWLP_ID) {
+        int64_t prev = (int64_t)(uint64_t)ws->CtrlId;
+        ws->CtrlId = (uint32_t)(uint64_t)dwNewLong;
+        return prev;
+    }
+    if (nIndex == -4) {
+        int64_t prev = (int64_t)(uintptr_t)ws->WndProc;
+        ws->WndProc = (WNDPROC64)(uintptr_t)dwNewLong;
+        return prev;
+    }
+    if (nIndex == -6) {
+        int64_t prev = (int64_t)(uintptr_t)ws->Instance;
+        ws->Instance = (void *)(uintptr_t)dwNewLong;
         return prev;
     }
     return 0;
@@ -2576,8 +2622,11 @@ int32_t SetWindowLongW(void *hwnd, int32_t nIndex, int32_t dwNewLong) {
 __attribute__((ms_abi))
 uint32_t GetWindowThreadProcessId(void *hwnd, uint32_t *lpdwProcessId) {
     (void)hwnd;
-    if (lpdwProcessId) *lpdwProcessId = 8U;
-    return 9U;
+    uint64_t pid = 0ULL, tid = 0ULL;
+    __asm__ __volatile__ ("movq %%gs:0x40, %0" : "=r"(pid));
+    __asm__ __volatile__ ("movq %%gs:0x48, %0" : "=r"(tid));
+    if (lpdwProcessId) *lpdwProcessId = (pid != 0ULL) ? (uint32_t)pid : 1U;
+    return (tid != 0ULL) ? (uint32_t)tid : 1U;
 }
 
 __attribute__((ms_abi))
@@ -2615,9 +2664,10 @@ void *ChildWindowFromPointEx(void *hwndParent, U32_POINT pt, uint32_t uFlags) {
 __attribute__((ms_abi))
 int32_t GetUpdateRect(void *hwnd, RECT64 *lpRect, int32_t bErase) {
     (void)bErase;
-    if (!u32_find_wnd(hwnd)) return 0;
+    U32_WND_SLOT *ws = u32_find_wnd(hwnd);
+    if (!ws || !ws->NeedsPaint) return 0;
     if (lpRect) GetClientRect(hwnd, lpRect);
-    return 0;
+    return 1;
 }
 
 __attribute__((ms_abi))
@@ -2919,7 +2969,15 @@ uint32_t MsgWaitForMultipleObjectsEx(uint32_t nCount, void *const *pHandles,
 
 __attribute__((ms_abi))
 uint32_t GetQueueStatus(uint32_t flags) {
-    return (flags & 0x00FFU) | ((flags & 0x00FFU) << 16);
+    if (g_QuitPosted || g_CharCount > 0U) {
+        return (flags & 0x00FFU) | ((flags & 0x00FFU) << 16);
+    }
+    U32_KERN_MSG km;
+    int32_t st = u32_syscall4(U32_SYSCALL_PEEK_MSG, (uint64_t)(uintptr_t)&km, 0ULL, 0ULL, 0ULL);
+    if (st == 0) {
+        return (flags & 0x00FFU) | ((flags & 0x00FFU) << 16);
+    }
+    return 0U;
 }
 
 __attribute__((ms_abi))
@@ -3018,6 +3076,20 @@ typedef struct _U32_HOOK_SLOT {
 #define U32_MAX_HOOKS 8U
 #define U32_HOOK_HANDLE_BASE 0x484F0001ULL
 static U32_HOOK_SLOT g_Hooks[U32_MAX_HOOKS];
+static int32_t g_InGetMsgHook = 0;
+
+static void u32_dispatch_getmsg_hooks(uint64_t remove_flag, MSG64 *lpMsg) {
+    if (g_InGetMsgHook || !lpMsg) return;
+    g_InGetMsgHook = 1;
+    typedef int64_t (__attribute__((ms_abi)) *HOOKPROC64)(int32_t, uint64_t, int64_t);
+    for (uint32_t i = 0U; i < U32_MAX_HOOKS; ++i) {
+        if (g_Hooks[i].InUse && g_Hooks[i].IdHook == 3 && g_Hooks[i].Proc) {
+            HOOKPROC64 fn = (HOOKPROC64)g_Hooks[i].Proc;
+            (void)fn(0, remove_flag, (int64_t)(uintptr_t)lpMsg);
+        }
+    }
+    g_InGetMsgHook = 0;
+}
 
 __attribute__((ms_abi))
 void *SetWindowsHookExW(int32_t idHook, void *lpfn, void *hmod, uint32_t dwThreadId) {
