@@ -118,7 +118,6 @@ jobs:
             -w /workspace \
             "${BUILD_CONTAINER}" \
             bash -euo pipefail -c '
-              python3 -B tools/verify_dll_contracts.py --repo-root . --check-contracts
               python3 -B tools/m48_wine/build_wine_dlls.py --repo-root . --out-dir build/m49-wine-dlls
               python3 -B tools/m49_qt/build_tier2_dlls.py --repo-root . --out-dir build/m49-tier2-dlls
 
@@ -131,6 +130,7 @@ jobs:
                 --repo-root . \
                 --build-dir build/amd64 \
                 --out-dir "build/m49-rc/release-v${VER}"
+              python3 -B tools/verify_dll_contracts.py --disk-template "build/m49-rc/release-v${VER}/apex-os-v${VER}-disk-template.img"
             '
 
       - name: Install host QEMU & FAT32 tools

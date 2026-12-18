@@ -6,7 +6,7 @@
   "image_base": "0x180000000",
   "ordinal_policy": "append_only_never_renumber_never_recycle",
   "ordinal_base": 1,
-  "high_water_mark": 218,
+  "high_water_mark": 224,
   "expected_section_count": 3,
   "expected_sections": [
     ".text",
@@ -1107,6 +1107,42 @@
       "ordinal": 218,
       "name": "lstrlenW",
       "kind": "CODE"
+    },
+    {
+      "ordinal": 219,
+      "name": "AddVectoredExceptionHandler",
+      "kind": "CODE",
+      "locked_in": "m49"
+    },
+    {
+      "ordinal": 220,
+      "name": "CompareStringEx",
+      "kind": "CODE",
+      "locked_in": "m49"
+    },
+    {
+      "ordinal": 221,
+      "name": "CompareStringW",
+      "kind": "CODE",
+      "locked_in": "m49"
+    },
+    {
+      "ordinal": 222,
+      "name": "IsDebuggerPresent",
+      "kind": "CODE",
+      "locked_in": "m49"
+    },
+    {
+      "ordinal": 223,
+      "name": "LCMapStringW",
+      "kind": "CODE",
+      "locked_in": "m49"
+    },
+    {
+      "ordinal": 224,
+      "name": "RemoveVectoredExceptionHandler",
+      "kind": "CODE",
+      "locked_in": "m49"
     }
   ]
 }

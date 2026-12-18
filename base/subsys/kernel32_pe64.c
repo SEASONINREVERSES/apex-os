@@ -3450,3 +3450,103 @@ void RtlUnwindEx(void *a, void *b, void *c, void *d, void *e, void *f) {
     (void)a; (void)b; (void)c; (void)d; (void)e; (void)f;
     ExitProcess(0xC0000025U);
 }
+
+/* --- M49 Commit 9: Final 6 Qt 5.15.2 KERNEL32.DLL append-only exports --- */
+static void *g_veh_handlers[16];
+
+__attribute__((ms_abi))
+void *AddVectoredExceptionHandler(uint32_t first, void *handler) {
+    (void)first;
+    if (!handler) return NULL;
+    for (int i = 0; i < 16; ++i) {
+        if (!g_veh_handlers[i]) {
+            g_veh_handlers[i] = handler;
+            return (void *)&g_veh_handlers[i];
+        }
+    }
+    return NULL;
+}
+
+__attribute__((ms_abi))
+uint32_t RemoveVectoredExceptionHandler(void *handle) {
+    if (!handle) return 0U;
+    for (int i = 0; i < 16; ++i) {
+        if ((void *)&g_veh_handlers[i] == handle && g_veh_handlers[i]) {
+            g_veh_handlers[i] = NULL;
+            return 1U;
+        }
+    }
+    return 0U;
+}
+
+__attribute__((ms_abi))
+int32_t IsDebuggerPresent(void) {
+    return 0;
+}
+
+static uint16_t k32_wlower(uint16_t ch) {
+    return (ch >= 'A' && ch <= 'Z') ? (uint16_t)(ch + 32U) : ch;
+}
+
+static uint16_t k32_wupper(uint16_t ch) {
+    return (ch >= 'a' && ch <= 'z') ? (uint16_t)(ch - 32U) : ch;
+}
+
+__attribute__((ms_abi))
+int32_t CompareStringW(uint32_t locale, uint32_t flags,
+                       const uint16_t *s1, int32_t c1,
+                       const uint16_t *s2, int32_t c2) {
+    (void)locale;
+    if (!s1 || !s2) { k32_set_err(87U); return 0; }
+    int32_t n1 = c1, n2 = c2;
+    if (n1 < 0) { n1 = 0; while (s1[n1]) n1++; }
+    if (n2 < 0) { n2 = 0; while (s2[n2]) n2++; }
+    int32_t n = (n1 < n2) ? n1 : n2;
+    int32_t nocase = (flags & 1U) != 0U; /* NORM_IGNORECASE */
+    for (int32_t i = 0; i < n; ++i) {
+        uint16_t a = nocase ? k32_wlower(s1[i]) : s1[i];
+        uint16_t b = nocase ? k32_wlower(s2[i]) : s2[i];
+        if (a < b) return 1; /* CSTR_LESS_THAN */
+        if (a > b) return 3; /* CSTR_GREATER_THAN */
+    }
+    if (n1 < n2) return 1;
+    if (n1 > n2) return 3;
+    return 2; /* CSTR_EQUAL */
+}
+
+__attribute__((ms_abi))
+int32_t CompareStringEx(const uint16_t *locale_name, uint32_t flags,
+                        const uint16_t *s1, int32_t c1,
+                        const uint16_t *s2, int32_t c2,
+                        void *ver, void *reserved, int64_t lparam) {
+    (void)locale_name; (void)ver; (void)reserved; (void)lparam;
+    return CompareStringW(0U, flags, s1, c1, s2, c2);
+}
+
+__attribute__((ms_abi))
+int32_t LCMapStringW(uint32_t locale, uint32_t flags,
+                     const uint16_t *src, int32_t cch_src,
+                     uint16_t *dst, int32_t cch_dst) {
+    (void)locale;
+    if (!src) { k32_set_err(87U); return 0; }
+    int32_t len = cch_src;
+    int32_t incl_nul = 0;
+    if (len < 0) {
+        len = 0;
+        while (src[len]) len++;
+        len++;
+        incl_nul = 1;
+    }
+    if (cch_dst == 0) return len;
+    if (!dst || cch_dst < len) { k32_set_err(122U); return 0; }
+    int32_t to_lower = (flags & 0x00000100U) != 0U; /* LCMAP_LOWERCASE */
+    int32_t to_upper = (flags & 0x00000200U) != 0U; /* LCMAP_UPPERCASE */
+    for (int32_t i = 0; i < len; ++i) {
+        uint16_t ch = src[i];
+        if (to_lower) ch = k32_wlower(ch);
+        else if (to_upper) ch = k32_wupper(ch);
+        dst[i] = ch;
+    }
+    (void)incl_nul;
+    return len;
+}

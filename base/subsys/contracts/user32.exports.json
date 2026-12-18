@@ -6,7 +6,7 @@
   "image_base": "0x188000000",
   "ordinal_policy": "append_only_never_renumber_never_recycle",
   "ordinal_base": 1,
-  "high_water_mark": 152,
+  "high_water_mark": 156,
   "expected_section_count": 3,
   "expected_sections": [
     ".text",
@@ -779,6 +779,30 @@
       "ordinal": 152,
       "name": "UpdateLayeredWindowIndirect",
       "kind": "CODE"
+    },
+    {
+      "ordinal": 153,
+      "name": "CallNextHookEx",
+      "kind": "CODE",
+      "locked_in": "m49"
+    },
+    {
+      "ordinal": 154,
+      "name": "CharNextExA",
+      "kind": "CODE",
+      "locked_in": "m49"
+    },
+    {
+      "ordinal": 155,
+      "name": "SetWindowsHookExW",
+      "kind": "CODE",
+      "locked_in": "m49"
+    },
+    {
+      "ordinal": 156,
+      "name": "UnhookWindowsHookEx",
+      "kind": "CODE",
+      "locked_in": "m49"
     }
   ]
 }

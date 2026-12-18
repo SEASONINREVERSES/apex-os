@@ -2867,3 +2867,80 @@ void longjmp(void *buf, int32_t val) {
         ::: "memory"
     );
 }
+
+/* --- M49 Commit 9: Final 6 Qt 5.15.2 MSVCRT.DLL append-only exports --- */
+static uint32_t g_crt_doserrno = 0U;
+static uint8_t  g_crt_pioinfo_bucket[64 * 64];
+void *__pioinfo[64] = { g_crt_pioinfo_bucket };
+
+__attribute__((ms_abi))
+uint32_t *__doserrno(void) {
+    return &g_crt_doserrno;
+}
+
+__attribute__((ms_abi))
+int32_t _strnicmp(const char *a, const char *b, size_t n) {
+    if (!a || !b) return 0;
+    for (size_t i = 0; i < n; ++i) {
+        unsigned char ca = (unsigned char)a[i];
+        unsigned char cb = (unsigned char)b[i];
+        if (ca >= 'A' && ca <= 'Z') ca = (unsigned char)(ca + 32);
+        if (cb >= 'A' && cb <= 'Z') cb = (unsigned char)(cb + 32);
+        if (ca != cb || ca == 0) return (int32_t)ca - (int32_t)cb;
+    }
+    return 0;
+}
+
+__attribute__((ms_abi))
+char *_ultoa(uint32_t val, char *buf, int32_t radix) {
+    if (!buf || radix < 2 || radix > 36) return buf;
+    static const char digits[] = "0123456789abcdefghijklmnopqrstuvwxyz";
+    char tmp[36];
+    int n = 0;
+    if (val == 0U) {
+        tmp[n++] = '0';
+    } else {
+        while (val > 0U && n < 35) {
+            tmp[n++] = digits[val % (uint32_t)radix];
+            val /= (uint32_t)radix;
+        }
+    }
+    for (int i = 0; i < n; ++i) buf[i] = tmp[n - 1 - i];
+    buf[n] = '\0';
+    return buf;
+}
+
+__attribute__((ms_abi))
+double frexp(double x, int32_t *exp) {
+    union { double d; uint64_t u; } v;
+    v.d = x;
+    uint64_t sign = v.u & (1ULL << 63);
+    int32_t e = (int32_t)((v.u >> 52) & 0x7FFULL);
+    uint64_t frac = v.u & ((1ULL << 52) - 1ULL);
+    if (e == 0 && frac == 0) {
+        if (exp) *exp = 0;
+        return x;
+    }
+    if (e == 0x7FF) {
+        if (exp) *exp = 0;
+        return x;
+    }
+    if (e == 0) {
+        /* subnormal */
+        v.d = x * 18014398509481984.0; /* 2^54 */
+        e = (int32_t)((v.u >> 52) & 0x7FFULL) - 54;
+        frac = v.u & ((1ULL << 52) - 1ULL);
+    }
+    if (exp) *exp = e - 1022;
+    v.u = sign | (1022ULL << 52) | frac;
+    return v.d;
+}
+
+__attribute__((ms_abi))
+int32_t fwprintf(void *stream, const uint16_t *fmt, ...) {
+    (void)stream;
+    if (!fmt) return -1;
+    int32_t n = 0;
+    while (fmt[n]) n++;
+    return n;
+}

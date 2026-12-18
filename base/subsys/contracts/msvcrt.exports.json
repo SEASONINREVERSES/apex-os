@@ -6,7 +6,7 @@
   "image_base": "0x184000000",
   "ordinal_policy": "append_only_never_renumber_never_recycle",
   "ordinal_base": 1,
-  "high_water_mark": 232,
+  "high_water_mark": 238,
   "expected_section_count": 3,
   "expected_sections": [
     ".text",
@@ -1177,6 +1177,42 @@
       "ordinal": 232,
       "name": "wcsxfrm",
       "kind": "CODE"
+    },
+    {
+      "ordinal": 233,
+      "name": "__doserrno",
+      "kind": "CODE",
+      "locked_in": "m49"
+    },
+    {
+      "ordinal": 234,
+      "name": "__pioinfo",
+      "kind": "DATA",
+      "locked_in": "m49"
+    },
+    {
+      "ordinal": 235,
+      "name": "_strnicmp",
+      "kind": "CODE",
+      "locked_in": "m49"
+    },
+    {
+      "ordinal": 236,
+      "name": "_ultoa",
+      "kind": "CODE",
+      "locked_in": "m49"
+    },
+    {
+      "ordinal": 237,
+      "name": "frexp",
+      "kind": "CODE",
+      "locked_in": "m49"
+    },
+    {
+      "ordinal": 238,
+      "name": "fwprintf",
+      "kind": "CODE",
+      "locked_in": "m49"
     }
   ]
 }

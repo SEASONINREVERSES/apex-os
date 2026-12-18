@@ -2939,3 +2939,13 @@ __attribute__((ms_abi)) void   *RegisterDeviceNotificationW(void *a, void *b, ui
 __attribute__((ms_abi)) int32_t UnregisterDeviceNotification(void *a) { (void)a; return 0; }
 __attribute__((ms_abi)) void   *RegisterPowerSettingNotification(void *a, const void *b, uint32_t c) { (void)a; (void)b; (void)c; return NULL; }
 __attribute__((ms_abi)) int32_t UnregisterPowerSettingNotification(void *a) { (void)a; return 0; }
+
+/* --- M49 Commit 9: Final 4 Qt 5.15.2 USER32.DLL append-only exports --- */
+__attribute__((ms_abi)) void   *SetWindowsHookExW(int32_t a, void *b, void *c, uint32_t d) { (void)a; (void)b; (void)c; (void)d; return NULL; }
+__attribute__((ms_abi)) int32_t UnhookWindowsHookEx(void *a) { (void)a; return 0; }
+__attribute__((ms_abi)) int64_t CallNextHookEx(void *a, int32_t b, uint64_t c, int64_t d) { (void)a; (void)b; (void)c; (void)d; return 0; }
+__attribute__((ms_abi)) char   *CharNextExA(uint16_t cp, const char *s, uint32_t flags) {
+    (void)cp; (void)flags;
+    if (!s) return NULL;
+    return (char *)(*s ? (s + 1) : s);
+}
