@@ -646,12 +646,14 @@ static BOOLEAN pe64_is_core_os_dll(PCSTR name) {
     for (PCSTR p = name; *p; ++p) {
         if (*p == '\\' || *p == '/') base = p + 1;
     }
+    /* Only core OS DLLs shipped in \APEX\ are strictly pinned to \APEX\.
+     * Tier-2 OS DLLs (e.g. ADVAPI32.DLL, WS2_32.DLL) may be staged in \QUAL\
+     * when \APEX\ is kept untouched during qualification. */
     return (pe64_ieq_ascii(base, "ntdll.dll")    ||
             pe64_ieq_ascii(base, "kernel32.dll") ||
+            pe64_ieq_ascii(base, "msvcrt.dll")   ||
             pe64_ieq_ascii(base, "user32.dll")   ||
-            pe64_ieq_ascii(base, "gdi32.dll")    ||
-            pe64_ieq_ascii(base, "advapi32.dll") ||
-            pe64_ieq_ascii(base, "ws2_32.dll")) ? TRUE : FALSE;
+            pe64_ieq_ascii(base, "gdi32.dll")) ? TRUE : FALSE;
 }
 
 void Pe64SetSearchDirectory(PCSTR dir) {
