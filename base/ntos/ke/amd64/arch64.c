@@ -4489,7 +4489,7 @@ static int64_t ki_dispatch_syscall64_impl(uint64_t ordinal, uint64_t a0, uint64_
             Pe64SetSearchDirectory(parent->SearchDir);
 
             const uint64_t c_stack_top = 0x0000000000800000ULL;
-            const uint64_t c_stack_sz  = 0x0000000000008000ULL; /* 32 KiB isolated user stack */
+            const uint64_t c_stack_sz  = 0x0000000000040000ULL; /* M49: 256 KiB isolated user stack */
             const uint64_t c_peb_va    = 0x000000007FFE0000ULL;
             const uint64_t c_teb_va    = 0x000000007FFDF000ULL;
 
@@ -4790,7 +4790,7 @@ static int64_t ki_dispatch_syscall64_impl(uint64_t ordinal, uint64_t a0, uint64_
         case SYSCALL64_CREATE_THREAD: {
             uint64_t entry_va  = a0;
             uint64_t param     = a1;
-            uint64_t req_stack = (a2 >= 0x4000ULL && a2 <= 0x20000ULL) ? ((a2 + 4095ULL) & ~4095ULL) : 0x10000ULL;
+            uint64_t req_stack = (a2 >= 0x4000ULL && a2 <= 0x40000ULL) ? ((a2 + 4095ULL) & ~4095ULL) : 0x20000ULL;
             if (entry_va == 0ULL || entry_va >= 0x0000800000000000ULL) {
                 return STATUS_INVALID_PARAMETER;
             }
@@ -5293,7 +5293,7 @@ NTSTATUS Ps64RunNativePeImageEx(const uint8_t *raw_pe, SIZE_T raw_size, PCSTR na
     if (!NT_SUCCESS(st)) goto cleanup;
 
     const uint64_t user_stack_base = 0x0000000000800000ULL;
-    const uint64_t user_stack_size = 0x0000000000004000ULL;
+    const uint64_t user_stack_size = 0x0000000000040000ULL; /* M49: 256 KiB main user stack for C++/Qt */
     const uint64_t user_peb_va     = 0x000000007FFE0000ULL;
     const uint64_t user_teb_va     = 0x000000007FFDF000ULL;
 

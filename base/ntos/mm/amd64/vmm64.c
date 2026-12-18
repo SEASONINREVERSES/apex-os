@@ -700,33 +700,69 @@ PCSTR Pe64GetSearchDirectory(void) {
     return g_Pe64SearchDir;
 }
 
+static PCSTR pe64_basename(PCSTR path) {
+    if (!path) return "";
+    PCSTR base = path;
+    for (PCSTR p = path; *p; ++p) {
+        if (*p == '\\' || *p == '/') base = p + 1;
+    }
+    return base;
+}
+
 static void pe64_resolve_dll_disk_path(PCSTR resolved, char out_path[320]) {
     if (!resolved || !out_path) return;
-    /* 1. Anti-shadowing: core OS DLLs ALWAYS resolve from \APEX\ */
-    if (!pe64_is_core_os_dll(resolved) && g_Pe64SearchDir[0] != '\0') {
-        SIZE_T idx = 0U;
-        for (SIZE_T i = 0U; g_Pe64SearchDir[i] && idx + 2U < 320U; ++i) {
-            out_path[idx++] = g_Pe64SearchDir[i];
+    PCSTR base = pe64_basename(resolved);
+    BOOLEAN is_core = pe64_is_core_os_dll(resolved);
+
+    /* 1. Anti-shadowing: core OS DLLs ALWAYS resolve from \APEX\<BASENAME> */
+    if (!is_core) {
+        /* 1a. Absolute path (C:\QUAL\platforms\qwindows.dll or \QUAL\platforms\qwindows.dll) */
+        PCSTR abs_src = NULL;
+        if (((resolved[0] >= 'A' && resolved[0] <= 'Z') ||
+             (resolved[0] >= 'a' && resolved[0] <= 'z')) &&
+            resolved[1] == ':' &&
+            (resolved[2] == '\\' || resolved[2] == '/')) {
+            abs_src = resolved + 2;
+        } else if (resolved[0] == '\\' || resolved[0] == '/') {
+            abs_src = resolved;
         }
-        out_path[idx++] = '\\';
-        for (SIZE_T i = 0U; resolved[i] && idx + 1U < 320U; ++i) {
-            char c = (resolved[i] == '/') ? '\\' : resolved[i];
-            out_path[idx++] = c;
-        }
-        out_path[idx] = '\0';
-        ULONG attr = 0U;
-        if (NT_SUCCESS(Fat32GetAttributes(out_path, &attr, NULL)) &&
-            (attr & FAT32_ATTR_DIRECTORY) == 0U) {
-            return;
+        if (abs_src) {
+            SIZE_T idx = 0U;
+            for (SIZE_T i = 0U; abs_src[i] && idx + 1U < 320U; ++i) {
+                out_path[idx++] = (abs_src[i] == '/') ? '\\' : abs_src[i];
+            }
+            out_path[idx] = '\0';
+            ULONG attr = 0U;
+            if (NT_SUCCESS(Fat32GetAttributes(out_path, &attr, NULL)) &&
+                (attr & FAT32_ATTR_DIRECTORY) == 0U) {
+                return;
+            }
+        } else if (g_Pe64SearchDir[0] != '\0') {
+            /* 1b. Relative path / subdirectory under executable search dir */
+            SIZE_T idx = 0U;
+            for (SIZE_T i = 0U; g_Pe64SearchDir[i] && idx + 2U < 320U; ++i) {
+                out_path[idx++] = g_Pe64SearchDir[i];
+            }
+            out_path[idx++] = '\\';
+            for (SIZE_T i = 0U; resolved[i] && idx + 1U < 320U; ++i) {
+                char c = (resolved[i] == '/') ? '\\' : resolved[i];
+                out_path[idx++] = c;
+            }
+            out_path[idx] = '\0';
+            ULONG attr = 0U;
+            if (NT_SUCCESS(Fat32GetAttributes(out_path, &attr, NULL)) &&
+                (attr & FAT32_ATTR_DIRECTORY) == 0U) {
+                return;
+            }
         }
     }
 
-    /* 2. Default \APEX\<DLL_NAME> (uppercase for canonical log parity) */
+    /* 2. Default \APEX\<BASENAME> (uppercase for canonical log parity) */
     const char *prefix = "\\APEX\\";
     SIZE_T idx = 0U;
     while (prefix[idx]) { out_path[idx] = prefix[idx]; idx++; }
-    for (SIZE_T i = 0U; resolved[i] && idx + 1U < 320U; ++i) {
-        char c = (resolved[i] == '/') ? '\\' : resolved[i];
+    for (SIZE_T i = 0U; base[i] && idx + 1U < 320U; ++i) {
+        char c = (base[i] == '/') ? '\\' : base[i];
         if (c >= 'a' && c <= 'z') c = (char)(c - ('a' - 'A'));
         out_path[idx++] = c;
     }
@@ -1319,9 +1355,11 @@ static NTSTATUS pe64_dynamic_load_dll_locked(PCSTR dll_name, APEX_LDR64_LOAD_INF
     }
     uint64_t cur_tid = Ke64GetCurrentUserTid();
     PCSTR resolved = LdrResolveApiSet(dll_name);
+    PCSTR mod_key  = pe64_basename(resolved);
+    if (mod_key[0] == '\0') mod_key = resolved;
 
     /* Milestone 17/v0.2.34: distinguish cross-thread unload wait vs same-thread recursion */
-    PAPEX_LDR_MODULE unloading = LdrFindUnloadingModuleByName(resolved);
+    PAPEX_LDR_MODULE unloading = LdrFindUnloadingModuleByName(mod_key);
     if (unloading) {
         if (unloading->OwnerTid == cur_tid) {
             return STATUS_DLL_INIT_FAILED;
@@ -1330,7 +1368,7 @@ static NTSTATUS pe64_dynamic_load_dll_locked(PCSTR dll_name, APEX_LDR64_LOAD_INF
     }
 
     /* Milestone 17: distinguish cross-thread concurrent load (wait) vs same-thread cycle (fail) */
-    PAPEX_LDR_MODULE in_prog = LdrFindLoadingModuleByName(resolved);
+    PAPEX_LDR_MODULE in_prog = LdrFindLoadingModuleByName(mod_key);
     if (in_prog) {
         if (in_prog->OwnerTid == cur_tid) {
             return STATUS_DLL_INIT_FAILED;
@@ -1338,7 +1376,7 @@ static NTSTATUS pe64_dynamic_load_dll_locked(PCSTR dll_name, APEX_LDR64_LOAD_INF
         return STATUS_PENDING;
     }
 
-    PAPEX_LDR_MODULE existing = LdrFindModuleByName(resolved);
+    PAPEX_LDR_MODULE existing = LdrFindModuleByName(mod_key);
     if (existing) {
         existing->RefCount++;
         out_info->ImageBase    = (uint64_t)existing->ImageBase;
@@ -1364,7 +1402,7 @@ static NTSTATUS pe64_dynamic_load_dll_locked(PCSTR dll_name, APEX_LDR64_LOAD_INF
     g_ActiveLdrTxId64 = tx_id;
 
     PAPEX_LDR_MODULE loading_slot = NULL;
-    NTSTATUS st = LdrBeginModuleLoad(resolved, &loading_slot);
+    NTSTATUS st = LdrBeginModuleLoad(mod_key, &loading_slot);
     if (!NT_SUCCESS(st)) {
         g_ActiveLdrTxId64 = 0U;
         return st;
