@@ -356,6 +356,9 @@ __attribute__((ms_abi)) int32_t InvalidateRect(void *hwnd, const RECT64 *lpRect,
 __attribute__((ms_abi)) void   *SetFocus(void *hwnd);
 __attribute__((ms_abi)) void   *GetFocus(void);
 __attribute__((ms_abi)) int32_t DestroyWindow(void *hwnd);
+__attribute__((ms_abi)) int32_t GetClientRect(void *hwnd, RECT64 *lpRect);
+__attribute__((ms_abi)) void   *BeginPaint(void *hwnd, PAINTSTRUCT64 *lpPaint);
+__attribute__((ms_abi)) int32_t EndPaint(void *hwnd, const PAINTSTRUCT64 *lpPaint);
 
 static inline int32_t u32_syscall4(uint64_t ord, uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3) {
     register uint64_t r10 __asm__("r10") = a0;
