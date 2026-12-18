@@ -5427,8 +5427,61 @@ NTSTATUS Ps64RunNativePeImageEx(const uint8_t *raw_pe, SIZE_T raw_size, PCSTR na
     Win32k64ResetAllState();
     Ps2FlushKeyQueue();
     Ps2FlushMouseQueue();
+    /* Build Ring 3 LdrInitializeThunk trampoline to run DllMain(DLL_PROCESS_ATTACH)
+     * for all statically-imported DLLs in load order before jumping to pe.EntryPoint. */
+    uint64_t launch_rip = pe.EntryPoint;
+    uint64_t tramp_va   = 0ULL;
+    {
+        uint32_t init_cnt = 0U;
+        for (ULONG mi = 0U; mi < APEX_LDR_MAX_MODULES; ++mi) {
+            const APEX_LDR_MODULE *m = &g_UserProcs64[0].LdrModules[mi];
+            if (m->InUse && m->EntryPoint != 0 && m->ImageBase != 0) {
+                init_cnt++;
+            }
+        }
+        if (init_cnt > 0U &&
+            NT_SUCCESS(Mm64AllocUserRegionAuto(0ULL, PAGE_SIZE, PAGE64_USER | PAGE64_RW | PAGE64_NX, &tramp_va))) {
+            static const uint8_t k_ldr_thunk[] = {
+                0x53,                                     /* push rbx */
+                0x48, 0x83, 0xEC, 0x20,                   /* sub rsp, 0x20 */
+                0x48, 0x8D, 0x1D, 0xF4, 0x00, 0x00, 0x00, /* lea rbx, [rip + 0xF4] -> 0x100 */
+                0x48, 0x8B, 0x43, 0x08,                   /* mov rax, [rbx + 8] */
+                0x48, 0x85, 0xC0,                         /* test rax, rax */
+                0x74, 0x16,                               /* jz +0x16 -> 0x2B */
+                0x48, 0x8B, 0x0B,                         /* mov rcx, [rbx] */
+                0xBA, 0x01, 0x00, 0x00, 0x00,             /* mov edx, 1 (DLL_PROCESS_ATTACH) */
+                0x41, 0xB8, 0x01, 0x00, 0x00, 0x00,       /* mov r8d, 1 (static load) */
+                0xFF, 0xD0,                               /* call rax */
+                0x48, 0x83, 0xC3, 0x10,                   /* add rbx, 16 */
+                0xEB, 0xE1,                               /* jmp -0x1F -> 0x0C */
+                0x48, 0x83, 0xC4, 0x20,                   /* add rsp, 0x20 */
+                0x5B,                                     /* pop rbx */
+                0x48, 0x8B, 0x05, 0x49, 0x00, 0x00, 0x00, /* mov rax, [rip + 0x49] -> 0x80 */
+                0xFF, 0xE0                                /* jmp rax */
+            };
+            uint8_t *tp = (uint8_t *)(uintptr_t)tramp_va;
+            for (SIZE_T bi = 0U; bi < PAGE_SIZE; ++bi) tp[bi] = 0U;
+            for (SIZE_T bi = 0U; bi < sizeof(k_ldr_thunk); ++bi) tp[bi] = k_ldr_thunk[bi];
+            *(uint64_t *)(uintptr_t)(tramp_va + 0x80ULL) = pe.EntryPoint;
+            uint64_t *tbl = (uint64_t *)(uintptr_t)(tramp_va + 0x100ULL);
+            uint32_t wi = 0U;
+            for (ULONG mi = 0U; mi < APEX_LDR_MAX_MODULES; ++mi) {
+                const APEX_LDR_MODULE *m = &g_UserProcs64[0].LdrModules[mi];
+                if (m->InUse && m->EntryPoint != 0 && m->ImageBase != 0) {
+                    tbl[wi * 2U + 0U] = (uint64_t)m->ImageBase;
+                    tbl[wi * 2U + 1U] = (uint64_t)m->EntryPoint;
+                    wi++;
+                }
+            }
+            tbl[wi * 2U + 0U] = 0ULL;
+            tbl[wi * 2U + 1U] = 0ULL;
+            if (NT_SUCCESS(Mm64ProtectUserRegion(tramp_va, PAGE_SIZE, PAGE64_USER))) {
+                launch_rip = tramp_va;
+            }
+        }
+    }
     g_InUser64 = TRUE;
-    exit_st = KiEnterUserMode64(pe.EntryPoint, user_stack_base - 40ULL, g_NativeReturnCtx64);
+    exit_st = KiEnterUserMode64(launch_rip, user_stack_base - 40ULL, g_NativeReturnCtx64);
     g_InUser64 = FALSE;
     st = STATUS_SUCCESS;
 
