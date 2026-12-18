@@ -37,13 +37,15 @@ extern uint64_t Mm64CreateAddressSpace(void);
 #define APEX64_STILL_ACTIVE         259U
 
 typedef struct _APEX64_FILE_SLOT {
-    BOOLEAN  InUse;
-    BOOLEAN  Writable;
-    BOOLEAN  AppendOnly;
-    uint8_t *Buffer;
-    SIZE_T   Size;
-    SIZE_T   Offset;
-    char     NormPath[128];
+    BOOLEAN           InUse;
+    BOOLEAN           Writable;
+    BOOLEAN           AppendOnly;
+    BOOLEAN           IsStream;
+    FAT32_READ_HANDLE StreamHandle;
+    uint8_t          *Buffer;
+    SIZE_T            Size;
+    SIZE_T            Offset;
+    char              NormPath[128];
 } APEX64_FILE_SLOT;
 
 typedef struct _APEX64_FIND_SLOT {
@@ -175,9 +177,27 @@ static BOOLEAN is_valid_wildcard_seg64(PCSTR seg, SIZE_T len) {
     return TRUE;
 }
 
+static BOOLEAN is_valid_lfn_seg64(PCSTR seg, SIZE_T len) {
+    if (!seg || len == 0U || len > 63U) return FALSE;
+    if (seg[len - 1U] == ' ' || seg[len - 1U] == '.') return FALSE;
+    for (SIZE_T i = 0U; i < len; ++i) {
+        unsigned char c = (unsigned char)seg[i];
+        if (c < 0x20U || c == '<' || c == '>' || c == ':' || c == '"' ||
+            c == '/' || c == '\\' || c == '|' || c == '?' || c == '*') {
+            return FALSE;
+        }
+    }
+    return TRUE;
+}
+
 static __attribute__((noinline)) BOOLEAN canonicalize_fat32_path64(PCSTR raw, PCSTR cwd, char *out,
                                          SIZE_T out_cap, BOOLEAN allow_wild_leaf) {
     if (!raw || raw[0] == '\0' || !out || out_cap < 4U) return FALSE;
+    /* Strip Win32 extended-length path prefix (\\?\ or \\.\) */
+    if ((raw[0] == '\\' || raw[0] == '/') && (raw[1] == '\\' || raw[1] == '/') &&
+        (raw[2] == '?' || raw[2] == '.') && (raw[3] == '\\' || raw[3] == '/')) {
+        raw += 4;
+    }
     if (((raw[0] >= 'A' && raw[0] <= 'Z') || (raw[0] >= 'a' && raw[0] <= 'z')) && raw[1] == ':') {
         if (raw[0] != 'C' && raw[0] != 'c') return FALSE;
         raw += 2;
@@ -186,7 +206,7 @@ static __attribute__((noinline)) BOOLEAN canonicalize_fat32_path64(PCSTR raw, PC
         }
     }
 
-    char segs[FAT32_MAX_PATH_DEPTH][28];
+    char segs[FAT32_MAX_PATH_DEPTH][64];
     ULONG seg_cnt = 0U;
 
     if (raw[0] != '\\' && raw[0] != '/') {
@@ -231,7 +251,7 @@ static __attribute__((noinline)) BOOLEAN canonicalize_fat32_path64(PCSTR raw, PC
         if (is_leaf && allow_wild_leaf) {
             if (!is_valid_wildcard_seg64(s, sl)) return FALSE;
         } else {
-            if (!Fat32IsValid83Segment(s, sl)) return FALSE;
+            if (!is_valid_lfn_seg64(s, sl)) return FALSE;
         }
         if (seg_cnt >= FAT32_MAX_PATH_DEPTH || sl >= sizeof(segs[0])) return FALSE;
         for (SIZE_T k = 0; k < sl; ++k) {
@@ -3738,8 +3758,21 @@ static int64_t ki_dispatch_syscall64_impl(uint64_t ordinal, uint64_t a0, uint64_
 
             uint8_t *buf = NULL;
             SIZE_T   sz  = 0;
+            BOOLEAN  is_stream = FALSE;
+            FAT32_READ_HANDLE stream_rh;
+            stream_rh.FirstCluster = 0U; stream_rh.FileSize = 0U;
+            stream_rh.CurCluster = 0U; stream_rh.CurClusterIndex = 0U; stream_rh.ClusterBytes = 0U;
             NTSTATUS ok_status = STATUS_SUCCESS;
-            if (!want_write || a2 == 3ULL) {
+            if (!want_write) {
+                NTSTATUS fst = Fat32OpenReadFile(norm_path, &stream_rh);
+                if (!NT_SUCCESS(fst)) {
+                    if (fst == STATUS_FILE_IS_A_DIRECTORY) return STATUS_ACCESS_DENIED;
+                    if (fst == (NTSTATUS)0xC000003AL) return fst;
+                    return STATUS_OBJECT_NAME_NOT_FOUND;
+                }
+                is_stream = TRUE;
+                sz = (SIZE_T)stream_rh.FileSize;
+            } else if (a2 == 3ULL) {
                 NTSTATUS fst = Fat32ReadWholeFile(norm_path, &buf, &sz);
                 if (!NT_SUCCESS(fst)) {
                     if (fst == STATUS_FILE_IS_A_DIRECTORY) return STATUS_ACCESS_DENIED;
@@ -3788,12 +3821,14 @@ static int64_t ki_dispatch_syscall64_impl(uint64_t ordinal, uint64_t a0, uint64_
                 if (buf) ExFreePoolWithTag(buf, FAT_POOL_TAG);
                 return cp_st;
             }
-            fslots[slot].InUse      = TRUE;
-            fslots[slot].Writable   = want_write;
-            fslots[slot].AppendOnly = append_only;
-            fslots[slot].Buffer     = buf;
-            fslots[slot].Size       = sz;
-            fslots[slot].Offset     = append_only ? sz : 0U;
+            fslots[slot].InUse        = TRUE;
+            fslots[slot].Writable     = want_write;
+            fslots[slot].AppendOnly   = append_only;
+            fslots[slot].IsStream     = is_stream;
+            fslots[slot].StreamHandle = stream_rh;
+            fslots[slot].Buffer       = buf;
+            fslots[slot].Size         = sz;
+            fslots[slot].Offset       = append_only ? sz : 0U;
             SIZE_T pi = 0;
             while (norm_path[pi] && pi + 1U < sizeof(fslots[slot].NormPath)) {
                 fslots[slot].NormPath[pi] = norm_path[pi];
@@ -3906,6 +3941,43 @@ static int64_t ki_dispatch_syscall64_impl(uint64_t ordinal, uint64_t a0, uint64_
                          ? (fslots[slot].Size - fslots[slot].Offset)
                          : 0U;
             SIZE_T to_copy = ((SIZE_T)a2 < avail) ? (SIZE_T)a2 : avail;
+            if (fslots[slot].IsStream) {
+                volatile NTSTATUS cp_st = STATUS_SUCCESS;
+                APEX_TRY {
+                    ProbeForWrite((void *)(uintptr_t)a3, sizeof(uint32_t), 4U);
+                    if (to_copy > 0) ProbeForWrite((void *)(uintptr_t)a1, to_copy, 1U);
+                } APEX_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
+                    cp_st = ApexGetExceptionCode();
+                } APEX_END;
+                if (!NT_SUCCESS(cp_st)) return cp_st;
+                SIZE_T done = 0U;
+                uint8_t ktmp[2048];
+                while (done < to_copy) {
+                    ULONG chunk = (to_copy - done > sizeof(ktmp)) ? (ULONG)sizeof(ktmp) : (ULONG)(to_copy - done);
+                    ULONG got_r = 0U;
+                    NTSTATUS rst = Fat32ReadFileRange(&fslots[slot].StreamHandle,
+                                                      (ULONG)(fslots[slot].Offset + done),
+                                                      ktmp, chunk, &got_r);
+                    if (!NT_SUCCESS(rst)) return rst;
+                    if (got_r == 0U) break;
+                    APEX_TRY {
+                        uint8_t *dst = (uint8_t *)(uintptr_t)a1 + done;
+                        for (ULONG i = 0U; i < got_r; ++i) dst[i] = ktmp[i];
+                    } APEX_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
+                        cp_st = ApexGetExceptionCode();
+                    } APEX_END;
+                    if (!NT_SUCCESS(cp_st)) return cp_st;
+                    done += (SIZE_T)got_r;
+                }
+                APEX_TRY {
+                    *(uint32_t *)(uintptr_t)a3 = (uint32_t)done;
+                } APEX_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
+                    cp_st = ApexGetExceptionCode();
+                } APEX_END;
+                if (!NT_SUCCESS(cp_st)) return cp_st;
+                fslots[slot].Offset += done;
+                return STATUS_SUCCESS;
+            }
             volatile NTSTATUS cp_st = STATUS_SUCCESS;
             APEX_TRY {
                 ProbeForWrite((void *)(uintptr_t)a3, sizeof(uint32_t), 4U);
