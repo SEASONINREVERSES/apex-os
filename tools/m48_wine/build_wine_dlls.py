@@ -222,7 +222,14 @@ def build_once(
         "-Wl,--gc-sections",
     ]
 
-    # Compile shim once
+    # Compile shim per DLL so SHLWAPI.DLL binds __imp_CharNextA/CharPrevA/lstrcmpA/lstrcmpW
+    # directly to wine_string.o's strong symbols without weak-symbol --gc-sections relocation drift
+    shim_shlwapi_obj = out_dir / "apex_wine_shim_shlwapi.o"
+    run_cmd(
+        [gcc, *common_cflags, "-DAPEX_SHLWAPI_BUILD", "-c", str(shim_dir / "apex_wine_shim.c"), "-o", shim_shlwapi_obj.name],
+        cwd=out_dir,
+        env=env,
+    )
     shim_obj = out_dir / "apex_wine_shim.o"
     run_cmd(
         [gcc, *common_cflags, "-c", str(shim_dir / "apex_wine_shim.c"), "-o", shim_obj.name],
@@ -252,7 +259,7 @@ def build_once(
             str(shim_dir / "shlwapi_exports.def"),
             path_obj.name,
             str_obj.name,
-            shim_obj.name,
+            shim_shlwapi_obj.name,
             lib_k32.name,
             lib_crt.name,
             "-lgcc",

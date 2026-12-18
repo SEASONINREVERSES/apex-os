@@ -569,17 +569,19 @@ BOOL WINAPI DllMain(HINSTANCE hinst, DWORD reason, LPVOID reserved)
 
 /* ── Win32 lstr* / CharNextA / CharPrevA Helpers ────────────────────────── */
 
-__attribute__((weak)) LPSTR WINAPI CharNextA(LPCSTR lpsz)
+#ifndef APEX_SHLWAPI_BUILD
+LPSTR WINAPI CharNextA(LPCSTR lpsz)
 {
     if (!lpsz) return NULL;
     return (LPSTR)(*lpsz ? (lpsz + 1) : lpsz);
 }
 
-__attribute__((weak)) LPSTR WINAPI CharPrevA(LPCSTR start, LPCSTR cur)
+LPSTR WINAPI CharPrevA(LPCSTR start, LPCSTR cur)
 {
     if (!cur || !start || cur <= start) return (LPSTR)start;
     return (LPSTR)(cur - 1);
 }
+#endif
 
 int WINAPI lstrlenA(LPCSTR s)
 {
@@ -634,20 +636,22 @@ LPWSTR WINAPI lstrcpynW(LPWSTR dst, LPCWSTR src, int n)
     return dst;
 }
 
-__attribute__((weak)) int WINAPI lstrcmpA(LPCSTR a, LPCSTR b)
+#ifndef APEX_SHLWAPI_BUILD
+int WINAPI lstrcmpA(LPCSTR a, LPCSTR b)
 {
     if (!a) return b ? -1 : 0;
     if (!b) return 1;
     return strcmp(a, b);
 }
 
-__attribute__((weak)) int WINAPI lstrcmpW(LPCWSTR a, LPCWSTR b)
+int WINAPI lstrcmpW(LPCWSTR a, LPCWSTR b)
 {
     if (!a) return b ? -1 : 0;
     if (!b) return 1;
     while (*a && *a == *b) { a++; b++; }
     return (int)*a - (int)*b;
 }
+#endif
 
 /* ── Freestanding Wide-Char CRT Helpers (not in locked MSVCRT.DLL subset) ─ */
 
