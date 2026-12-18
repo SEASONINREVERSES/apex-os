@@ -1474,7 +1474,8 @@ void *CreateWindowExW(uint32_t dwExStyle, const uint16_t *lpClassName, const uin
     cs.dwExStyle      = dwExStyle;
     cs._pad1          = 0U;
 
-    int64_t cr = cls->WndProc(hwnd, U32_WM_CREATE, 0ULL, (int64_t)(uintptr_t)&cs);
+    int64_t ncr = cls->WndProc(hwnd, 0x0081U /* WM_NCCREATE */, 0ULL, (int64_t)(uintptr_t)&cs);
+    int64_t cr = (ncr == 0) ? -1 : cls->WndProc(hwnd, U32_WM_CREATE, 0ULL, (int64_t)(uintptr_t)&cs);
     if (cr == -1) {
         /* Destroy any children created during WM_CREATE before tearing down */
         for (uint32_t i = 0; i < U32_MAX_WNDS; ++i) {
@@ -1568,7 +1569,26 @@ int32_t ShowWindow(void *hwnd, int32_t nCmdShow) {
     uint64_t vis = (nCmdShow == 0) ? 0ULL : 1ULL;
     if (vis) ws->NeedsPaint = 1U;
     (void)u32_syscall4(U32_SYSCALL_SHOW_WND, (uint64_t)(uintptr_t)hwnd, vis, 0ULL, 0ULL);
-    return 1;
+    if (ws->WndProc) {
+        (void)ws->WndProc(hwnd, 0x0018U /* WM_SHOWWINDOW */, vis, 0);
+        if (vis) {
+            RECT64 crc;
+            crc.left = 0; crc.top = 0; crc.right = ws->W; crc.bottom = ws->H;
+            (void)GetClientRect(hwnd, &crc);
+            int32_t cw = crc.right - crc.left;
+            int32_t ch = crc.bottom - crc.top;
+            if (cw < 0) cw = 0;
+            if (ch < 0) ch = 0;
+            int64_t size_lp = (int64_t)(((uint64_t)(uint16_t)(int16_t)ch << 16) | (uint64_t)(uint16_t)(int16_t)cw);
+            (void)ws->WndProc(hwnd, 0x0005U /* WM_SIZE */, 0ULL, size_lp);
+            if (nCmdShow != 4 && nCmdShow != 8) { /* !SW_SHOWNOACTIVATE && !SW_SHOWNA */
+                (void)ws->WndProc(hwnd, 0x0086U /* WM_NCACTIVATE */, 1ULL, 0);
+                (void)ws->WndProc(hwnd, 0x0006U /* WM_ACTIVATE */, 1ULL /* WA_ACTIVE */, 0);
+                (void)ws->WndProc(hwnd, 0x0007U /* WM_SETFOCUS */, 0ULL, 0);
+            }
+        }
+    }
+    return prev;
 }
 
 __attribute__((ms_abi))
@@ -1872,6 +1892,16 @@ int64_t DispatchMessageW(const MSG64 *lpMsg) {
 __attribute__((ms_abi))
 int64_t DefWindowProcW(void *hwnd, uint32_t msg, uint64_t wp, int64_t lp) {
     U32_WND_SLOT *ws = u32_find_wnd(hwnd);
+    if (msg == 0x0081U /* WM_NCCREATE */ || msg == 0x0086U /* WM_NCACTIVATE */) {
+        return 1;
+    }
+    if (msg == U32_WM_PAINT) {
+        if (ws && !ws->IsChild) {
+            PAINTSTRUCT64 ps;
+            if (BeginPaint(hwnd, &ps)) (void)EndPaint(hwnd, &ps);
+        }
+        return 0;
+    }
     if (msg == U32_WM_CLOSE) {
         if (ws && !ws->IsChild) (void)DestroyWindow(hwnd);
         return 0;
@@ -2601,8 +2631,12 @@ void *GetForegroundWindow(void) { return GetActiveWindow(); }
 
 __attribute__((ms_abi))
 int32_t SetForegroundWindow(void *hwnd) {
-    if (!u32_find_wnd(hwnd)) return 0;
+    U32_WND_SLOT *ws = u32_find_wnd(hwnd);
+    if (!ws) return 0;
     SetFocus(hwnd);
+    if (ws->WndProc && !ws->IsChild) {
+        (void)ws->WndProc(hwnd, 0x0006U /* WM_ACTIVATE */, 1ULL /* WA_ACTIVE */, 0);
+    }
     return 1;
 }
 

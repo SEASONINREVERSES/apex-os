@@ -494,7 +494,7 @@ int32_t VirtualProtect(void *lpAddress, size_t dwSize, uint32_t flNewProtect, ui
     uint64_t new_pte = 0ULL;
     uint32_t base_prot = flNewProtect & 0xFFU;
     if ((base_prot == PAGE_EXECUTE_READWRITE || base_prot == 0x80U /* PAGE_EXECUTE_WRITECOPY */) &&
-        (old_pte & PAGE64_NX) != 0ULL) {
+        (old_pte & PAGE64_NX) != 0ULL && (old_pte & PAGE64_RW) == 0ULL) {
         /* MinGW-w64 pseudo-reloc requests PAGE_EXECUTE_READWRITE on NX .rdata sections;
          * preserve strict W^X by granting RW+NX on already non-executable pages. */
         new_pte = PAGE64_USER | PAGE64_RW | PAGE64_NX;
