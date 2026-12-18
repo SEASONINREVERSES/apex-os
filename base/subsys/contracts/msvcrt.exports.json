@@ -6,7 +6,7 @@
   "image_base": "0x184000000",
   "ordinal_policy": "append_only_never_renumber_never_recycle",
   "ordinal_base": 1,
-  "high_water_mark": 159,
+  "high_water_mark": 232,
   "expected_section_count": 3,
   "expected_sections": [
     ".text",
@@ -811,6 +811,371 @@
     {
       "ordinal": 159,
       "name": "write",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 160,
+      "name": "_XcptFilter",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 161,
+      "name": "__argc",
+      "kind": "DATA"
+    },
+    {
+      "ordinal": 162,
+      "name": "__argv",
+      "kind": "DATA"
+    },
+    {
+      "ordinal": 163,
+      "name": "_aligned_free",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 164,
+      "name": "_aligned_malloc",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 165,
+      "name": "_assert",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 166,
+      "name": "_beginthreadex",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 167,
+      "name": "_endthreadex",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 168,
+      "name": "_environ",
+      "kind": "DATA"
+    },
+    {
+      "ordinal": 169,
+      "name": "_findclose",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 170,
+      "name": "_fstat64",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 171,
+      "name": "_getdrive",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 172,
+      "name": "_gmtime64",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 173,
+      "name": "_hypot",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 174,
+      "name": "_localtime64",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 175,
+      "name": "_mktime64",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 176,
+      "name": "_open_osfhandle",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 177,
+      "name": "_putenv",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 178,
+      "name": "_setjmp",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 179,
+      "name": "_snwprintf",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 180,
+      "name": "_strdup",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 181,
+      "name": "_strtoi64",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 182,
+      "name": "_strtoui64",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 183,
+      "name": "_telli64",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 184,
+      "name": "_time64",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 185,
+      "name": "_timezone",
+      "kind": "DATA"
+    },
+    {
+      "ordinal": 186,
+      "name": "_tzname",
+      "kind": "DATA"
+    },
+    {
+      "ordinal": 187,
+      "name": "_tzset",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 188,
+      "name": "_waccess",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 189,
+      "name": "_wchdir",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 190,
+      "name": "_wchmod",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 191,
+      "name": "_wfindfirst",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 192,
+      "name": "_wfindnext",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 193,
+      "name": "_wfopen",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 194,
+      "name": "_wfullpath",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 195,
+      "name": "_wgetcwd",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 196,
+      "name": "_wgetdcwd",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 197,
+      "name": "_wgetenv_s",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 198,
+      "name": "_wmkdir",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 199,
+      "name": "_wstat64",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 200,
+      "name": "_wutime64",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 201,
+      "name": "acos",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 202,
+      "name": "asin",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 203,
+      "name": "atan",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 204,
+      "name": "atof",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 205,
+      "name": "getwc",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 206,
+      "name": "iscntrl",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 207,
+      "name": "isgraph",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 208,
+      "name": "ispunct",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 209,
+      "name": "iswctype",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 210,
+      "name": "ldexp",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 211,
+      "name": "log10",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 212,
+      "name": "longjmp",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 213,
+      "name": "putwc",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 214,
+      "name": "rand",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 215,
+      "name": "setvbuf",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 216,
+      "name": "srand",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 217,
+      "name": "strcoll",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 218,
+      "name": "strftime",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 219,
+      "name": "strxfrm",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 220,
+      "name": "swprintf_s",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 221,
+      "name": "tan",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 222,
+      "name": "towlower",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 223,
+      "name": "towupper",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 224,
+      "name": "ungetwc",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 225,
+      "name": "wcscat",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 226,
+      "name": "wcschr",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 227,
+      "name": "wcscmp",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 228,
+      "name": "wcscoll",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 229,
+      "name": "wcscpy",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 230,
+      "name": "wcsftime",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 231,
+      "name": "wcsncmp",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 232,
+      "name": "wcsxfrm",
       "kind": "CODE"
     }
   ]
