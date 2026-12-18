@@ -2384,3 +2384,1069 @@ uint32_t GetFullPathNameA(const char *lpFileName, uint32_t nBufferLength,
     k32_set_err(ERROR_SUCCESS);
     return io_len;
 }
+
+/* =========================================================================
+ * Milestone 49 (M49-B): Append-only KERNEL32.DLL Qt 5.15 Closure Extensions
+ * Ordinals 109..218 (v0.4.5 locked ordinals 1..108 strictly unchanged).
+ * ========================================================================= */
+
+#define K32_ERROR_NOT_SUPPORTED       50U
+#define K32_ERROR_FILE_NOT_FOUND      2U
+#define K32_ERROR_ACCESS_DENIED       5U
+#define K32_ERROR_INVALID_HANDLE      6U
+#define K32_ERROR_NOT_ENOUGH_MEMORY   8U
+#define K32_ERROR_INSUFFICIENT_BUF    122U
+#define K32_ERROR_NOT_FOUND           1168U
+#define K32_INVALID_HANDLE            ((void *)(uintptr_t)-1)
+
+typedef struct _K32_SYSTEMTIME {
+    uint16_t wYear;
+    uint16_t wMonth;
+    uint16_t wDayOfWeek;
+    uint16_t wDay;
+    uint16_t wHour;
+    uint16_t wMinute;
+    uint16_t wSecond;
+    uint16_t wMilliseconds;
+} K32_SYSTEMTIME;
+
+typedef struct _K32_SYSTEM_INFO {
+    uint16_t wProcessorArchitecture;
+    uint16_t wReserved;
+    uint32_t dwPageSize;
+    void    *lpMinimumApplicationAddress;
+    void    *lpMaximumApplicationAddress;
+    uint64_t dwActiveProcessorMask;
+    uint32_t dwNumberOfProcessors;
+    uint32_t dwProcessorType;
+    uint32_t dwAllocationGranularity;
+    uint16_t wProcessorLevel;
+    uint16_t wProcessorRevision;
+} K32_SYSTEM_INFO;
+
+typedef struct _K32_WIN32_FIND_DATAW {
+    uint32_t dwFileAttributes;
+    uint32_t ftCreationTimeLo, ftCreationTimeHi;
+    uint32_t ftLastAccessTimeLo, ftLastAccessTimeHi;
+    uint32_t ftLastWriteTimeLo, ftLastWriteTimeHi;
+    uint32_t nFileSizeHigh;
+    uint32_t nFileSizeLow;
+    uint32_t dwReserved0;
+    uint32_t dwReserved1;
+    uint16_t cFileName[260];
+    uint16_t cAlternateFileName[14];
+} K32_WIN32_FIND_DATAW;
+
+typedef struct _K32_WIN32_FILE_ATTR_DATA {
+    uint32_t dwFileAttributes;
+    uint32_t ftCreationTimeLo, ftCreationTimeHi;
+    uint32_t ftLastAccessTimeLo, ftLastAccessTimeHi;
+    uint32_t ftLastWriteTimeLo, ftLastWriteTimeHi;
+    uint32_t nFileSizeHigh;
+    uint32_t nFileSizeLow;
+} K32_WIN32_FILE_ATTR_DATA;
+
+typedef struct _K32_BY_HANDLE_FILE_INFO {
+    uint32_t dwFileAttributes;
+    uint32_t ftCreationTimeLo, ftCreationTimeHi;
+    uint32_t ftLastAccessTimeLo, ftLastAccessTimeHi;
+    uint32_t ftLastWriteTimeLo, ftLastWriteTimeHi;
+    uint32_t dwVolumeSerialNumber;
+    uint32_t nFileSizeHigh;
+    uint32_t nFileSizeLow;
+    uint32_t nNumberOfLinks;
+    uint32_t nFileIndexHigh;
+    uint32_t nFileIndexLow;
+} K32_BY_HANDLE_FILE_INFO;
+
+typedef struct _K32_TIME_ZONE_INFO {
+    int32_t        Bias;
+    uint16_t       StandardName[32];
+    K32_SYSTEMTIME StandardDate;
+    int32_t        StandardBias;
+    uint16_t       DaylightName[32];
+    K32_SYSTEMTIME DaylightDate;
+    int32_t        DaylightBias;
+} K32_TIME_ZONE_INFO;
+
+typedef struct _K32_DYNAMIC_TIME_ZONE_INFO {
+    K32_TIME_ZONE_INFO Base;
+    uint16_t           TimeZoneKeyName[128];
+    uint8_t            DynamicDaylightTimeDisabled;
+    uint8_t            _pad[3];
+} K32_DYNAMIC_TIME_ZONE_INFO;
+
+typedef struct _K32_GLOBAL_HDR {
+    uint64_t Magic;
+    uint64_t Size;
+} K32_GLOBAL_HDR;
+
+#define K32_GLOBAL_MAGIC 0x41504558474C4F42ULL
+
+typedef struct _K32_FILE_MAP_SLOT {
+    uint32_t InUse;
+    uint32_t _pad;
+    void    *hFile;
+    uint64_t MaxSize;
+} K32_FILE_MAP_SLOT;
+
+#define K32_MAX_FILE_MAPS 16U
+#define K32_FILE_MAP_HANDLE_BASE 0x4D415000ULL
+static K32_FILE_MAP_SLOT g_file_maps[K32_MAX_FILE_MAPS];
+static uint32_t g_error_mode = 0U;
+
+static int32_t k32_w2a(const uint16_t *w, char *out, uint32_t out_sz) {
+    if (!w || !out || out_sz == 0U) return -1;
+    uint32_t i = 0U;
+    while (w[i] && i + 1U < out_sz) {
+        out[i] = (w[i] < 0x80U) ? (char)w[i] : '?';
+        i++;
+    }
+    out[i] = '\0';
+    return (int32_t)i;
+}
+
+static uint32_t k32_a2w(const char *a, uint16_t *out, uint32_t out_cch) {
+    if (!a) return 0U;
+    uint32_t len = 0U;
+    while (a[len]) len++;
+    if (!out || out_cch == 0U) return len + 1U;
+    uint32_t copy = (len < out_cch - 1U) ? len : (out_cch - 1U);
+    for (uint32_t i = 0U; i < copy; ++i) out[i] = (uint8_t)a[i];
+    out[copy] = 0U;
+    return (len < out_cch) ? len : (len + 1U);
+}
+
+static void k32_zero(void *p, size_t n) {
+    uint8_t *b = (uint8_t *)p;
+    for (size_t i = 0U; i < n; ++i) b[i] = 0U;
+}
+
+/* --- UTF-16 W-wrappers over existing ANSI A-APIs --- */
+__attribute__((ms_abi))
+int32_t lstrlenW(const uint16_t *s) {
+    if (!s) return 0;
+    int32_t n = 0;
+    while (s[n]) n++;
+    return n;
+}
+
+__attribute__((ms_abi))
+void *LoadLibraryW(const uint16_t *lpLibFileName) {
+    char buf[300];
+    if (k32_w2a(lpLibFileName, buf, sizeof(buf)) <= 0) {
+        k32_set_err(ERROR_INVALID_PARAMETER);
+        return NULL;
+    }
+    return LoadLibraryA(buf);
+}
+
+__attribute__((ms_abi))
+int32_t GetModuleHandleExA(uint32_t dwFlags, const char *lpModuleName, void **phModule) {
+    if (!phModule) { k32_set_err(ERROR_INVALID_PARAMETER); return 0; }
+    *phModule = NULL;
+    if ((dwFlags & 0x00000004U) != 0U) { /* GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS */
+        *phModule = GetModuleHandleA(NULL);
+        return (*phModule != NULL) ? 1 : 0;
+    }
+    void *h = GetModuleHandleA(lpModuleName);
+    if (!h) return 0;
+    *phModule = h;
+    return 1;
+}
+
+__attribute__((ms_abi))
+int32_t GetModuleHandleExW(uint32_t dwFlags, const uint16_t *lpModuleName, void **phModule) {
+    if (!phModule) { k32_set_err(ERROR_INVALID_PARAMETER); return 0; }
+    if ((dwFlags & 0x00000004U) != 0U) {
+        return GetModuleHandleExA(dwFlags, (const char *)lpModuleName, phModule);
+    }
+    if (!lpModuleName) return GetModuleHandleExA(dwFlags, NULL, phModule);
+    char buf[300];
+    if (k32_w2a(lpModuleName, buf, sizeof(buf)) <= 0) {
+        k32_set_err(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    return GetModuleHandleExA(dwFlags, buf, phModule);
+}
+
+__attribute__((ms_abi))
+void *CreateFileW(const uint16_t *lpFileName, uint32_t dwDesiredAccess, uint32_t dwShareMode,
+                  void *lpSecurityAttributes, uint32_t dwCreationDisposition,
+                  uint32_t dwFlagsAndAttributes, void *hTemplateFile) {
+    char buf[300];
+    if (k32_w2a(lpFileName, buf, sizeof(buf)) <= 0) {
+        k32_set_err(ERROR_INVALID_PARAMETER);
+        return K32_INVALID_HANDLE;
+    }
+    return CreateFileA(buf, dwDesiredAccess, dwShareMode, lpSecurityAttributes,
+                       dwCreationDisposition, dwFlagsAndAttributes, hTemplateFile);
+}
+
+__attribute__((ms_abi))
+int32_t DeleteFileW(const uint16_t *lpFileName) {
+    char buf[300];
+    if (k32_w2a(lpFileName, buf, sizeof(buf)) <= 0) { k32_set_err(ERROR_INVALID_PARAMETER); return 0; }
+    return DeleteFileA(buf);
+}
+
+__attribute__((ms_abi))
+int32_t CreateDirectoryW(const uint16_t *lpPathName, void *lpSec) {
+    char buf[300];
+    if (k32_w2a(lpPathName, buf, sizeof(buf)) <= 0) { k32_set_err(ERROR_INVALID_PARAMETER); return 0; }
+    return CreateDirectoryA(buf, lpSec);
+}
+
+__attribute__((ms_abi))
+int32_t RemoveDirectoryW(const uint16_t *lpPathName) {
+    char buf[300];
+    if (k32_w2a(lpPathName, buf, sizeof(buf)) <= 0) { k32_set_err(ERROR_INVALID_PARAMETER); return 0; }
+    return RemoveDirectoryA(buf);
+}
+
+__attribute__((ms_abi))
+int32_t MoveFileW(const uint16_t *lpExisting, const uint16_t *lpNew) {
+    char a[300], b[300];
+    if (k32_w2a(lpExisting, a, sizeof(a)) <= 0 || k32_w2a(lpNew, b, sizeof(b)) <= 0) {
+        k32_set_err(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    return MoveFileA(a, b);
+}
+
+__attribute__((ms_abi))
+int32_t MoveFileExW(const uint16_t *lpExisting, const uint16_t *lpNew, uint32_t dwFlags) {
+    char a[300], b[300];
+    if (k32_w2a(lpExisting, a, sizeof(a)) <= 0 || k32_w2a(lpNew, b, sizeof(b)) <= 0) {
+        k32_set_err(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    return MoveFileExA(a, b, dwFlags);
+}
+
+__attribute__((ms_abi))
+int32_t CopyFileW(const uint16_t *lpExisting, const uint16_t *lpNew, int32_t bFailIfExists) {
+    void *src = CreateFileW(lpExisting, 0x80000000U, 1U, NULL, 3U, 0x80U, NULL);
+    if (src == K32_INVALID_HANDLE) return 0;
+    void *dst = CreateFileW(lpNew, 0x40000000U, 0U, NULL, bFailIfExists ? 1U : 2U, 0x80U, NULL);
+    if (dst == K32_INVALID_HANDLE) { CloseHandle(src); return 0; }
+    uint8_t buf[512];
+    uint32_t nr = 0U, nw = 0U;
+    int32_t ok = 1;
+    while (ReadFile(src, buf, sizeof(buf), &nr, NULL) && nr > 0U) {
+        if (!WriteFile(dst, buf, nr, &nw, NULL) || nw != nr) { ok = 0; break; }
+    }
+    CloseHandle(dst);
+    CloseHandle(src);
+    return ok;
+}
+
+__attribute__((ms_abi))
+uint32_t GetFileAttributesW(const uint16_t *lpFileName) {
+    char buf[300];
+    if (k32_w2a(lpFileName, buf, sizeof(buf)) <= 0) { k32_set_err(ERROR_INVALID_PARAMETER); return 0xFFFFFFFFU; }
+    return GetFileAttributesA(buf);
+}
+
+__attribute__((ms_abi))
+int32_t GetFileAttributesExW(const uint16_t *lpFileName, int32_t fInfoLevelId, void *lpFileInformation) {
+    if (fInfoLevelId != 0 || !lpFileInformation) { k32_set_err(ERROR_INVALID_PARAMETER); return 0; }
+    uint32_t attr = GetFileAttributesW(lpFileName);
+    if (attr == 0xFFFFFFFFU) return 0;
+    K32_WIN32_FILE_ATTR_DATA *ad = (K32_WIN32_FILE_ATTR_DATA *)lpFileInformation;
+    k32_zero(ad, sizeof(*ad));
+    ad->dwFileAttributes = attr;
+    if ((attr & 0x10U) == 0U) {
+        void *hf = CreateFileW(lpFileName, 0x80000000U, 1U, NULL, 3U, 0x80U, NULL);
+        if (hf != K32_INVALID_HANDLE) {
+            uint32_t hi = 0U;
+            uint32_t lo = GetFileSize(hf, &hi);
+            if (lo != 0xFFFFFFFFU) { ad->nFileSizeLow = lo; ad->nFileSizeHigh = hi; }
+            CloseHandle(hf);
+        }
+    }
+    return 1;
+}
+
+static void k32_finda_to_findw(const K32_WIN32_FIND_DATAA *a, K32_WIN32_FIND_DATAW *w) {
+    k32_zero(w, sizeof(*w));
+    w->dwFileAttributes = a->dwFileAttributes;
+    w->nFileSizeHigh    = a->nFileSizeHigh;
+    w->nFileSizeLow     = a->nFileSizeLow;
+    k32_a2w(a->cFileName, w->cFileName, 260U);
+    k32_a2w(a->cAlternateFileName, w->cAlternateFileName, 14U);
+}
+
+__attribute__((ms_abi))
+void *FindFirstFileW(const uint16_t *lpFileName, K32_WIN32_FIND_DATAW *lpFindFileData) {
+    if (!lpFindFileData) { k32_set_err(ERROR_INVALID_PARAMETER); return K32_INVALID_HANDLE; }
+    char buf[300];
+    if (k32_w2a(lpFileName, buf, sizeof(buf)) <= 0) { k32_set_err(ERROR_INVALID_PARAMETER); return K32_INVALID_HANDLE; }
+    K32_WIN32_FIND_DATAA fa;
+    k32_zero(&fa, sizeof(fa));
+    void *h = FindFirstFileA(buf, &fa);
+    if (h != K32_INVALID_HANDLE) k32_finda_to_findw(&fa, lpFindFileData);
+    return h;
+}
+
+__attribute__((ms_abi))
+void *FindFirstFileExW(const uint16_t *lpFileName, int32_t fInfoLevelId, void *lpFindFileData,
+                       int32_t fSearchOp, void *lpSearchFilter, uint32_t dwAdditionalFlags) {
+    (void)fInfoLevelId; (void)fSearchOp; (void)lpSearchFilter; (void)dwAdditionalFlags;
+    return FindFirstFileW(lpFileName, (K32_WIN32_FIND_DATAW *)lpFindFileData);
+}
+
+__attribute__((ms_abi))
+int32_t FindNextFileW(void *hFindFile, K32_WIN32_FIND_DATAW *lpFindFileData) {
+    if (!lpFindFileData) { k32_set_err(ERROR_INVALID_PARAMETER); return 0; }
+    K32_WIN32_FIND_DATAA fa;
+    k32_zero(&fa, sizeof(fa));
+    int32_t ok = FindNextFileA(hFindFile, &fa);
+    if (ok) k32_finda_to_findw(&fa, lpFindFileData);
+    return ok;
+}
+
+__attribute__((ms_abi))
+uint32_t GetCurrentDirectoryW(uint32_t nBufferLength, uint16_t *lpBuffer) {
+    char buf[300];
+    uint32_t n = GetCurrentDirectoryA(sizeof(buf), buf);
+    if (n == 0U || n >= sizeof(buf)) return 0U;
+    return k32_a2w(buf, lpBuffer, nBufferLength);
+}
+
+__attribute__((ms_abi))
+int32_t SetCurrentDirectoryW(const uint16_t *lpPathName) {
+    char buf[300];
+    if (k32_w2a(lpPathName, buf, sizeof(buf)) <= 0) { k32_set_err(ERROR_INVALID_PARAMETER); return 0; }
+    return SetCurrentDirectoryA(buf);
+}
+
+__attribute__((ms_abi))
+uint32_t GetFullPathNameW(const uint16_t *lpFileName, uint32_t nBufferLength,
+                          uint16_t *lpBuffer, uint16_t **lpFilePart) {
+    if (lpFilePart) *lpFilePart = NULL;
+    char in_a[300], out_a[300];
+    if (k32_w2a(lpFileName, in_a, sizeof(in_a)) <= 0) { k32_set_err(ERROR_INVALID_PARAMETER); return 0U; }
+    uint32_t n = GetFullPathNameA(in_a, sizeof(out_a), out_a, NULL);
+    if (n == 0U || n >= sizeof(out_a)) return 0U;
+    uint32_t r = k32_a2w(out_a, lpBuffer, nBufferLength);
+    if (lpFilePart && lpBuffer && r > 0U && r < nBufferLength) {
+        uint16_t *last = NULL;
+        for (uint32_t i = 0U; i < r; ++i) {
+            if (lpBuffer[i] == '\\') last = &lpBuffer[i];
+        }
+        if (last && last[1] != 0U) *lpFilePart = last + 1;
+    }
+    return r;
+}
+
+__attribute__((ms_abi))
+uint32_t GetLongPathNameW(const uint16_t *lpszShortPath, uint16_t *lpszLongPath, uint32_t cchBuffer) {
+    if (!lpszShortPath) { k32_set_err(ERROR_INVALID_PARAMETER); return 0U; }
+    uint32_t len = (uint32_t)lstrlenW(lpszShortPath);
+    if (!lpszLongPath || cchBuffer <= len) return len + 1U;
+    for (uint32_t i = 0U; i <= len; ++i) lpszLongPath[i] = lpszShortPath[i];
+    return len;
+}
+
+__attribute__((ms_abi))
+void *CreateEventW(void *lpSec, int32_t bManualReset, int32_t bInitialState, const uint16_t *lpName) {
+    if (!lpName) return CreateEventA(lpSec, bManualReset, bInitialState, NULL);
+    char buf[128];
+    k32_w2a(lpName, buf, sizeof(buf));
+    return CreateEventA(lpSec, bManualReset, bInitialState, buf);
+}
+
+__attribute__((ms_abi))
+void *CreateMutexW(void *lpSec, int32_t bInitialOwner, const uint16_t *lpName) {
+    if (!lpName) return CreateMutexA(lpSec, bInitialOwner, NULL);
+    char buf[128];
+    k32_w2a(lpName, buf, sizeof(buf));
+    return CreateMutexA(lpSec, bInitialOwner, buf);
+}
+
+__attribute__((ms_abi))
+void *CreateSemaphoreW(void *lpSec, int32_t lInitialCount, int32_t lMaximumCount, const uint16_t *lpName) {
+    if (!lpName) return CreateSemaphoreA(lpSec, lInitialCount, lMaximumCount, NULL);
+    char buf[128];
+    k32_w2a(lpName, buf, sizeof(buf));
+    return CreateSemaphoreA(lpSec, lInitialCount, lMaximumCount, buf);
+}
+
+__attribute__((ms_abi))
+int32_t CreateProcessW(const uint16_t *lpAppName, uint16_t *lpCmdLine, void *lpProcAttr,
+                       void *lpThrAttr, int32_t bInherit, uint32_t dwFlags, void *lpEnv,
+                       const uint16_t *lpCurDir, void *lpStartupInfo, void *lpProcInfo) {
+    char app[300], cmd[300], dir[300];
+    const char *papp = (lpAppName && k32_w2a(lpAppName, app, sizeof(app)) > 0) ? app : NULL;
+    char *pcmd = (lpCmdLine && k32_w2a(lpCmdLine, cmd, sizeof(cmd)) > 0) ? cmd : NULL;
+    const char *pdir = (lpCurDir && k32_w2a(lpCurDir, dir, sizeof(dir)) > 0) ? dir : NULL;
+    return CreateProcessA(papp, pcmd, lpProcAttr, lpThrAttr, bInherit, dwFlags, lpEnv,
+                          pdir, lpStartupInfo, lpProcInfo);
+}
+
+__attribute__((ms_abi))
+void GetStartupInfoW(void *lpStartupInfo) {
+    GetStartupInfoA(lpStartupInfo);
+}
+
+__attribute__((ms_abi))
+void OutputDebugStringW(const uint16_t *lpOutputString) {
+    if (!lpOutputString) return;
+    char buf[256];
+    if (k32_w2a(lpOutputString, buf, sizeof(buf)) > 0) OutputDebugStringA(buf);
+}
+
+__attribute__((ms_abi))
+uint32_t ExpandEnvironmentStringsW(const uint16_t *lpSrc, uint16_t *lpDst, uint32_t nSize) {
+    if (!lpSrc) return 0U;
+    uint32_t len = (uint32_t)lstrlenW(lpSrc);
+    if (!lpDst || nSize <= len) return len + 1U;
+    for (uint32_t i = 0U; i <= len; ++i) lpDst[i] = lpSrc[i];
+    return len + 1U;
+}
+
+/* --- Global / Local heap --- */
+__attribute__((ms_abi))
+void *LocalAlloc(uint32_t uFlags, size_t uBytes) {
+    uint32_t hflags = ((uFlags & 0x0040U) != 0U) ? 0x00000008U : 0U; /* LMEM_ZEROINIT -> HEAP_ZERO_MEMORY */
+    K32_GLOBAL_HDR *hdr = (K32_GLOBAL_HDR *)HeapAlloc(GetProcessHeap(), hflags, sizeof(K32_GLOBAL_HDR) + uBytes);
+    if (!hdr) return NULL;
+    hdr->Magic = K32_GLOBAL_MAGIC;
+    hdr->Size  = (uint64_t)uBytes;
+    return (void *)(hdr + 1);
+}
+
+__attribute__((ms_abi))
+void *LocalFree(void *hMem) {
+    if (!hMem) return NULL;
+    K32_GLOBAL_HDR *hdr = ((K32_GLOBAL_HDR *)hMem) - 1;
+    if (hdr->Magic == K32_GLOBAL_MAGIC) {
+        hdr->Magic = 0ULL;
+        HeapFree(GetProcessHeap(), 0U, hdr);
+        return NULL;
+    }
+    HeapFree(GetProcessHeap(), 0U, hMem);
+    return NULL;
+}
+
+__attribute__((ms_abi))
+void *GlobalAlloc(uint32_t uFlags, size_t dwBytes) {
+    return LocalAlloc(uFlags, dwBytes);
+}
+
+__attribute__((ms_abi))
+void *GlobalLock(void *hMem) {
+    return hMem;
+}
+
+__attribute__((ms_abi))
+int32_t GlobalUnlock(void *hMem) {
+    (void)hMem;
+    return 0;
+}
+
+__attribute__((ms_abi))
+size_t GlobalSize(void *hMem) {
+    if (!hMem) return 0U;
+    K32_GLOBAL_HDR *hdr = ((K32_GLOBAL_HDR *)hMem) - 1;
+    return (hdr->Magic == K32_GLOBAL_MAGIC) ? (size_t)hdr->Size : 0U;
+}
+
+/* --- File Mapping (VirtualAlloc-backed read-only view, zero-leak UnmapViewOfFile) --- */
+__attribute__((ms_abi))
+void *CreateFileMappingW(void *hFile, void *lpAttr, uint32_t flProtect,
+                         uint32_t dwMaxSizeHigh, uint32_t dwMaxSizeLow, const uint16_t *lpName) {
+    (void)lpAttr; (void)flProtect; (void)lpName;
+    for (uint32_t i = 0U; i < K32_MAX_FILE_MAPS; ++i) {
+        if (!g_file_maps[i].InUse) {
+            g_file_maps[i].InUse   = 1U;
+            g_file_maps[i].hFile   = hFile;
+            g_file_maps[i].MaxSize = ((uint64_t)dwMaxSizeHigh << 32) | (uint64_t)dwMaxSizeLow;
+            return (void *)(uintptr_t)(K32_FILE_MAP_HANDLE_BASE + i);
+        }
+    }
+    k32_set_err(K32_ERROR_NOT_ENOUGH_MEMORY);
+    return NULL;
+}
+
+__attribute__((ms_abi))
+void *OpenFileMappingW(uint32_t dwDesiredAccess, int32_t bInheritHandle, const uint16_t *lpName) {
+    (void)dwDesiredAccess; (void)bInheritHandle; (void)lpName;
+    k32_set_err(K32_ERROR_FILE_NOT_FOUND);
+    return NULL;
+}
+
+__attribute__((ms_abi))
+void *MapViewOfFile(void *hFileMappingObject, uint32_t dwDesiredAccess,
+                    uint32_t dwFileOffsetHigh, uint32_t dwFileOffsetLow, size_t dwNumberOfBytesToMap) {
+    (void)dwDesiredAccess;
+    uint64_t hv = (uint64_t)(uintptr_t)hFileMappingObject;
+    if (hv < K32_FILE_MAP_HANDLE_BASE || hv >= K32_FILE_MAP_HANDLE_BASE + K32_MAX_FILE_MAPS) {
+        k32_set_err(K32_ERROR_INVALID_HANDLE);
+        return NULL;
+    }
+    K32_FILE_MAP_SLOT *slot = &g_file_maps[hv - K32_FILE_MAP_HANDLE_BASE];
+    if (!slot->InUse) { k32_set_err(K32_ERROR_INVALID_HANDLE); return NULL; }
+    uint64_t off = ((uint64_t)dwFileOffsetHigh << 32) | (uint64_t)dwFileOffsetLow;
+    size_t sz = dwNumberOfBytesToMap;
+    if (sz == 0U && slot->hFile != K32_INVALID_HANDLE && slot->hFile != NULL) {
+        uint32_t hi = 0U;
+        uint32_t lo = GetFileSize(slot->hFile, &hi);
+        uint64_t fsz = ((uint64_t)hi << 32) | (uint64_t)lo;
+        sz = (fsz > off) ? (size_t)(fsz - off) : 0U;
+    }
+    if (sz == 0U) sz = (size_t)slot->MaxSize;
+    if (sz == 0U) { k32_set_err(ERROR_INVALID_PARAMETER); return NULL; }
+    void *view = VirtualAlloc(NULL, sz, 0x3000U, 0x04U);
+    if (!view) return NULL;
+    if (slot->hFile != K32_INVALID_HANDLE && slot->hFile != NULL) {
+        int32_t hi = (int32_t)(off >> 32);
+        SetFilePointer(slot->hFile, (int32_t)(off & 0xFFFFFFFFU), &hi, 0U);
+        uint32_t nr = 0U;
+        ReadFile(slot->hFile, view, (uint32_t)sz, &nr, NULL);
+    }
+    return view;
+}
+
+__attribute__((ms_abi))
+int32_t UnmapViewOfFile(const void *lpBaseAddress) {
+    if (!lpBaseAddress) return 0;
+    return VirtualFree((void *)(uintptr_t)lpBaseAddress, 0U, 0x8000U);
+}
+
+/* --- Time / QPC / Timezone --- */
+__attribute__((ms_abi))
+int32_t QueryPerformanceFrequency(int64_t *lpFrequency) {
+    if (!lpFrequency) return 0;
+    *lpFrequency = 10000000LL; /* 100ns tick frequency matching SYSCALL64_QUERY_SYSTEM_TIME */
+    return 1;
+}
+
+__attribute__((ms_abi))
+int32_t FileTimeToSystemTime(const uint64_t *lpFileTime, K32_SYSTEMTIME *lpSystemTime) {
+    if (!lpFileTime || !lpSystemTime) return 0;
+    uint64_t ft = *lpFileTime;
+    const uint64_t EPOCH_DIFF = 116444736000000000ULL;
+    uint64_t unix_100ns = (ft >= EPOCH_DIFF) ? (ft - EPOCH_DIFF) : 0ULL;
+    uint64_t secs = unix_100ns / 10000000ULL;
+    uint32_t ms   = (uint32_t)((unix_100ns % 10000000ULL) / 10000ULL);
+    int64_t days = (int64_t)(secs / 86400ULL);
+    uint64_t rem = secs % 86400ULL;
+    int64_t z    = days + 719468LL;
+    int64_t era  = (z >= 0LL ? z : z - 146096LL) / 146097LL;
+    uint64_t doe = (uint64_t)(z - era * 146097LL);
+    uint64_t yoe = (doe - doe / 1460ULL + doe / 36524ULL - doe / 146096ULL) / 365ULL;
+    int64_t y    = (int64_t)yoe + era * 400LL;
+    uint64_t doy = doe - (365ULL * yoe + yoe / 4ULL - yoe / 100ULL);
+    uint64_t mp  = (5ULL * doy + 2ULL) / 153ULL;
+    uint64_t d   = doy - (153ULL * mp + 2ULL) / 5ULL + 1ULL;
+    uint64_t m   = mp + (mp < 10ULL ? 3ULL : (uint64_t)-9);
+    y += (m <= 2ULL) ? 1LL : 0LL;
+    lpSystemTime->wYear         = (uint16_t)y;
+    lpSystemTime->wMonth        = (uint16_t)m;
+    lpSystemTime->wDayOfWeek    = (uint16_t)(((days + 4LL) % 7LL + 7LL) % 7LL);
+    lpSystemTime->wDay          = (uint16_t)d;
+    lpSystemTime->wHour         = (uint16_t)(rem / 3600ULL);
+    lpSystemTime->wMinute       = (uint16_t)((rem % 3600ULL) / 60ULL);
+    lpSystemTime->wSecond       = (uint16_t)(rem % 60ULL);
+    lpSystemTime->wMilliseconds = (uint16_t)ms;
+    return 1;
+}
+
+__attribute__((ms_abi))
+int32_t SystemTimeToFileTime(const K32_SYSTEMTIME *lpSystemTime, uint64_t *lpFileTime) {
+    if (!lpSystemTime || !lpFileTime) return 0;
+    int64_t y = (int64_t)lpSystemTime->wYear;
+    int64_t m = (int64_t)lpSystemTime->wMonth;
+    int64_t d = (int64_t)lpSystemTime->wDay;
+    y -= (m <= 2LL) ? 1LL : 0LL;
+    int64_t era  = (y >= 0LL ? y : y - 399LL) / 400LL;
+    uint64_t yoe = (uint64_t)(y - era * 400LL);
+    uint64_t doy = (153ULL * (uint64_t)(m + (m > 2LL ? -3LL : 9LL)) + 2ULL) / 5ULL + (uint64_t)d - 1ULL;
+    uint64_t doe = yoe * 365ULL + yoe / 4ULL - yoe / 100ULL + doy;
+    int64_t days = era * 146097LL + (int64_t)doe - 719468LL;
+    int64_t secs = days * 86400LL + (int64_t)lpSystemTime->wHour * 3600LL +
+                   (int64_t)lpSystemTime->wMinute * 60LL + (int64_t)lpSystemTime->wSecond;
+    const uint64_t EPOCH_DIFF = 116444736000000000ULL;
+    *lpFileTime = EPOCH_DIFF + (uint64_t)secs * 10000000ULL + (uint64_t)lpSystemTime->wMilliseconds * 10000ULL;
+    return 1;
+}
+
+__attribute__((ms_abi))
+void GetSystemTime(K32_SYSTEMTIME *lpSystemTime) {
+    uint64_t ft = 0ULL;
+    GetSystemTimeAsFileTime(&ft);
+    FileTimeToSystemTime(&ft, lpSystemTime);
+}
+
+__attribute__((ms_abi))
+void GetLocalTime(K32_SYSTEMTIME *lpSystemTime) {
+    GetSystemTime(lpSystemTime);
+}
+
+__attribute__((ms_abi))
+int32_t SetSystemTime(const K32_SYSTEMTIME *lpSystemTime) {
+    (void)lpSystemTime;
+    k32_set_err(K32_ERROR_ACCESS_DENIED);
+    return 0;
+}
+
+__attribute__((ms_abi))
+int32_t GetSystemTimeAdjustment(uint32_t *lpTimeAdjustment, uint32_t *lpTimeIncrement, int32_t *lpTimeAdjustmentDisabled) {
+    if (lpTimeAdjustment) *lpTimeAdjustment = 156250U;
+    if (lpTimeIncrement)  *lpTimeIncrement  = 156250U;
+    if (lpTimeAdjustmentDisabled) *lpTimeAdjustmentDisabled = 1;
+    return 1;
+}
+
+__attribute__((ms_abi))
+uint32_t GetTimeZoneInformation(K32_TIME_ZONE_INFO *lpTzi) {
+    if (!lpTzi) return 0xFFFFFFFFU;
+    k32_zero(lpTzi, sizeof(*lpTzi));
+    k32_a2w("UTC", lpTzi->StandardName, 32U);
+    k32_a2w("UTC", lpTzi->DaylightName, 32U);
+    return 0U; /* TIME_ZONE_ID_UNKNOWN (UTC, no DST) */
+}
+
+__attribute__((ms_abi))
+uint32_t GetDynamicTimeZoneInformation(K32_DYNAMIC_TIME_ZONE_INFO *lpDtzi) {
+    if (!lpDtzi) return 0xFFFFFFFFU;
+    k32_zero(lpDtzi, sizeof(*lpDtzi));
+    GetTimeZoneInformation(&lpDtzi->Base);
+    k32_a2w("UTC", lpDtzi->TimeZoneKeyName, 128U);
+    lpDtzi->DynamicDaylightTimeDisabled = 1U;
+    return 0U;
+}
+
+__attribute__((ms_abi))
+int32_t TzSpecificLocalTimeToSystemTime(const void *lpTzi, const K32_SYSTEMTIME *lpLocal, K32_SYSTEMTIME *lpUniversal) {
+    (void)lpTzi;
+    if (!lpLocal || !lpUniversal) return 0;
+    *lpUniversal = *lpLocal;
+    return 1;
+}
+
+/* --- System, Volume, Sync, Thread, Process, Locale, FormatMessage --- */
+__attribute__((ms_abi))
+void GetSystemInfo(K32_SYSTEM_INFO *lpSysInfo) {
+    if (!lpSysInfo) return;
+    k32_zero(lpSysInfo, sizeof(*lpSysInfo));
+    lpSysInfo->wProcessorArchitecture      = 9U; /* PROCESSOR_ARCHITECTURE_AMD64 */
+    lpSysInfo->dwPageSize                  = 4096U;
+    lpSysInfo->lpMinimumApplicationAddress = (void *)0x00010000ULL;
+    lpSysInfo->lpMaximumApplicationAddress = (void *)0x00007FFFFFFEFFFFULL;
+    lpSysInfo->dwActiveProcessorMask       = 1ULL;
+    lpSysInfo->dwNumberOfProcessors        = 1U;
+    lpSysInfo->dwProcessorType             = 8664U;
+    lpSysInfo->dwAllocationGranularity     = 65536U;
+    lpSysInfo->wProcessorLevel             = 6U;
+}
+
+__attribute__((ms_abi))
+void GetNativeSystemInfo(K32_SYSTEM_INFO *lpSysInfo) {
+    GetSystemInfo(lpSysInfo);
+}
+
+__attribute__((ms_abi))
+uint32_t GetSystemDirectoryW(uint16_t *lpBuffer, uint32_t uSize) {
+    return k32_a2w("C:\\APEX", lpBuffer, uSize);
+}
+
+__attribute__((ms_abi))
+uint32_t GetTempPathW(uint32_t nBufferLength, uint16_t *lpBuffer) {
+    return k32_a2w("C:\\QUAL\\", lpBuffer, nBufferLength);
+}
+
+__attribute__((ms_abi))
+uint32_t GetLogicalDrives(void) {
+    return (1U << 2); /* C: */
+}
+
+__attribute__((ms_abi))
+uint32_t GetDriveTypeW(const uint16_t *lpRootPathName) {
+    if (!lpRootPathName || lpRootPathName[0] == 'C' || lpRootPathName[0] == 'c' || lpRootPathName[0] == '\\') {
+        return 3U; /* DRIVE_FIXED */
+    }
+    return 1U; /* DRIVE_NO_ROOT_DIR */
+}
+
+__attribute__((ms_abi))
+int32_t GetDiskFreeSpaceExW(const uint16_t *lpDir, uint64_t *lpFreeAvail, uint64_t *lpTotal, uint64_t *lpTotalFree) {
+    (void)lpDir;
+    if (lpFreeAvail) *lpFreeAvail = 32ULL * 1024ULL * 1024ULL;
+    if (lpTotal)     *lpTotal     = 64ULL * 1024ULL * 1024ULL;
+    if (lpTotalFree) *lpTotalFree = 32ULL * 1024ULL * 1024ULL;
+    return 1;
+}
+
+__attribute__((ms_abi))
+int32_t GetVolumeInformationW(const uint16_t *lpRoot, uint16_t *lpVolName, uint32_t nVolNameSize,
+                              uint32_t *lpSerial, uint32_t *lpMaxCompLen, uint32_t *lpFsFlags,
+                              uint16_t *lpFsName, uint32_t nFsNameSize) {
+    (void)lpRoot;
+    if (lpVolName && nVolNameSize > 0U) k32_a2w("APEXOS", lpVolName, nVolNameSize);
+    if (lpSerial)     *lpSerial     = 0x41504558U;
+    if (lpMaxCompLen) *lpMaxCompLen = 255U;
+    if (lpFsFlags)    *lpFsFlags    = 0x00000006U; /* CASE_PRESERVED | UNICODE */
+    if (lpFsName && nFsNameSize > 0U) k32_a2w("FAT32", lpFsName, nFsNameSize);
+    return 1;
+}
+
+__attribute__((ms_abi))
+int32_t GetVolumePathNameW(const uint16_t *lpszFileName, uint16_t *lpszVolumePathName, uint32_t cchBufferLength) {
+    (void)lpszFileName;
+    if (!lpszVolumePathName || cchBufferLength < 4U) { k32_set_err(K32_ERROR_INSUFFICIENT_BUF); return 0; }
+    k32_a2w("C:\\", lpszVolumePathName, cchBufferLength);
+    return 1;
+}
+
+__attribute__((ms_abi))
+int32_t GetVolumeNameForVolumeMountPointW(const uint16_t *lpszMount, uint16_t *lpszVolName, uint32_t cchBuf) {
+    (void)lpszMount;
+    if (!lpszVolName || cchBuf < 4U) { k32_set_err(K32_ERROR_INSUFFICIENT_BUF); return 0; }
+    k32_a2w("C:\\", lpszVolName, cchBuf);
+    return 1;
+}
+
+__attribute__((ms_abi))
+int32_t GetVolumePathNamesForVolumeNameW(const uint16_t *lpszVolName, uint16_t *lpszPaths,
+                                         uint32_t cchBuf, uint32_t *lpcchReturnLength) {
+    (void)lpszVolName;
+    if (lpcchReturnLength) *lpcchReturnLength = 5U;
+    if (!lpszPaths || cchBuf < 5U) { k32_set_err(K32_ERROR_INSUFFICIENT_BUF); return 0; }
+    lpszPaths[0] = 'C'; lpszPaths[1] = ':'; lpszPaths[2] = '\\'; lpszPaths[3] = 0; lpszPaths[4] = 0;
+    return 1;
+}
+
+__attribute__((ms_abi))
+void *GetCurrentThread(void) {
+    return (void *)(uintptr_t)-2;
+}
+
+__attribute__((ms_abi))
+uint32_t GetProcessId(void *Process) {
+    (void)Process;
+    return GetCurrentProcessId();
+}
+
+__attribute__((ms_abi))
+int32_t GetProcessAffinityMask(void *hProcess, uint64_t *lpProcMask, uint64_t *lpSysMask) {
+    (void)hProcess;
+    if (lpProcMask) *lpProcMask = 1ULL;
+    if (lpSysMask)  *lpSysMask  = 1ULL;
+    return 1;
+}
+
+__attribute__((ms_abi))
+int32_t SetProcessAffinityMask(void *hProcess, uint64_t dwMask) {
+    (void)hProcess;
+    return (dwMask & 1ULL) ? 1 : 0;
+}
+
+__attribute__((ms_abi))
+int32_t GetProcessTimes(void *hProcess, uint64_t *c, uint64_t *e, uint64_t *k, uint64_t *u) {
+    (void)hProcess;
+    if (c) *c = 0ULL;
+    if (e) *e = 0ULL;
+    if (k) *k = 0ULL;
+    if (u) *u = 0ULL;
+    return 1;
+}
+
+__attribute__((ms_abi))
+int32_t GetThreadTimes(void *hThread, uint64_t *c, uint64_t *e, uint64_t *k, uint64_t *u) {
+    return GetProcessTimes(hThread, c, e, k, u);
+}
+
+__attribute__((ms_abi))
+int32_t GetThreadPriority(void *hThread) {
+    (void)hThread;
+    return 0; /* THREAD_PRIORITY_NORMAL */
+}
+
+__attribute__((ms_abi))
+int32_t SetThreadPriority(void *hThread, int32_t nPriority) {
+    (void)hThread; (void)nPriority;
+    return 1;
+}
+
+__attribute__((ms_abi))
+uint32_t SetErrorMode(uint32_t uMode) {
+    uint32_t prev = g_error_mode;
+    g_error_mode = uMode;
+    return prev;
+}
+
+__attribute__((ms_abi))
+int32_t TryEnterCriticalSection(void *lpCriticalSection) {
+    K32_CRIT_SEC *cs = (K32_CRIT_SEC *)lpCriticalSection;
+    if (!cs) return 0;
+    uint32_t tid = k32_current_tid();
+    if (cs->Lock != 0U && cs->OwnerTid == tid) {
+        cs->RecursionCount++;
+        return 1;
+    }
+    if (__sync_bool_compare_and_swap(&cs->Lock, 0U, 1U)) {
+        cs->OwnerTid = tid;
+        cs->RecursionCount = 1U;
+        return 1;
+    }
+    return 0;
+}
+
+__attribute__((ms_abi))
+uint32_t SleepEx(uint32_t dwMilliseconds, int32_t bAlertable) {
+    (void)bAlertable;
+    Sleep(dwMilliseconds);
+    return 0U;
+}
+
+__attribute__((ms_abi))
+uint32_t WaitForSingleObjectEx(void *hHandle, uint32_t dwMilliseconds, int32_t bAlertable) {
+    (void)bAlertable;
+    return WaitForSingleObject(hHandle, dwMilliseconds);
+}
+
+__attribute__((ms_abi))
+int32_t GetFileInformationByHandle(void *hFile, K32_BY_HANDLE_FILE_INFO *lpInfo) {
+    if (!lpInfo || hFile == K32_INVALID_HANDLE || !hFile) { k32_set_err(K32_ERROR_INVALID_HANDLE); return 0; }
+    k32_zero(lpInfo, sizeof(*lpInfo));
+    uint32_t hi = 0U;
+    uint32_t lo = GetFileSize(hFile, &hi);
+    lpInfo->dwFileAttributes = 0x80U;
+    lpInfo->nFileSizeLow     = (lo == 0xFFFFFFFFU) ? 0U : lo;
+    lpInfo->nFileSizeHigh    = hi;
+    lpInfo->nNumberOfLinks   = 1U;
+    lpInfo->nFileIndexLow    = (uint32_t)(uintptr_t)hFile;
+    return 1;
+}
+
+__attribute__((ms_abi))
+int32_t GetFileInformationByHandleEx(void *hFile, int32_t cls, void *lpInfo, uint32_t dwBufferSize) {
+    (void)hFile; (void)cls; (void)lpInfo; (void)dwBufferSize;
+    k32_set_err(K32_ERROR_NOT_SUPPORTED);
+    return 0;
+}
+
+__attribute__((ms_abi))
+int32_t SetFileTime(void *hFile, const void *c, const void *a, const void *w) {
+    (void)hFile; (void)c; (void)a; (void)w;
+    k32_set_err(K32_ERROR_NOT_SUPPORTED);
+    return 0;
+}
+
+__attribute__((ms_abi))
+int32_t GetHandleInformation(void *hObject, uint32_t *lpdwFlags) {
+    if (!hObject || hObject == K32_INVALID_HANDLE || !lpdwFlags) { k32_set_err(K32_ERROR_INVALID_HANDLE); return 0; }
+    *lpdwFlags = 0U;
+    return 1;
+}
+
+__attribute__((ms_abi))
+int32_t DuplicateHandle(void *hSrcProc, void *hSrcHandle, void *hDstProc,
+                        void **lpTargetHandle, uint32_t dwAccess, int32_t bInherit, uint32_t dwOptions) {
+    (void)hSrcProc; (void)hDstProc; (void)dwAccess; (void)bInherit; (void)dwOptions;
+    if (!lpTargetHandle) { k32_set_err(ERROR_INVALID_PARAMETER); return 0; }
+    *lpTargetHandle = hSrcHandle;
+    return 1;
+}
+
+__attribute__((ms_abi))
+uint32_t GetUserDefaultLCID(void) { return 0x0409U; }
+
+__attribute__((ms_abi))
+uint16_t GetUserDefaultLangID(void) { return 0x0409U; }
+
+__attribute__((ms_abi))
+int32_t GetUserGeoID(int32_t geoClass) { (void)geoClass; return 244; /* US */ }
+
+__attribute__((ms_abi))
+int32_t GetGeoInfoW(int32_t location, int32_t geoType, uint16_t *lpGeoData, int32_t cchData, uint16_t langId) {
+    (void)location; (void)geoType; (void)langId;
+    return (int32_t)k32_a2w("US", lpGeoData, (uint32_t)(cchData > 0 ? cchData : 0));
+}
+
+__attribute__((ms_abi))
+int32_t GetLocaleInfoW(uint32_t locale, uint32_t lcType, uint16_t *lpLCData, int32_t cchData) {
+    (void)locale;
+    const char *val = "en-US";
+    uint32_t t = lcType & 0xFFFFU;
+    if (t == 0x000EU) val = ".";       /* LOCALE_SDECIMAL */
+    else if (t == 0x000FU) val = ",";  /* LOCALE_STHOUSAND */
+    else if (t == 0x0014U) val = "$";  /* LOCALE_SCURRENCY */
+    else if (t == 0x005CU) val = "en"; /* LOCALE_SISO639LANGNAME */
+    else if (t == 0x005AU) val = "US"; /* LOCALE_SISO3166CTRYNAME */
+    return (int32_t)k32_a2w(val, lpLCData, (uint32_t)(cchData > 0 ? cchData : 0));
+}
+
+__attribute__((ms_abi))
+int32_t GetDateFormatW(uint32_t loc, uint32_t fl, const void *lpDate, const uint16_t *lpFmt, uint16_t *lpStr, int32_t cch) {
+    (void)loc; (void)fl; (void)lpDate; (void)lpFmt;
+    return (int32_t)k32_a2w("2026-01-01", lpStr, (uint32_t)(cch > 0 ? cch : 0));
+}
+
+__attribute__((ms_abi))
+int32_t GetTimeFormatW(uint32_t loc, uint32_t fl, const void *lpTime, const uint16_t *lpFmt, uint16_t *lpStr, int32_t cch) {
+    (void)loc; (void)fl; (void)lpTime; (void)lpFmt;
+    return (int32_t)k32_a2w("00:00:00", lpStr, (uint32_t)(cch > 0 ? cch : 0));
+}
+
+__attribute__((ms_abi))
+int32_t GetCurrencyFormatW(uint32_t loc, uint32_t fl, const uint16_t *lpVal, const void *lpFmt, uint16_t *lpStr, int32_t cch) {
+    (void)loc; (void)fl; (void)lpVal; (void)lpFmt;
+    return (int32_t)k32_a2w("$0.00", lpStr, (uint32_t)(cch > 0 ? cch : 0));
+}
+
+__attribute__((ms_abi))
+int32_t GetUserPreferredUILanguages(uint32_t dwFlags, uint32_t *pulNumLanguages,
+                                    uint16_t *pwszLanguagesBuffer, uint32_t *pcchLanguagesBuffer) {
+    (void)dwFlags;
+    if (pulNumLanguages) *pulNumLanguages = 1U;
+    if (!pcchLanguagesBuffer) return 0;
+    if (!pwszLanguagesBuffer || *pcchLanguagesBuffer < 7U) {
+        *pcchLanguagesBuffer = 7U;
+        return 1;
+    }
+    pwszLanguagesBuffer[0] = 'e'; pwszLanguagesBuffer[1] = 'n'; pwszLanguagesBuffer[2] = '-';
+    pwszLanguagesBuffer[3] = 'U'; pwszLanguagesBuffer[4] = 'S'; pwszLanguagesBuffer[5] = 0;
+    pwszLanguagesBuffer[6] = 0;
+    *pcchLanguagesBuffer = 7U;
+    return 1;
+}
+
+__attribute__((ms_abi))
+uint32_t FormatMessageA(uint32_t dwFlags, const void *lpSrc, uint32_t dwMsgId, uint32_t dwLangId,
+                        char *lpBuffer, uint32_t nSize, void *Arguments) {
+    (void)lpSrc; (void)dwMsgId; (void)dwLangId; (void)Arguments;
+    if (!lpBuffer) return 0U;
+    const char *msg = "Win32 error";
+    if ((dwFlags & 0x00000100U) != 0U) { /* FORMAT_MESSAGE_ALLOCATE_BUFFER */
+        char *p = (char *)LocalAlloc(0U, 16U);
+        if (!p) return 0U;
+        for (uint32_t i = 0U; i <= 11U; ++i) p[i] = msg[i];
+        *(char **)lpBuffer = p;
+        return 11U;
+    }
+    if (nSize == 0U) return 0U;
+    uint32_t copy = (11U < nSize - 1U) ? 11U : (nSize - 1U);
+    for (uint32_t i = 0U; i < copy; ++i) lpBuffer[i] = msg[i];
+    lpBuffer[copy] = '\0';
+    return copy;
+}
+
+__attribute__((ms_abi))
+uint32_t FormatMessageW(uint32_t dwFlags, const void *lpSrc, uint32_t dwMsgId, uint32_t dwLangId,
+                        uint16_t *lpBuffer, uint32_t nSize, void *Arguments) {
+    (void)lpSrc; (void)dwMsgId; (void)dwLangId; (void)Arguments;
+    if (!lpBuffer) return 0U;
+    if ((dwFlags & 0x00000100U) != 0U) {
+        uint16_t *p = (uint16_t *)LocalAlloc(0U, 32U);
+        if (!p) return 0U;
+        uint32_t r = k32_a2w("Win32 error", p, 16U);
+        *(uint16_t **)lpBuffer = p;
+        return r;
+    }
+    if (nSize == 0U) return 0U;
+    return k32_a2w("Win32 error", lpBuffer, nSize);
+}
+
+__attribute__((ms_abi))
+uint32_t WTSGetActiveConsoleSessionId(void) {
+    return 1U;
+}
+
+__attribute__((ms_abi))
+int32_t CheckRemoteDebuggerPresent(void *hProcess, int32_t *pbDebuggerPresent) {
+    (void)hProcess;
+    if (!pbDebuggerPresent) { k32_set_err(ERROR_INVALID_PARAMETER); return 0; }
+    *pbDebuggerPresent = 0;
+    return 1;
+}
+
+__attribute__((ms_abi))
+void *GetConsoleWindow(void) { return NULL; }
+
+/* --- Honest unsupported optional / async / named-pipe / threadpool-wait APIs --- */
+__attribute__((ms_abi))
+void *OpenProcess(uint32_t a, int32_t b, uint32_t c) { (void)a; (void)b; (void)c; k32_set_err(K32_ERROR_ACCESS_DENIED); return NULL; }
+
+__attribute__((ms_abi))
+int32_t CreateHardLinkW(const uint16_t *a, const uint16_t *b, void *c) { (void)a; (void)b; (void)c; k32_set_err(K32_ERROR_NOT_SUPPORTED); return 0; }
+
+__attribute__((ms_abi))
+int32_t DeviceIoControl(void *a, uint32_t b, void *c, uint32_t d, void *e, uint32_t f, uint32_t *g, void *h) {
+    (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; (void)h;
+    k32_set_err(K32_ERROR_NOT_SUPPORTED); return 0;
+}
+
+__attribute__((ms_abi))
+int32_t CancelIoEx(void *a, void *b) { (void)a; (void)b; k32_set_err(K32_ERROR_NOT_FOUND); return 0; }
+
+__attribute__((ms_abi))
+int32_t ReadFileEx(void *a, void *b, uint32_t c, void *d, void *e) { (void)a; (void)b; (void)c; (void)d; (void)e; k32_set_err(K32_ERROR_NOT_SUPPORTED); return 0; }
+
+__attribute__((ms_abi))
+int32_t WriteFileEx(void *a, const void *b, uint32_t c, void *d, void *e) { (void)a; (void)b; (void)c; (void)d; (void)e; k32_set_err(K32_ERROR_NOT_SUPPORTED); return 0; }
+
+__attribute__((ms_abi))
+void *CreateNamedPipeW(const uint16_t *a, uint32_t b, uint32_t c, uint32_t d, uint32_t e, uint32_t f, uint32_t g, void *h) {
+    (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; (void)h;
+    k32_set_err(K32_ERROR_NOT_SUPPORTED); return K32_INVALID_HANDLE;
+}
+
+__attribute__((ms_abi))
+int32_t ConnectNamedPipe(void *a, void *b) { (void)a; (void)b; k32_set_err(K32_ERROR_NOT_SUPPORTED); return 0; }
+
+__attribute__((ms_abi))
+int32_t PeekNamedPipe(void *a, void *b, uint32_t c, uint32_t *d, uint32_t *e, uint32_t *f) {
+    (void)a; (void)b; (void)c; (void)d; (void)e; (void)f;
+    k32_set_err(K32_ERROR_NOT_SUPPORTED); return 0;
+}
+
+__attribute__((ms_abi))
+void *FindFirstChangeNotificationW(const uint16_t *a, int32_t b, uint32_t c) {
+    (void)a; (void)b; (void)c; k32_set_err(K32_ERROR_NOT_SUPPORTED); return K32_INVALID_HANDLE;
+}
+
+__attribute__((ms_abi))
+int32_t FindNextChangeNotification(void *a) { (void)a; k32_set_err(K32_ERROR_NOT_SUPPORTED); return 0; }
+
+__attribute__((ms_abi))
+int32_t FindCloseChangeNotification(void *a) { (void)a; return 1; }
+
+__attribute__((ms_abi))
+int32_t RegisterWaitForSingleObject(void **a, void *b, void *c, void *d, uint32_t e, uint32_t f) {
+    (void)a; (void)b; (void)c; (void)d; (void)e; (void)f;
+    k32_set_err(K32_ERROR_NOT_SUPPORTED); return 0;
+}
+
+__attribute__((ms_abi))
+int32_t UnregisterWaitEx(void *a, void *b) { (void)a; (void)b; return 1; }
+
+__attribute__((ms_abi))
+uint32_t SuspendThread(void *a) { (void)a; k32_set_err(K32_ERROR_NOT_SUPPORTED); return 0xFFFFFFFFU; }
+
+__attribute__((ms_abi))
+uint32_t ResumeThread(void *a) { (void)a; k32_set_err(K32_ERROR_NOT_SUPPORTED); return 0xFFFFFFFFU; }
+
+__attribute__((ms_abi))
+int32_t TerminateThread(void *a, uint32_t b) { (void)a; (void)b; k32_set_err(K32_ERROR_NOT_SUPPORTED); return 0; }
+
+__attribute__((ms_abi))
+int32_t GetThreadContext(void *a, void *b) { (void)a; (void)b; k32_set_err(K32_ERROR_NOT_SUPPORTED); return 0; }
+
+__attribute__((ms_abi))
+int32_t SetThreadContext(void *a, const void *b) { (void)a; (void)b; k32_set_err(K32_ERROR_NOT_SUPPORTED); return 0; }
+
+__attribute__((ms_abi))
+void RaiseFailFastException(void *a, void *b, uint32_t c) {
+    (void)a; (void)b; (void)c;
+    ExitProcess(0xC0000409U);
+}
+
+__attribute__((ms_abi))
+void RtlUnwindEx(void *a, void *b, void *c, void *d, void *e, void *f) {
+    (void)a; (void)b; (void)c; (void)d; (void)e; (void)f;
+    ExitProcess(0xC0000025U);
+}

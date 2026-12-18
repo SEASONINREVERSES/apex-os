@@ -6,7 +6,7 @@
   "image_base": "0x180000000",
   "ordinal_policy": "append_only_never_renumber_never_recycle",
   "ordinal_base": 1,
-  "high_water_mark": 108,
+  "high_water_mark": 218,
   "expected_section_count": 3,
   "expected_sections": [
     ".text",
@@ -556,6 +556,556 @@
     {
       "ordinal": 108,
       "name": "WriteFile",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 109,
+      "name": "CancelIoEx",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 110,
+      "name": "CheckRemoteDebuggerPresent",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 111,
+      "name": "ConnectNamedPipe",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 112,
+      "name": "CopyFileW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 113,
+      "name": "CreateDirectoryW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 114,
+      "name": "CreateEventW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 115,
+      "name": "CreateFileMappingW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 116,
+      "name": "CreateFileW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 117,
+      "name": "CreateHardLinkW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 118,
+      "name": "CreateMutexW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 119,
+      "name": "CreateNamedPipeW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 120,
+      "name": "CreateProcessW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 121,
+      "name": "CreateSemaphoreW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 122,
+      "name": "DeleteFileW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 123,
+      "name": "DeviceIoControl",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 124,
+      "name": "DuplicateHandle",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 125,
+      "name": "ExpandEnvironmentStringsW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 126,
+      "name": "FileTimeToSystemTime",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 127,
+      "name": "FindCloseChangeNotification",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 128,
+      "name": "FindFirstChangeNotificationW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 129,
+      "name": "FindFirstFileExW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 130,
+      "name": "FindFirstFileW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 131,
+      "name": "FindNextChangeNotification",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 132,
+      "name": "FindNextFileW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 133,
+      "name": "FormatMessageA",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 134,
+      "name": "FormatMessageW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 135,
+      "name": "GetConsoleWindow",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 136,
+      "name": "GetCurrencyFormatW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 137,
+      "name": "GetCurrentDirectoryW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 138,
+      "name": "GetCurrentThread",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 139,
+      "name": "GetDateFormatW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 140,
+      "name": "GetDiskFreeSpaceExW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 141,
+      "name": "GetDriveTypeW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 142,
+      "name": "GetDynamicTimeZoneInformation",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 143,
+      "name": "GetFileAttributesExW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 144,
+      "name": "GetFileAttributesW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 145,
+      "name": "GetFileInformationByHandle",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 146,
+      "name": "GetFileInformationByHandleEx",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 147,
+      "name": "GetFullPathNameW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 148,
+      "name": "GetGeoInfoW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 149,
+      "name": "GetHandleInformation",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 150,
+      "name": "GetLocalTime",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 151,
+      "name": "GetLocaleInfoW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 152,
+      "name": "GetLogicalDrives",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 153,
+      "name": "GetLongPathNameW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 154,
+      "name": "GetModuleHandleExA",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 155,
+      "name": "GetModuleHandleExW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 156,
+      "name": "GetNativeSystemInfo",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 157,
+      "name": "GetProcessAffinityMask",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 158,
+      "name": "GetProcessId",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 159,
+      "name": "GetProcessTimes",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 160,
+      "name": "GetStartupInfoW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 161,
+      "name": "GetSystemDirectoryW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 162,
+      "name": "GetSystemInfo",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 163,
+      "name": "GetSystemTime",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 164,
+      "name": "GetSystemTimeAdjustment",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 165,
+      "name": "GetTempPathW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 166,
+      "name": "GetThreadContext",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 167,
+      "name": "GetThreadPriority",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 168,
+      "name": "GetThreadTimes",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 169,
+      "name": "GetTimeFormatW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 170,
+      "name": "GetTimeZoneInformation",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 171,
+      "name": "GetUserDefaultLCID",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 172,
+      "name": "GetUserDefaultLangID",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 173,
+      "name": "GetUserGeoID",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 174,
+      "name": "GetUserPreferredUILanguages",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 175,
+      "name": "GetVolumeInformationW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 176,
+      "name": "GetVolumeNameForVolumeMountPointW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 177,
+      "name": "GetVolumePathNameW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 178,
+      "name": "GetVolumePathNamesForVolumeNameW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 179,
+      "name": "GlobalAlloc",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 180,
+      "name": "GlobalLock",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 181,
+      "name": "GlobalSize",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 182,
+      "name": "GlobalUnlock",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 183,
+      "name": "LoadLibraryW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 184,
+      "name": "LocalAlloc",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 185,
+      "name": "LocalFree",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 186,
+      "name": "MapViewOfFile",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 187,
+      "name": "MoveFileExW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 188,
+      "name": "MoveFileW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 189,
+      "name": "OpenFileMappingW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 190,
+      "name": "OpenProcess",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 191,
+      "name": "OutputDebugStringW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 192,
+      "name": "PeekNamedPipe",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 193,
+      "name": "QueryPerformanceFrequency",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 194,
+      "name": "RaiseFailFastException",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 195,
+      "name": "ReadFileEx",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 196,
+      "name": "RegisterWaitForSingleObject",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 197,
+      "name": "RemoveDirectoryW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 198,
+      "name": "ResumeThread",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 199,
+      "name": "RtlUnwindEx",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 200,
+      "name": "SetCurrentDirectoryW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 201,
+      "name": "SetErrorMode",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 202,
+      "name": "SetFileTime",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 203,
+      "name": "SetProcessAffinityMask",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 204,
+      "name": "SetSystemTime",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 205,
+      "name": "SetThreadContext",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 206,
+      "name": "SetThreadPriority",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 207,
+      "name": "SleepEx",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 208,
+      "name": "SuspendThread",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 209,
+      "name": "SystemTimeToFileTime",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 210,
+      "name": "TerminateThread",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 211,
+      "name": "TryEnterCriticalSection",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 212,
+      "name": "TzSpecificLocalTimeToSystemTime",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 213,
+      "name": "UnmapViewOfFile",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 214,
+      "name": "UnregisterWaitEx",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 215,
+      "name": "WTSGetActiveConsoleSessionId",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 216,
+      "name": "WaitForSingleObjectEx",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 217,
+      "name": "WriteFileEx",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 218,
+      "name": "lstrlenW",
       "kind": "CODE"
     }
   ]
