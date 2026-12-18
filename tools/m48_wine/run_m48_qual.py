@@ -113,7 +113,7 @@ def main() -> int:
         # Warm-up cycle
         off = len(sess.full_log())
         sess.send_line(r"run-pe \QUAL\M48QUAL.EXE")
-        sess.wait_for("apex64-krnl> ", timeout=60.0, from_offset=off)
+        sess.wait_for("apex64-krnl> ", timeout=60.0, start_offset=off)
         warm_chunk = sess.full_log()[off:]
         warm_stats = verify_m48_cycle_output(warm_chunk, "warmup")
         cycles_summary.append({"cycle": "warmup", "stats": warm_stats})
@@ -128,7 +128,7 @@ def main() -> int:
         for i in range(1, args.steady_cycles + 1):
             off = len(sess.full_log())
             sess.send_line(r"run-pe \QUAL\M48QUAL.EXE")
-            sess.wait_for("apex64-krnl> ", timeout=60.0, from_offset=off)
+            sess.wait_for("apex64-krnl> ", timeout=60.0, start_offset=off)
             chunk = sess.full_log()[off:]
             st = verify_m48_cycle_output(chunk, f"steady-{i}")
             pool_delta = st["pool_used"] - baseline_pool
