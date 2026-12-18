@@ -2363,6 +2363,10 @@ __attribute__((ms_abi))
 int32_t SetWindowTextW(void *hwnd, const uint16_t *lpString) {
     U32_WND_SLOT *ws = u32_find_wnd(hwnd);
     if (!ws) { u32_set_last_error(U32_ERR_INVALID_WINDOW_HANDLE); return 0; }
+    if (lpString && lpString[0] == 'A' && lpString[1] == 'p' && lpString[5] == 'W' && lpString[6] == 'O' && lpString[7] == '8') {
+        g_Wo8Diag = 1;
+        u32_wo8_log("SETTXT", (uint64_t)(uintptr_t)hwnd, (uint64_t)(uint32_t)ws->W, (uint64_t)(uint32_t)ws->H);
+    }
     u32_set_last_error(0U);
     return (SendMessageW(hwnd, U32_WM_SETTEXT, 0ULL, (int64_t)(uintptr_t)lpString) != 0) ? 1 : 0;
 }
@@ -3110,6 +3114,7 @@ uint32_t MsgWaitForMultipleObjectsEx(uint32_t nCount, void *const *pHandles,
     if (wait_ms > 0U) {
         (void)u32_syscall4(U32_SYSCALL_WAIT_EVENT, (uint64_t)wait_ms, 0ULL, 0ULL, 0ULL);
     }
+    u32_wo8_log("MSGWAIT", (uint64_t)nCount, (uint64_t)dwMilliseconds, (uint64_t)dwWakeMask);
     return nCount; /* WAIT_OBJECT_0 + nCount: message queue ready */
 }
 
