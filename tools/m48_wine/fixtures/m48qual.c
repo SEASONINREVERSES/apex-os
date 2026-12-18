@@ -302,21 +302,31 @@ int main(void)
         return 1;
     }
 
-    /* Resolve M48VER.DLL in the same directory as M48QUAL.EXE */
+    printf("[M48QUAL] LOADED shlwapi=%p version=%p\n", (void *)hShlwapi, (void *)hVer);
+    fflush(stdout);
+
+    /* Resolve M48VER.DLL in executable dir, falling back to \QUAL\M48VER.DLL on Apex OS */
     char exe_path[260];
     char ver_path[512];
+    ver_path[0] = '\0';
     DWORD n = GetModuleFileNameA(NULL, exe_path, sizeof(exe_path));
     if (n > 0 && n < sizeof(exe_path)) {
         char *slash = strrchr(exe_path, '\\');
         if (slash) {
             *(slash + 1) = '\0';
-            snprintf(ver_path, sizeof(ver_path), "%sM48VER.DLL", exe_path);
+            strcpy(ver_path, exe_path);
+            strcat(ver_path, "M48VER.DLL");
+        }
+    }
+    if (ver_path[0] == '\0' || GetFileAttributesA(ver_path) == INVALID_FILE_ATTRIBUTES) {
+        if (GetFileAttributesA("\\QUAL\\M48VER.DLL") != INVALID_FILE_ATTRIBUTES) {
+            strcpy(ver_path, "\\QUAL\\M48VER.DLL");
         } else {
             strcpy(ver_path, "M48VER.DLL");
         }
-    } else {
-        strcpy(ver_path, "M48VER.DLL");
     }
+    printf("[M48QUAL] VER_TARGET=%s\n", ver_path);
+    fflush(stdout);
 
     test_t01_shlwapi_path(hShlwapi);
     test_t02_shlwapi_string(hShlwapi);
