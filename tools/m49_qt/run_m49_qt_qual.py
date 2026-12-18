@@ -183,7 +183,7 @@ def build_64mib_qual_disk(
     wine_dlls_dir: Path,
     tier2_dlls_dir: Path,
 ) -> dict[str, object]:
-    """Create a 64 MiB MBR+FAT32 disposable disk with verbatim \APEX\ + staged \QUAL\."""
+    r"""Create a 64 MiB MBR+FAT32 disposable disk with verbatim \APEX\ + staged \QUAL\."""
     apex_template_hashes = wo6.hash_apex_dir(disk_template)
 
     total_bytes = DISK_SIZE_MIB * 1024 * 1024
@@ -393,7 +393,7 @@ def main() -> int:
             _, _, px_before = m28.parse_ppm_p6(raw_before)
 
             # Send real QMP Space key to toggle IDLE -> ACTIVE
-            sess.qmp.cmd("send-key", {"keys": [{"type": "qcode", "data": "spc"}]})
+            sess.qmp.tap_key("spc")
             t_act = time.monotonic() + 15.0
             while time.monotonic() < t_act and "[WO8_QT] STATE_CHANGED=ACTIVE" not in sess.text_buf:
                 try:
@@ -415,7 +415,7 @@ def main() -> int:
                         changed_px += 1
 
             # Send real QMP Escape key for clean close
-            sess.qmp.cmd("send-key", {"keys": [{"type": "qcode", "data": "esc"}]})
+            sess.qmp.tap_key("esc")
             sess.wait_for("[QUAL64] path=\\QUAL\\WO8QT.EXE", timeout=25.0)
             qual_done = True
 
@@ -482,8 +482,20 @@ def main() -> int:
         report["checks"] = checks
         passed = all(checks.values())
         report["status"] = "pass" if passed else "fail"
+    except Exception as exc:
+        report["status"] = "error"
+        report["error"] = f"{type(exc).__name__}: {exc}"
+        print(f"[M49_QUAL] EXCEPTION: {type(exc).__name__}: {exc}", flush=True)
     finally:
-        sess.stop()
+        try:
+            sess.finish(not passed)
+        except Exception as fin_exc:
+            print(f"[M49_QUAL] finish warning: {fin_exc}", flush=True)
+        if sess.text_buf:
+            tail_lines = sess.text_buf.splitlines()[-80:]
+            print("[M49_QUAL] === SERIAL TAIL ===", flush=True)
+            for ln in tail_lines:
+                print(f"  | {ln}", flush=True)
         (out_dir / "m49_qt_qual_report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
         print(f"[M49_QUAL] FINAL status={report.get('status', 'error')} exec={report.get('apex_execution')}", flush=True)
 
