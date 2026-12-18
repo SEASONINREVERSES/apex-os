@@ -304,7 +304,7 @@ int main(void)
 
     /* Resolve M48VER.DLL in the same directory as M48QUAL.EXE */
     char exe_path[260];
-    char ver_path[260];
+    char ver_path[512];
     DWORD n = GetModuleFileNameA(NULL, exe_path, sizeof(exe_path));
     if (n > 0 && n < sizeof(exe_path)) {
         char *slash = strrchr(exe_path, '\\');
