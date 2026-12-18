@@ -6,7 +6,7 @@ Authoritative machine-readable source: `third_party/UPSTREAM_MANIFEST.json` (`mi
 
 > **Provenance & Terminology Note (M44-12 / Work Order §24.8):** Entries marked `decision: reference` below (`ros-remlock`, `ros-win32ss-gdi`, `ros-ext2fs`, `wine-dll-candidates`) were inspected as architectural references with **zero upstream source code copied**. Because upstream source was consulted, those independently written MIT implementations are described as **independent source-informed MIT** implementations rather than "clean-room." Entries still marked `PENDING_EXACT_COMMIT_FILE_AUDIT` (`ros-e1000`, `ros-rtl8139`, `ros-lwip`, `ros-ac97-audio`) remain `imported: false` and `decision: pending`.
 
-## 1. Active Third-Party Components (`6` Verified)
+## 1. Active Third-Party Components (`7` Verified)
 
 | ID | Milestone | Upstream Revision / Tag | License (SPDX) | Audit Status | Decision | SHA-256 / Acquisition Script |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -16,6 +16,7 @@ Authoritative machine-readable source: `third_party/UPSTREAM_MANIFEST.json` (`mi
 | `zlib-minigzip` | M27 | `v1.3.2` (`da607da`) | `Zlib` | `VERIFIED` | `import` (unmodified) | `bb329a0a2cd0274d05519d61c667c062e06990d72e125ee2dfa8de64f0119d16` (`tools/fetch_m27_utils.sh`) |
 | `md4c-md2html` | M27 | `v0.6.0` | `MIT` | `VERIFIED` | `import` (unmodified) | `4d151298125a81da3b2efa2e0eed8bdb7a9318569804e4fa4d7a2375ab83ef70` (`tools/fetch_m27_utils.sh`) |
 | `gnu-grub` | M44-04 | `2.14` (`grub-2.14.tar.xz`) | `GPL-3.0-or-later` | `VERIFIED` | `import` (unmodified) | `bc8d3c73535b8838d8c8e2654d73edc4e6ae8c8acdb45d5df5dc9a1547446d43` (`tools/fetch_m44_grub.sh`, `tools/verify_m44_gpg.py`, `tools/build_m44_grub_stages.sh`, `tools/verify_m44_grub_transplant.py`); OpenPGP primary key `BE5C23209ACDDACEB20DB0A28C8189F1988C2166` |
+| `wine-10.0` | M48 | `wine-10.0` (`2e9cb99369e5...`) | `LGPL-2.1-or-later` | `VERIFIED` | `adapt` (unmodified upstream + Apex shim) | `c5e0b3f5f7efafb30e9cd4d9c624b85c583171d33549d933cd3402f341ac3601` (`third_party/wine/UPSTREAM_PIN.json`, `tools/m48_wine/verify_wine_pin.py`) |
 
 ## 2. Tracked Upstream Candidates (`12` Tracked, `1` Imported)
 

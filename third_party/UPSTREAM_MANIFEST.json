@@ -157,6 +157,36 @@
       "release_key_sha256": "0896264ea737b1021a83e28b86c06cb9d354669fb1e42e4bde6ffdb3b0af175c",
       "primary_key_fingerprint": "BE5C23209ACDDACEB20DB0A28C8189F1988C2166",
       "signing_mode": "direct_primary_key"
+    },
+    {
+      "id": "wine-10.0",
+      "name": "Wine 10.0 Selective Ring 3 PE64 DLLs (SHLWAPI.DLL, VERSION.DLL)",
+      "target_milestone": "M48",
+      "upstream_repo": "https://github.com/wine-mirror/wine",
+      "revision": "2e9cb99369e5ead9d7fe9836dcd43c05e42890bc",
+      "version_tag": "wine-10.0",
+      "upstream_paths": [
+        "LICENSE",
+        "COPYING.LIB",
+        "dlls/kernelbase/path.c",
+        "dlls/kernelbase/string.c",
+        "dlls/kernelbase/version.c",
+        "dlls/shlwapi/shlwapi.spec",
+        "dlls/version/version.spec"
+      ],
+      "original_provenance": "The Wine Project (https://www.winehq.org/)",
+      "license_spdx": "LGPL-2.1-or-later",
+      "license_audit_status": "VERIFIED",
+      "decision": "adapt",
+      "imported": true,
+      "modified": false,
+      "distribution_obligation": "LGPL-2.1-or-later separate Ring 3 PE32+ DLLs: retain COPYING.LGPL-2.1, THIRD_PARTY_LICENSES.md, corresponding-source bundle (pinned wine-10.0 sources, patches/wine/, tools/m48_wine/shim/, and offline build script), and user relinking rights.",
+      "notice_files": [
+        "COPYING.LGPL-2.1",
+        "THIRD_PARTY_LICENSES.md"
+      ],
+      "delta_doc": "patches/wine/README.md",
+      "sha256": "c5e0b3f5f7efafb30e9cd4d9c624b85c583171d33549d933cd3402f341ac3601"
     }
   ],
   "candidates": [
