@@ -1519,54 +1519,106 @@ int32_t WideCharToMultiByte(uint32_t cp, uint32_t flags, const uint16_t *src, in
 }
 
 /* Additional MinGW-w64 v11 CRT / libmingw32 / libmingwex Win32 APIs */
-static uint64_t g_tls_slots[64];
 static uint32_t g_tls_next = 1U;
+
+static void k32_teb_tls_set(uint32_t idx, uint64_t val) {
+    uint64_t off = 0x1480ULL + ((uint64_t)idx * 8ULL);
+    __asm__ __volatile__ ("movq %0, %%gs:(%1)" :: "r"(val), "r"(off) : "memory");
+}
 
 __attribute__((ms_abi))
 uint32_t TlsAlloc(void) {
-    if (g_tls_next >= 64U) return 0xFFFFFFFFU;
-    uint32_t idx = g_tls_next++;
-    g_tls_slots[idx] = 0ULL;
+    if (g_tls_next >= 64U) {
+        k32_set_err(ERROR_NOT_ENOUGH_MEMORY);
+        return 0xFFFFFFFFU;
+    }
+    uint32_t idx = __sync_fetch_and_add(&g_tls_next, 1U);
+    if (idx >= 64U) {
+        k32_set_err(ERROR_NOT_ENOUGH_MEMORY);
+        return 0xFFFFFFFFU;
+    }
+    k32_teb_tls_set(idx, 0ULL);
+    k32_set_err(ERROR_SUCCESS);
     return idx;
 }
 
 __attribute__((ms_abi))
 int32_t TlsFree(uint32_t idx) {
-    if (idx < 64U) { g_tls_slots[idx] = 0ULL; return 1; }
-    return 0;
+    if (idx >= 64U) {
+        k32_set_err(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    k32_teb_tls_set(idx, 0ULL);
+    k32_set_err(ERROR_SUCCESS);
+    return 1;
 }
 
 __attribute__((ms_abi))
 int32_t TlsSetValue(uint32_t idx, void *val) {
-    if (idx >= 64U) return 0;
-    g_tls_slots[idx] = (uint64_t)(uintptr_t)val;
+    if (idx >= 64U) {
+        k32_set_err(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    k32_teb_tls_set(idx, (uint64_t)(uintptr_t)val);
+    k32_set_err(ERROR_SUCCESS);
     return 1;
 }
 
 __attribute__((ms_abi))
 void *GetModuleHandleW(const uint16_t *name) {
-    if (!name) return (void *)(uintptr_t)0x0000000140000000ULL;
-    return NULL;
+    if (!name) return GetModuleHandleA(NULL);
+    char abuf[260];
+    uint32_t i = 0U;
+    while (name[i] && i + 1U < sizeof(abuf)) {
+        abuf[i] = (char)(name[i] & 0x7FU);
+        i++;
+    }
+    abuf[i] = '\0';
+    return GetModuleHandleA(abuf);
+}
+
+static uint32_t k32_extract_exe_path(char *out, uint32_t cap) {
+    if (!out || cap == 0U) return 0U;
+    const char *cmd = GetCommandLineA();
+    while (cmd && (*cmd == ' ' || *cmd == '\t')) cmd++;
+    char raw[260];
+    uint32_t rlen = 0U;
+    if (cmd && cmd[0] != '\0') {
+        if (*cmd == '"') {
+            cmd++;
+            while (*cmd && *cmd != '"' && rlen + 1U < sizeof(raw)) raw[rlen++] = *cmd++;
+        } else {
+            while (*cmd && *cmd != ' ' && *cmd != '\t' && rlen + 1U < sizeof(raw)) raw[rlen++] = *cmd++;
+        }
+    }
+    raw[rlen] = '\0';
+    const char *src = (rlen > 0U) ? raw : "\\APEX\\APP.EXE";
+    uint32_t idx = 0U;
+    if (src[0] == '\\' || src[0] == '/') {
+        if (idx + 2U < cap) { out[idx++] = 'C'; out[idx++] = ':'; }
+    }
+    for (uint32_t i = 0U; src[i] && idx + 1U < cap; ++i) {
+        out[idx++] = (src[i] == '/') ? '\\' : src[i];
+    }
+    out[idx] = '\0';
+    return idx;
 }
 
 __attribute__((ms_abi))
 uint32_t GetModuleFileNameA(void *hmod, char *buf, uint32_t nsize) {
     (void)hmod;
-    const char *s = "\\APEX\\APP.EXE";
-    uint32_t i = 0;
     if (!buf || nsize == 0U) return 0U;
-    while (s[i] && i + 1U < nsize) { buf[i] = s[i]; i++; }
-    buf[i] = '\0';
-    return i;
+    return k32_extract_exe_path(buf, nsize);
 }
 
 __attribute__((ms_abi))
 uint32_t GetModuleFileNameW(void *hmod, uint16_t *buf, uint32_t nsize) {
     (void)hmod;
-    const char *s = "\\APEX\\APP.EXE";
-    uint32_t i = 0;
     if (!buf || nsize == 0U) return 0U;
-    while (s[i] && i + 1U < nsize) { buf[i] = (uint16_t)(uint8_t)s[i]; i++; }
+    char abuf[260];
+    uint32_t n = k32_extract_exe_path(abuf, (uint32_t)sizeof(abuf));
+    uint32_t i = 0U;
+    while (i < n && i + 1U < nsize) { buf[i] = (uint16_t)(uint8_t)abuf[i]; i++; }
     buf[i] = 0U;
     return i;
 }
