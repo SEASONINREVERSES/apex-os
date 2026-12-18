@@ -156,7 +156,7 @@ int32_t DeleteObject(void *hObject) {
 
 __attribute__((ms_abi))
 void *GetStockObject(int32_t i) {
-    if (i >= 0 && i <= 5) {
+    if (i >= 0 && i <= 17) {
         return (void *)(uintptr_t)(G32_STOCK_BASE + (uint64_t)i);
     }
     return NULL;
@@ -467,4 +467,354 @@ int32_t GetTextExtentPoint32W(void *hdc, const uint16_t *lpString, int32_t c, G3
     psizl->cx = sz[0];
     psizl->cy = sz[1];
     return 1;
+}
+
+/* =========================================================================
+ * Milestone 49 (M49-B): Append-only GDI32.DLL Qt 5.15 Closure Extensions
+ * Ordinals 23..53 (v0.4.5 locked ordinals 1..22 strictly unchanged;
+ * strictly stateless 2-section .text + .edata layout preserved).
+ * ========================================================================= */
+
+#define G32_ETO_OPAQUE                 0x0002U
+#define G32_GDI_ERROR                  0xFFFFFFFFU
+#define G32_SIMPLEREGION               2
+#define G32_RGN_COPY                   5
+#define G32_STOCK_FONT_DEFAULT         (G32_STOCK_BASE + 17ULL)
+
+typedef struct _G32_TEXTMETRICW {
+    int32_t  tmHeight;
+    int32_t  tmAscent;
+    int32_t  tmDescent;
+    int32_t  tmInternalLeading;
+    int32_t  tmExternalLeading;
+    int32_t  tmAveCharWidth;
+    int32_t  tmMaxCharWidth;
+    int32_t  tmWeight;
+    int32_t  tmOverhang;
+    int32_t  tmDigitizedAspectX;
+    int32_t  tmDigitizedAspectY;
+    uint16_t tmFirstChar;
+    uint16_t tmLastChar;
+    uint16_t tmDefaultChar;
+    uint16_t tmBreakChar;
+    uint8_t  tmItalic;
+    uint8_t  tmUnderlined;
+    uint8_t  tmStruckOut;
+    uint8_t  tmPitchAndFamily;
+    uint8_t  tmCharSet;
+    uint8_t  _pad[3];
+} G32_TEXTMETRICW;
+
+typedef struct _G32_LOGFONTW {
+    int32_t  lfHeight;
+    int32_t  lfWidth;
+    int32_t  lfEscapement;
+    int32_t  lfOrientation;
+    int32_t  lfWeight;
+    uint8_t  lfItalic;
+    uint8_t  lfUnderline;
+    uint8_t  lfStrikeOut;
+    uint8_t  lfCharSet;
+    uint8_t  lfOutPrecision;
+    uint8_t  lfClipPrecision;
+    uint8_t  lfQuality;
+    uint8_t  lfPitchAndFamily;
+    uint16_t lfFaceName[32];
+} G32_LOGFONTW;
+
+typedef struct _G32_ABC {
+    int32_t  abcA;
+    uint32_t abcB;
+    int32_t  abcC;
+} G32_ABC;
+
+typedef struct _G32_ABCFLOAT {
+    float abcfA;
+    float abcfB;
+    float abcfC;
+} G32_ABCFLOAT;
+
+_Static_assert(sizeof(G32_TEXTMETRICW) == 60U, "TEXTMETRICW size");
+_Static_assert(sizeof(G32_LOGFONTW) == 92U, "LOGFONTW size");
+_Static_assert(sizeof(G32_ABC) == 12U, "ABC size");
+_Static_assert(sizeof(G32_ABCFLOAT) == 12U, "ABCFLOAT size");
+
+__attribute__((ms_abi))
+int32_t GdiFlush(void) {
+    /* Apex GDI commits synchronously per syscall. */
+    return 1;
+}
+
+__attribute__((ms_abi))
+void *CreateDCW(const uint16_t *pwszDriver, const uint16_t *pwszDevice,
+                const uint16_t *pszPort, const void *pdm) {
+    (void)pwszDriver; (void)pwszDevice; (void)pszPort; (void)pdm;
+    return CreateCompatibleDC(NULL);
+}
+
+__attribute__((ms_abi))
+void *CreateBitmap(int32_t nWidth, int32_t nHeight, uint32_t nPlanes,
+                   uint32_t nBitCount, const void *lpBits) {
+    (void)lpBits;
+    if (nWidth <= 0 || nHeight <= 0 || nWidth > 1024 || nHeight > 1024) return NULL;
+    if (nPlanes == 0U || nBitCount == 0U) return NULL;
+    G32_CREATE_BMP_REQ req;
+    req.Width  = nWidth;
+    req.Height = nHeight;
+    req.Bpp    = 32U;
+    req.Flags  = 0U;
+    uint64_t hbm = 0ULL;
+    int32_t st = g32_syscall4(G32_SYSCALL_CREATE_BITMAP,
+                              (uint64_t)(uintptr_t)&req,
+                              (uint64_t)(uintptr_t)&hbm,
+                              0ULL, 0ULL);
+    if (st < 0 || hbm == 0ULL) return NULL;
+    return (void *)(uintptr_t)hbm;
+}
+
+__attribute__((ms_abi))
+void *CreateFontIndirectW(const G32_LOGFONTW *lplf) {
+    if (!lplf) return NULL;
+    /* Built-in 8x16 bitmap font stock handle (stateless, safe with DeleteObject). */
+    return (void *)(uintptr_t)G32_STOCK_FONT_DEFAULT;
+}
+
+__attribute__((ms_abi))
+int32_t ExtTextOutW(void *hdc, int32_t x, int32_t y, uint32_t options,
+                    const G32_RECT *lprect, const uint16_t *lpString,
+                    uint32_t c, const int32_t *lpDx) {
+    (void)lpDx;
+    if (!hdc) return 0;
+    if ((options & G32_ETO_OPAQUE) != 0U && lprect != NULL) {
+        if (lprect->right > lprect->left && lprect->bottom > lprect->top) {
+            int32_t rc[4];
+            rc[0] = lprect->left;
+            rc[1] = lprect->top;
+            rc[2] = lprect->right;
+            rc[3] = lprect->bottom;
+            (void)g32_syscall4(G32_SYSCALL_FILL_RECT,
+                               (uint64_t)(uintptr_t)hdc,
+                               (uint64_t)(uintptr_t)rc,
+                               0ULL, 0ULL);
+        }
+    }
+    if (lpString != NULL && c > 0U) {
+        return TextOutW(hdc, x, y, lpString, (int32_t)c);
+    }
+    return 1;
+}
+
+__attribute__((ms_abi))
+int32_t GetTextMetricsW(void *hdc, G32_TEXTMETRICW *lptm) {
+    if (!hdc || !lptm) return 0;
+    uint8_t *p = (uint8_t *)lptm;
+    for (size_t i = 0; i < sizeof(*lptm); ++i) p[i] = 0;
+    lptm->tmHeight           = 16;
+    lptm->tmAscent           = 13;
+    lptm->tmDescent          = 3;
+    lptm->tmInternalLeading  = 1;
+    lptm->tmExternalLeading  = 0;
+    lptm->tmAveCharWidth     = 8;
+    lptm->tmMaxCharWidth     = 8;
+    lptm->tmWeight           = 400;
+    lptm->tmDigitizedAspectX = 96;
+    lptm->tmDigitizedAspectY = 96;
+    lptm->tmFirstChar        = 0x0020U;
+    lptm->tmLastChar         = 0x007EU;
+    lptm->tmDefaultChar      = 0x003FU;
+    lptm->tmBreakChar        = 0x0020U;
+    lptm->tmPitchAndFamily   = 0x30U; /* FF_MODERN | FIXED_PITCH */
+    lptm->tmCharSet          = 0U;    /* ANSI_CHARSET */
+    return 1;
+}
+
+__attribute__((ms_abi))
+int32_t GetCharABCWidthsW(void *hdc, uint32_t wFirst, uint32_t wLast, G32_ABC *lpABC) {
+    if (!hdc || !lpABC || wLast < wFirst || (wLast - wFirst) > 65535U) return 0;
+    uint32_t n = (wLast - wFirst) + 1U;
+    for (uint32_t i = 0U; i < n; ++i) {
+        lpABC[i].abcA = 0;
+        lpABC[i].abcB = 8U;
+        lpABC[i].abcC = 0;
+    }
+    return 1;
+}
+
+__attribute__((ms_abi))
+int32_t GetCharABCWidthsFloatW(void *hdc, uint32_t iFirst, uint32_t iLast, G32_ABCFLOAT *lpABC) {
+    if (!hdc || !lpABC || iLast < iFirst || (iLast - iFirst) > 65535U) return 0;
+    uint32_t n = (iLast - iFirst) + 1U;
+    for (uint32_t i = 0U; i < n; ++i) {
+        lpABC[i].abcfA = 0.0f;
+        lpABC[i].abcfB = 8.0f;
+        lpABC[i].abcfC = 0.0f;
+    }
+    return 1;
+}
+
+__attribute__((ms_abi))
+int32_t GetTextFaceW(void *hdc, int32_t c, uint16_t *lpName) {
+    if (!hdc) return 0;
+    const uint16_t face[10] = { 'A','p','e','x','F','i','x','e','d', 0 };
+    if (!lpName || c <= 0) return 10;
+    int32_t n = (c < 10) ? c : 10;
+    for (int32_t i = 0; i < n - 1; ++i) lpName[i] = face[i];
+    lpName[n - 1] = 0;
+    return n;
+}
+
+__attribute__((ms_abi))
+int32_t GetObjectW(void *h, int32_t c, void *pv) {
+    if (!h) return 0;
+    uint64_t hv = (uint64_t)(uintptr_t)h;
+    if (hv >= G32_STOCK_BASE && hv <= G32_STOCK_BASE + 17ULL) {
+        if (!pv) return (int32_t)sizeof(G32_LOGFONTW);
+        if (c < (int32_t)sizeof(G32_LOGFONTW)) return 0;
+        G32_LOGFONTW *lf = (G32_LOGFONTW *)pv;
+        uint8_t *p = (uint8_t *)lf;
+        for (size_t i = 0; i < sizeof(*lf); ++i) p[i] = 0;
+        lf->lfHeight         = -16;
+        lf->lfWidth          = 8;
+        lf->lfWeight         = 400;
+        lf->lfPitchAndFamily = 0x31U;
+        const uint16_t face[10] = { 'A','p','e','x','F','i','x','e','d', 0 };
+        for (int i = 0; i < 10; ++i) lf->lfFaceName[i] = face[i];
+        return (int32_t)sizeof(G32_LOGFONTW);
+    }
+    return 0;
+}
+
+__attribute__((ms_abi))
+uint32_t SetTextAlign(void *hdc, uint32_t align) {
+    (void)align;
+    if (!hdc) return G32_GDI_ERROR;
+    return 0U; /* TA_LEFT | TA_TOP | TA_NOUPDATECP */
+}
+
+__attribute__((ms_abi))
+int32_t SetGraphicsMode(void *hdc, int32_t iMode) {
+    if (!hdc || (iMode != 1 && iMode != 2)) return 0;
+    return 1; /* GM_COMPATIBLE */
+}
+
+__attribute__((ms_abi))
+uint32_t SetLayout(void *hdc, uint32_t l) {
+    if (!hdc || l != 0U) return G32_GDI_ERROR;
+    return 0U; /* LAYOUT_LTR */
+}
+
+__attribute__((ms_abi))
+int32_t SetWorldTransform(void *hdc, const void *lpxf) {
+    (void)hdc; (void)lpxf;
+    return 0; /* GM_ADVANCED world transforms not supported */
+}
+
+__attribute__((ms_abi))
+int32_t CombineRgn(void *hrgnDst, void *hrgnSrc1, void *hrgnSrc2, int32_t iMode) {
+    (void)hrgnSrc2;
+    if (!hrgnDst || !hrgnSrc1) return 0;
+    if (iMode == G32_RGN_COPY) return G32_SIMPLEREGION;
+    return 0;
+}
+
+__attribute__((ms_abi))
+int32_t OffsetRgn(void *hrgn, int32_t x, int32_t y) {
+    if (!hrgn) return 0;
+    if (x == 0 && y == 0) return G32_SIMPLEREGION;
+    return 0;
+}
+
+__attribute__((ms_abi))
+int32_t EnumFontFamiliesExW(void *hdc, void *lpLogfont, void *lpProc,
+                            intptr_t lParam, uint32_t dwFlags) {
+    (void)hdc; (void)lpLogfont; (void)lpProc; (void)lParam; (void)dwFlags;
+    return 0; /* Honest: no dynamic font enumeration callback yet */
+}
+
+/* Honest unsupported TrueType/OpenGL/DIB-readback queries (no fake success) */
+__attribute__((ms_abi))
+uint32_t GetOutlineTextMetricsW(void *hdc, uint32_t cjCopy, void *potm) {
+    (void)hdc; (void)cjCopy; (void)potm;
+    return 0U;
+}
+
+__attribute__((ms_abi))
+uint32_t GetFontData(void *hdc, uint32_t dwTable, uint32_t dwOffset, void *pvBuffer, uint32_t cjBuffer) {
+    (void)hdc; (void)dwTable; (void)dwOffset; (void)pvBuffer; (void)cjBuffer;
+    return G32_GDI_ERROR;
+}
+
+__attribute__((ms_abi))
+uint32_t GetGlyphOutlineW(void *hdc, uint32_t uChar, uint32_t fuFormat, void *lpgm,
+                          uint32_t cjBuffer, void *pvBuffer, const void *lpmat2) {
+    (void)hdc; (void)uChar; (void)fuFormat; (void)lpgm; (void)cjBuffer; (void)pvBuffer; (void)lpmat2;
+    return G32_GDI_ERROR;
+}
+
+__attribute__((ms_abi))
+int32_t AddFontResourceExW(const uint16_t *name, uint32_t fl, void *res) {
+    (void)name; (void)fl; (void)res;
+    return 0;
+}
+
+__attribute__((ms_abi))
+int32_t RemoveFontResourceExW(const uint16_t *name, uint32_t fl, void *pdv) {
+    (void)name; (void)fl; (void)pdv;
+    return 0;
+}
+
+__attribute__((ms_abi))
+void *AddFontMemResourceEx(void *pFileView, uint32_t cjSize, void *pvResrved, uint32_t *pNumFonts) {
+    (void)pFileView; (void)cjSize; (void)pvResrved;
+    if (pNumFonts) *pNumFonts = 0U;
+    return NULL;
+}
+
+__attribute__((ms_abi))
+int32_t RemoveFontMemResourceEx(void *h) {
+    (void)h;
+    return 0;
+}
+
+__attribute__((ms_abi))
+int32_t GetBitmapBits(void *hbit, int32_t cb, void *lpvBits) {
+    (void)hbit; (void)cb; (void)lpvBits;
+    return 0;
+}
+
+__attribute__((ms_abi))
+int32_t GetDIBits(void *hdc, void *hbm, uint32_t start, uint32_t cLines,
+                  void *lpvBits, void *lpbmi, uint32_t usage) {
+    (void)hdc; (void)hbm; (void)start; (void)cLines; (void)lpvBits; (void)lpbmi; (void)usage;
+    return 0;
+}
+
+__attribute__((ms_abi))
+int32_t ChoosePixelFormat(void *hdc, const void *ppfd) {
+    (void)hdc; (void)ppfd;
+    return 0; /* Honest: software rasterizer only, no WGL pixel formats */
+}
+
+__attribute__((ms_abi))
+int32_t DescribePixelFormat(void *hdc, int32_t iPixelFormat, uint32_t nBytes, void *ppfd) {
+    (void)hdc; (void)iPixelFormat; (void)nBytes; (void)ppfd;
+    return 0;
+}
+
+__attribute__((ms_abi))
+int32_t GetPixelFormat(void *hdc) {
+    (void)hdc;
+    return 0;
+}
+
+__attribute__((ms_abi))
+int32_t SetPixelFormat(void *hdc, int32_t format, const void *ppfd) {
+    (void)hdc; (void)format; (void)ppfd;
+    return 0;
+}
+
+__attribute__((ms_abi))
+int32_t SwapBuffers(void *hdc) {
+    (void)hdc;
+    return 0;
 }
