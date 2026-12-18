@@ -118,12 +118,12 @@ def main() -> int:
         warm_stats = verify_m48_cycle_output(warm_chunk, "warmup")
         cycles_summary.append({"cycle": "warmup", "stats": warm_stats})
         print(
-            f"[M48_RUN] Warm-up PASS (pool_used={warm_stats['pool_used']}, "
-            f"pfn_used={warm_stats['pfn_used']}, peak={warm_stats['cycle_pool_peak']})"
+            f"[M48_RUN] Warm-up PASS (pool_used={warm_stats['post_pool_live']}, "
+            f"pfn_used={warm_stats['post_pfn']}, peak={warm_stats['cycle_pool_peak']})"
         )
 
-        baseline_pool = warm_stats["pool_used"]
-        baseline_pfn = warm_stats["pfn_used"]
+        baseline_pool = warm_stats["post_pool_live"]
+        baseline_pfn = warm_stats["post_pfn"]
 
         for i in range(1, args.steady_cycles + 1):
             off = len(sess.full_log())
@@ -131,8 +131,8 @@ def main() -> int:
             sess.wait_for("apex64-krnl> ", timeout=60.0, start_offset=off)
             chunk = sess.full_log()[off:]
             st = verify_m48_cycle_output(chunk, f"steady-{i}")
-            pool_delta = st["pool_used"] - baseline_pool
-            pfn_delta = st["pfn_used"] - baseline_pfn
+            pool_delta = st["post_pool_live"] - baseline_pool
+            pfn_delta = st["post_pfn"] - baseline_pfn
             if pool_delta != 0 or pfn_delta != 0:
                 raise AssertionError(
                     f"steady-{i}: WO 6 leak detected! pool_delta={pool_delta} B, pfn_delta={pfn_delta}"
