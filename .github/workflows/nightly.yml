@@ -101,6 +101,7 @@ jobs:
           make ARCH=amd64 build/amd64/apex_krnl64.elf
           SHA2="$(sha256sum build/amd64/apex_krnl64.elf | awk '{print $1}')"
           SIZE2="$(stat -c %s build/amd64/apex_krnl64.elf)"
+          mkdir -p build/nightly
           echo "build1=${SHA1} (${SIZE1} B)" | tee build/nightly/double_build_sha256.txt
           echo "build2=${SHA2} (${SIZE2} B)" | tee -a build/nightly/double_build_sha256.txt
           if [ "${SHA1}" != "${SHA2}" ] || [ "${SIZE1}" != "${SIZE2}" ]; then
