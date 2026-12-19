@@ -37,13 +37,15 @@ extern uint64_t Mm64CreateAddressSpace(void);
 #define APEX64_STILL_ACTIVE         259U
 
 typedef struct _APEX64_FILE_SLOT {
-    BOOLEAN  InUse;
-    BOOLEAN  Writable;
-    BOOLEAN  AppendOnly;
-    uint8_t *Buffer;
-    SIZE_T   Size;
-    SIZE_T   Offset;
-    char     NormPath[128];
+    BOOLEAN           InUse;
+    BOOLEAN           Writable;
+    BOOLEAN           AppendOnly;
+    BOOLEAN           IsStream;
+    FAT32_READ_HANDLE StreamHandle;
+    uint8_t          *Buffer;
+    SIZE_T            Size;
+    SIZE_T            Offset;
+    char              NormPath[128];
 } APEX64_FILE_SLOT;
 
 typedef struct _APEX64_FIND_SLOT {
@@ -175,9 +177,27 @@ static BOOLEAN is_valid_wildcard_seg64(PCSTR seg, SIZE_T len) {
     return TRUE;
 }
 
+static BOOLEAN is_valid_lfn_seg64(PCSTR seg, SIZE_T len) {
+    if (!seg || len == 0U || len > 63U) return FALSE;
+    if (seg[len - 1U] == ' ' || seg[len - 1U] == '.') return FALSE;
+    for (SIZE_T i = 0U; i < len; ++i) {
+        unsigned char c = (unsigned char)seg[i];
+        if (c < 0x20U || c == '<' || c == '>' || c == ':' || c == '"' ||
+            c == '/' || c == '\\' || c == '|' || c == '?' || c == '*') {
+            return FALSE;
+        }
+    }
+    return TRUE;
+}
+
 static __attribute__((noinline)) BOOLEAN canonicalize_fat32_path64(PCSTR raw, PCSTR cwd, char *out,
                                          SIZE_T out_cap, BOOLEAN allow_wild_leaf) {
     if (!raw || raw[0] == '\0' || !out || out_cap < 4U) return FALSE;
+    /* Strip Win32 extended-length path prefix (\\?\ or \\.\) */
+    if ((raw[0] == '\\' || raw[0] == '/') && (raw[1] == '\\' || raw[1] == '/') &&
+        (raw[2] == '?' || raw[2] == '.') && (raw[3] == '\\' || raw[3] == '/')) {
+        raw += 4;
+    }
     if (((raw[0] >= 'A' && raw[0] <= 'Z') || (raw[0] >= 'a' && raw[0] <= 'z')) && raw[1] == ':') {
         if (raw[0] != 'C' && raw[0] != 'c') return FALSE;
         raw += 2;
@@ -186,7 +206,7 @@ static __attribute__((noinline)) BOOLEAN canonicalize_fat32_path64(PCSTR raw, PC
         }
     }
 
-    char segs[FAT32_MAX_PATH_DEPTH][28];
+    char segs[FAT32_MAX_PATH_DEPTH][64];
     ULONG seg_cnt = 0U;
 
     if (raw[0] != '\\' && raw[0] != '/') {
@@ -231,7 +251,7 @@ static __attribute__((noinline)) BOOLEAN canonicalize_fat32_path64(PCSTR raw, PC
         if (is_leaf && allow_wild_leaf) {
             if (!is_valid_wildcard_seg64(s, sl)) return FALSE;
         } else {
-            if (!Fat32IsValid83Segment(s, sl)) return FALSE;
+            if (!is_valid_lfn_seg64(s, sl)) return FALSE;
         }
         if (seg_cnt >= FAT32_MAX_PATH_DEPTH || sl >= sizeof(segs[0])) return FALSE;
         for (SIZE_T k = 0; k < sl; ++k) {
@@ -1966,6 +1986,9 @@ static BOOLEAN gui64_drain_ps2_input_locked(uint32_t pidx) {
                 } else {
                     uint64_t lp = ((uint64_t)(sc & 0xFFU) << 16) | 1ULL;
                     gui64_push_msg(pidx, target, WM_KEYDOWN, (uint64_t)vk, lp);
+                    if (g_GuiMsgQ64[pidx].Count < APEX64_GUI_MSG_CAP) {
+                        gui64_push_msg(pidx, target, 0x0101U /* WM_KEYUP */, (uint64_t)vk, lp | 0xC0000000ULL);
+                    }
                 }
             }
         } else {
@@ -2626,12 +2649,16 @@ static int64_t ki_dispatch_syscall64_impl(uint64_t ordinal, uint64_t a0, uint64_
                 uint32_t pidx = gui64_cur_proc_idx();
                 HWND filter = (HWND)a1;
                 BOOLEAN remove = ((a2 & 1ULL) != 0ULL) ? TRUE : FALSE;
+                uint32_t fmin = (uint32_t)(a3 & 0xFFFFFFFFULL);
+                uint32_t fmax = (uint32_t)(a3 >> 32);
+                BOOLEAN has_range = (fmin != 0U || fmax != 0U) ? TRUE : FALSE;
                 gui64_drain_ps2_input(pidx);
                 GUI64_MSG_QUEUE *q = &g_GuiMsgQ64[pidx];
                 uint32_t k = 0;
                 while (k < q->Count) {
                     uint32_t idx = (q->Head + k) % APEX64_GUI_MSG_CAP;
                     HWND m_hw = (HWND)q->Items[idx].Hwnd;
+                    uint32_t m_id = q->Items[idx].Message;
                     /* Drop any stale message targeting a destroyed window */
                     if (m_hw != 0 && !gui64_find_wnd(pidx, m_hw)) {
                         for (uint32_t s = k; s + 1U < q->Count; ++s) {
@@ -2643,7 +2670,8 @@ static int64_t ki_dispatch_syscall64_impl(uint64_t ordinal, uint64_t a0, uint64_
                         q->Count--;
                         continue;
                     }
-                    if (filter == 0 || m_hw == filter) {
+                    if ((filter == 0 || m_hw == filter) &&
+                        (!has_range || (m_id >= fmin && m_id <= fmax))) {
                         APEX64_WIN_MSG out_m = q->Items[idx];
                         if (!gui64_copy_to_user(a0, &out_m, sizeof(out_m))) return STATUS_ACCESS_VIOLATION;
                         if (remove) {
@@ -2659,7 +2687,10 @@ static int64_t ki_dispatch_syscall64_impl(uint64_t ordinal, uint64_t a0, uint64_
                     }
                     k++;
                 }
-                /* Synthesize low-priority WM_PAINT in bottom-to-top z-order */
+                /* Synthesize low-priority WM_PAINT in bottom-to-top z-order (only if in range) */
+                if (has_range && (WM_PAINT < fmin || WM_PAINT > fmax)) {
+                    return STATUS_PENDING;
+                }
                 GUI64_WND *best_gw = NULL;
                 ULONG best_z = 0xFFFFFFFFU;
                 for (uint32_t i = 0; i < APEX64_MAX_GUI_WNDS; ++i) {
@@ -3738,8 +3769,21 @@ static int64_t ki_dispatch_syscall64_impl(uint64_t ordinal, uint64_t a0, uint64_
 
             uint8_t *buf = NULL;
             SIZE_T   sz  = 0;
+            BOOLEAN  is_stream = FALSE;
+            FAT32_READ_HANDLE stream_rh;
+            stream_rh.FirstCluster = 0U; stream_rh.FileSize = 0U;
+            stream_rh.CurCluster = 0U; stream_rh.CurClusterIndex = 0U; stream_rh.ClusterBytes = 0U;
             NTSTATUS ok_status = STATUS_SUCCESS;
-            if (!want_write || a2 == 3ULL) {
+            if (!want_write) {
+                NTSTATUS fst = Fat32OpenReadFile(norm_path, &stream_rh);
+                if (!NT_SUCCESS(fst)) {
+                    if (fst == STATUS_FILE_IS_A_DIRECTORY) return STATUS_ACCESS_DENIED;
+                    if (fst == (NTSTATUS)0xC000003AL) return fst;
+                    return STATUS_OBJECT_NAME_NOT_FOUND;
+                }
+                is_stream = TRUE;
+                sz = (SIZE_T)stream_rh.FileSize;
+            } else if (a2 == 3ULL) {
                 NTSTATUS fst = Fat32ReadWholeFile(norm_path, &buf, &sz);
                 if (!NT_SUCCESS(fst)) {
                     if (fst == STATUS_FILE_IS_A_DIRECTORY) return STATUS_ACCESS_DENIED;
@@ -3788,12 +3832,14 @@ static int64_t ki_dispatch_syscall64_impl(uint64_t ordinal, uint64_t a0, uint64_
                 if (buf) ExFreePoolWithTag(buf, FAT_POOL_TAG);
                 return cp_st;
             }
-            fslots[slot].InUse      = TRUE;
-            fslots[slot].Writable   = want_write;
-            fslots[slot].AppendOnly = append_only;
-            fslots[slot].Buffer     = buf;
-            fslots[slot].Size       = sz;
-            fslots[slot].Offset     = append_only ? sz : 0U;
+            fslots[slot].InUse        = TRUE;
+            fslots[slot].Writable     = want_write;
+            fslots[slot].AppendOnly   = append_only;
+            fslots[slot].IsStream     = is_stream;
+            fslots[slot].StreamHandle = stream_rh;
+            fslots[slot].Buffer       = buf;
+            fslots[slot].Size         = sz;
+            fslots[slot].Offset       = append_only ? sz : 0U;
             SIZE_T pi = 0;
             while (norm_path[pi] && pi + 1U < sizeof(fslots[slot].NormPath)) {
                 fslots[slot].NormPath[pi] = norm_path[pi];
@@ -3906,6 +3952,43 @@ static int64_t ki_dispatch_syscall64_impl(uint64_t ordinal, uint64_t a0, uint64_
                          ? (fslots[slot].Size - fslots[slot].Offset)
                          : 0U;
             SIZE_T to_copy = ((SIZE_T)a2 < avail) ? (SIZE_T)a2 : avail;
+            if (fslots[slot].IsStream) {
+                volatile NTSTATUS cp_st = STATUS_SUCCESS;
+                APEX_TRY {
+                    ProbeForWrite((void *)(uintptr_t)a3, sizeof(uint32_t), 4U);
+                    if (to_copy > 0) ProbeForWrite((void *)(uintptr_t)a1, to_copy, 1U);
+                } APEX_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
+                    cp_st = ApexGetExceptionCode();
+                } APEX_END;
+                if (!NT_SUCCESS(cp_st)) return cp_st;
+                SIZE_T done = 0U;
+                uint8_t ktmp[2048];
+                while (done < to_copy) {
+                    ULONG chunk = (to_copy - done > sizeof(ktmp)) ? (ULONG)sizeof(ktmp) : (ULONG)(to_copy - done);
+                    ULONG got_r = 0U;
+                    NTSTATUS rst = Fat32ReadFileRange(&fslots[slot].StreamHandle,
+                                                      (ULONG)(fslots[slot].Offset + done),
+                                                      ktmp, chunk, &got_r);
+                    if (!NT_SUCCESS(rst)) return rst;
+                    if (got_r == 0U) break;
+                    APEX_TRY {
+                        uint8_t *dst = (uint8_t *)(uintptr_t)a1 + done;
+                        for (ULONG i = 0U; i < got_r; ++i) dst[i] = ktmp[i];
+                    } APEX_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
+                        cp_st = ApexGetExceptionCode();
+                    } APEX_END;
+                    if (!NT_SUCCESS(cp_st)) return cp_st;
+                    done += (SIZE_T)got_r;
+                }
+                APEX_TRY {
+                    *(uint32_t *)(uintptr_t)a3 = (uint32_t)done;
+                } APEX_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
+                    cp_st = ApexGetExceptionCode();
+                } APEX_END;
+                if (!NT_SUCCESS(cp_st)) return cp_st;
+                fslots[slot].Offset += done;
+                return STATUS_SUCCESS;
+            }
             volatile NTSTATUS cp_st = STATUS_SUCCESS;
             APEX_TRY {
                 ProbeForWrite((void *)(uintptr_t)a3, sizeof(uint32_t), 4U);
@@ -4489,7 +4572,7 @@ static int64_t ki_dispatch_syscall64_impl(uint64_t ordinal, uint64_t a0, uint64_
             Pe64SetSearchDirectory(parent->SearchDir);
 
             const uint64_t c_stack_top = 0x0000000000800000ULL;
-            const uint64_t c_stack_sz  = 0x0000000000008000ULL; /* 32 KiB isolated user stack */
+            const uint64_t c_stack_sz  = 0x0000000000040000ULL; /* M49: 256 KiB isolated user stack */
             const uint64_t c_peb_va    = 0x000000007FFE0000ULL;
             const uint64_t c_teb_va    = 0x000000007FFDF000ULL;
 
@@ -4790,7 +4873,7 @@ static int64_t ki_dispatch_syscall64_impl(uint64_t ordinal, uint64_t a0, uint64_
         case SYSCALL64_CREATE_THREAD: {
             uint64_t entry_va  = a0;
             uint64_t param     = a1;
-            uint64_t req_stack = (a2 >= 0x4000ULL && a2 <= 0x20000ULL) ? ((a2 + 4095ULL) & ~4095ULL) : 0x10000ULL;
+            uint64_t req_stack = (a2 >= 0x4000ULL && a2 <= 0x40000ULL) ? ((a2 + 4095ULL) & ~4095ULL) : 0x20000ULL;
             if (entry_va == 0ULL || entry_va >= 0x0000800000000000ULL) {
                 return STATUS_INVALID_PARAMETER;
             }
@@ -5293,7 +5376,7 @@ NTSTATUS Ps64RunNativePeImageEx(const uint8_t *raw_pe, SIZE_T raw_size, PCSTR na
     if (!NT_SUCCESS(st)) goto cleanup;
 
     const uint64_t user_stack_base = 0x0000000000800000ULL;
-    const uint64_t user_stack_size = 0x0000000000004000ULL;
+    const uint64_t user_stack_size = 0x0000000000040000ULL; /* M49: 256 KiB main user stack for C++/Qt */
     const uint64_t user_peb_va     = 0x000000007FFE0000ULL;
     const uint64_t user_teb_va     = 0x000000007FFDF000ULL;
 
@@ -5355,8 +5438,61 @@ NTSTATUS Ps64RunNativePeImageEx(const uint8_t *raw_pe, SIZE_T raw_size, PCSTR na
     Win32k64ResetAllState();
     Ps2FlushKeyQueue();
     Ps2FlushMouseQueue();
+    /* Build Ring 3 LdrInitializeThunk trampoline to run DllMain(DLL_PROCESS_ATTACH)
+     * for all statically-imported DLLs in load order before jumping to pe.EntryPoint. */
+    uint64_t launch_rip = pe.EntryPoint;
+    uint64_t tramp_va   = 0ULL;
+    {
+        uint32_t init_cnt = 0U;
+        for (ULONG mi = 0U; mi < APEX_LDR_MAX_MODULES; ++mi) {
+            const APEX_LDR_MODULE *m = &g_UserProcs64[0].LdrModules[mi];
+            if (m->InUse && m->EntryPoint != 0 && m->ImageBase != 0) {
+                init_cnt++;
+            }
+        }
+        if (init_cnt > 0U &&
+            NT_SUCCESS(Mm64AllocUserRegionAuto(0ULL, PAGE_SIZE, PAGE64_USER | PAGE64_RW | PAGE64_NX, &tramp_va))) {
+            static const uint8_t k_ldr_thunk[] = {
+                0x53,                                     /* push rbx */
+                0x48, 0x83, 0xEC, 0x20,                   /* sub rsp, 0x20 */
+                0x48, 0x8D, 0x1D, 0xF4, 0x00, 0x00, 0x00, /* lea rbx, [rip + 0xF4] -> 0x100 */
+                0x48, 0x8B, 0x43, 0x08,                   /* mov rax, [rbx + 8] */
+                0x48, 0x85, 0xC0,                         /* test rax, rax */
+                0x74, 0x16,                               /* jz +0x16 -> 0x2B */
+                0x48, 0x8B, 0x0B,                         /* mov rcx, [rbx] */
+                0xBA, 0x01, 0x00, 0x00, 0x00,             /* mov edx, 1 (DLL_PROCESS_ATTACH) */
+                0x41, 0xB8, 0x01, 0x00, 0x00, 0x00,       /* mov r8d, 1 (static load) */
+                0xFF, 0xD0,                               /* call rax */
+                0x48, 0x83, 0xC3, 0x10,                   /* add rbx, 16 */
+                0xEB, 0xE1,                               /* jmp -0x1F -> 0x0C */
+                0x48, 0x83, 0xC4, 0x20,                   /* add rsp, 0x20 */
+                0x5B,                                     /* pop rbx */
+                0x48, 0x8B, 0x05, 0x49, 0x00, 0x00, 0x00, /* mov rax, [rip + 0x49] -> 0x80 */
+                0xFF, 0xE0                                /* jmp rax */
+            };
+            uint8_t *tp = (uint8_t *)(uintptr_t)tramp_va;
+            for (SIZE_T bi = 0U; bi < PAGE_SIZE; ++bi) tp[bi] = 0U;
+            for (SIZE_T bi = 0U; bi < sizeof(k_ldr_thunk); ++bi) tp[bi] = k_ldr_thunk[bi];
+            *(uint64_t *)(uintptr_t)(tramp_va + 0x80ULL) = pe.EntryPoint;
+            uint64_t *tbl = (uint64_t *)(uintptr_t)(tramp_va + 0x100ULL);
+            uint32_t wi = 0U;
+            for (ULONG mi = 0U; mi < APEX_LDR_MAX_MODULES; ++mi) {
+                const APEX_LDR_MODULE *m = &g_UserProcs64[0].LdrModules[mi];
+                if (m->InUse && m->EntryPoint != 0 && m->ImageBase != 0) {
+                    tbl[wi * 2U + 0U] = (uint64_t)m->ImageBase;
+                    tbl[wi * 2U + 1U] = (uint64_t)m->EntryPoint;
+                    wi++;
+                }
+            }
+            tbl[wi * 2U + 0U] = 0ULL;
+            tbl[wi * 2U + 1U] = 0ULL;
+            if (NT_SUCCESS(Mm64ProtectUserRegion(tramp_va, PAGE_SIZE, PAGE64_USER))) {
+                launch_rip = tramp_va;
+            }
+        }
+    }
     g_InUser64 = TRUE;
-    exit_st = KiEnterUserMode64(pe.EntryPoint, user_stack_base - 40ULL, g_NativeReturnCtx64);
+    exit_st = KiEnterUserMode64(launch_rip, user_stack_base - 40ULL, g_NativeReturnCtx64);
     g_InUser64 = FALSE;
     st = STATUS_SUCCESS;
 

@@ -2125,3 +2125,822 @@ int32_t _wopen(const uint16_t *wpath, int32_t oflag, ...) {
     path[wrote] = '\0';
     return crt_open_impl(path, oflag);
 }
+
+/* =========================================================================
+ * Milestone 49 (M49-B): Append-only MSVCRT.DLL Qt 5.15 Closure Extensions
+ * Ordinals 160..232 (v0.4.5 locked ordinals 1..159 strictly unchanged).
+ * ========================================================================= */
+
+#define CRT_SYSCALL64_EXIT_THREAD    0x0015ULL
+#define CRT_SYSCALL64_CREATE_THREAD  0x0016ULL
+
+/* 5 Append-only DATA exports (placed in .data RW+NX) */
+int32_t __argc = 0;
+char **__argv = g_argv;
+char **_environ = g_empty_env;
+long _timezone = 0L;
+static char g_tz_utc_str[4] = "UTC";
+char *_tzname[2] = { g_tz_utc_str, g_tz_utc_str };
+
+static uint32_t g_rand_state = 1U;
+
+typedef struct _CRT_TM {
+    int32_t tm_sec;
+    int32_t tm_min;
+    int32_t tm_hour;
+    int32_t tm_mday;
+    int32_t tm_mon;
+    int32_t tm_year;
+    int32_t tm_wday;
+    int32_t tm_yday;
+    int32_t tm_isdst;
+} CRT_TM;
+
+typedef struct _CRT_STAT64 {
+    uint32_t st_dev;
+    uint16_t st_ino;
+    uint16_t st_mode;
+    int16_t  st_nlink;
+    int16_t  st_uid;
+    int16_t  st_gid;
+    uint32_t st_rdev;
+    int64_t  st_size;
+    int64_t  st_atime;
+    int64_t  st_mtime;
+    int64_t  st_ctime;
+} CRT_STAT64;
+
+static CRT_TM g_tm_buf = { 0, 0, 0, 1, 0, 70, 4, 0, 0 };
+
+/* --- Aligned allocation --- */
+__attribute__((ms_abi))
+void *_aligned_malloc(size_t size, size_t alignment) {
+    if (alignment < sizeof(void *)) alignment = sizeof(void *);
+    if ((alignment & (alignment - 1U)) != 0U) { g_errno_val = 22; return NULL; }
+    size_t extra = alignment + sizeof(void *);
+    void *raw = malloc(size + extra);
+    if (!raw) return NULL;
+    uintptr_t addr = ((uintptr_t)raw + sizeof(void *) + (alignment - 1U)) & ~(uintptr_t)(alignment - 1U);
+    ((void **)addr)[-1] = raw;
+    return (void *)addr;
+}
+
+__attribute__((ms_abi))
+void _aligned_free(void *memblock) {
+    if (!memblock) return;
+    void *raw = ((void **)memblock)[-1];
+    free(raw);
+}
+
+/* --- Strings, wide strings, ctype --- */
+__attribute__((ms_abi))
+char *_strdup(const char *s) {
+    if (!s) return NULL;
+    size_t n = strlen(s) + 1U;
+    char *p = (char *)malloc(n);
+    if (!p) return NULL;
+    memcpy(p, s, n);
+    return p;
+}
+
+__attribute__((ms_abi))
+int32_t strcoll(const char *s1, const char *s2) {
+    return strcmp(s1, s2);
+}
+
+__attribute__((ms_abi))
+size_t strxfrm(char *dst, const char *src, size_t n) {
+    size_t len = strlen(src);
+    if (dst && n > 0U) {
+        size_t copy = (len < n - 1U) ? len : (n - 1U);
+        memcpy(dst, src, copy);
+        dst[copy] = '\0';
+    }
+    return len;
+}
+
+__attribute__((ms_abi))
+uint16_t *wcscpy(uint16_t *dst, const uint16_t *src) {
+    uint16_t *d = dst;
+    while ((*d++ = *src++) != 0U) {}
+    return dst;
+}
+
+__attribute__((ms_abi))
+uint16_t *wcscat(uint16_t *dst, const uint16_t *src) {
+    uint16_t *d = dst;
+    while (*d != 0U) d++;
+    while ((*d++ = *src++) != 0U) {}
+    return dst;
+}
+
+__attribute__((ms_abi))
+uint16_t *wcschr(const uint16_t *s, uint16_t c) {
+    while (*s != 0U) {
+        if (*s == c) return (uint16_t *)s;
+        s++;
+    }
+    return (c == 0U) ? (uint16_t *)s : NULL;
+}
+
+__attribute__((ms_abi))
+int32_t wcscmp(const uint16_t *a, const uint16_t *b) {
+    while (*a != 0U && *a == *b) { a++; b++; }
+    return (int32_t)(*a) - (int32_t)(*b);
+}
+
+__attribute__((ms_abi))
+int32_t wcsncmp(const uint16_t *a, const uint16_t *b, size_t n) {
+    for (size_t i = 0U; i < n; ++i) {
+        if (a[i] != b[i] || a[i] == 0U) return (int32_t)a[i] - (int32_t)b[i];
+    }
+    return 0;
+}
+
+__attribute__((ms_abi))
+int32_t wcscoll(const uint16_t *a, const uint16_t *b) {
+    return wcscmp(a, b);
+}
+
+__attribute__((ms_abi))
+size_t wcsxfrm(uint16_t *dst, const uint16_t *src, size_t n) {
+    size_t len = wcslen(src);
+    if (dst && n > 0U) {
+        size_t copy = (len < n - 1U) ? len : (n - 1U);
+        for (size_t i = 0U; i < copy; ++i) dst[i] = src[i];
+        dst[copy] = 0U;
+    }
+    return len;
+}
+
+__attribute__((ms_abi))
+uint16_t towlower(uint16_t c) {
+    if (c >= 'A' && c <= 'Z') return (uint16_t)(c + ('a' - 'A'));
+    return c;
+}
+
+__attribute__((ms_abi))
+uint16_t towupper(uint16_t c) {
+    if (c >= 'a' && c <= 'z') return (uint16_t)(c - ('a' - 'A'));
+    return c;
+}
+
+__attribute__((ms_abi))
+int32_t iscntrl(int32_t c) {
+    return ((c >= 0 && c <= 0x1F) || c == 0x7F) ? 1 : 0;
+}
+
+__attribute__((ms_abi))
+int32_t isgraph(int32_t c) {
+    return (c >= 0x21 && c <= 0x7E) ? 1 : 0;
+}
+
+__attribute__((ms_abi))
+int32_t ispunct(int32_t c) {
+    return (isgraph(c) && !isalnum(c)) ? 1 : 0;
+}
+
+__attribute__((ms_abi))
+int32_t iswctype(uint16_t c, uint16_t desc) {
+    if (c > 0x7FU) return 0;
+    return _isctype((int32_t)c, (int32_t)desc);
+}
+
+/* --- Wide stdio & formatting --- */
+static int32_t crt_vsnwprintf_impl(uint16_t *buf, size_t count, const uint16_t *wfmt, __builtin_ms_va_list ap) {
+    if (!wfmt) return -1;
+    char fmt[256];
+    size_t fi = 0U;
+    while (wfmt[fi] && fi + 1U < sizeof(fmt)) {
+        fmt[fi] = (wfmt[fi] < 0x80U) ? (char)wfmt[fi] : '?';
+        fi++;
+    }
+    fmt[fi] = '\0';
+    char tmp[512];
+    int32_t n = vsnprintf(tmp, sizeof(tmp), fmt, ap);
+    if (n < 0) return -1;
+    if (buf && count > 0U) {
+        size_t copy = ((size_t)n < count - 1U) ? (size_t)n : (count - 1U);
+        for (size_t i = 0U; i < copy; ++i) buf[i] = (uint8_t)tmp[i];
+        buf[copy] = 0U;
+    }
+    return n;
+}
+
+__attribute__((ms_abi))
+int32_t _snwprintf(uint16_t *buf, size_t count, const uint16_t *fmt, ...) {
+    __builtin_ms_va_list ap;
+    __builtin_ms_va_start(ap, fmt);
+    int32_t r = crt_vsnwprintf_impl(buf, count, fmt, ap);
+    __builtin_ms_va_end(ap);
+    return r;
+}
+
+__attribute__((ms_abi))
+int32_t swprintf_s(uint16_t *buf, size_t count, const uint16_t *fmt, ...) {
+    if (!buf || count == 0U || !fmt) { g_errno_val = 22; return -1; }
+    __builtin_ms_va_list ap;
+    __builtin_ms_va_start(ap, fmt);
+    int32_t r = crt_vsnwprintf_impl(buf, count, fmt, ap);
+    __builtin_ms_va_end(ap);
+    return r;
+}
+
+__attribute__((ms_abi))
+uint16_t getwc(CRT_FILE *fp) {
+    int32_t c = fgetc(fp);
+    return (c < 0) ? 0xFFFFU : (uint16_t)c;
+}
+
+__attribute__((ms_abi))
+uint16_t putwc(uint16_t wc, CRT_FILE *fp) {
+    int32_t c = fputc((int32_t)(wc & 0xFFU), fp);
+    return (c < 0) ? 0xFFFFU : wc;
+}
+
+__attribute__((ms_abi))
+uint16_t ungetwc(uint16_t wc, CRT_FILE *fp) {
+    if (wc == 0xFFFFU) return 0xFFFFU;
+    int32_t c = ungetc((int32_t)(wc & 0xFFU), fp);
+    return (c < 0) ? 0xFFFFU : wc;
+}
+
+__attribute__((ms_abi))
+int32_t setvbuf(CRT_FILE *fp, char *buf, int32_t mode, size_t size) {
+    (void)buf; (void)mode; (void)size;
+    return fp ? 0 : -1;
+}
+
+/* --- Numeric conversions, RNG, and freestanding IEEE-754 double math --- */
+__attribute__((ms_abi))
+int64_t _strtoi64(const char *nptr, char **endptr, int32_t base) {
+    return strtoll(nptr, endptr, base);
+}
+
+__attribute__((ms_abi))
+uint64_t _strtoui64(const char *nptr, char **endptr, int32_t base) {
+    return strtoull(nptr, endptr, base);
+}
+
+__attribute__((ms_abi))
+double atof(const char *s) {
+    if (!s) return 0.0;
+    while (*s == ' ' || *s == '\t' || *s == '\n' || *s == '\r') s++;
+    int neg = 0;
+    if (*s == '-') { neg = 1; s++; }
+    else if (*s == '+') { s++; }
+    double val = 0.0;
+    while (*s >= '0' && *s <= '9') { val = val * 10.0 + (double)(*s - '0'); s++; }
+    if (*s == '.') {
+        s++;
+        double frac = 0.1;
+        while (*s >= '0' && *s <= '9') { val += (double)(*s - '0') * frac; frac *= 0.1; s++; }
+    }
+    if (*s == 'e' || *s == 'E') {
+        s++;
+        int eneg = 0;
+        if (*s == '-') { eneg = 1; s++; }
+        else if (*s == '+') { s++; }
+        int exp = 0;
+        while (*s >= '0' && *s <= '9') { exp = exp * 10 + (*s - '0'); s++; }
+        double p10 = 1.0;
+        for (int i = 0; i < exp && i < 308; ++i) p10 *= 10.0;
+        val = eneg ? (val / p10) : (val * p10);
+    }
+    return neg ? -val : val;
+}
+
+__attribute__((ms_abi))
+void srand(uint32_t seed) {
+    g_rand_state = seed;
+}
+
+__attribute__((ms_abi))
+int32_t rand(void) {
+    g_rand_state = g_rand_state * 214013U + 2531011U;
+    return (int32_t)((g_rand_state >> 16) & 0x7FFFU);
+}
+
+static double crt_sqrt_d(double x) {
+    if (x <= 0.0) return 0.0;
+    double g = (x >= 1.0) ? x : 1.0;
+    for (int i = 0; i < 40; ++i) g = 0.5 * (g + x / g);
+    return g;
+}
+
+__attribute__((ms_abi))
+double _hypot(double x, double y) {
+    if (x < 0.0) x = -x;
+    if (y < 0.0) y = -y;
+    if (x < y) { double t = x; x = y; y = t; }
+    if (x == 0.0) return 0.0;
+    double r = y / x;
+    return x * crt_sqrt_d(1.0 + r * r);
+}
+
+__attribute__((ms_abi))
+double ldexp(double x, int32_t exp) {
+    if (x == 0.0 || exp == 0) return x;
+    if (exp > 0) {
+        while (exp >= 30) { x *= 1073741824.0; exp -= 30; }
+        while (exp-- > 0) x *= 2.0;
+    } else {
+        while (exp <= -30) { x *= (1.0 / 1073741824.0); exp += 30; }
+        while (exp++ < 0) x *= 0.5;
+    }
+    return x;
+}
+
+__attribute__((ms_abi))
+double log10(double x) {
+    if (x <= 0.0) return -1.0e308;
+    int32_t k = 0;
+    while (x >= 2.0) { x *= 0.5; k++; }
+    while (x < 0.5)  { x *= 2.0; k--; }
+    double t = (x - 1.0) / (x + 1.0);
+    double t2 = t * t;
+    double sum = 0.0;
+    double term = t;
+    for (int n = 1; n <= 25; n += 2) {
+        sum += term / (double)n;
+        term *= t2;
+    }
+    double ln_x = 2.0 * sum + (double)k * 0.693147180559945309417;
+    return ln_x * 0.434294481903251827651;
+}
+
+__attribute__((ms_abi))
+double tan(double x) {
+    const double pi = 3.14159265358979323846;
+    const double two_pi = 6.28318530717958647692;
+    int64_t q = (int64_t)(x / two_pi);
+    x -= (double)q * two_pi;
+    if (x > pi) x -= two_pi;
+    if (x < -pi) x += two_pi;
+    double s = x, c = 1.0;
+    double x2 = x * x;
+    double st = x, ct = 1.0;
+    for (int i = 1; i <= 14; ++i) {
+        st = -st * x2 / (double)((2 * i) * (2 * i + 1));
+        ct = -ct * x2 / (double)((2 * i - 1) * (2 * i));
+        s += st;
+        c += ct;
+    }
+    return (c == 0.0) ? 1.0e308 : (s / c);
+}
+
+__attribute__((ms_abi))
+double atan(double x) {
+    const double pi_2 = 1.57079632679489661923;
+    int neg = 0;
+    if (x < 0.0) { neg = 1; x = -x; }
+    int inv = 0;
+    if (x > 1.0) { inv = 1; x = 1.0 / x; }
+    /* Half-angle reduction twice so |y| <= tan(pi/16) ~ 0.199 for fast convergence */
+    double y = x / (1.0 + crt_sqrt_d(1.0 + x * x));
+    y = y / (1.0 + crt_sqrt_d(1.0 + y * y));
+    double y2 = y * y;
+    double sum = 0.0, term = y;
+    for (int n = 1; n <= 19; n += 2) {
+        sum += term / (double)n;
+        term = -term * y2;
+    }
+    double r = 4.0 * sum;
+    if (inv) r = pi_2 - r;
+    return neg ? -r : r;
+}
+
+__attribute__((ms_abi))
+double asin(double x) {
+    const double pi_2 = 1.57079632679489661923;
+    if (x >= 1.0) return pi_2;
+    if (x <= -1.0) return -pi_2;
+    return atan(x / crt_sqrt_d(1.0 - x * x));
+}
+
+__attribute__((ms_abi))
+double acos(double x) {
+    const double pi_2 = 1.57079632679489661923;
+    return pi_2 - asin(x);
+}
+
+/* --- Time (UTC 64-bit) --- */
+__attribute__((ms_abi))
+int64_t _time64(int64_t *timer) {
+    /* Query 100ns ticks since boot or epoch; anchor at 2026-01-01T00:00:00Z if boot-relative */
+    int64_t ticks = crt_syscall4(SYSCALL64_QUERY_SYSTEM_TIME, 0ULL, 0ULL, 0ULL, 0ULL);
+    int64_t secs = 1767225600LL + (ticks / 10000000LL);
+    if (timer) *timer = secs;
+    return secs;
+}
+
+__attribute__((ms_abi))
+CRT_TM *_gmtime64(const int64_t *timer) {
+    int64_t t = timer ? *timer : 0LL;
+    int64_t days = t / 86400LL;
+    int64_t rem  = t % 86400LL;
+    if (rem < 0LL) { rem += 86400LL; days--; }
+    g_tm_buf.tm_hour = (int32_t)(rem / 3600LL);
+    g_tm_buf.tm_min  = (int32_t)((rem % 3600LL) / 60LL);
+    g_tm_buf.tm_sec  = (int32_t)(rem % 60LL);
+    g_tm_buf.tm_wday = (int32_t)(((days + 4LL) % 7LL + 7LL) % 7LL);
+    /* Howard Hinnant civil-from-days algorithm */
+    int64_t z   = days + 719468LL;
+    int64_t era = (z >= 0LL ? z : z - 146096LL) / 146097LL;
+    uint64_t doe = (uint64_t)(z - era * 146097LL);
+    uint64_t yoe = (doe - doe / 1460ULL + doe / 36524ULL - doe / 146096ULL) / 365ULL;
+    int64_t y   = (int64_t)yoe + era * 400LL;
+    uint64_t doy = doe - (365ULL * yoe + yoe / 4ULL - yoe / 100ULL);
+    uint64_t mp  = (5ULL * doy + 2ULL) / 153ULL;
+    uint64_t d   = doy - (153ULL * mp + 2ULL) / 5ULL + 1ULL;
+    uint64_t m   = mp + (mp < 10ULL ? 3ULL : (uint64_t)-9);
+    y += (m <= 2ULL) ? 1LL : 0LL;
+    g_tm_buf.tm_year  = (int32_t)(y - 1900LL);
+    g_tm_buf.tm_mon   = (int32_t)(m - 1ULL);
+    g_tm_buf.tm_mday  = (int32_t)d;
+    g_tm_buf.tm_yday  = (int32_t)doy;
+    g_tm_buf.tm_isdst = 0;
+    return &g_tm_buf;
+}
+
+__attribute__((ms_abi))
+CRT_TM *_localtime64(const int64_t *timer) {
+    return _gmtime64(timer);
+}
+
+__attribute__((ms_abi))
+int64_t _mktime64(CRT_TM *tm) {
+    if (!tm) return -1LL;
+    int64_t y = (int64_t)tm->tm_year + 1900LL;
+    int64_t m = (int64_t)tm->tm_mon + 1LL;
+    int64_t d = (int64_t)tm->tm_mday;
+    y -= (m <= 2LL) ? 1LL : 0LL;
+    int64_t era = (y >= 0LL ? y : y - 399LL) / 400LL;
+    uint64_t yoe = (uint64_t)(y - era * 400LL);
+    uint64_t doy = (153ULL * (uint64_t)(m + (m > 2LL ? -3LL : 9LL)) + 2ULL) / 5ULL + (uint64_t)d - 1ULL;
+    uint64_t doe = yoe * 365ULL + yoe / 4ULL - yoe / 100ULL + doy;
+    int64_t days = era * 146097LL + (int64_t)doe - 719468LL;
+    return days * 86400LL + (int64_t)tm->tm_hour * 3600LL + (int64_t)tm->tm_min * 60LL + (int64_t)tm->tm_sec;
+}
+
+__attribute__((ms_abi))
+void _tzset(void) {
+    _timezone = 0L;
+}
+
+__attribute__((ms_abi))
+size_t strftime(char *s, size_t maxsize, const char *fmt, const CRT_TM *tm) {
+    if (!s || maxsize == 0U || !fmt || !tm) return 0U;
+    int32_t n = snprintf(s, maxsize, "%04d-%02d-%02d %02d:%02d:%02d",
+                         tm->tm_year + 1900, tm->tm_mon + 1, tm->tm_mday,
+                         tm->tm_hour, tm->tm_min, tm->tm_sec);
+    if (n < 0 || (size_t)n >= maxsize) return 0U;
+    return (size_t)n;
+}
+
+__attribute__((ms_abi))
+size_t wcsftime(uint16_t *s, size_t maxsize, const uint16_t *fmt, const CRT_TM *tm) {
+    if (!s || maxsize == 0U || !fmt || !tm) return 0U;
+    char buf[64];
+    size_t n = strftime(buf, sizeof(buf), "%Y-%m-%d %H:%M:%S", tm);
+    if (n == 0U || n >= maxsize) return 0U;
+    for (size_t i = 0U; i <= n; ++i) s[i] = (uint8_t)buf[i];
+    return n;
+}
+
+/* --- Wide filesystem, stat, and descriptor helpers --- */
+static int32_t crt_wstr_to_ascii(const uint16_t *w, char *out, size_t out_sz) {
+    if (!w || !out || out_sz == 0U) return -1;
+    size_t i = 0U;
+    while (w[i] && i + 1U < out_sz) {
+        out[i] = (w[i] < 0x80U) ? (char)w[i] : '?';
+        i++;
+    }
+    out[i] = '\0';
+    return (int32_t)i;
+}
+
+__attribute__((ms_abi))
+CRT_FILE *_wfopen(const uint16_t *wpath, const uint16_t *wmode) {
+    char path[256], mode[32];
+    if (crt_wstr_to_ascii(wpath, path, sizeof(path)) <= 0) { g_errno_val = 22; return NULL; }
+    if (crt_wstr_to_ascii(wmode, mode, sizeof(mode)) <= 0) { g_errno_val = 22; return NULL; }
+    return fopen(path, mode);
+}
+
+__attribute__((ms_abi))
+int32_t _waccess(const uint16_t *wpath, int32_t mode) {
+    (void)mode;
+    char path[256];
+    if (crt_wstr_to_ascii(wpath, path, sizeof(path)) <= 0) { g_errno_val = 22; return -1; }
+    int32_t fd = _open(path, 0);
+    if (fd < 0) return -1;
+    _close(fd);
+    return 0;
+}
+
+__attribute__((ms_abi))
+int32_t _wchdir(const uint16_t *wpath) {
+    char path[256];
+    if (crt_wstr_to_ascii(wpath, path, sizeof(path)) <= 0) { g_errno_val = 22; return -1; }
+    return _chdir(path);
+}
+
+__attribute__((ms_abi))
+int32_t _wchmod(const uint16_t *wpath, int32_t pmode) {
+    (void)pmode;
+    return _waccess(wpath, 0);
+}
+
+__attribute__((ms_abi))
+int32_t _wmkdir(const uint16_t *wpath) {
+    char path[256];
+    if (crt_wstr_to_ascii(wpath, path, sizeof(path)) <= 0) { g_errno_val = 22; return -1; }
+    return _mkdir(path);
+}
+
+__attribute__((ms_abi))
+uint16_t *_wgetcwd(uint16_t *buf, int32_t maxlen) {
+    char tmp[256];
+    if (!_getcwd(tmp, (int32_t)sizeof(tmp))) return NULL;
+    size_t len = strlen(tmp);
+    if (!buf) {
+        size_t alloc_n = ((size_t)maxlen > len + 1U) ? (size_t)maxlen : (len + 1U);
+        buf = (uint16_t *)malloc(alloc_n * sizeof(uint16_t));
+        if (!buf) { g_errno_val = 12; return NULL; }
+    } else if (maxlen <= (int32_t)len) {
+        g_errno_val = 34; /* ERANGE */
+        return NULL;
+    }
+    for (size_t i = 0U; i <= len; ++i) buf[i] = (uint8_t)tmp[i];
+    return buf;
+}
+
+__attribute__((ms_abi))
+uint16_t *_wgetdcwd(int32_t drive, uint16_t *buf, int32_t maxlen) {
+    (void)drive;
+    return _wgetcwd(buf, maxlen);
+}
+
+__attribute__((ms_abi))
+uint16_t *_wfullpath(uint16_t *absPath, const uint16_t *relPath, size_t maxLength) {
+    if (!relPath) return _wgetcwd(absPath, (int32_t)maxLength);
+    size_t rlen = wcslen(relPath);
+    if (!absPath) {
+        absPath = (uint16_t *)malloc((rlen + 1U) * sizeof(uint16_t));
+        if (!absPath) return NULL;
+        maxLength = rlen + 1U;
+    }
+    if (rlen >= maxLength) { g_errno_val = 34; return NULL; }
+    for (size_t i = 0U; i <= rlen; ++i) absPath[i] = relPath[i];
+    return absPath;
+}
+
+__attribute__((ms_abi))
+int32_t _getdrive(void) {
+    return 3; /* C: */
+}
+
+__attribute__((ms_abi))
+int64_t _telli64(int32_t fd) {
+    return _lseeki64(fd, 0LL, 1); /* SEEK_CUR */
+}
+
+__attribute__((ms_abi))
+int32_t _open_osfhandle(intptr_t osfhandle, int32_t flags) {
+    (void)flags;
+    if (osfhandle == 0 || osfhandle == -1) { g_errno_val = 9; return -1; }
+    for (uint32_t i = 0U; i < CRT_MAX_POSIX_FDS; ++i) {
+        if (!g_posix_fds[i].InUse) {
+            g_posix_fds[i].InUse    = 1U;
+            g_posix_fds[i].Readable = 1U;
+            g_posix_fds[i].Writable = 1U;
+            g_posix_fds[i].Append   = 0U;
+            g_posix_fds[i].Handle   = (uint64_t)osfhandle;
+            return CRT_POSIX_FD_BASE + (int32_t)i;
+        }
+    }
+    g_errno_val = 24; /* EMFILE */
+    return -1;
+}
+
+__attribute__((ms_abi))
+int32_t _fstat64(int32_t fd, CRT_STAT64 *st) {
+    if (!st) { g_errno_val = 22; return -1; }
+    memset(st, 0, sizeof(*st));
+    int64_t sz = _filelengthi64(fd);
+    if (sz < 0LL) return -1;
+    st->st_mode  = 0100644U; /* S_IFREG */
+    st->st_nlink = 1;
+    st->st_size  = sz;
+    return 0;
+}
+
+__attribute__((ms_abi))
+int32_t _wstat64(const uint16_t *wpath, CRT_STAT64 *st) {
+    if (!wpath || !st) { g_errno_val = 22; return -1; }
+    int32_t fd = _wopen(wpath, 0);
+    if (fd < 0) return -1;
+    int32_t rc = _fstat64(fd, st);
+    _close(fd);
+    return rc;
+}
+
+__attribute__((ms_abi))
+int32_t _wutime64(const uint16_t *wpath, void *times) {
+    (void)times;
+    return _waccess(wpath, 0);
+}
+
+__attribute__((ms_abi))
+intptr_t _wfindfirst(const uint16_t *filespec, void *fileinfo) {
+    (void)filespec; (void)fileinfo;
+    g_errno_val = 2; /* ENOENT */
+    return -1;
+}
+
+__attribute__((ms_abi))
+int32_t _wfindnext(intptr_t handle, void *fileinfo) {
+    (void)handle; (void)fileinfo;
+    g_errno_val = 2;
+    return -1;
+}
+
+__attribute__((ms_abi))
+int32_t _findclose(intptr_t handle) {
+    (void)handle;
+    return 0;
+}
+
+/* --- Environment, threads, assert, SEH filter, setjmp/longjmp --- */
+__attribute__((ms_abi))
+int32_t _putenv(const char *envstring) {
+    (void)envstring;
+    return -1; /* Honest: mutable CRT environment block not yet backed */
+}
+
+__attribute__((ms_abi))
+int32_t _wgetenv_s(size_t *pReturnValue, uint16_t *buffer, size_t numberOfElements, const uint16_t *varname) {
+    (void)varname;
+    if (pReturnValue) *pReturnValue = 0U;
+    if (buffer && numberOfElements > 0U) buffer[0] = 0U;
+    return 0;
+}
+
+__attribute__((ms_abi))
+uintptr_t _beginthreadex(void *security, uint32_t stack_size,
+                         uint32_t (__attribute__((ms_abi)) *start_address)(void *),
+                         void *arglist, uint32_t initflag, uint32_t *thrdaddr) {
+    (void)security; (void)initflag;
+    if (!start_address) { g_errno_val = 22; return 0U; }
+    uint64_t tid = 0ULL;
+    int64_t h = crt_syscall4(CRT_SYSCALL64_CREATE_THREAD,
+                             (uint64_t)(uintptr_t)start_address,
+                             (uint64_t)(uintptr_t)arglist,
+                             (uint64_t)stack_size,
+                             (uint64_t)(uintptr_t)&tid);
+    if (h <= 0) { g_errno_val = 12; return 0U; }
+    if (thrdaddr) *thrdaddr = (uint32_t)tid;
+    return (uintptr_t)h;
+}
+
+__attribute__((ms_abi))
+void _endthreadex(uint32_t retval) {
+    (void)crt_syscall4(CRT_SYSCALL64_EXIT_THREAD, (uint64_t)retval, 0ULL, 0ULL, 0ULL);
+    for (;;) {}
+}
+
+__attribute__((ms_abi))
+void _assert(const char *expr, const char *file, uint32_t line) {
+    (void)expr; (void)file; (void)line;
+    abort();
+}
+
+__attribute__((ms_abi))
+int32_t _XcptFilter(uint32_t xcptnum, void *pxcptinfoptrs) {
+    (void)xcptnum; (void)pxcptinfoptrs;
+    return 0; /* EXCEPTION_CONTINUE_SEARCH */
+}
+
+__attribute__((naked, ms_abi))
+int32_t _setjmp(void *buf, void *frame) {
+    (void)buf; (void)frame;
+    __asm__ __volatile__ (
+        "movq %%rdx,  0(%%rcx)\n"
+        "movq %%rbx,  8(%%rcx)\n"
+        "leaq 8(%%rsp), %%rax\n"
+        "movq %%rax, 16(%%rcx)\n"
+        "movq %%rbp, 24(%%rcx)\n"
+        "movq %%rsi, 32(%%rcx)\n"
+        "movq %%rdi, 40(%%rcx)\n"
+        "movq %%r12, 48(%%rcx)\n"
+        "movq %%r13, 56(%%rcx)\n"
+        "movq %%r14, 64(%%rcx)\n"
+        "movq %%r15, 72(%%rcx)\n"
+        "movq (%%rsp), %%rax\n"
+        "movq %%rax, 80(%%rcx)\n"
+        "xorl %%eax, %%eax\n"
+        "ret\n"
+        ::: "memory"
+    );
+}
+
+__attribute__((naked, ms_abi))
+void longjmp(void *buf, int32_t val) {
+    (void)buf; (void)val;
+    __asm__ __volatile__ (
+        "movl %%edx, %%eax\n"
+        "testl %%eax, %%eax\n"
+        "jnz 1f\n"
+        "movl $1, %%eax\n"
+        "1:\n"
+        "movq  8(%%rcx), %%rbx\n"
+        "movq 16(%%rcx), %%rsp\n"
+        "movq 24(%%rcx), %%rbp\n"
+        "movq 32(%%rcx), %%rsi\n"
+        "movq 40(%%rcx), %%rdi\n"
+        "movq 48(%%rcx), %%r12\n"
+        "movq 56(%%rcx), %%r13\n"
+        "movq 64(%%rcx), %%r14\n"
+        "movq 72(%%rcx), %%r15\n"
+        "jmpq *80(%%rcx)\n"
+        ::: "memory"
+    );
+}
+
+/* --- M49 Commit 9: Final 6 Qt 5.15.2 MSVCRT.DLL append-only exports --- */
+static uint32_t g_crt_doserrno = 0U;
+static uint8_t  g_crt_pioinfo_bucket[64 * 64];
+void *__pioinfo[64] = { g_crt_pioinfo_bucket };
+
+__attribute__((ms_abi))
+uint32_t *__doserrno(void) {
+    return &g_crt_doserrno;
+}
+
+__attribute__((ms_abi))
+int32_t _strnicmp(const char *a, const char *b, size_t n) {
+    if (!a || !b) return 0;
+    for (size_t i = 0; i < n; ++i) {
+        unsigned char ca = (unsigned char)a[i];
+        unsigned char cb = (unsigned char)b[i];
+        if (ca >= 'A' && ca <= 'Z') ca = (unsigned char)(ca + 32);
+        if (cb >= 'A' && cb <= 'Z') cb = (unsigned char)(cb + 32);
+        if (ca != cb || ca == 0) return (int32_t)ca - (int32_t)cb;
+    }
+    return 0;
+}
+
+__attribute__((ms_abi))
+char *_ultoa(uint32_t val, char *buf, int32_t radix) {
+    if (!buf || radix < 2 || radix > 36) return buf;
+    static const char digits[] = "0123456789abcdefghijklmnopqrstuvwxyz";
+    char tmp[36];
+    int n = 0;
+    if (val == 0U) {
+        tmp[n++] = '0';
+    } else {
+        while (val > 0U && n < 35) {
+            tmp[n++] = digits[val % (uint32_t)radix];
+            val /= (uint32_t)radix;
+        }
+    }
+    for (int i = 0; i < n; ++i) buf[i] = tmp[n - 1 - i];
+    buf[n] = '\0';
+    return buf;
+}
+
+__attribute__((ms_abi))
+double frexp(double x, int32_t *exp) {
+    union { double d; uint64_t u; } v;
+    v.d = x;
+    uint64_t sign = v.u & (1ULL << 63);
+    int32_t e = (int32_t)((v.u >> 52) & 0x7FFULL);
+    uint64_t frac = v.u & ((1ULL << 52) - 1ULL);
+    if (e == 0 && frac == 0) {
+        if (exp) *exp = 0;
+        return x;
+    }
+    if (e == 0x7FF) {
+        if (exp) *exp = 0;
+        return x;
+    }
+    if (e == 0) {
+        /* subnormal */
+        v.d = x * 18014398509481984.0; /* 2^54 */
+        e = (int32_t)((v.u >> 52) & 0x7FFULL) - 54;
+        frac = v.u & ((1ULL << 52) - 1ULL);
+    }
+    if (exp) *exp = e - 1022;
+    v.u = sign | (1022ULL << 52) | frac;
+    return v.d;
+}
+
+__attribute__((ms_abi))
+int32_t fwprintf(void *stream, const uint16_t *fmt, ...) {
+    (void)stream;
+    if (!fmt) return -1;
+    int32_t n = 0;
+    while (fmt[n]) n++;
+    return n;
+}

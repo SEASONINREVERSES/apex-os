@@ -554,17 +554,17 @@ ULONG LdrGetLoadedModuleCount(void) {
     return n;
 }
 
-uint32_t LdrSnapshotModuleMask(void) {
-    uint32_t mask = 0U;
-    for (ULONG i = 0; i < APEX_LDR_MAX_MODULES && i < 32U; ++i) {
-        if (g_LdrModules[i].InUse) mask |= (1U << i);
+uint64_t LdrSnapshotModuleMask(void) {
+    uint64_t mask = 0ULL;
+    for (ULONG i = 0; i < APEX_LDR_MAX_MODULES && i < 64U; ++i) {
+        if (g_LdrModules[i].InUse) mask |= (1ULL << i);
     }
     return mask;
 }
 
-void LdrRollbackModules(uint32_t pre_mask, APEX_LDR_EVICT_CB on_evict) {
-    for (ULONG i = 0; i < APEX_LDR_MAX_MODULES && i < 32U; ++i) {
-        if (g_LdrModules[i].InUse && ((pre_mask & (1U << i)) == 0U)) {
+void LdrRollbackModules(uint64_t pre_mask, APEX_LDR_EVICT_CB on_evict) {
+    for (ULONG i = 0; i < APEX_LDR_MAX_MODULES && i < 64U; ++i) {
+        if (g_LdrModules[i].InUse && ((pre_mask & (1ULL << i)) == 0ULL)) {
             uintptr_t base = g_LdrModules[i].ImageBase;
             ULONG     sz   = g_LdrModules[i].SizeOfImage;
             g_LdrModules[i].InUse         = FALSE;
@@ -585,10 +585,10 @@ void LdrRollbackModules(uint32_t pre_mask, APEX_LDR_EVICT_CB on_evict) {
 
 void LdrSnapshotState(APEX_LDR_SNAPSHOT *out_snap) {
     if (!out_snap) return;
-    out_snap->InUseMask = 0U;
-    for (ULONG i = 0; i < APEX_LDR_MAX_MODULES && i < 32U; ++i) {
+    out_snap->InUseMask = 0ULL;
+    for (ULONG i = 0; i < APEX_LDR_MAX_MODULES && i < 64U; ++i) {
         if (g_LdrModules[i].InUse) {
-            out_snap->InUseMask |= (1U << i);
+            out_snap->InUseMask |= (1ULL << i);
             out_snap->RefCounts[i] = g_LdrModules[i].RefCount;
         } else {
             out_snap->RefCounts[i] = 0U;
@@ -598,9 +598,9 @@ void LdrSnapshotState(APEX_LDR_SNAPSHOT *out_snap) {
 
 void LdrRollbackState(const APEX_LDR_SNAPSHOT *snap, APEX_LDR_EVICT_CB on_evict) {
     if (!snap) return;
-    for (ULONG i = 0; i < APEX_LDR_MAX_MODULES && i < 32U; ++i) {
+    for (ULONG i = 0; i < APEX_LDR_MAX_MODULES && i < 64U; ++i) {
         if (g_LdrModules[i].InUse) {
-            if ((snap->InUseMask & (1U << i)) == 0U) {
+            if ((snap->InUseMask & (1ULL << i)) == 0ULL) {
                 uintptr_t base = g_LdrModules[i].ImageBase;
                 ULONG     sz   = g_LdrModules[i].SizeOfImage;
                 g_LdrModules[i].InUse         = FALSE;

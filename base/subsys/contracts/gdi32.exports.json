@@ -6,7 +6,7 @@
   "image_base": "0x18A000000",
   "ordinal_policy": "append_only_never_renumber_never_recycle",
   "ordinal_base": 1,
-  "high_water_mark": 22,
+  "high_water_mark": 53,
   "expected_section_count": 2,
   "expected_sections": [
     ".text",
@@ -125,6 +125,161 @@
     {
       "ordinal": 22,
       "name": "TextOutW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 23,
+      "name": "AddFontMemResourceEx",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 24,
+      "name": "AddFontResourceExW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 25,
+      "name": "ChoosePixelFormat",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 26,
+      "name": "CombineRgn",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 27,
+      "name": "CreateBitmap",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 28,
+      "name": "CreateDCW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 29,
+      "name": "CreateFontIndirectW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 30,
+      "name": "DescribePixelFormat",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 31,
+      "name": "EnumFontFamiliesExW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 32,
+      "name": "ExtTextOutW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 33,
+      "name": "GdiFlush",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 34,
+      "name": "GetBitmapBits",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 35,
+      "name": "GetCharABCWidthsFloatW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 36,
+      "name": "GetCharABCWidthsW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 37,
+      "name": "GetDIBits",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 38,
+      "name": "GetFontData",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 39,
+      "name": "GetGlyphOutlineW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 40,
+      "name": "GetObjectW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 41,
+      "name": "GetOutlineTextMetricsW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 42,
+      "name": "GetPixelFormat",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 43,
+      "name": "GetTextFaceW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 44,
+      "name": "GetTextMetricsW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 45,
+      "name": "OffsetRgn",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 46,
+      "name": "RemoveFontMemResourceEx",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 47,
+      "name": "RemoveFontResourceExW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 48,
+      "name": "SetGraphicsMode",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 49,
+      "name": "SetLayout",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 50,
+      "name": "SetPixelFormat",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 51,
+      "name": "SetTextAlign",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 52,
+      "name": "SetWorldTransform",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 53,
+      "name": "SwapBuffers",
       "kind": "CODE"
     }
   ]

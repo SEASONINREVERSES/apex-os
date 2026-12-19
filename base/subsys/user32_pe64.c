@@ -297,6 +297,7 @@ typedef struct _U32_WND_SLOT {
     uint8_t   CtrlKind;
     uint8_t   BtnPressed;
     uint8_t   BtnHover;
+    uint8_t   NeedsPaint;
     int8_t    CtrlSlot;
     uint64_t  Hwnd;
     uint64_t  ParentHwnd;
@@ -309,6 +310,7 @@ typedef struct _U32_WND_SLOT {
     int32_t   W;
     int32_t   H;
     WNDPROC64 WndProc;
+    void     *Instance;
     void     *BgBrush;
     int64_t   UserData;
     uint16_t  Text[U32_WND_TEXT_CAP];
@@ -354,6 +356,9 @@ __attribute__((ms_abi)) int32_t InvalidateRect(void *hwnd, const RECT64 *lpRect,
 __attribute__((ms_abi)) void   *SetFocus(void *hwnd);
 __attribute__((ms_abi)) void   *GetFocus(void);
 __attribute__((ms_abi)) int32_t DestroyWindow(void *hwnd);
+__attribute__((ms_abi)) int32_t GetClientRect(void *hwnd, RECT64 *lpRect);
+__attribute__((ms_abi)) void   *BeginPaint(void *hwnd, PAINTSTRUCT64 *lpPaint);
+__attribute__((ms_abi)) int32_t EndPaint(void *hwnd, const PAINTSTRUCT64 *lpPaint);
 
 static inline int32_t u32_syscall4(uint64_t ord, uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3) {
     register uint64_t r10 __asm__("r10") = a0;
@@ -368,6 +373,58 @@ static inline int32_t u32_syscall4(uint64_t ord, uint64_t a0, uint64_t a1, uint6
         : "rcx", "r11", "memory"
     );
     return (int32_t)ret;
+}
+
+#define U32_WM_TIMER 0x0113U
+#define U32_MAX_TIMERS 16U
+typedef struct _U32_TIMER_SLOT {
+    uint32_t InUse;
+    uint32_t IntervalMs;
+    void    *Hwnd;
+    uint64_t Id;
+    uint64_t NextDueMs;
+    void    *TimerProc;
+} U32_TIMER_SLOT;
+static U32_TIMER_SLOT g_Timers[U32_MAX_TIMERS];
+static uint64_t u32_now_ms(void) {
+    uint64_t ticks = 0ULL;
+    (void)u32_syscall4(0x0001ULL /* QUERY_SYSTEM_TIME */, (uint64_t)(uintptr_t)&ticks, 0ULL, 0ULL, 0ULL);
+    return ticks * 10ULL;
+}
+
+static int u32_poll_timer(MSG64 *lpMsg, void *hWnd, uint32_t fmin, uint32_t fmax, uint32_t wRemoveMsg) {
+    int in_range = ((fmin == 0U && fmax == 0U) || (U32_WM_TIMER >= fmin && U32_WM_TIMER <= fmax)) ? 1 : 0;
+    if (!in_range) return 0;
+    uint64_t now = u32_now_ms();
+    for (uint32_t i = 0U; i < U32_MAX_TIMERS; ++i) {
+        if (!g_Timers[i].InUse) continue;
+        if (hWnd != NULL && g_Timers[i].Hwnd != hWnd) continue;
+        if (now >= g_Timers[i].NextDueMs) {
+            lpMsg->hwnd    = g_Timers[i].Hwnd;
+            lpMsg->message = U32_WM_TIMER;
+            lpMsg->_pad0   = 0U;
+            lpMsg->wParam  = g_Timers[i].Id;
+            lpMsg->lParam  = (int64_t)(uintptr_t)g_Timers[i].TimerProc;
+            lpMsg->time    = (uint32_t)now;
+            lpMsg->pt.x    = 0;
+            lpMsg->pt.y    = 0;
+            lpMsg->_pad1   = 0U;
+            if ((wRemoveMsg & U32_PM_REMOVE) != 0U) {
+                uint32_t iv = g_Timers[i].IntervalMs;
+                g_Timers[i].NextDueMs = now + (uint64_t)(iv > 0U ? iv : 10U);
+            }
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int u32_has_due_timer(void) {
+    uint64_t now = u32_now_ms();
+    for (uint32_t i = 0U; i < U32_MAX_TIMERS; ++i) {
+        if (g_Timers[i].InUse && now >= g_Timers[i].NextDueMs) return 1;
+    }
+    return 0;
 }
 
 static inline void u32_set_last_error(uint32_t err) {
@@ -1349,6 +1406,7 @@ void *CreateWindowExW(uint32_t dwExStyle, const uint16_t *lpClassName, const uin
         ws->CtrlKind     = cls->BuiltInKind;
         ws->BtnPressed   = 0;
         ws->BtnHover     = 0;
+        ws->NeedsPaint   = 0;
         ws->CtrlSlot     = -1;
         ws->Hwnd         = hw64;
         ws->ParentHwnd   = ps->Hwnd;
@@ -1361,6 +1419,7 @@ void *CreateWindowExW(uint32_t dwExStyle, const uint16_t *lpClassName, const uin
         ws->W            = rw;
         ws->H            = rh;
         ws->WndProc      = cls->WndProc;
+        ws->Instance     = hInstance ? hInstance : cls->Instance;
         ws->BgBrush      = cls->BgBrush;
         ws->UserData     = 0;
         u32_wcopy(ws->Text, U32_WND_TEXT_CAP, lpWindowName);
@@ -1402,13 +1461,21 @@ void *CreateWindowExW(uint32_t dwExStyle, const uint16_t *lpClassName, const uin
     char title_ascii[48];
     u32_wstr_to_ascii(lpWindowName, title_ascii, sizeof(title_ascii));
 
+    int is_msg_only = (hWndParent == (void *)(intptr_t)-3) ? 1 : 0; /* HWND_MESSAGE */
+    int32_t kw = rw;
+    int32_t kh = rh;
+    uint32_t kstyle = is_msg_only ? (dwStyle & ~U32_WS_VISIBLE) : dwStyle;
+    if (is_msg_only || (kstyle & U32_WS_VISIBLE) == 0U) {
+        if (kw <= 0) kw = 1;
+        if (kh <= 0) kh = 1;
+    }
     U32_CREATE_WND_REQ req;
     req.TitleAsciiPtr = (uint64_t)(uintptr_t)title_ascii;
     req.X       = rx;
     req.Y       = ry;
-    req.W       = rw;
-    req.H       = rh;
-    req.Style   = dwStyle;
+    req.W       = kw;
+    req.H       = kh;
+    req.Style   = kstyle;
     req.ExStyle = dwExStyle;
 
     uint64_t hw64 = 0ULL;
@@ -1426,6 +1493,7 @@ void *CreateWindowExW(uint32_t dwExStyle, const uint16_t *lpClassName, const uin
     ws->CtrlKind     = cls->BuiltInKind;
     ws->BtnPressed   = 0;
     ws->BtnHover     = 0;
+    ws->NeedsPaint   = ((kstyle & U32_WS_VISIBLE) != 0U) ? 1U : 0U;
     ws->CtrlSlot     = -1;
     ws->Hwnd         = hw64;
     ws->ParentHwnd   = (uint64_t)(uintptr_t)hWndParent;
@@ -1438,6 +1506,7 @@ void *CreateWindowExW(uint32_t dwExStyle, const uint16_t *lpClassName, const uin
     ws->W            = rw;
     ws->H            = rh;
     ws->WndProc      = cls->WndProc;
+    ws->Instance     = hInstance ? hInstance : cls->Instance;
     ws->BgBrush      = cls->BgBrush;
     ws->UserData     = 0;
     u32_wcopy(ws->Text, U32_WND_TEXT_CAP, lpWindowName);
@@ -1460,7 +1529,8 @@ void *CreateWindowExW(uint32_t dwExStyle, const uint16_t *lpClassName, const uin
     cs.dwExStyle      = dwExStyle;
     cs._pad1          = 0U;
 
-    int64_t cr = cls->WndProc(hwnd, U32_WM_CREATE, 0ULL, (int64_t)(uintptr_t)&cs);
+    int64_t ncr = cls->WndProc(hwnd, 0x0081U /* WM_NCCREATE */, 0ULL, (int64_t)(uintptr_t)&cs);
+    int64_t cr = (ncr == 0) ? -1 : cls->WndProc(hwnd, U32_WM_CREATE, 0ULL, (int64_t)(uintptr_t)&cs);
     if (cr == -1) {
         /* Destroy any children created during WM_CREATE before tearing down */
         for (uint32_t i = 0; i < U32_MAX_WNDS; ++i) {
@@ -1552,8 +1622,27 @@ int32_t ShowWindow(void *hwnd, int32_t nCmdShow) {
         return prev;
     }
     uint64_t vis = (nCmdShow == 0) ? 0ULL : 1ULL;
+    if (vis) ws->NeedsPaint = 1U;
     (void)u32_syscall4(U32_SYSCALL_SHOW_WND, (uint64_t)(uintptr_t)hwnd, vis, 0ULL, 0ULL);
-    return 1;
+    if (ws->WndProc) {
+        (void)ws->WndProc(hwnd, 0x0018U /* WM_SHOWWINDOW */, vis, 0);
+        if (vis) {
+            RECT64 crc;
+            crc.left = 0; crc.top = 0; crc.right = ws->W; crc.bottom = ws->H;
+            (void)GetClientRect(hwnd, &crc);
+            int32_t cw = crc.right - crc.left;
+            int32_t ch = crc.bottom - crc.top;
+            if (cw < 0) cw = 0;
+            if (ch < 0) ch = 0;
+            int64_t size_lp = (int64_t)(((uint64_t)(uint16_t)(int16_t)ch << 16) | (uint64_t)(uint16_t)(int16_t)cw);
+            (void)ws->WndProc(hwnd, 0x0005U /* WM_SIZE */, 0ULL, size_lp);
+            if (nCmdShow != 4 && nCmdShow != 8) { /* !SW_SHOWNOACTIVATE && !SW_SHOWNA */
+                (void)ws->WndProc(hwnd, 0x0086U /* WM_NCACTIVATE */, 1ULL, 0);
+                (void)ws->WndProc(hwnd, 0x0006U /* WM_ACTIVATE */, 1ULL /* WA_ACTIVE */, 0);
+            }
+        }
+    }
+    return prev;
 }
 
 __attribute__((ms_abi))
@@ -1596,6 +1685,8 @@ static void u32_charq_remove_at(uint32_t k) {
     if (g_CharCount == 0U) g_CharHead = 0U;
 }
 
+static void u32_dispatch_getmsg_hooks(uint64_t remove_flag, MSG64 *lpMsg);
+
 __attribute__((ms_abi))
 int32_t PeekMessageW(MSG64 *lpMsg, void *hWnd, uint32_t wMsgFilterMin, uint32_t wMsgFilterMax, uint32_t wRemoveMsg) {
     if (!lpMsg) { u32_set_last_error(U32_ERR_INVALID_PARAMETER); return 0; }
@@ -1633,11 +1724,18 @@ int32_t PeekMessageW(MSG64 *lpMsg, void *hWnd, uint32_t wMsgFilterMin, uint32_t 
         }
         ck++;
     }
+    uint64_t range_arg = ((uint64_t)wMsgFilterMax << 32) | (uint64_t)wMsgFilterMin;
     U32_KERN_MSG km;
     int32_t st = u32_syscall4(U32_SYSCALL_PEEK_MSG, (uint64_t)(uintptr_t)&km,
                               (uint64_t)(uintptr_t)hWnd,
-                              (uint64_t)(wRemoveMsg & U32_PM_REMOVE), 0ULL);
-    if (st != 0) return 0;
+                              (uint64_t)(wRemoveMsg & U32_PM_REMOVE), range_arg);
+    if (st != 0) {
+        if (u32_poll_timer(lpMsg, hWnd, wMsgFilterMin, wMsgFilterMax, wRemoveMsg)) {
+            u32_dispatch_getmsg_hooks((wRemoveMsg & U32_PM_REMOVE) ? 1ULL : 0ULL, lpMsg);
+            return 1;
+        }
+        return 0;
+    }
     lpMsg->hwnd    = (void *)(uintptr_t)km.Hwnd;
     lpMsg->message = km.Message;
     lpMsg->_pad0   = 0U;
@@ -1647,6 +1745,11 @@ int32_t PeekMessageW(MSG64 *lpMsg, void *hWnd, uint32_t wMsgFilterMin, uint32_t 
     lpMsg->pt.x    = km.PtX;
     lpMsg->pt.y    = km.PtY;
     lpMsg->_pad1   = 0U;
+    if (km.Message == U32_WM_PAINT && km.Hwnd != 0ULL) {
+        U32_WND_SLOT *pws = u32_find_wnd_u64(km.Hwnd);
+        if (pws) pws->NeedsPaint = 1U;
+    }
+    u32_dispatch_getmsg_hooks((wRemoveMsg & U32_PM_REMOVE) ? 1ULL : 0ULL, lpMsg);
     return 1;
 }
 
@@ -1849,6 +1952,16 @@ int64_t DispatchMessageW(const MSG64 *lpMsg) {
 __attribute__((ms_abi))
 int64_t DefWindowProcW(void *hwnd, uint32_t msg, uint64_t wp, int64_t lp) {
     U32_WND_SLOT *ws = u32_find_wnd(hwnd);
+    if (msg == 0x0081U /* WM_NCCREATE */ || msg == 0x0086U /* WM_NCACTIVATE */) {
+        return 1;
+    }
+    if (msg == U32_WM_PAINT) {
+        if (ws && !ws->IsChild) {
+            PAINTSTRUCT64 ps;
+            if (BeginPaint(hwnd, &ps)) (void)EndPaint(hwnd, &ps);
+        }
+        return 0;
+    }
     if (msg == U32_WM_CLOSE) {
         if (ws && !ws->IsChild) (void)DestroyWindow(hwnd);
         return 0;
@@ -1930,6 +2043,7 @@ void *BeginPaint(void *hwnd, PAINTSTRUCT64 *lpPaint) {
     int32_t st = u32_syscall4(U32_SYSCALL_BEGIN_PAINT, (uint64_t)(uintptr_t)hwnd,
                               flags, bg, (uint64_t)(uintptr_t)out_pkg);
     if (st < 0 || out_pkg[0] == 0ULL) return NULL;
+    ws->NeedsPaint = 0U;
     lpPaint->hdc            = (void *)(uintptr_t)out_pkg[0];
     lpPaint->fErase         = ((flags & 2ULL) != 0ULL) ? 1 : 0;
     lpPaint->rcPaint.left   = 0;
@@ -1980,6 +2094,8 @@ int32_t InvalidateRect(void *hwnd, const RECT64 *lpRect, int32_t bErase) {
     U32_WND_SLOT *ws = u32_find_wnd(hwnd);
     if (!ws) { u32_set_last_error(U32_ERR_INVALID_WINDOW_HANDLE); return 0; }
     uint64_t target = ws->IsChild ? ws->ParentHwnd : ws->Hwnd;
+    U32_WND_SLOT *tw = u32_find_wnd_u64(target);
+    if (tw) tw->NeedsPaint = 1U;
     int32_t st = u32_syscall4(U32_SYSCALL_INVALIDATE_RECT, target,
                               bErase ? 1ULL : 0ULL, 0ULL, 0ULL);
     return (st == 0) ? 1 : 0;
@@ -2050,7 +2166,10 @@ int64_t GetWindowLongPtrW(void *hwnd, int32_t nIndex) {
     if (!ws) { u32_set_last_error(U32_ERR_INVALID_WINDOW_HANDLE); return 0; }
     if (nIndex == U32_GWLP_USERDATA) return ws->UserData;
     if (nIndex == U32_GWL_STYLE)     return (int64_t)(uint64_t)ws->Style;
+    if (nIndex == -20)               return (int64_t)(uint64_t)ws->ExStyle;
     if (nIndex == U32_GWLP_ID)       return (int64_t)(uint64_t)ws->CtrlId;
+    if (nIndex == -4)                return (int64_t)(uintptr_t)ws->WndProc;
+    if (nIndex == -6)                return (int64_t)(uintptr_t)ws->Instance;
     return 0;
 }
 
@@ -2061,6 +2180,31 @@ int64_t SetWindowLongPtrW(void *hwnd, int32_t nIndex, int64_t dwNewLong) {
     if (nIndex == U32_GWLP_USERDATA) {
         int64_t prev = ws->UserData;
         ws->UserData = dwNewLong;
+        return prev;
+    }
+    if (nIndex == U32_GWL_STYLE) {
+        int64_t prev = (int64_t)(uint64_t)ws->Style;
+        ws->Style = (uint32_t)(uint64_t)dwNewLong;
+        return prev;
+    }
+    if (nIndex == -20) {
+        int64_t prev = (int64_t)(uint64_t)ws->ExStyle;
+        ws->ExStyle = (uint32_t)(uint64_t)dwNewLong;
+        return prev;
+    }
+    if (nIndex == U32_GWLP_ID) {
+        int64_t prev = (int64_t)(uint64_t)ws->CtrlId;
+        ws->CtrlId = (uint32_t)(uint64_t)dwNewLong;
+        return prev;
+    }
+    if (nIndex == -4) {
+        int64_t prev = (int64_t)(uintptr_t)ws->WndProc;
+        ws->WndProc = (WNDPROC64)(uintptr_t)dwNewLong;
+        return prev;
+    }
+    if (nIndex == -6) {
+        int64_t prev = (int64_t)(uintptr_t)ws->Instance;
+        ws->Instance = (void *)(uintptr_t)dwNewLong;
         return prev;
     }
     return 0;
@@ -2297,4 +2441,827 @@ int32_t ReleaseCapture(void) {
     g_CaptureHwnd = 0ULL;
     u32_set_last_error(0U);
     return 1;
+}
+
+/* =========================================================================
+ * Milestone 49 (M49-B): Append-only USER32.DLL Qt 5.15 Closure Extensions
+ * Ordinals 43..152 (v0.4.5 locked ordinals 1..42 strictly unchanged;
+ * zero GDI32.DLL imports strictly preserved).
+ * ========================================================================= */
+
+typedef struct _U32_POINT {
+    int32_t x;
+    int32_t y;
+} U32_POINT;
+
+typedef struct _U32_MONITORINFOEXW {
+    uint32_t cbSize;
+    RECT64   rcMonitor;
+    RECT64   rcWork;
+    uint32_t dwFlags;
+    uint16_t szDevice[32];
+} U32_MONITORINFOEXW;
+
+typedef struct _U32_WINDOWPLACEMENT {
+    uint32_t  length;
+    uint32_t  flags;
+    uint32_t  showCmd;
+    U32_POINT ptMinPosition;
+    U32_POINT ptMaxPosition;
+    RECT64    rcNormalPosition;
+} U32_WINDOWPLACEMENT;
+
+typedef struct _U32_CURSORINFO {
+    uint32_t  cbSize;
+    uint32_t  flags;
+    void     *hCursor;
+    U32_POINT ptScreenPos;
+} U32_CURSORINFO;
+
+typedef struct _U32_DISPLAY_DEVICEW {
+    uint32_t cb;
+    uint16_t DeviceName[32];
+    uint16_t DeviceString[128];
+    uint32_t StateFlags;
+    uint16_t DeviceID[128];
+    uint16_t DeviceKey[128];
+} U32_DISPLAY_DEVICEW;
+
+typedef struct _U32_WNDCLASSW_OUT {
+    uint32_t  style;
+    WNDPROC64 lpfnWndProc;
+    int32_t   cbClsExtra;
+    int32_t   cbWndExtra;
+    void     *hInstance;
+    void     *hIcon;
+    void     *hCursor;
+    void     *hbrBackground;
+    const uint16_t *lpszMenuName;
+    const uint16_t *lpszClassName;
+} U32_WNDCLASSW_OUT;
+
+#define U32_PRIMARY_MONITOR   ((void *)(uintptr_t)0x554D4F4EULL)
+#define U32_DESKTOP_HWND      ((void *)(uintptr_t)0x5544534BULL)
+#define U32_DEFAULT_CURSOR    ((void *)(uintptr_t)0x55435552ULL)
+#define U32_REG_MSG_BASE      0xC000U
+
+static void    *g_CurCursor = U32_DEFAULT_CURSOR;
+static int32_t  g_CursorX = 400;
+static int32_t  g_CursorY = 300;
+static uint32_t g_NextRegMsg = U32_REG_MSG_BASE;
+static uint32_t g_NextClipFmt = 0xC100U;
+static uint64_t g_NextTimerId = 1ULL;
+
+static void u32_zero_mem(void *p, size_t n) {
+    uint8_t *b = (uint8_t *)p;
+    for (size_t i = 0U; i < n; ++i) b[i] = 0U;
+}
+
+static void u32_copy_ascii_w(const char *a, uint16_t *w, uint32_t cap) {
+    uint32_t i = 0U;
+    while (a[i] && i + 1U < cap) { w[i] = (uint8_t)a[i]; i++; }
+    if (cap > 0U) w[i] = 0U;
+}
+
+static void u32_get_screen_wh(int32_t *out_w, int32_t *out_h) {
+    U32_GUI_STATS s;
+    s.ScreenWidth  = 800U;
+    s.ScreenHeight = 600U;
+    (void)u32_syscall4(U32_SYSCALL_QUERY_STATS, (uint64_t)(uintptr_t)&s, 0ULL, 0ULL, 0ULL);
+    if (out_w) *out_w = (int32_t)s.ScreenWidth;
+    if (out_h) *out_h = (int32_t)s.ScreenHeight;
+}
+
+/* --- Window geometry, coordinates, state, hierarchy --- */
+__attribute__((ms_abi))
+int32_t AdjustWindowRectEx(RECT64 *lpRect, uint32_t dwStyle, int32_t bMenu, uint32_t dwExStyle) {
+    (void)bMenu; (void)dwExStyle;
+    if (!lpRect) return 0;
+    if ((dwStyle & 0x00C00000U) != 0U) { /* WS_CAPTION */
+        lpRect->top -= 24;
+    }
+    if ((dwStyle & 0x00800000U) != 0U || (dwStyle & 0x00040000U) != 0U) { /* WS_BORDER / WS_THICKFRAME */
+        lpRect->left   -= 2;
+        lpRect->right  += 2;
+        lpRect->bottom += 2;
+    }
+    return 1;
+}
+
+__attribute__((ms_abi))
+int32_t GetWindowRect(void *hwnd, RECT64 *lpRect) {
+    if (!lpRect) return 0;
+    if (hwnd == U32_DESKTOP_HWND) {
+        int32_t sw = 800, sh = 600;
+        u32_get_screen_wh(&sw, &sh);
+        lpRect->left = 0; lpRect->top = 0; lpRect->right = sw; lpRect->bottom = sh;
+        return 1;
+    }
+    U32_WND_SLOT *ws = u32_find_wnd(hwnd);
+    if (!ws) { u32_set_last_error(U32_ERR_INVALID_WINDOW_HANDLE); return 0; }
+    lpRect->left   = ws->X;
+    lpRect->top    = ws->Y;
+    lpRect->right  = ws->X + ws->W;
+    lpRect->bottom = ws->Y + ws->H;
+    return 1;
+}
+
+__attribute__((ms_abi))
+int32_t ClientToScreen(void *hwnd, U32_POINT *lpPoint) {
+    if (!lpPoint) return 0;
+    U32_WND_SLOT *ws = u32_find_wnd(hwnd);
+    if (!ws) return 0;
+    lpPoint->x += ws->X;
+    lpPoint->y += ws->Y;
+    return 1;
+}
+
+__attribute__((ms_abi))
+int32_t ScreenToClient(void *hwnd, U32_POINT *lpPoint) {
+    if (!lpPoint) return 0;
+    U32_WND_SLOT *ws = u32_find_wnd(hwnd);
+    if (!ws) return 0;
+    lpPoint->x -= ws->X;
+    lpPoint->y -= ws->Y;
+    return 1;
+}
+
+__attribute__((ms_abi))
+int32_t MoveWindow(void *hwnd, int32_t X, int32_t Y, int32_t nWidth, int32_t nHeight, int32_t bRepaint) {
+    U32_WND_SLOT *ws = u32_find_wnd(hwnd);
+    if (!ws) return 0;
+    ws->X = X; ws->Y = Y; ws->W = nWidth; ws->H = nHeight;
+    if (bRepaint) InvalidateRect(hwnd, NULL, 1);
+    return 1;
+}
+
+__attribute__((ms_abi))
+int32_t SetWindowPos(void *hwnd, void *hInsertAfter, int32_t X, int32_t Y, int32_t cx, int32_t cy, uint32_t uFlags) {
+    (void)hInsertAfter;
+    U32_WND_SLOT *ws = u32_find_wnd(hwnd);
+    if (!ws) return 0;
+    if ((uFlags & 0x0002U) == 0U) { ws->X = X; ws->Y = Y; }   /* !SWP_NOMOVE */
+    if ((uFlags & 0x0001U) == 0U) { ws->W = cx; ws->H = cy; } /* !SWP_NOSIZE */
+    if ((uFlags & 0x0040U) != 0U) ShowWindow(hwnd, 5);        /* SWP_SHOWWINDOW */
+    if ((uFlags & 0x0080U) != 0U) ShowWindow(hwnd, 0);        /* SWP_HIDEWINDOW */
+    return 1;
+}
+
+__attribute__((ms_abi))
+int32_t GetWindowPlacement(void *hwnd, U32_WINDOWPLACEMENT *lpwndpl) {
+    U32_WND_SLOT *ws = u32_find_wnd(hwnd);
+    if (!ws || !lpwndpl) return 0;
+    lpwndpl->length  = (uint32_t)sizeof(*lpwndpl);
+    lpwndpl->flags   = 0U;
+    lpwndpl->showCmd = ((ws->Style & 0x10000000U) != 0U) ? 1U : 0U;
+    lpwndpl->ptMinPosition.x = -1; lpwndpl->ptMinPosition.y = -1;
+    lpwndpl->ptMaxPosition.x = -1; lpwndpl->ptMaxPosition.y = -1;
+    lpwndpl->rcNormalPosition.left   = ws->X;
+    lpwndpl->rcNormalPosition.top    = ws->Y;
+    lpwndpl->rcNormalPosition.right  = ws->X + ws->W;
+    lpwndpl->rcNormalPosition.bottom = ws->Y + ws->H;
+    return 1;
+}
+
+__attribute__((ms_abi))
+int32_t SetWindowPlacement(void *hwnd, const U32_WINDOWPLACEMENT *lpwndpl) {
+    U32_WND_SLOT *ws = u32_find_wnd(hwnd);
+    if (!ws || !lpwndpl) return 0;
+    ws->X = lpwndpl->rcNormalPosition.left;
+    ws->Y = lpwndpl->rcNormalPosition.top;
+    ws->W = lpwndpl->rcNormalPosition.right - lpwndpl->rcNormalPosition.left;
+    ws->H = lpwndpl->rcNormalPosition.bottom - lpwndpl->rcNormalPosition.top;
+    return 1;
+}
+
+__attribute__((ms_abi))
+int32_t IsWindowVisible(void *hwnd) {
+    U32_WND_SLOT *ws = u32_find_wnd(hwnd);
+    if (!ws) return 0;
+    return ((ws->Style & 0x10000000U) != 0U) ? 1 : 0;
+}
+
+__attribute__((ms_abi))
+int32_t IsIconic(void *hwnd) { (void)hwnd; return 0; }
+
+__attribute__((ms_abi))
+int32_t IsZoomed(void *hwnd) { (void)hwnd; return 0; }
+
+__attribute__((ms_abi))
+int32_t IsHungAppWindow(void *hwnd) { (void)hwnd; return 0; }
+
+__attribute__((ms_abi))
+int32_t IsChild(void *hParent, void *hwnd) {
+    U32_WND_SLOT *ws = u32_find_wnd(hwnd);
+    if (!ws || !hParent) return 0;
+    return (ws->ParentHwnd == (uint64_t)(uintptr_t)hParent) ? 1 : 0;
+}
+
+__attribute__((ms_abi))
+void *GetAncestor(void *hwnd, uint32_t gaFlags) {
+    U32_WND_SLOT *ws = u32_find_wnd(hwnd);
+    if (!ws) return NULL;
+    if (gaFlags == 1U) return (void *)(uintptr_t)ws->ParentHwnd; /* GA_PARENT */
+    return (ws->ParentHwnd != 0ULL) ? (void *)(uintptr_t)ws->ParentHwnd : hwnd;
+}
+
+__attribute__((ms_abi))
+void *GetWindow(void *hwnd, uint32_t uCmd) {
+    U32_WND_SLOT *ws = u32_find_wnd(hwnd);
+    if (!ws) return NULL;
+    if (uCmd == 4U) return (void *)(uintptr_t)ws->ParentHwnd; /* GW_OWNER */
+    return NULL;
+}
+
+__attribute__((ms_abi))
+void *SetParent(void *hWndChild, void *hWndNewParent) {
+    U32_WND_SLOT *ws = u32_find_wnd(hWndChild);
+    if (!ws) return NULL;
+    void *prev = (void *)(uintptr_t)ws->ParentHwnd;
+    ws->ParentHwnd = (uint64_t)(uintptr_t)hWndNewParent;
+    ws->IsChild    = (hWndNewParent != NULL) ? 1U : 0U;
+    return prev;
+}
+
+__attribute__((ms_abi))
+void *GetDesktopWindow(void) { return U32_DESKTOP_HWND; }
+
+__attribute__((ms_abi))
+void *GetForegroundWindow(void) { return GetActiveWindow(); }
+
+__attribute__((ms_abi))
+int32_t SetForegroundWindow(void *hwnd) {
+    U32_WND_SLOT *ws = u32_find_wnd(hwnd);
+    if (!ws) return 0;
+    SetFocus(hwnd);
+    if (ws->WndProc && !ws->IsChild) {
+        (void)ws->WndProc(hwnd, 0x0006U /* WM_ACTIVATE */, 1ULL /* WA_ACTIVE */, 0);
+    }
+    return 1;
+}
+
+__attribute__((ms_abi))
+void *GetCapture(void) { return (void *)(uintptr_t)g_CaptureHwnd; }
+
+__attribute__((ms_abi))
+int32_t GetWindowLongW(void *hwnd, int32_t nIndex) {
+    return (int32_t)GetWindowLongPtrW(hwnd, nIndex);
+}
+
+__attribute__((ms_abi))
+int32_t SetWindowLongW(void *hwnd, int32_t nIndex, int32_t dwNewLong) {
+    return (int32_t)SetWindowLongPtrW(hwnd, nIndex, (int64_t)dwNewLong);
+}
+
+__attribute__((ms_abi))
+uint32_t GetWindowThreadProcessId(void *hwnd, uint32_t *lpdwProcessId) {
+    (void)hwnd;
+    uint64_t pid = 0ULL, tid = 0ULL;
+    __asm__ __volatile__ ("movq %%gs:0x40, %0" : "=r"(pid));
+    __asm__ __volatile__ ("movq %%gs:0x48, %0" : "=r"(tid));
+    if (lpdwProcessId) *lpdwProcessId = (pid != 0ULL) ? (uint32_t)pid : 1U;
+    return (tid != 0ULL) ? (uint32_t)tid : 1U;
+}
+
+__attribute__((ms_abi))
+int32_t EnumWindows(int32_t (__attribute__((ms_abi)) *lpEnumFunc)(void *, intptr_t), intptr_t lParam) {
+    if (!lpEnumFunc) return 0;
+    for (uint32_t i = 0U; i < U32_MAX_WNDS; ++i) {
+        if (g_LocalWnds[i].InUse && !g_LocalWnds[i].IsChild) {
+            if (!lpEnumFunc((void *)(uintptr_t)g_LocalWnds[i].Hwnd, lParam)) break;
+        }
+    }
+    return 1;
+}
+
+__attribute__((ms_abi))
+void *FindWindowA(const char *lpClassName, const char *lpWindowName) {
+    (void)lpClassName; (void)lpWindowName;
+    return NULL;
+}
+
+__attribute__((ms_abi))
+void *ChildWindowFromPointEx(void *hwndParent, U32_POINT pt, uint32_t uFlags) {
+    (void)uFlags;
+    if (!u32_find_wnd(hwndParent)) return NULL;
+    for (uint32_t i = 0U; i < U32_MAX_WNDS; ++i) {
+        U32_WND_SLOT *c = &g_LocalWnds[i];
+        if (c->InUse && c->ParentHwnd == (uint64_t)(uintptr_t)hwndParent) {
+            if (pt.x >= c->X && pt.x < c->X + c->W && pt.y >= c->Y && pt.y < c->Y + c->H) {
+                return (void *)(uintptr_t)c->Hwnd;
+            }
+        }
+    }
+    return hwndParent;
+}
+
+__attribute__((ms_abi))
+int32_t GetUpdateRect(void *hwnd, RECT64 *lpRect, int32_t bErase) {
+    (void)bErase;
+    U32_WND_SLOT *ws = u32_find_wnd(hwnd);
+    if (!ws || !ws->NeedsPaint) return 0;
+    if (lpRect) GetClientRect(hwnd, lpRect);
+    return 1;
+}
+
+__attribute__((ms_abi))
+int32_t GetClassInfoW(void *hInstance, const uint16_t *lpClassName, U32_WNDCLASSW_OUT *lpWndClass) {
+    (void)hInstance;
+    U32_CLASS_SLOT *cs = u32_find_class(lpClassName);
+    if (!cs || !lpWndClass) return 0;
+    u32_zero_mem(lpWndClass, sizeof(*lpWndClass));
+    lpWndClass->style         = cs->Style;
+    lpWndClass->lpfnWndProc   = cs->WndProc;
+    lpWndClass->hInstance     = cs->Instance;
+    lpWndClass->hbrBackground = cs->BgBrush;
+    lpWndClass->lpszClassName = cs->Name;
+    return 1;
+}
+
+__attribute__((ms_abi))
+uint32_t RealGetWindowClassW(void *hwnd, uint16_t *ptszClassName, uint32_t cchClassNameMax) {
+    if (!u32_find_wnd(hwnd) || !ptszClassName || cchClassNameMax == 0U) return 0U;
+    u32_copy_ascii_w("ApexWnd", ptszClassName, cchClassNameMax);
+    return 7U;
+}
+
+/* --- Monitors & Display --- */
+__attribute__((ms_abi))
+void *MonitorFromWindow(void *hwnd, uint32_t dwFlags) {
+    (void)hwnd; (void)dwFlags;
+    return U32_PRIMARY_MONITOR;
+}
+
+__attribute__((ms_abi))
+void *MonitorFromPoint(U32_POINT pt, uint32_t dwFlags) {
+    (void)pt; (void)dwFlags;
+    return U32_PRIMARY_MONITOR;
+}
+
+__attribute__((ms_abi))
+int32_t GetMonitorInfoW(void *hMonitor, U32_MONITORINFOEXW *lpmi) {
+    if (!hMonitor || !lpmi || lpmi->cbSize < 40U) return 0;
+    int32_t sw = 800, sh = 600;
+    u32_get_screen_wh(&sw, &sh);
+    lpmi->rcMonitor.left = 0; lpmi->rcMonitor.top = 0; lpmi->rcMonitor.right = sw; lpmi->rcMonitor.bottom = sh;
+    lpmi->rcWork.left    = 0; lpmi->rcWork.top    = 0; lpmi->rcWork.right    = sw; lpmi->rcWork.bottom    = sh - 32;
+    lpmi->dwFlags        = 1U; /* MONITORINFOF_PRIMARY */
+    if (lpmi->cbSize >= (uint32_t)sizeof(U32_MONITORINFOEXW)) {
+        u32_copy_ascii_w("\\\\.\\DISPLAY1", lpmi->szDevice, 32U);
+    }
+    return 1;
+}
+
+__attribute__((ms_abi))
+int32_t EnumDisplayMonitors(void *hdc, const RECT64 *lprcClip,
+                            int32_t (__attribute__((ms_abi)) *lpfnEnum)(void *, void *, RECT64 *, intptr_t),
+                            intptr_t dwData) {
+    (void)lprcClip;
+    if (!lpfnEnum) return 0;
+    int32_t sw = 800, sh = 600;
+    u32_get_screen_wh(&sw, &sh);
+    RECT64 rc;
+    rc.left = 0; rc.top = 0; rc.right = sw; rc.bottom = sh;
+    (void)lpfnEnum(U32_PRIMARY_MONITOR, hdc, &rc, dwData);
+    return 1;
+}
+
+__attribute__((ms_abi))
+int32_t EnumDisplayDevicesW(const uint16_t *lpDevice, uint32_t iDevNum, U32_DISPLAY_DEVICEW *lpDisp, uint32_t dwFlags) {
+    (void)dwFlags;
+    if (!lpDisp || iDevNum != 0U) return 0;
+    if (lpDevice != NULL) return 0;
+    u32_copy_ascii_w("\\\\.\\DISPLAY1", lpDisp->DeviceName, 32U);
+    u32_copy_ascii_w("Apex OS Display", lpDisp->DeviceString, 128U);
+    lpDisp->StateFlags = 0x00000005U; /* ATTACHED_TO_DESKTOP | PRIMARY_DEVICE */
+    return 1;
+}
+
+/* --- System Colors, Parameters, Keyboard, Cursor, Timers, Messages --- */
+__attribute__((ms_abi))
+uint32_t GetSysColor(int32_t nIndex) {
+    switch (nIndex) {
+        case 5:  return 0x00FFFFFFU; /* COLOR_WINDOW */
+        case 8:  return 0x00000000U; /* COLOR_WINDOWTEXT */
+        case 15: return 0x00F0F0F0U; /* COLOR_BTNFACE */
+        case 18: return 0x00000000U; /* COLOR_BTNTEXT */
+        case 13: return 0x00D77800U; /* COLOR_HIGHLIGHT */
+        case 14: return 0x00FFFFFFU; /* COLOR_HIGHLIGHTTEXT */
+        default: return 0x00C0C0C0U;
+    }
+}
+
+__attribute__((ms_abi))
+void *GetSysColorBrush(int32_t nIndex) {
+    uint32_t cr = GetSysColor(nIndex);
+    uint32_t argb = 0xFF000000U | ((cr & 0xFFU) << 16) | (cr & 0xFF00U) | ((cr >> 16) & 0xFFU);
+    uint64_t h = 0ULL;
+    if (u32_syscall4(U32_SYSCALL_GDI_CREATE_BRUSH, (uint64_t)argb, (uint64_t)(uintptr_t)&h, 0ULL, 0ULL) < 0) {
+        return NULL;
+    }
+    return (void *)(uintptr_t)h;
+}
+
+__attribute__((ms_abi))
+int32_t SystemParametersInfoW(uint32_t uiAction, uint32_t uiParam, void *pvParam, uint32_t fWinIni) {
+    (void)uiParam; (void)fWinIni;
+    if (uiAction == 0x0030U && pvParam) { /* SPI_GETWORKAREA */
+        int32_t sw = 800, sh = 600;
+        u32_get_screen_wh(&sw, &sh);
+        RECT64 *rc = (RECT64 *)pvParam;
+        rc->left = 0; rc->top = 0; rc->right = sw; rc->bottom = sh - 32;
+        return 1;
+    }
+    if (uiAction == 0x0068U && pvParam) { /* SPI_GETWHEELSCROLLLINES */
+        *(uint32_t *)pvParam = 3U;
+        return 1;
+    }
+    if (uiAction == 0x004AU && pvParam) { /* SPI_GETFONTSMOOTHING */
+        *(int32_t *)pvParam = 0;
+        return 1;
+    }
+    if (uiAction == 0x0029U && pvParam && uiParam >= 500U) { /* SPI_GETNONCLIENTMETRICS */
+        typedef struct _U32_LOGFONTW {
+            int32_t  lfHeight;
+            int32_t  lfWidth;
+            int32_t  lfEscapement;
+            int32_t  lfOrientation;
+            int32_t  lfWeight;
+            uint8_t  lfItalic;
+            uint8_t  lfUnderline;
+            uint8_t  lfStrikeOut;
+            uint8_t  lfCharSet;
+            uint8_t  lfOutPrecision;
+            uint8_t  lfClipPrecision;
+            uint8_t  lfQuality;
+            uint8_t  lfPitchAndFamily;
+            uint16_t lfFaceName[32];
+        } U32_LOGFONTW;
+        typedef struct _U32_NONCLIENTMETRICSW {
+            uint32_t     cbSize;
+            int32_t      iBorderWidth;
+            int32_t      iScrollWidth;
+            int32_t      iScrollHeight;
+            int32_t      iCaptionWidth;
+            int32_t      iCaptionHeight;
+            U32_LOGFONTW lfCaptionFont;
+            int32_t      iSmCaptionWidth;
+            int32_t      iSmCaptionHeight;
+            U32_LOGFONTW lfSmCaptionFont;
+            int32_t      iMenuWidth;
+            int32_t      iMenuHeight;
+            U32_LOGFONTW lfMenuFont;
+            U32_LOGFONTW lfStatusFont;
+            U32_LOGFONTW lfMessageFont;
+        } U32_NONCLIENTMETRICSW;
+        U32_NONCLIENTMETRICSW *ncm = (U32_NONCLIENTMETRICSW *)pvParam;
+        uint32_t orig_cb = ncm->cbSize;
+        u32_zero_mem(ncm, sizeof(*ncm));
+        ncm->cbSize           = orig_cb ? orig_cb : (uint32_t)sizeof(*ncm);
+        ncm->iBorderWidth     = 1;
+        ncm->iScrollWidth     = 16;
+        ncm->iScrollHeight    = 16;
+        ncm->iCaptionWidth    = 22;
+        ncm->iCaptionHeight   = 22;
+        ncm->iSmCaptionWidth  = 18;
+        ncm->iSmCaptionHeight = 18;
+        ncm->iMenuWidth       = 19;
+        ncm->iMenuHeight      = 19;
+        U32_LOGFONTW *fonts[5] = {
+            &ncm->lfCaptionFont, &ncm->lfSmCaptionFont, &ncm->lfMenuFont,
+            &ncm->lfStatusFont, &ncm->lfMessageFont
+        };
+        static const uint16_t k_face[] = { 'S','e','g','o','e',' ','U','I',0 };
+        for (int fi = 0; fi < 5; ++fi) {
+            fonts[fi]->lfHeight = -12;
+            fonts[fi]->lfWeight = 400;
+            for (int ci = 0; k_face[ci]; ++ci) fonts[fi]->lfFaceName[ci] = k_face[ci];
+        }
+        return 1;
+    }
+    return 0;
+}
+
+__attribute__((ms_abi))
+uint32_t GetDoubleClickTime(void) { return 500U; }
+
+__attribute__((ms_abi))
+uint32_t GetCaretBlinkTime(void) { return 530U; }
+
+__attribute__((ms_abi))
+int16_t GetKeyState(int32_t nVirtKey) { (void)nVirtKey; return 0; }
+
+__attribute__((ms_abi))
+int16_t GetAsyncKeyState(int32_t vKey) { (void)vKey; return 0; }
+
+__attribute__((ms_abi))
+int32_t GetKeyboardState(uint8_t *lpKeyState) {
+    if (!lpKeyState) return 0;
+    u32_zero_mem(lpKeyState, 256U);
+    return 1;
+}
+
+__attribute__((ms_abi))
+void *GetKeyboardLayout(uint32_t idThread) { (void)idThread; return (void *)(uintptr_t)0x04090409ULL; }
+
+__attribute__((ms_abi))
+int32_t GetKeyboardLayoutList(int32_t nBuff, void **lpList) {
+    if (nBuff > 0 && lpList) lpList[0] = (void *)(uintptr_t)0x04090409ULL;
+    return 1;
+}
+
+__attribute__((ms_abi))
+uint32_t MapVirtualKeyW(uint32_t uCode, uint32_t uMapType) {
+    if (uMapType == 2U) { /* MAPVK_VK_TO_CHAR */
+        if (uCode >= 0x20U && uCode <= 0x7EU) return uCode;
+        return 0U;
+    }
+    return uCode;
+}
+
+__attribute__((ms_abi))
+int32_t ToUnicode(uint32_t wVirtKey, uint32_t wScanCode, const uint8_t *lpKeyState,
+                  uint16_t *pwszBuff, int32_t cchBuff, uint32_t wFlags) {
+    (void)wScanCode; (void)lpKeyState; (void)wFlags;
+    if (!pwszBuff || cchBuff <= 0) return 0;
+    if (wVirtKey >= 0x20U && wVirtKey <= 0x7EU) {
+        pwszBuff[0] = (uint16_t)wVirtKey;
+        return 1;
+    }
+    if (wVirtKey == 0x0DU || wVirtKey == 0x08U || wVirtKey == 0x09U || wVirtKey == 0x1BU) {
+        pwszBuff[0] = (uint16_t)wVirtKey;
+        return 1;
+    }
+    return 0;
+}
+
+__attribute__((ms_abi))
+int32_t ToAscii(uint32_t uVirtKey, uint32_t uScanCode, const uint8_t *lpKeyState, uint16_t *lpChar, uint32_t uFlags) {
+    uint16_t wc = 0U;
+    int32_t n = ToUnicode(uVirtKey, uScanCode, lpKeyState, &wc, 1, uFlags);
+    if (n > 0 && lpChar) *lpChar = (uint16_t)(wc & 0xFFU);
+    return n;
+}
+
+__attribute__((ms_abi))
+void *GetCursor(void) { return g_CurCursor; }
+
+__attribute__((ms_abi))
+void *SetCursor(void *hCursor) {
+    void *prev = g_CurCursor;
+    g_CurCursor = hCursor;
+    return prev;
+}
+
+__attribute__((ms_abi))
+int32_t GetCursorPos(U32_POINT *lpPoint) {
+    if (!lpPoint) return 0;
+    lpPoint->x = g_CursorX;
+    lpPoint->y = g_CursorY;
+    return 1;
+}
+
+__attribute__((ms_abi))
+int32_t SetCursorPos(int32_t X, int32_t Y) {
+    g_CursorX = X;
+    g_CursorY = Y;
+    return 1;
+}
+
+__attribute__((ms_abi))
+int32_t GetCursorInfo(U32_CURSORINFO *pci) {
+    if (!pci || pci->cbSize < (uint32_t)sizeof(*pci)) return 0;
+    pci->flags         = 1U; /* CURSOR_SHOWING */
+    pci->hCursor       = g_CurCursor;
+    pci->ptScreenPos.x = g_CursorX;
+    pci->ptScreenPos.y = g_CursorY;
+    return 1;
+}
+
+__attribute__((ms_abi))
+uint64_t SetTimer(void *hwnd, uint64_t nIDEvent, uint32_t uElapse, void *lpTimerFunc) {
+    uint64_t id = (nIDEvent != 0ULL) ? nIDEvent : (g_NextTimerId++);
+    uint64_t now = u32_now_ms();
+    int free_idx = -1;
+    for (uint32_t i = 0U; i < U32_MAX_TIMERS; ++i) {
+        if (g_Timers[i].InUse && g_Timers[i].Hwnd == hwnd && g_Timers[i].Id == id) {
+            g_Timers[i].IntervalMs = uElapse;
+            g_Timers[i].NextDueMs  = now + (uint64_t)uElapse;
+            g_Timers[i].TimerProc  = lpTimerFunc;
+            return id;
+        }
+        if (!g_Timers[i].InUse && free_idx < 0) free_idx = (int)i;
+    }
+    if (free_idx >= 0) {
+        g_Timers[free_idx].InUse      = 1U;
+        g_Timers[free_idx].Hwnd       = hwnd;
+        g_Timers[free_idx].Id         = id;
+        g_Timers[free_idx].IntervalMs = uElapse;
+        g_Timers[free_idx].NextDueMs  = now + (uint64_t)uElapse;
+        g_Timers[free_idx].TimerProc  = lpTimerFunc;
+    }
+    return id;
+}
+
+__attribute__((ms_abi))
+int32_t KillTimer(void *hwnd, uint64_t uIDEvent) {
+    for (uint32_t i = 0U; i < U32_MAX_TIMERS; ++i) {
+        if (g_Timers[i].InUse && g_Timers[i].Hwnd == hwnd && g_Timers[i].Id == uIDEvent) {
+            g_Timers[i].InUse = 0U;
+            return 1;
+        }
+    }
+    return 1;
+}
+
+__attribute__((ms_abi))
+uint32_t GetQueueStatus(uint32_t flags) {
+    if (g_QuitPosted || g_CharCount > 0U || u32_has_due_timer()) {
+        return (flags & 0x00FFU) | ((flags & 0x00FFU) << 16);
+    }
+    U32_KERN_MSG km;
+    int32_t st = u32_syscall4(U32_SYSCALL_PEEK_MSG, (uint64_t)(uintptr_t)&km, 0ULL, 0ULL, 0ULL);
+    if (st == 0) {
+        return (flags & 0x00FFU) | ((flags & 0x00FFU) << 16);
+    }
+    return 0U;
+}
+
+__attribute__((ms_abi))
+uint32_t MsgWaitForMultipleObjectsEx(uint32_t nCount, void *const *pHandles,
+                                     uint32_t dwMilliseconds, uint32_t dwWakeMask, uint32_t dwFlags) {
+    (void)pHandles; (void)dwFlags;
+    if (GetQueueStatus(dwWakeMask) != 0U) {
+        return nCount; /* WAIT_OBJECT_0 + nCount: message queue ready */
+    }
+    if (dwMilliseconds == 0U) {
+        return 0x00000102U; /* WAIT_TIMEOUT */
+    }
+    uint32_t wait_ms = (dwMilliseconds == 0xFFFFFFFFU) ? 20U : (dwMilliseconds > 20U ? 20U : dwMilliseconds);
+    (void)u32_syscall4(U32_SYSCALL_WAIT_EVENT, (uint64_t)wait_ms, 0ULL, 0ULL, 0ULL);
+    if (GetQueueStatus(dwWakeMask) != 0U) {
+        return nCount; /* WAIT_OBJECT_0 + nCount: message queue ready */
+    }
+    return 0x00000102U; /* WAIT_TIMEOUT */
+}
+
+__attribute__((ms_abi))
+intptr_t GetMessageExtraInfo(void) { return 0; }
+
+__attribute__((ms_abi))
+int32_t PostThreadMessageW(uint32_t idThread, uint32_t Msg, uint64_t wParam, int64_t lParam) {
+    (void)idThread;
+    return PostMessageW(NULL, Msg, wParam, lParam);
+}
+
+__attribute__((ms_abi))
+uint32_t RegisterWindowMessageW(const uint16_t *lpString) {
+    if (!lpString) return 0U;
+    return g_NextRegMsg++;
+}
+
+__attribute__((ms_abi))
+uint32_t RegisterClipboardFormatW(const uint16_t *lpszFormat) {
+    if (!lpszFormat) return 0U;
+    return g_NextClipFmt++;
+}
+
+__attribute__((ms_abi))
+int32_t GetClipboardFormatNameW(uint32_t fmt, uint16_t *lpszFormatName, int32_t cchMaxCount) {
+    (void)fmt; (void)lpszFormatName; (void)cchMaxCount;
+    return 0;
+}
+
+__attribute__((ms_abi))
+void *LoadImageW(void *hInst, const uint16_t *name, uint32_t type, int32_t cx, int32_t cy, uint32_t fuLoad) {
+    (void)cx; (void)cy; (void)fuLoad;
+    if (type == 2U) return LoadCursorW(hInst, name);
+    if (type == 1U) return LoadIconW(hInst, name);
+    return NULL;
+}
+
+/* --- Caret, Menu, Icon/Cursor creation, Touch, Layered, Clipboard, Notifications (honest minimal/unsupported) --- */
+__attribute__((ms_abi)) int32_t CreateCaret(void *a, void *b, int32_t c, int32_t d) { (void)a; (void)b; (void)c; (void)d; return 1; }
+__attribute__((ms_abi)) int32_t DestroyCaret(void) { return 1; }
+__attribute__((ms_abi)) int32_t ShowCaret(void *a) { (void)a; return 1; }
+__attribute__((ms_abi)) int32_t HideCaret(void *a) { (void)a; return 1; }
+__attribute__((ms_abi)) int32_t SetCaretPos(int32_t x, int32_t y) { (void)x; (void)y; return 1; }
+__attribute__((ms_abi)) int32_t TrackMouseEvent(void *lpEventTrack) { return lpEventTrack ? 1 : 0; }
+__attribute__((ms_abi)) int32_t AttachThreadInput(uint32_t a, uint32_t b, int32_t c) { (void)a; (void)b; (void)c; return 1; }
+__attribute__((ms_abi)) int32_t MessageBeep(uint32_t uType) { (void)uType; return 1; }
+__attribute__((ms_abi)) int32_t FlashWindowEx(void *pfwi) { (void)pfwi; return 0; }
+__attribute__((ms_abi)) int32_t ChangeWindowMessageFilterEx(void *a, uint32_t b, uint32_t c, void *d) { (void)a; (void)b; (void)c; (void)d; return 0; }
+__attribute__((ms_abi)) void   *SetClipboardViewer(void *a) { (void)a; return NULL; }
+__attribute__((ms_abi)) int32_t ChangeClipboardChain(void *a, void *b) { (void)a; (void)b; return 0; }
+__attribute__((ms_abi)) void   *CreateCursor(void *a, int32_t b, int32_t c, int32_t d, int32_t e, const void *f, const void *g) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; return NULL; }
+__attribute__((ms_abi)) int32_t DestroyCursor(void *a) { (void)a; return 1; }
+__attribute__((ms_abi)) void   *CreateIconIndirect(void *a) { (void)a; return NULL; }
+__attribute__((ms_abi)) int32_t DestroyIcon(void *a) { (void)a; return 1; }
+__attribute__((ms_abi)) int32_t GetIconInfo(void *a, void *b) { (void)a; (void)b; return 0; }
+__attribute__((ms_abi)) int32_t DrawIconEx(void *a, int32_t b, int32_t c, void *d, int32_t e, int32_t f, uint32_t g, void *h, uint32_t i) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; (void)h; (void)i; return 0; }
+__attribute__((ms_abi)) void   *CreateMenu(void) { return NULL; }
+__attribute__((ms_abi)) void   *CreatePopupMenu(void) { return NULL; }
+__attribute__((ms_abi)) int32_t DestroyMenu(void *a) { (void)a; return 0; }
+__attribute__((ms_abi)) void   *GetMenu(void *a) { (void)a; return NULL; }
+__attribute__((ms_abi)) int32_t SetMenu(void *a, void *b) { (void)a; (void)b; return 0; }
+__attribute__((ms_abi)) void   *GetSystemMenu(void *a, int32_t b) { (void)a; (void)b; return NULL; }
+__attribute__((ms_abi)) int32_t AppendMenuW(void *a, uint32_t b, uint64_t c, const uint16_t *d) { (void)a; (void)b; (void)c; (void)d; return 0; }
+__attribute__((ms_abi)) int32_t InsertMenuW(void *a, uint32_t b, uint32_t c, uint64_t d, const uint16_t *e) { (void)a; (void)b; (void)c; (void)d; (void)e; return 0; }
+__attribute__((ms_abi)) int32_t ModifyMenuW(void *a, uint32_t b, uint32_t c, uint64_t d, const uint16_t *e) { (void)a; (void)b; (void)c; (void)d; (void)e; return 0; }
+__attribute__((ms_abi)) int32_t RemoveMenu(void *a, uint32_t b, uint32_t c) { (void)a; (void)b; (void)c; return 0; }
+__attribute__((ms_abi)) int32_t EnableMenuItem(void *a, uint32_t b, uint32_t c) { (void)a; (void)b; (void)c; return -1; }
+__attribute__((ms_abi)) int32_t DrawMenuBar(void *a) { (void)a; return 0; }
+__attribute__((ms_abi)) int32_t GetMenuItemInfoW(void *a, uint32_t b, int32_t c, void *d) { (void)a; (void)b; (void)c; (void)d; return 0; }
+__attribute__((ms_abi)) int32_t SetMenuItemInfoW(void *a, uint32_t b, int32_t c, const void *d) { (void)a; (void)b; (void)c; (void)d; return 0; }
+__attribute__((ms_abi)) int32_t TrackPopupMenu(void *a, uint32_t b, int32_t c, int32_t d, int32_t e, void *f, const void *g) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; return 0; }
+__attribute__((ms_abi)) int32_t TrackPopupMenuEx(void *a, uint32_t b, int32_t c, int32_t d, void *e, void *f) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; return 0; }
+__attribute__((ms_abi)) int32_t MessageBoxW(void *a, const uint16_t *b, const uint16_t *c, uint32_t d) { (void)a; (void)b; (void)c; (void)d; return 1; }
+__attribute__((ms_abi)) int32_t SetLayeredWindowAttributes(void *a, uint32_t b, uint8_t c, uint32_t d) { (void)a; (void)b; (void)c; (void)d; return 0; }
+__attribute__((ms_abi)) int32_t UpdateLayeredWindow(void *a, void *b, void *c, void *d, void *e, void *f, uint32_t g, void *h, uint32_t i) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; (void)h; (void)i; return 0; }
+__attribute__((ms_abi)) int32_t UpdateLayeredWindowIndirect(void *a, const void *b) { (void)a; (void)b; return 0; }
+__attribute__((ms_abi)) int32_t SetWindowRgn(void *a, void *b, int32_t c) { (void)a; (void)b; (void)c; return 0; }
+__attribute__((ms_abi)) int32_t RegisterTouchWindow(void *a, uint32_t b) { (void)a; (void)b; return 0; }
+__attribute__((ms_abi)) int32_t UnregisterTouchWindow(void *a) { (void)a; return 0; }
+__attribute__((ms_abi)) int32_t IsTouchWindow(void *a, uint32_t *b) { (void)a; if (b) *b = 0U; return 0; }
+__attribute__((ms_abi)) int32_t GetTouchInputInfo(void *a, uint32_t b, void *c, int32_t d) { (void)a; (void)b; (void)c; (void)d; return 0; }
+__attribute__((ms_abi)) int32_t CloseTouchInputHandle(void *a) { (void)a; return 0; }
+__attribute__((ms_abi)) void   *RegisterDeviceNotificationW(void *a, void *b, uint32_t c) { (void)a; (void)b; (void)c; return NULL; }
+__attribute__((ms_abi)) int32_t UnregisterDeviceNotification(void *a) { (void)a; return 0; }
+__attribute__((ms_abi)) void   *RegisterPowerSettingNotification(void *a, const void *b, uint32_t c) { (void)a; (void)b; (void)c; return NULL; }
+__attribute__((ms_abi)) int32_t UnregisterPowerSettingNotification(void *a) { (void)a; return 0; }
+
+/* --- M49 Commit 9: Final 4 Qt 5.15.2 USER32.DLL append-only exports --- */
+typedef struct _U32_HOOK_SLOT {
+    int32_t  InUse;
+    int32_t  IdHook;
+    void    *Proc;
+    uint32_t ThreadId;
+} U32_HOOK_SLOT;
+
+#define U32_MAX_HOOKS 8U
+#define U32_HOOK_HANDLE_BASE 0x484F0001ULL
+static U32_HOOK_SLOT g_Hooks[U32_MAX_HOOKS];
+static int32_t g_InGetMsgHook = 0;
+
+static void u32_dispatch_getmsg_hooks(uint64_t remove_flag, MSG64 *lpMsg) {
+    if (g_InGetMsgHook || !lpMsg) return;
+    g_InGetMsgHook = 1;
+    typedef int64_t (__attribute__((ms_abi)) *HOOKPROC64)(int32_t, uint64_t, int64_t);
+    for (uint32_t i = 0U; i < U32_MAX_HOOKS; ++i) {
+        if (g_Hooks[i].InUse && g_Hooks[i].IdHook == 3 && g_Hooks[i].Proc) {
+            HOOKPROC64 fn = (HOOKPROC64)g_Hooks[i].Proc;
+            (void)fn(0, remove_flag, (int64_t)(uintptr_t)lpMsg);
+        }
+    }
+    g_InGetMsgHook = 0;
+}
+
+__attribute__((ms_abi))
+void *SetWindowsHookExW(int32_t idHook, void *lpfn, void *hmod, uint32_t dwThreadId) {
+    (void)hmod;
+    if (!lpfn) {
+        u32_set_last_error(U32_ERR_INVALID_PARAMETER);
+        return NULL;
+    }
+    for (uint32_t i = 0U; i < U32_MAX_HOOKS; ++i) {
+        if (!g_Hooks[i].InUse) {
+            g_Hooks[i].InUse    = 1;
+            g_Hooks[i].IdHook   = idHook;
+            g_Hooks[i].Proc     = lpfn;
+            g_Hooks[i].ThreadId = dwThreadId;
+            u32_set_last_error(0U);
+            return (void *)(uintptr_t)(U32_HOOK_HANDLE_BASE + i);
+        }
+    }
+    u32_set_last_error(U32_ERR_NOT_ENOUGH_MEMORY);
+    return NULL;
+}
+
+__attribute__((ms_abi))
+int32_t UnhookWindowsHookEx(void *hhk) {
+    uint64_t hv = (uint64_t)(uintptr_t)hhk;
+    if (hv < U32_HOOK_HANDLE_BASE || hv >= U32_HOOK_HANDLE_BASE + U32_MAX_HOOKS) {
+        u32_set_last_error(U32_ERR_INVALID_PARAMETER);
+        return 0;
+    }
+    uint32_t idx = (uint32_t)(hv - U32_HOOK_HANDLE_BASE);
+    if (!g_Hooks[idx].InUse) {
+        u32_set_last_error(U32_ERR_INVALID_PARAMETER);
+        return 0;
+    }
+    g_Hooks[idx].InUse = 0;
+    g_Hooks[idx].Proc  = NULL;
+    u32_set_last_error(0U);
+    return 1;
+}
+
+__attribute__((ms_abi))
+int64_t CallNextHookEx(void *hhk, int32_t nCode, uint64_t wParam, int64_t lParam) {
+    (void)hhk; (void)nCode; (void)wParam; (void)lParam;
+    return 0;
+}
+__attribute__((ms_abi)) char   *CharNextExA(uint16_t cp, const char *s, uint32_t flags) {
+    (void)cp; (void)flags;
+    if (!s) return NULL;
+    return (char *)(*s ? (s + 1) : s);
 }

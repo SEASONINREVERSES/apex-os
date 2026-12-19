@@ -4,7 +4,7 @@
 #include "apex_types.h"
 #include "apex_pe.h"
 
-#define APEX_LDR_MAX_MODULES    32U
+#define APEX_LDR_MAX_MODULES    64U
 #define APEX_LDR_MAX_NAME_LEN   64U
 
 #define IMAGE_REL_BASED_ABSOLUTE 0U
@@ -48,7 +48,7 @@ typedef struct _APEX_LDR_MODULE {
 } APEX_LDR_MODULE, *PAPEX_LDR_MODULE;
 
 typedef struct _APEX_LDR_SNAPSHOT {
-    uint32_t InUseMask;
+    uint64_t InUseMask;
     ULONG    RefCounts[APEX_LDR_MAX_MODULES];
 } APEX_LDR_SNAPSHOT;
 
@@ -65,8 +65,8 @@ NTSTATUS         LdrRegisterModule(PCSTR name,
 PAPEX_LDR_MODULE LdrFindModuleByName(PCSTR name);
 ULONG            LdrGetLoadedModuleCount(void);
 typedef void (*APEX_LDR_EVICT_CB)(uintptr_t image_base, ULONG size_of_image);
-uint32_t         LdrSnapshotModuleMask(void);
-void             LdrRollbackModules(uint32_t pre_mask, APEX_LDR_EVICT_CB on_evict);
+uint64_t         LdrSnapshotModuleMask(void);
+void             LdrRollbackModules(uint64_t pre_mask, APEX_LDR_EVICT_CB on_evict);
 BOOLEAN          LdrIsModuleLoading(PCSTR name);
 ULONG            LdrGetLoadingModuleCount(void);
 NTSTATUS         LdrBeginModuleLoad(PCSTR name, PAPEX_LDR_MODULE *out_slot);

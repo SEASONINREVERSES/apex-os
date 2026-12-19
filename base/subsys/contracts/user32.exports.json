@@ -6,7 +6,7 @@
   "image_base": "0x188000000",
   "ordinal_policy": "append_only_never_renumber_never_recycle",
   "ordinal_base": 1,
-  "high_water_mark": 42,
+  "high_water_mark": 156,
   "expected_section_count": 3,
   "expected_sections": [
     ".text",
@@ -229,6 +229,580 @@
       "ordinal": 42,
       "name": "WindowFromPoint",
       "kind": "CODE"
+    },
+    {
+      "ordinal": 43,
+      "name": "AdjustWindowRectEx",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 44,
+      "name": "AppendMenuW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 45,
+      "name": "AttachThreadInput",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 46,
+      "name": "ChangeClipboardChain",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 47,
+      "name": "ChangeWindowMessageFilterEx",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 48,
+      "name": "ChildWindowFromPointEx",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 49,
+      "name": "ClientToScreen",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 50,
+      "name": "CloseTouchInputHandle",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 51,
+      "name": "CreateCaret",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 52,
+      "name": "CreateCursor",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 53,
+      "name": "CreateIconIndirect",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 54,
+      "name": "CreateMenu",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 55,
+      "name": "CreatePopupMenu",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 56,
+      "name": "DestroyCaret",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 57,
+      "name": "DestroyCursor",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 58,
+      "name": "DestroyIcon",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 59,
+      "name": "DestroyMenu",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 60,
+      "name": "DrawIconEx",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 61,
+      "name": "DrawMenuBar",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 62,
+      "name": "EnableMenuItem",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 63,
+      "name": "EnumDisplayDevicesW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 64,
+      "name": "EnumDisplayMonitors",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 65,
+      "name": "EnumWindows",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 66,
+      "name": "FindWindowA",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 67,
+      "name": "FlashWindowEx",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 68,
+      "name": "GetAncestor",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 69,
+      "name": "GetAsyncKeyState",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 70,
+      "name": "GetCapture",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 71,
+      "name": "GetCaretBlinkTime",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 72,
+      "name": "GetClassInfoW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 73,
+      "name": "GetClipboardFormatNameW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 74,
+      "name": "GetCursor",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 75,
+      "name": "GetCursorInfo",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 76,
+      "name": "GetCursorPos",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 77,
+      "name": "GetDesktopWindow",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 78,
+      "name": "GetDoubleClickTime",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 79,
+      "name": "GetForegroundWindow",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 80,
+      "name": "GetIconInfo",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 81,
+      "name": "GetKeyState",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 82,
+      "name": "GetKeyboardLayout",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 83,
+      "name": "GetKeyboardLayoutList",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 84,
+      "name": "GetKeyboardState",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 85,
+      "name": "GetMenu",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 86,
+      "name": "GetMenuItemInfoW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 87,
+      "name": "GetMessageExtraInfo",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 88,
+      "name": "GetMonitorInfoW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 89,
+      "name": "GetQueueStatus",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 90,
+      "name": "GetSysColor",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 91,
+      "name": "GetSysColorBrush",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 92,
+      "name": "GetSystemMenu",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 93,
+      "name": "GetTouchInputInfo",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 94,
+      "name": "GetUpdateRect",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 95,
+      "name": "GetWindow",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 96,
+      "name": "GetWindowLongW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 97,
+      "name": "GetWindowPlacement",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 98,
+      "name": "GetWindowRect",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 99,
+      "name": "GetWindowThreadProcessId",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 100,
+      "name": "HideCaret",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 101,
+      "name": "InsertMenuW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 102,
+      "name": "IsChild",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 103,
+      "name": "IsHungAppWindow",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 104,
+      "name": "IsIconic",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 105,
+      "name": "IsTouchWindow",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 106,
+      "name": "IsWindowVisible",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 107,
+      "name": "IsZoomed",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 108,
+      "name": "KillTimer",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 109,
+      "name": "LoadImageW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 110,
+      "name": "MapVirtualKeyW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 111,
+      "name": "MessageBeep",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 112,
+      "name": "MessageBoxW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 113,
+      "name": "ModifyMenuW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 114,
+      "name": "MonitorFromPoint",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 115,
+      "name": "MonitorFromWindow",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 116,
+      "name": "MoveWindow",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 117,
+      "name": "MsgWaitForMultipleObjectsEx",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 118,
+      "name": "PostThreadMessageW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 119,
+      "name": "RealGetWindowClassW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 120,
+      "name": "RegisterClipboardFormatW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 121,
+      "name": "RegisterDeviceNotificationW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 122,
+      "name": "RegisterPowerSettingNotification",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 123,
+      "name": "RegisterTouchWindow",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 124,
+      "name": "RegisterWindowMessageW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 125,
+      "name": "RemoveMenu",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 126,
+      "name": "ScreenToClient",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 127,
+      "name": "SetCaretPos",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 128,
+      "name": "SetClipboardViewer",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 129,
+      "name": "SetCursor",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 130,
+      "name": "SetCursorPos",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 131,
+      "name": "SetForegroundWindow",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 132,
+      "name": "SetLayeredWindowAttributes",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 133,
+      "name": "SetMenu",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 134,
+      "name": "SetMenuItemInfoW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 135,
+      "name": "SetParent",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 136,
+      "name": "SetTimer",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 137,
+      "name": "SetWindowLongW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 138,
+      "name": "SetWindowPlacement",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 139,
+      "name": "SetWindowPos",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 140,
+      "name": "SetWindowRgn",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 141,
+      "name": "ShowCaret",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 142,
+      "name": "SystemParametersInfoW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 143,
+      "name": "ToAscii",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 144,
+      "name": "ToUnicode",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 145,
+      "name": "TrackMouseEvent",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 146,
+      "name": "TrackPopupMenu",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 147,
+      "name": "TrackPopupMenuEx",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 148,
+      "name": "UnregisterDeviceNotification",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 149,
+      "name": "UnregisterPowerSettingNotification",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 150,
+      "name": "UnregisterTouchWindow",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 151,
+      "name": "UpdateLayeredWindow",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 152,
+      "name": "UpdateLayeredWindowIndirect",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 153,
+      "name": "CallNextHookEx",
+      "kind": "CODE",
+      "locked_in": "m49"
+    },
+    {
+      "ordinal": 154,
+      "name": "CharNextExA",
+      "kind": "CODE",
+      "locked_in": "m49"
+    },
+    {
+      "ordinal": 155,
+      "name": "SetWindowsHookExW",
+      "kind": "CODE",
+      "locked_in": "m49"
+    },
+    {
+      "ordinal": 156,
+      "name": "UnhookWindowsHookEx",
+      "kind": "CODE",
+      "locked_in": "m49"
     }
   ]
 }
