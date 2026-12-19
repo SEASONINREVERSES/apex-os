@@ -653,50 +653,49 @@ jobs:
   m49-qt-windows-ref:
     name: M49 ICU-Free Upstream Qt 5.15.2 Windows Reference
     runs-on: windows-latest
+    timeout-minutes: 25
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up Python 3.12
-        uses: actions/setup-python@v5
+      - name: Cache official Qt 5.15.2 win64_mingw81 & MinGW 8.1.0
+        id: cache-qt
+        uses: actions/cache@v4
         with:
-          python-version: '3.12'
+          path: C:\QtM49
+          key: win64-qt-5.15.2-mingw81-v1
 
-      - name: Install pinned upstream ICU-free Qt 5.15.2 (win64_mingw81 + MinGW 8.1.0)
-        uses: jurplel/install-qt-action@v4
-        with:
-          version: '5.15.2'
-          host: 'windows'
-          target: 'desktop'
-          arch: 'win64_mingw81'
-          tools: 'tools_mingw,qt.tools.win64_mingw810'
-          cache: 'true'
+      - name: Install official ICU-free Qt 5.15.2 win64_mingw81 + MinGW 8.1.0 via aqtinstall
+        if: steps.cache-qt.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade aqtinstall
+          python -m aqt install-qt windows desktop 5.15.2 win64_mingw81 -O C:\QtM49
+          python -m aqt install-tool windows desktop tools_mingw qt.tools.win64_mingw810 -O C:\QtM49
 
       - name: Build and verify WO8QT.EXE on native Windows NT
         shell: pwsh
         run: |
-          $qtDir = $env:Qt5_Dir
-          if (-not $qtDir) { $qtDir = $env:QT_ROOT_DIR }
-          $mingw = Get-ChildItem -Path "D:\a\apex-os\Qt\Tools\mingw810_64\bin", "C:\Qt\Tools\mingw810_64\bin", "$qtDir\..\..\Tools\mingw810_64\bin" -ErrorAction SilentlyContinue | Select-Object -First 1
-          if (-not $mingw) {
-            $mingw = Get-ChildItem -Path "D:\a", "C:\" -Filter "mingw810_64" -Directory -Recurse -ErrorAction SilentlyContinue | ForEach-Object { Join-Path $_.FullName "bin" } | Select-Object -First 1
-          }
-          if (-not $mingw) { throw "Could not locate mingw810_64/bin" }
-          $mingwBin = if ($mingw -is [System.IO.DirectoryInfo]) { $mingw.FullName } else { [string]$mingw }
+          $qtDir = "C:\QtM49\5.15.2\mingw81_64"
+          $mingwDir = "C:\QtM49\Tools\mingw810_64"
           python tools/m49_qt/run_m49_windows_ref.py `
-            --qt-root "$qtDir" `
-            --mingw-bin "$mingwBin" `
+            --src tools/m45_wo8/wo8_qt_ref.cpp `
+            --qt-dir "$qtDir" `
+            --mingw-dir "$mingwDir" `
             --out-dir build/m49-rc-win-ref
 
       - name: Upload pinned ICU-free Qt 5.15.2 reference bundle
         uses: actions/upload-artifact@v4
         with:
           name: rc-m49-windows-ref-v${{ inputs.expected_version }}
+          if-no-files-found: error
           path: |
-            build/m49-rc-win-ref/bundle
             build/m49-rc-win-ref/wo8_windows_ref_report.json
-            build/m49-rc-win-ref/windows_before.bmp
-            build/m49-rc-win-ref/windows_after.bmp
+            build/m49-rc-win-ref/wo8_win_before.png
+            build/m49-rc-win-ref/wo8_win_after.png
+            build/m49-rc-win-ref/wo8_win_app.log
+            build/m49-rc-win-ref/wo8_qt_plugins.log
+            build/m49-rc-win-ref/bundle/**
 
   m49-pe-qt-rc-qual:
     name: M49 Exact-Bundle Dual-Backend Qt 5.15.2 Qualification Gate
@@ -786,7 +785,5 @@ jobs:
             build/m49-rc-tier2-dlls/m49_tier2_build_manifest.json
             build/m49-rc-qual-out/m49_pe_closure_audit.json
             build/m49-rc-qual-out/m49_qt_qual_report.json
-            build/m49-rc-qual-out/m49_qt_serial.log
-            build/m49-rc-qual-out/m49_qt_bga_serial.log
-            build/m49-rc-qual-out/m49_qt_virtio_serial.log
+            build/m49-rc-qual-out/*.log
             build/m49-rc-qual-out/*.ppm
