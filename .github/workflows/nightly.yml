@@ -35,7 +35,7 @@ jobs:
       - name: Record toolchain and test-tool versions
         run: |
           set -euo pipefail
-          mkdir -p build/nightly
+          mkdir -p nightly-meta
           {
             echo "commit=$(git rev-parse HEAD)"
             echo "version=$(tr -d ' \r\n' < VERSION)"
@@ -50,7 +50,7 @@ jobs:
             echo "grub-mkrescue=$(grub-mkrescue --version | head -n1)"
             echo "xorriso=$(xorriso -version 2>&1 | head -n1)"
             echo "mke2fs=$(mke2fs -V 2>&1 | head -n1 || true)"
-          } | tee build/nightly/toolchain_versions.txt
+          } | tee nightly-meta/toolchain_versions.txt
 
       - name: Verify M31 reuse controls & manifest
         run: |
@@ -101,9 +101,9 @@ jobs:
           make ARCH=amd64 build/amd64/apex_krnl64.elf
           SHA2="$(sha256sum build/amd64/apex_krnl64.elf | awk '{print $1}')"
           SIZE2="$(stat -c %s build/amd64/apex_krnl64.elf)"
-          mkdir -p build/nightly
-          echo "build1=${SHA1} (${SIZE1} B)" | tee build/nightly/double_build_sha256.txt
-          echo "build2=${SHA2} (${SIZE2} B)" | tee -a build/nightly/double_build_sha256.txt
+          mkdir -p nightly-meta
+          echo "build1=${SHA1} (${SIZE1} B)" | tee nightly-meta/double_build_sha256.txt
+          echo "build2=${SHA2} (${SIZE2} B)" | tee -a nightly-meta/double_build_sha256.txt
           if [ "${SHA1}" != "${SHA2}" ] || [ "${SIZE1}" != "${SIZE2}" ]; then
             echo "[M31-T04 FAIL] Kernel double-build mismatch: ${SHA1} vs ${SHA2}" >&2
             exit 1
@@ -150,7 +150,7 @@ jobs:
             build/amd64/m30-qual/qemu_m30_boot2_reopen.log \
             build/amd64/m30-qual/qemu_m30_boot3_missing.log \
             build/amd64/m30-qual/qemu_m30_boot4_diag.log
-          cp "${OUT_DIR}/apex-os-v${VER}-SHA256SUMS.txt" build/nightly/SHA256SUMS.txt
+          cp "${OUT_DIR}/apex-os-v${VER}-SHA256SUMS.txt" nightly-meta/SHA256SUMS.txt
 
       - name: Upload nightly qualification artifacts
         uses: actions/upload-artifact@v4
@@ -159,9 +159,9 @@ jobs:
           if-no-files-found: error
           retention-days: 14
           path: |
-            build/nightly/toolchain_versions.txt
-            build/nightly/double_build_sha256.txt
-            build/nightly/SHA256SUMS.txt
+            nightly-meta/toolchain_versions.txt
+            nightly-meta/double_build_sha256.txt
+            nightly-meta/SHA256SUMS.txt
             build/amd64/m30-qual/*.log
 
       - name: Publish nightly qualification summary
@@ -173,7 +173,7 @@ jobs:
             echo "- **Commit:** \`$(git rev-parse --short HEAD)\` (\`VERSION=$(tr -d ' \r\n' < VERSION)\`)"
             echo "- **M31 Reuse Controls:** PASS (\`8/8\` negative self-tests + manifest check)"
             echo "- **Host Suites:** \`make host-check\` + 64-bit ASan+UBSan + \`-m32\` (\`host_ldrfuzz 20000\`, \`host_pe32test\`) PASS"
-            echo "- **M31-T04 Clean Double-Build:** $(head -n1 build/nightly/double_build_sha256.txt)"
+            echo "- **M31-T04 Clean Double-Build:** $(head -n1 nightly-meta/double_build_sha256.txt)"
             echo "- **4-Boot Exact-Media Qualification:** PASS (\`--m30\` + \`--m30-self-test\`)"
             echo "- **Policy:** All gates fail-fast (no soft-failing steps); standalone i386 Option 2 build smoke preserved."
           } >> "$GITHUB_STEP_SUMMARY"

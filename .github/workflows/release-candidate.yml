@@ -657,6 +657,11 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
       - name: Install pinned upstream ICU-free Qt 5.15.2 (win64_mingw81 + MinGW 8.1.0)
         uses: jurplel/install-qt-action@v4
         with:
@@ -665,7 +670,7 @@ jobs:
           target: 'desktop'
           arch: 'win64_mingw81'
           tools: 'tools_mingw,qt.tools.win64_mingw810'
-          cached: 'true'
+          cache: 'true'
 
       - name: Build and verify WO8QT.EXE on native Windows NT
         shell: pwsh
