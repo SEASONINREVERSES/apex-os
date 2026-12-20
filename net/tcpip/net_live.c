@@ -330,7 +330,7 @@ NTSTATUS NetLiveDhcpAcquire(uint32_t timeout_ms) {
         uint16_t rlen = 0U;
         uint32_t sip = 0U;
         uint16_t sport = 0U;
-        while (NT_SUCCESS(NetSockRecvFrom(&g_LiveNetStack, sock_id, rx_pkt, sizeof(rx_pkt), &rlen, &sip, &sport))) {
+        while (NetSockRecvFrom(&g_LiveNetStack, sock_id, rx_pkt, sizeof(rx_pkt), &rlen, &sip, &sport) == STATUS_SUCCESS) {
             if (rlen >= 244U) {
                 (void)NetDhcpProcessReply(&g_LiveNetStack, rx_pkt, rlen);
             }
@@ -456,7 +456,7 @@ NTSTATUS NetLiveDnsResolve(PCSTR hostname, uint32_t *out_ip, uint32_t timeout_ms
         uint16_t rlen = 0U;
         uint32_t sip = 0U;
         uint16_t sport = 0U;
-        if (NT_SUCCESS(NetSockRecvFrom(&g_LiveNetStack, sock_id, rbuf, sizeof(rbuf), &rlen, &sip, &sport))) {
+        if (NetSockRecvFrom(&g_LiveNetStack, sock_id, rbuf, sizeof(rbuf), &rlen, &sip, &sport) == STATUS_SUCCESS) {
             NTSTATUS pst = NetDnsParseResponse(&g_LiveNetStack, rbuf, rlen, hostname, txid, out_ip);
             if (NT_SUCCESS(pst)) {
                 res = STATUS_SUCCESS;
@@ -546,7 +546,7 @@ NTSTATUS NetLiveSockRecv(uint32_t sock_id, void *buf, uint32_t cap, uint32_t tim
         NetLivePumpRx();
         uint16_t got = 0U;
         st = NetSockRecv(&g_LiveNetStack, sock_id, buf, req, &got);
-        if (NT_SUCCESS(st)) {
+        if (st == STATUS_SUCCESS) {
             if (got > 0U) {
                 *out_len = (uint32_t)got;
                 return STATUS_SUCCESS;
@@ -597,7 +597,7 @@ NTSTATUS NetLiveSockRecvFrom(uint32_t sock_id, void *buf, uint32_t cap, uint32_t
         uint32_t sip = 0U;
         uint16_t sport = 0U;
         st = NetSockRecvFrom(&g_LiveNetStack, sock_id, buf, req, &got, &sip, &sport);
-        if (NT_SUCCESS(st)) {
+        if (st == STATUS_SUCCESS) {
             *out_len = (uint32_t)got;
             if (out_peer) {
                 out_peer->IpAddr   = sip;
