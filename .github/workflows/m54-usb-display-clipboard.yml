@@ -1,0 +1,92 @@
+name: M54 USB xHCI, Display Modes & Clipboard CI
+
+on:
+  push:
+    branches: ["main", "m54-*"]
+  pull_request:
+    branches: ["main"]
+
+jobs:
+  m54-usb-display-clipboard:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install build, MinGW-w64, GRUB ISO, QEMU, FAT32, and ext2 dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            gcc gcc-mingw-w64-x86-64 binutils make python3 \
+            grub-common grub-pc-bin xorriso mtools dosfstools e2fsprogs \
+            qemu-system-x86 python3-pil fonts-dejavu-core
+
+      - name: Self-test run_m54_qual.py and run M54 host unit tests
+        run: |
+          python3 -B tools/m54_usb/run_m54_qual.py --self-test
+          mkdir -p build/host
+          gcc -O2 -Wall -Wextra -Werror -Ipublic/include -DAPEX_HOST_BUILD \
+            tools/m54_usb/host_m54_test.c windows/core/clipboard.c drivers/usb/xhci.c \
+            -o build/host/host_m54_test
+          ./build/host/host_m54_test
+
+      - name: Build amd64 kernel, diagnostic ISO, DLL contracts, and M54TEST.EXE
+        run: |
+          make -j$(nproc) ARCH=amd64 all
+          python3 -B tools/verify_dll_contracts.py --dir build/amd64
+          mkdir -p iso_m54/boot/grub
+          cp build/amd64/apex_krnl64.elf iso_m54/boot/apex_krnl64.elf
+          cat > iso_m54/boot/grub/grub.cfg << 'GRUBEOF'
+          serial --unit=0 --speed=115200
+          terminal_output serial
+          set timeout=0
+          set default=0
+          menuentry "Apex OS amd64" {
+              multiboot /boot/apex_krnl64.elf apex_mode=diag
+              boot
+          }
+          GRUBEOF
+          grub-mkrescue -o build/amd64/apex_os64.iso iso_m54
+
+          x86_64-w64-mingw32-gcc -O2 -nostdlib -fno-builtin \
+            -Wl,-e,mainCRTStartup -Wl,--subsystem,console \
+            tools/m54_usb/m54_disp_clip_test.c \
+            -luser32 -lkernel32 \
+            -o build/amd64/M54TEST.EXE
+
+          python3 -B tools/apex_deps.py build/amd64/M54TEST.EXE --dll-dir build/amd64
+
+      - name: Stage primary + USB FAT32/ext2 disks and run live QEMU qualification
+        run: |
+          cp build/amd64/apex_disk64.img build/amd64/m54_live_disk.img
+          mmd -i build/amd64/m54_live_disk.img@@1048576 ::/QUAL || true
+          mcopy -i build/amd64/m54_live_disk.img@@1048576 -o build/amd64/M54TEST.EXE ::/QUAL/M54TEST.EXE
+
+          dd if=/dev/zero of=build/amd64/usb_fat32.img bs=1M count=34
+          mkfs.fat -F 32 -n APEXUSB build/amd64/usb_fat32.img
+
+          dd if=/dev/zero of=build/amd64/usb_ext2.img bs=1M count=16
+          mke2fs -t ext2 -b 4096 -L APEXEXT2 -F build/amd64/usb_ext2.img
+
+          python3 -B tools/m54_usb/run_m54_qual.py \
+            --iso build/amd64/apex_os64.iso \
+            --disk build/amd64/m54_live_disk.img \
+            --usb-fat32 build/amd64/usb_fat32.img \
+            --usb-ext2 build/amd64/usb_ext2.img \
+            --timeout 60 \
+            --json-out build/amd64/m54_qual_report.json
+          cat build/amd64/m54_qual_report.json
+
+          fsck.fat -n build/amd64/usb_fat32.img
+          mtype -i build/amd64/usb_fat32.img ::/Apex_USB_LongFile_M54.txt | grep -q "APEX_M54_USB_FAT32_LFN_OK"
+          e2fsck -fn build/amd64/usb_ext2.img
+          debugfs -R "cat /apex_usb_m54.txt" build/amd64/usb_ext2.img | grep -q "APEX_M54_USB_EXT2_RW_OK"
+
+      - name: Upload M54 qualification report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: m54-usb-display-clipboard-report
+          path: build/amd64/m54_qual_report.json
+          if-no-files-found: ignore
