@@ -1,0 +1,85 @@
+name: M53 Live Internet & Ring 3 WinSock2 CI
+
+on:
+  push:
+    branches: ["main", "m53-*"]
+  pull_request:
+    branches: ["main"]
+
+jobs:
+  m53-live-internet:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install build, MinGW-w64, GRUB ISO, QEMU, and mtools dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            gcc gcc-mingw-w64-x86-64 binutils make python3 \
+            grub-common grub-pc-bin xorriso mtools qemu-system-x86 python3-pil fonts-dejavu-core
+
+      - name: Self-test run_m53_qual.py and run M53 host unit tests
+        run: |
+          python3 -B tools/m53_net/run_m53_qual.py --self-test
+          mkdir -p build/host
+          gcc -O2 -Wall -Wextra -Werror -Ipublic/include -DAPEX_HOST_BUILD \
+            tools/m53_net/host_m53_net_test.c net/tcpip/net_stack_m36.c net/tcpip/net_live.c \
+            -o build/host/host_m53_net_test
+          ./build/host/host_m53_net_test
+
+      - name: Build amd64 kernel, diagnostic ISO, WS2_32.DLL, IPHLPAPI.DLL, and M53NET.EXE
+        run: |
+          make -j$(nproc) ARCH=amd64 all
+          mkdir -p iso_m53/boot/grub
+          cp build/amd64/apex_krnl64.elf iso_m53/boot/apex_krnl64.elf
+          cat > iso_m53/boot/grub/grub.cfg << 'GRUBEOF'
+          serial --unit=0 --speed=115200
+          terminal_output serial
+          set timeout=0
+          set default=0
+          menuentry "Apex OS amd64" {
+              multiboot /boot/apex_krnl64.elf apex_mode=diag
+              boot
+          }
+          GRUBEOF
+          grub-mkrescue -o build/amd64/apex_os64.iso iso_m53
+
+          x86_64-w64-mingw32-gcc -O2 -shared -nostdlib -fno-builtin \
+            -e DllMain -Wl,--image-base,0x1A4000000,--out-implib,build/amd64/libws2_32_apex.a \
+            base/subsys/ws2_32_pe64.c -o build/amd64/WS2_32.DLL
+          x86_64-w64-mingw32-gcc -O2 -shared -nostdlib -fno-builtin \
+            -e DllMain -Wl,--image-base,0x1A5000000,--out-implib,build/amd64/libiphlpapi_apex.a \
+            base/subsys/iphlpapi_pe64.c -o build/amd64/IPHLPAPI.DLL
+
+          x86_64-w64-mingw32-gcc -O2 -nostdlib -fno-builtin \
+            -Wl,-e,mainCRTStartup -Wl,--subsystem,console \
+            tools/m53_net/m53_winsock_test.c \
+            build/amd64/libws2_32_apex.a build/amd64/libiphlpapi_apex.a -lkernel32 \
+            -o build/amd64/M53NET.EXE
+
+          python3 -B tools/apex_deps.py build/amd64/M53NET.EXE --dll-dir build/amd64
+
+      - name: Stage live disk and run QEMU SLIRP DHCP + TCP HTTP + UDP echo qualification
+        run: |
+          cp build/amd64/apex_disk64.img build/amd64/m53_live_disk.img
+          mcopy -i build/amd64/m53_live_disk.img@@1048576 -o build/amd64/WS2_32.DLL ::/APEX/WS2_32.DLL
+          mcopy -i build/amd64/m53_live_disk.img@@1048576 -o build/amd64/IPHLPAPI.DLL ::/APEX/IPHLPAPI.DLL
+          mmd -i build/amd64/m53_live_disk.img@@1048576 ::/QUAL || true
+          mcopy -i build/amd64/m53_live_disk.img@@1048576 -o build/amd64/M53NET.EXE ::/QUAL/M53NET.EXE
+          python3 -B tools/m53_net/run_m53_qual.py \
+            --iso build/amd64/apex_os64.iso \
+            --disk build/amd64/m53_live_disk.img \
+            --timeout 60 \
+            --json-out build/amd64/m53_qual_report.json
+          cat build/amd64/m53_qual_report.json
+
+      - name: Upload M53 qualification report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: m53-live-internet-report
+          path: build/amd64/m53_qual_report.json
+          if-no-files-found: ignore
