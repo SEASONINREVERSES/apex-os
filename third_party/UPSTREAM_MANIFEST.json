@@ -455,7 +455,7 @@
       "shelved_date_utc": "2026-12-13",
       "shelved_date_pst": "2026-12-12",
       "imported": false,
-      "notes": "Shelved indefinitely and removed from the active tree on 2026-12-13 UTC (2026-12-12 PST) per project owner (JW) decision in favor of integrating ext3 at an undetermined future date. Deleted active files: drivers/fs/exfat.c, drivers/fs/m40_selftest.c, public/include/apex_exfat.h, and tools/host_m40test.c. Active filesystems are FAT32 (runtime/user partition) and ext2 (root/boot partition)."
+      "notes": "Shelved indefinitely and removed from the active tree on 2026-12-13 UTC (2026-12-12 PST) per project scope decision in favor of integrating ext3 at an undetermined future date. Deleted active files: drivers/fs/exfat.c, drivers/fs/m40_selftest.c, public/include/apex_exfat.h, and tools/host_m40test.c. Active filesystems are FAT32 (runtime/user partition) and ext2 (root/boot partition)."
     }
   ]
 }

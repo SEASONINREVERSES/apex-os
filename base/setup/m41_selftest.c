@@ -6,7 +6,7 @@
  *   [M41_SPARSE_MOCK] ...
  *   [M41_INSTALL_PASS] probe=OK mbr=OK bootcfg=OK ext2=OK unsup_fs=OK boot_indep=OK fault=OK reinstall=OK logo=OK leaks=0
  *
- * Per Task D Design Rev 2 & Sol Condition #1:
+ * Enforces sparse-mock storage bounds and deterministic teardown contracts:
  *   - Replaces the old 1 MiB dense RAM disk with a 512 x 528 B = 264.0 KiB
  *     static BSS sparse sector mock (0 B heap from POOL64_SIZE).
  *   - Elides all-zero sectors in RAM while still servicing every write call

@@ -1,8 +1,7 @@
 # M46 Design & Interface Contract: `virtio-gpu` 2D Display Driver & Carryover Hygiene
 
-**Status:** Authorized (Entry Contract Frozen — `2026-12-15`)  
-**Branch:** `m46-virtio-gpu-2d` (based on `main` `104667fccfa5f04507c045664d96d8b737287cf0`)  
-**Owner Authorization:** Approved by JW following joint Gemini + GPT-6.2 Sol roadmap review.
+**Status:** Implemented and qualified on AMD64 (`b7cbc9b`, PR #2)  
+**Branch:** `m46-virtio-gpu-2d` (based on `main` `104667fccfa5f04507c045664d96d8b737287cf0`)
 
 ---
 

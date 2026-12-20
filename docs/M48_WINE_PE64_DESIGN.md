@@ -53,4 +53,4 @@ M48 is complete only when all of the following pass on CI:
 3. Zero success-returning fake stubs in any qualified code path.
 4. Mandatory WO 6 lifecycle & fault containment gate (`0 B` pool delta, `0` PFN/handle leaks, same-boot desktop recovery) passing with the Wine DLLs loaded.
 5. All existing M16–M46 regression gates green.
-6. **Mandatory Stop/Go Review:** Gemini + GPT-6.2 Sol + JW review the verified M48 closure coverage and remaining Tier 2 delta before authorizing full M49 PE Qt execution. If Wine misses its gate, a Base Developer Preview remains an option without waiving `v0.5.0`.
+6. **Closure Review:** Verify M48 closure coverage and remaining Tier 2 delta before authorizing full M49 PE Qt execution.

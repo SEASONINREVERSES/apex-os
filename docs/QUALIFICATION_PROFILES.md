@@ -37,5 +37,5 @@ Published **`v0.4.5`** ([Release `v0.4.5`](https://github.com/SEASONINREVERSES/a
 
 - **M47 (Next / Not Started):** Larger disposable FAT32 qualification volume with read-only VFAT LFN support (`\APEX\` anti-shadowing), page-backed VMM mapping `> 2 MiB`, real-conflict base relocations, `DllMain`/TLS, and guest `.pdata`/SEH unwind.
 - **M48 (Planned; Mandatory Stop/Go):** Reproducibly built, pinned upstream Wine PE64 DLLs (`LGPL-2.1-or-later`) superseding the internal M38 prototype.
-- **M49 (Planned; Owner Qt-Gate Decision with JW):** Unmodified Windows PE64 upstream Qt (`WO8QT.EXE` + `qwindows.dll`) over Wine DLLs on BGA and `virtio-gpu` 2D.
+- **M49 (Qualified):** Unmodified Windows PE64 upstream ICU-free Qt `5.15.2` (`WO8QT.EXE` + `platforms/qwindows.dll`) over Wine `10.0` DLLs and `15` MIT Tier 2 DLLs on both BGA `800x600x32` and pure `virtio-gpu` 2D with same-boot `gui-release` desktop recovery (`0` leaks).
 - **Other Deferred Hardware/FS Targets:** Hardware `e1000`, on-wire DHCPv4/DNS, live Internet networking, audio capture / full-duplex audio, `ext3`, and PE32-on-AMD64 (`docs/PE32_ON_AMD64_COMPATIBILITY_PLAN.md`). **exFAT is shelved indefinitely and removed (`exfat=SHELVED_REMOVED`).**

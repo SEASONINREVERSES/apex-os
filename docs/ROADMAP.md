@@ -15,7 +15,7 @@ This roadmap records published releases through **`v0.4.5` (M44 AMD64 Developer 
 - **CI transition policy:** **All milestones run the Fast Gate (`.github/workflows/ci.yml`).** Option 2 (`make ARCH=i386` build-only smoke + independent `-m32` host/PE32 tests; checkout `qemu-system-i386` boots and frozen-ref verification manual `workflow_dispatch` only) remains active until `docs/CI_POLICY.md` §5 Option 3 criteria are met in a dedicated PR.
 - **Active filesystem policy (updated `2026-12-13` UTC):** **FAT32** (runtime/user partition) and **ext2** (sole supported bootable root partition). **exFAT (M40) is shelved indefinitely and removed** (`d17fef7`, `exfat=SHELVED_REMOVED`) in favor of integrating **`ext3`** at an undetermined future date.
 - **Branding rule (`M41.4`):** Preserve the **chimp, cigarette, and glasses** in existing `Ape X` mascot artwork (`image_1796566803446.png` circular badge and `1000427698.jpg` split green/black silhouette). Do **not** make new artwork or boot animation a release dependency.
-- **Owner Gate Authority:** Merging, tagging, publishing, starting M47, the mandatory **M48 Stop/Go** review, and the final **`v0.5.0` Qt-gate decision** remain solely with the project owner (JW).
+- **Owner Gate Authority:** Merging, tagging, publishing, starting M47, the mandatory **M48 Stop/Go** review, and the final **`v0.5.0` Qt-gate decision** remain solely with the project owner .
 
 ## Authorized Development Cycle: Milestones `M45` – `M50` (`v0.5.0` Target — Approved `2026-12-15`)
 
@@ -79,12 +79,12 @@ This roadmap records published releases through **`v0.4.5` (M44 AMD64 Developer 
 
 ## Post-`v0.5.0` & Deferred Engineering Tracks
 
-- **Owner-gated `v0.5.0` Qt decision:** M48 concludes with a mandatory **Stop/Go review**; whether `v0.5.0` requires full M49 upstream PE64 Qt closure (`WO8QT.EXE` + `qwindows.dll`) or follows an owner-approved scope adjustment remains strictly JW's decision. Native `libqapex` QPA remains a separate follow-on track.
+- **Owner-gated `v0.5.0` Qt decision:** M48 concludes with a mandatory **Stop/Go review**; whether `v0.5.0` requires full M49 upstream PE64 Qt closure (`WO8QT.EXE` + `qwindows.dll`) or follows an owner-approved scope adjustment remains strictly project maintainer's decision. Native `libqapex` QPA remains a separate follow-on track.
 - **Additional post-`v0.4.5` / post-`v0.5.0` tracks:**
-  - Audio capture / full-duplex audio (and hardware-only mute path verification).
-  - Hardware `e1000` NIC qualification, on-wire DHCPv4/DNS, and non-isolated networking.
-  - **`ext3`** journaling filesystem support at an undetermined future date.
-  - Minor visual polish for documented `v0.4.5` known limitations (`APEX DOC STUDI` title clipping, `MINIGZP` label truncation, `XXD` alignment shift, Welcome window overlap).
-  - **PE32-on-AMD64 Compatibility Stages W1–W4** (`docs/PE32_ON_AMD64_COMPATIBILITY_PLAN.md`): Stage W1 minimal external `EXTHELLO32.EXE` via `KGDT64_R3_CMCODE` + `int 0x2E` + `MM_USER_PROBE_ADDRESS32` + adapted `base/ntos/mm/pe.c`.
-  - **Optional Bucket B1 Standalone i386 Cleanup PR:** Only after all five `docs/CI_POLICY.md` §5 Option 3 criteria are satisfied in a dedicated PR, keeping PE32 and `-m32` host validation mandatory.
+ - Audio capture / full-duplex audio (and hardware-only mute path verification).
+ - Hardware `e1000` NIC qualification, on-wire DHCPv4/DNS, and non-isolated networking.
+ - **`ext3`** journaling filesystem support at an undetermined future date.
+ - Minor visual polish for documented `v0.4.5` known limitations (`APEX DOC STUDI` title clipping, `MINIGZP` label truncation, `XXD` alignment shift, Welcome window overlap).
+ - **PE32-on-AMD64 Compatibility Stages W1–W4** (`docs/PE32_ON_AMD64_COMPATIBILITY_PLAN.md`): Stage W1 minimal external `EXTHELLO32.EXE` via `KGDT64_R3_CMCODE` + `int 0x2E` + `MM_USER_PROBE_ADDRESS32` + adapted `base/ntos/mm/pe.c`.
+ - **Optional Bucket B1 Standalone i386 Cleanup PR:** Only after all five `docs/CI_POLICY.md` §5 Option 3 criteria are satisfied in a dedicated PR, keeping PE32 and `-m32` host validation mandatory.
 - **Shelved / Explicit Out-of-Scope Items:** **exFAT** (shelved indefinitely and removed at `d17fef7`), 32-bit kernel-mode drivers (`.sys`), Linux-driver translation shims, hybrid-kernel experiments, bare-metal / physical-GPU guarantees, 3D / dynamic-resize display, and unverified arbitrary Windows application claims.

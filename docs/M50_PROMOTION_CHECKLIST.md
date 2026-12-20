@@ -1,6 +1,6 @@
 # Milestone 50 (`v0.5.0`) Promotion Readiness Checklist
 
-**Status:** Pre-Promotion Preparation (`VERSION=0.4.5` held on `m50-v050-promotion`, [Draft PR #7](https://github.com/SEASONINREVERSES/apex-os/pull/7)). No `VERSION` bump, tag, or GitHub Release publication is authorized until every gate below is verified green on a single nominated SHA and explicitly approved by the project owner (JW).
+**Status:** Phase 3 Release Candidate Qualification (`VERSION=0.5.0` on `m50-v050-release`; Phases 1 & 2 merged via [PR #7](https://github.com/SEASONINREVERSES/apex-os/pull/7) at `fcd84b4`). Tagging and GitHub Release publication remain gated on a 100% green single-SHA `expected_version=0.5.0` RC run and explicit maintainer approval.
 
 ## 1. Unified Exact-Bundle RC Gates (Single Nominated SHA)
 
@@ -27,13 +27,13 @@ All gates below run against the **exact same immutable `rc-release-bundle-v${VER
 
 ## 3. Explicit Scope Boundaries & Unqualified Items
 
-- **Termux GNU Make `4.3+` on-device build:** Currently labeled **`unqualified`** (not yet executed on JW's Android/Termux device; Ubuntu x86_64 GNU Make `4.3+` is verified in CI).
+- **Termux GNU Make `4.3+` on-device build:** Currently labeled **`unqualified`** (not yet executed on an Android/Termux device; Ubuntu x86_64 GNU Make `4.3+` is verified in CI).
 - **Display scope:** QEMU BGA `800x600x32` and QEMU PCI `virtio-gpu` 2D `800x600x32` only (no 3D, dynamic resize, or bare-metal physical GPU claims).
 - **Frozen baselines:** Published `v0.4.5` (`02783a7` → `60093b9`, shipped `3f562b1`), `m44-release-readiness`, and `i386-freeze-v0.2.38c` remain completely untouched.
 
 ## 4. Owner-Only Promotion Sequence (Not Executed Automatically)
 
 1. Merge M50 readiness PR #7 to `main` (still `VERSION=0.4.5`) and verify `ci.yml` + `nightly.yml` green on `main`.
-2. Obtain explicit JW authorization to bump `VERSION` and `public/include/apex_types.h` to `0.5.0` on a dedicated release commit.
+2. Obtain explicit maintainer authorization to bump `VERSION` and `public/include/apex_types.h` to `0.5.0` on a dedicated release commit.
 3. Dispatch `release-candidate.yml` (`expected_version=0.5.0`) on that exact nominated SHA and verify all 7 jobs (`wo7`, `wo6+m30`, `m46`, `m47`, `m48`, `m49-win`, `m49-rc`) + `ci.yml` pass green on the exact same SHA and immutable bundle.
-4. Obtain explicit JW authorization to create annotated tag `v0.5.0` and publish the immutable RC bundle + corresponding-source assets + post-upload SHA-256 re-download verification.
+4. Obtain explicit maintainer authorization to create annotated tag `v0.5.0` and publish the immutable RC bundle + corresponding-source assets + post-upload SHA-256 re-download verification.

@@ -1,6 +1,6 @@
 # Apex OS / Ape X `v0.5.0` Release Notes (PRE-PROMOTION DRAFT)
 
-> **PRE-PROMOTION DRAFT — NOT TAGGED OR PUBLISHED.** `VERSION` remains `0.4.5` until the final single-SHA `release-candidate.yml` qualification run completes and the project owner (JW) explicitly authorizes version bump, tagging, and publication.
+> **RELEASE CANDIDATE (`VERSION=0.5.0`, NOT YET TAGGED OR PUBLISHED).** Final tagging and GitHub Release publication require a 100% green single-SHA `release-candidate.yml` (`expected_version=0.5.0`) run and explicit maintainer authorization.
 
 ## Highlights Since `v0.4.5`
 
