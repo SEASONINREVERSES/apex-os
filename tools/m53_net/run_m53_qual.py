@@ -161,10 +161,14 @@ def main() -> int:
 
     qemu_cmd = [
         "qemu-system-x86_64",
-        "-cdrom", args.iso,
-        "-drive", f"file={args.disk},format=raw,if=ide",
+        "-M", "pc",
+        "-cpu", "qemu64",
         "-m", "256M",
-        "-nographic",
+        "-boot", "d",
+        "-cdrom", args.iso,
+        "-drive", f"file={args.disk},format=raw,if=ide,index=0",
+        "-serial", "stdio",
+        "-display", "none",
         "-no-reboot",
         "-device", "isa-debug-exit,iobase=0xf4,iosize=0x04",
         "-netdev", "user,id=net0",
