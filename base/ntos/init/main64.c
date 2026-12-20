@@ -1523,14 +1523,24 @@ static BOOLEAN is_qual_upper_char64(char c) {
     return ((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-') ? TRUE : FALSE;
 }
 
-/* Strictly allow flat uppercase 8.3 .EXE paths directly inside \QUAL\ (no traversal or subdirs). */
+/* Strictly allow flat uppercase 8.3 .EXE paths directly inside \QUAL\ or \APEX\QT5\ (no traversal or subdirs). */
 static BOOLEAN is_valid_qual_pe_path64(PCSTR p) {
-    static const char prefix[] = "\\QUAL\\";
+    static const char p_qual[] = "\\QUAL\\";
+    static const char p_qt5[]  = "\\APEX\\QT5\\";
     if (!p) return FALSE;
+    SIZE_T idx = 0U;
+    BOOLEAN match_qual = TRUE;
     for (SIZE_T i = 0; i < 6U; ++i) {
-        if (p[i] != prefix[i]) return FALSE;
+        if (p[i] != p_qual[i]) { match_qual = FALSE; break; }
     }
-    SIZE_T idx = 6U;
+    if (match_qual) {
+        idx = 6U;
+    } else {
+        for (SIZE_T i = 0; i < 10U; ++i) {
+            if (p[i] != p_qt5[i]) return FALSE;
+        }
+        idx = 10U;
+    }
     SIZE_T stem_len = 0U;
     while (p[idx] && p[idx] != '.') {
         if (!is_qual_upper_char64(p[idx]) || stem_len >= 8U) return FALSE;
