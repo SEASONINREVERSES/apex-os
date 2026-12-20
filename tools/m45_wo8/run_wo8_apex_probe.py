@@ -7,7 +7,7 @@ Strictly honors the WO 8 contract:
   - Stages ONLY \QUAL\WO8QT.EXE on a disposable copy of the disk template
     (all 14 \APEX\ files untouched, verified via mdir/SHA-256 + fsck.fat -n).
   - Runs `run-pe \QUAL\WO8QT.EXE` in Apex OS (QEMU), captures exact [QUAL64] and
-    [QUAL64_STATS] telemetry, classifies failure explicitly in Sol's 4-stage taxonomy
+    [QUAL64_STATS] telemetry, classifies failure explicitly in the 4-stage WO 8 attribution taxonomy
     (loader | plugin | rendering | input), verifies zero kernel pool/PFN/handle leaks,
     and launches `gui-release` in the same boot (rebooted=false) with a live QMP Start
     button click to prove the BGA 800x600x32 desktop remains usable.
@@ -48,7 +48,7 @@ def sha256_file(path: Path) -> str:
 
 
 def classify_failure_stage(load_status: int, entered: int, serial_text: str) -> dict[str, object]:
-    """Classify WO 8 execution outcome into Sol's 4-stage taxonomy."""
+    """Classify WO 8 execution outcome into the 4-stage WO 8 attribution taxonomy."""
     if load_status != 0 or entered == 0:
         reason = "pe64_loader_rejected"
         if load_status == 0xC0000135:

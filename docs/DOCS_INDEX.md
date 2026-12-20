@@ -29,6 +29,7 @@ Navigation guide for repository documentation in `docs/`, `third_party/`, and th
 - [`PE32_ON_AMD64_COMPATIBILITY_PLAN.md`](PE32_ON_AMD64_COMPATIBILITY_PLAN.md) — Post-`v0.4.x` engineering plan for future 32-bit Windows PE32 compatibility on AMD64.
 
 ## 4. Roadmap & Post-M45 Design Specs
+- [`HISTORY.md`](HISTORY.md) — Historical milestone progression (`M1`–`M50`), earlier published baselines (`v0.4.0`–`v0.4.5`), and frozen `i386` records
 - [`ROADMAP.md`](ROADMAP.md) — Verified `M1`–`M45` history, authorized `M46`–`M50` (`v0.5.0`) plan, M48 Stop/Go gate, and owner Qt-gate boundary.
 - [`M46_VIRTIO_GPU_2D_DESIGN.md` *(on open PR #2 / `m46-virtio-gpu-2d`)*](https://github.com/SEASONINREVERSES/apex-os/blob/f76d8116f9626c54a03df77376d478ee896795dd/docs/M46_VIRTIO_GPU_2D_DESIGN.md) — M46 PCI `virtio-gpu` 2D & BGA fallback design contract.
 - [`M47_PE64_LOADER_STORAGE_DESIGN.md` *(on open PR #2 / `m46-virtio-gpu-2d`)*](https://github.com/SEASONINREVERSES/apex-os/blob/f76d8116f9626c54a03df77376d478ee896795dd/docs/M47_PE64_LOADER_STORAGE_DESIGN.md) — M47 PE64 loader, page-backed VMM & read-only FAT32 LFN design spec (next / not started).

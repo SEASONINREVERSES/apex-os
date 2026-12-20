@@ -1,6 +1,6 @@
 # Apex OS Release Process (Post-M45 Policy)
 
-This document defines how an Apex OS AMD64 release candidate is built, qualified, and — upon explicit project owner (JW) authorization — tagged and published as a GitHub pre-release.
+This document defines how an Apex OS AMD64 release candidate is built, qualified, and — upon explicit project maintainer authorization — tagged and published as a GitHub pre-release.
 
 > **Final Publication Record for `v0.4.5`:** [Release `v0.4.5`](https://github.com/SEASONINREVERSES/apex-os/releases/tag/v0.4.5) (published `2026-12-14T08:21:33Z`, annotated tag `02783a7` → `60093b9`, shipping the designated `3f562b1` / RC Run #5 bundle plus GPL corresponding source).
 
@@ -8,10 +8,10 @@ This document defines how an Apex OS AMD64 release candidate is built, qualified
 
 1. **Qualify the exact designated immutable bundle:** Publish **only** the exact immutable bundle produced and qualified by a single passing `release-candidate.yml` run. **Never substitute a local rebuild, a Fast Gate (`ci.yml`) artifact, or a different RC run.**
 2. **Bundle upload or green Fast Gate is NOT RC qualification:** A green Fast Gate (`ci.yml`) run or an uploaded `m30-release-bundle` / `rc-release-bundle-*` artifact proves nothing by itself until all dependent qualification jobs on that **same RC run** succeed.
-3. **Require dependent M30 and mandatory WO 6 checks on the same run:** Every JW-authorized release publication requires a passing `release-candidate.yml` run where Job 1 (WO 7 digest-pinned offline clean double-build) and dependent Job 2 (**exact-media M30 4-boot qualification** AND **mandatory WO 6 lifecycle, `#PF` containment & same-boot post-fault desktop gate**) both pass against the exact same immutable bundle.
+3. **Require dependent M30 and mandatory WO 6 checks on the same run:** Every maintainer-authorized release publication requires a passing `release-candidate.yml` run where Job 1 (WO 7 digest-pinned offline clean double-build) and dependent Job 2 (**exact-media M30 4-boot qualification** AND **mandatory WO 6 lifecycle, `#PF` containment & same-boot post-fault desktop gate**) both pass against the exact same immutable bundle.
 4. **Verify pre- and post-qualification hashes:** Record and verify SHA-256 digests of the immutable RC bundle (`iso` and `disk-template.img`) **before** qualification and **after** qualification (proving zero mutation of the immutable inputs), plus full `SHA256SUMS` verification.
 5. **Re-download parity verification after upload:** After uploading release assets to GitHub Releases, re-download every published asset into a clean temporary directory and assert byte-for-byte SHA-256 parity against the uploaded files.
-6. **Never auto-tag or silently replace published assets:** Workflows never create Git tags. Tagging and publication require explicit JW authorization. Once published, never overwrite release tags or binaries in place; any follow-up fix requires a new version/tag.
+6. **Never auto-tag or silently replace published assets:** Workflows never create Git tags. Tagging and publication require explicit maintainer authorization. Once published, never overwrite release tags or binaries in place; any follow-up fix requires a new version/tag.
 7. **Corresponding-source & license compliance:** Any release distributing copyleft binaries (such as unmodified GNU GRUB `2.14` `GPL-3.0-or-later` and unmodified ReactOS `null.c` `GPL-2.0-or-later`, plus future `LGPL` Wine/Qt binaries) must ship matching corresponding source, license texts (`COPYING.GPL-2.0`, `COPYING.GPL-3.0`, notices), and a signed/hashed provenance manifest.
 
 ## 2. Standard Release Bundle Assets
@@ -44,7 +44,7 @@ Published releases additionally attach corresponding source & provenance archive
 3. **Owner Promotion Checklist:**
    - Download the exact immutable bundle from the passing RC run (no substitute rebuild).
    - Verify local pre-upload SHA-256 sums and corresponding-source archives.
-   - Only after explicit JW approval: create & push the annotated tag, publish the GitHub Release, and run **re-download SHA-256 parity verification** against every uploaded asset.
+   - Only after explicit maintainer approval: create & push the annotated tag, publish the GitHub Release, and run **re-download SHA-256 parity verification** against every uploaded asset.
 
 ## 4. Historical Reference: `v0.4.0` Publisher Script (`tools/publish_v040_release.sh`)
 

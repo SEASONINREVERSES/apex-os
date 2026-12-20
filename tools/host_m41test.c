@@ -1,6 +1,6 @@
 /* ============================================================================
  * Apex OS Milestone 41/44 - Host Installation Engine Verification Suite
- * Task D Design Rev 2 + Sol Conditions #1 & #3:
+ * Host-side M41 installation engine & storage verification suite:
  *   - Real POSIX sparse ftruncate() backing files (292 MiB, 292 MiB + 5 sec,
  *     320 MiB, and 2,309 MiB max ext2 boundary)
  *   - Exact boundary checks: min-1 (598,015), min (598,016), min+5 (598,021

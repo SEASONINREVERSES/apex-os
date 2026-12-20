@@ -32,7 +32,7 @@ Executes a full three-VM cold-boot acceptance sequence under QEMU/QMP with
        - Launches Apex Doc Studio (\\APEX\\EXTM28.EXE) from Start menu via PS/2 clicks,
          selects preset 1, types tag "m28ok", clicks Run Pipeline, clicks Save C:\\M28.
        - Requires BOTH [EXTM28_SAVE] AND [EXTM28_FLUSH] dir=C:\\M28 files=5 flushed=5 status=OK
-         (Sol Condition #3 guest-side save + flush proof).
+         (guest-side save + flush verification).
        - Closes app cleanly, exits desktop via Start menu -> Exit, sends ci-exit,
          waits for clean QEMU exit (isa-debug-exit rc == 33).
        - Extracts all 5 C:\\M28\\* files read-only via mcopy into post_boot1_m28.json.
