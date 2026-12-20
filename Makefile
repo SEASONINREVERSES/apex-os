@@ -451,6 +451,7 @@ C_SRCS := \
     drivers/video/virtio_gpu.c \
     drivers/input/ps2_input.c \
     windows/core/win32k.c \
+	windows/core/clipboard.c \
     windows/core/gdi_surf.c \
     windows/core/user_wm.c \
     windows/core/m33_selftest.c \

@@ -3,6 +3,7 @@
 #include "apex_seh.h"
 #include "apex_io.h"
 #include "apex_net_live.h"
+#include "apex_clipboard.h"
 #include "apex_cm.h"
 #include "apex_win32k.h"
 #include "apex_font.h"
@@ -3563,6 +3564,73 @@ static int64_t ki_dispatch_syscall64_impl(uint64_t ordinal, uint64_t a0, uint64_
                 }
                 ExFreePoolWithTag(kbuf, 0x33354D4EU);
                 return st;
+            }
+            case SYSCALL64_CLIP_OPEN: {
+                uint32_t pid = gui64_cur_proc_idx() + 1U;
+                return ClipOpen(a0, pid);
+            }
+            case SYSCALL64_CLIP_CLOSE: {
+                uint32_t pid = gui64_cur_proc_idx() + 1U;
+                return ClipClose(pid);
+            }
+            case SYSCALL64_CLIP_EMPTY: {
+                uint32_t pid = gui64_cur_proc_idx() + 1U;
+                return ClipEmpty(pid);
+            }
+            case SYSCALL64_CLIP_SET_DATA: {
+                uint32_t pid = gui64_cur_proc_idx() + 1U;
+                uint32_t fmt = (uint32_t)a0;
+                uint32_t len = (uint32_t)a2;
+                if (len > APEX_CLIP_MAX_BYTES) return STATUS_INVALID_PARAMETER;
+                uint8_t *kbuf = NULL;
+                if (len > 0U) {
+                    kbuf = (uint8_t *)ExAllocatePoolWithTag(len, 0x504C4341U);
+                    if (!kbuf) return STATUS_INSUFFICIENT_RESOURCES;
+                    if (!gui64_copy_from_user(a1, kbuf, len)) {
+                        ExFreePoolWithTag(kbuf, 0x504C4341U);
+                        return STATUS_ACCESS_VIOLATION;
+                    }
+                }
+                NTSTATUS st = ClipSetData(pid, fmt, kbuf, len);
+                if (kbuf) ExFreePoolWithTag(kbuf, 0x504C4341U);
+                return st;
+            }
+            case SYSCALL64_CLIP_GET_DATA: {
+                uint32_t fmt = (uint32_t)a0;
+                uint32_t cap = (uint32_t)a2;
+                if (cap > APEX_CLIP_MAX_BYTES) cap = APEX_CLIP_MAX_BYTES;
+                uint8_t *kbuf = NULL;
+                if (a1 != 0ULL && cap > 0U) {
+                    kbuf = (uint8_t *)ExAllocatePoolWithTag(cap, 0x504C4341U);
+                    if (!kbuf) return STATUS_INSUFFICIENT_RESOURCES;
+                }
+                uint32_t out_len = 0U;
+                NTSTATUS st = ClipGetData(fmt, kbuf, cap, &out_len);
+                if (NT_SUCCESS(st) && kbuf != NULL && out_len > 0U) {
+                    uint32_t to_copy = (out_len < cap) ? out_len : cap;
+                    if (!gui64_copy_to_user(a1, kbuf, to_copy)) {
+                        ExFreePoolWithTag(kbuf, 0x504C4341U);
+                        return STATUS_ACCESS_VIOLATION;
+                    }
+                }
+                if (kbuf) ExFreePoolWithTag(kbuf, 0x504C4341U);
+                if (a3 != 0ULL) {
+                    if (!gui64_copy_to_user(a3, &out_len, sizeof(out_len))) return STATUS_ACCESS_VIOLATION;
+                }
+                return st;
+            }
+            case SYSCALL64_CLIP_HAS_FMT: {
+                return ClipIsFormatAvailable((uint32_t)a0) ? STATUS_SUCCESS : STATUS_OBJECT_NAME_NOT_FOUND;
+            }
+            case SYSCALL64_CLIP_ENUM_FMT: {
+                uint32_t next_fmt = ClipEnumFormats((uint32_t)a0);
+                uint32_t cnt      = ClipCountFormats();
+                if (a1 != 0ULL && !gui64_copy_to_user(a1, &next_fmt, sizeof(next_fmt))) return STATUS_ACCESS_VIOLATION;
+                if (a2 != 0ULL && !gui64_copy_to_user(a2, &cnt, sizeof(cnt))) return STATUS_ACCESS_VIOLATION;
+                return STATUS_SUCCESS;
+            }
+            case SYSCALL64_DISP_SET_MODE: {
+                return VideoSetMode((ULONG)a0, (ULONG)a1);
             }
             default:
                 return STATUS_INVALID_SYSTEM_SERVICE;

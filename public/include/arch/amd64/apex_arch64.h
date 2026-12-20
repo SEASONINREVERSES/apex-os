@@ -387,6 +387,16 @@ typedef struct _APEX64_CREATE_PROC_OUT {
 #define SYSCALL64_NET_BIND               0x2009U
 #define SYSCALL64_NET_RANDOM             0x200AU
 
+/* Milestone 54: Win32 Clipboard & Display Mode Syscalls (SSDT Table 2) */
+#define SYSCALL64_CLIP_OPEN              0x2010U
+#define SYSCALL64_CLIP_CLOSE             0x2011U
+#define SYSCALL64_CLIP_EMPTY             0x2012U
+#define SYSCALL64_CLIP_SET_DATA          0x2013U
+#define SYSCALL64_CLIP_GET_DATA          0x2014U
+#define SYSCALL64_CLIP_HAS_FMT           0x2015U
+#define SYSCALL64_CLIP_ENUM_FMT          0x2016U
+#define SYSCALL64_DISP_SET_MODE          0x2017U
+
 #define APEX64_FOCUS_OP_GET_FOCUS        0ULL
 #define APEX64_FOCUS_OP_SET_FOCUS        1ULL
 #define APEX64_FOCUS_OP_WND_FROM_POINT   2ULL

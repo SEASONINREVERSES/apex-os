@@ -577,3 +577,40 @@ ULONG Ps2PeekNextInputKind(void) {
 PINPUT_STATE Ps2GetInputState(void) {
     return &g_Input;
 }
+
+void Ps2SetScreenBounds(ULONG screen_w, ULONG screen_h) {
+    uintptr_t flags = ps2_irq_save();
+    if (screen_w > 0U) g_ScreenW = (LONG)screen_w;
+    if (screen_h > 0U) g_ScreenH = (LONG)screen_h;
+    if (g_Input.MouseX >= g_ScreenW) g_Input.MouseX = g_ScreenW - 1;
+    if (g_Input.MouseY >= g_ScreenH) g_Input.MouseY = g_ScreenH - 1;
+    ps2_irq_restore(flags);
+}
+
+void Ps2InjectKeyEvent(ULONG vk, ULONG scancode, char ascii, UCHAR mods) {
+    uintptr_t flags = ps2_irq_save();
+    g_Modifiers = mods;
+    g_Input.Modifiers = mods;
+    if (ascii != 0) {
+        g_Input.LastKeyAscii = ascii;
+        g_Input.KeyPending   = TRUE;
+    }
+    ps2_enqueue_key(vk, scancode, ascii, mods);
+    ps2_irq_restore(flags);
+}
+
+void Ps2InjectMouseDelta(LONG dx, LONG dy, UCHAR buttons) {
+    uintptr_t flags = ps2_irq_save();
+    LONG new_x = g_Input.MouseX + dx;
+    LONG new_y = g_Input.MouseY + dy;
+    if (new_x < 0) new_x = 0;
+    if (new_y < 0) new_y = 0;
+    if (g_ScreenW > 0 && new_x >= g_ScreenW) new_x = g_ScreenW - 1;
+    if (g_ScreenH > 0 && new_y >= g_ScreenH) new_y = g_ScreenH - 1;
+    UCHAR changed = (UCHAR)(g_Input.MouseButtons ^ (buttons & 0x07U));
+    g_Input.MouseX       = new_x;
+    g_Input.MouseY       = new_y;
+    g_Input.MouseButtons = (UCHAR)(buttons & 0x07U);
+    ps2_push_mouse_event(new_x, new_y, g_Input.MouseButtons, changed);
+    ps2_irq_restore(flags);
+}

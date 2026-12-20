@@ -6,7 +6,7 @@
   "image_base": "0x188000000",
   "ordinal_policy": "append_only_never_renumber_never_recycle",
   "ordinal_base": 1,
-  "high_water_mark": 156,
+  "high_water_mark": 164,
   "expected_section_count": 3,
   "expected_sections": [
     ".text",
@@ -803,6 +803,54 @@
       "name": "UnhookWindowsHookEx",
       "kind": "CODE",
       "locked_in": "m49"
+    },
+    {
+      "ordinal": 157,
+      "name": "OpenClipboard",
+      "kind": "CODE",
+      "locked_in": "m54"
+    },
+    {
+      "ordinal": 158,
+      "name": "CloseClipboard",
+      "kind": "CODE",
+      "locked_in": "m54"
+    },
+    {
+      "ordinal": 159,
+      "name": "EmptyClipboard",
+      "kind": "CODE",
+      "locked_in": "m54"
+    },
+    {
+      "ordinal": 160,
+      "name": "SetClipboardData",
+      "kind": "CODE",
+      "locked_in": "m54"
+    },
+    {
+      "ordinal": 161,
+      "name": "GetClipboardData",
+      "kind": "CODE",
+      "locked_in": "m54"
+    },
+    {
+      "ordinal": 162,
+      "name": "IsClipboardFormatAvailable",
+      "kind": "CODE",
+      "locked_in": "m54"
+    },
+    {
+      "ordinal": 163,
+      "name": "EnumClipboardFormats",
+      "kind": "CODE",
+      "locked_in": "m54"
+    },
+    {
+      "ordinal": 164,
+      "name": "CountClipboardFormats",
+      "kind": "CODE",
+      "locked_in": "m54"
     }
   ]
 }

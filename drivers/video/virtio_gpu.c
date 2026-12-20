@@ -131,7 +131,7 @@ typedef struct __attribute__((packed)) _VIRTIO_GPU_MEM_ENTRY {
     uint32_t padding;
 } VIRTIO_GPU_MEM_ENTRY;
 
-#define VIRTIO_GPU_MAX_FB_CHUNKS 4U
+#define VIRTIO_GPU_MAX_FB_CHUNKS 8U
 typedef struct __attribute__((packed)) _VIRTIO_GPU_ATTACH_BACKING_N {
     VIRTIO_GPU_CTRL_HDR  hdr;
     uint32_t             resource_id;
@@ -719,6 +719,16 @@ void VirtioGpuGetPciLocation(uint8_t *out_bus, uint8_t *out_dev, uint8_t *out_fu
     if (out_dev)  *out_dev  = g_VirtioGpu.PciDev;
     if (out_func) *out_func = g_VirtioGpu.PciFunc;
 }
+NTSTATUS VirtioGpuSetMode(ULONG width, ULONG height, PVIDEO_MODE_INFO out_mode) {
+    if (!g_VirtioGpu.Active || !out_mode) return STATUS_UNSUCCESSFUL;
+    for (ULONG q = 0; q < g_VirtioGpu.FbPages; ++q) {
+        Mm64UnmapPage(VIDEO_FB_VA_BASE + ((uint64_t)q << PAGE_SHIFT));
+    }
+    virtio_gpu_cleanup();
+    BOOLEAN failed = FALSE;
+    return VirtioGpuInitialize(width, height, out_mode, &failed);
+}
+
 #else
 /* Host unit-testable helper exports & i386 stub */
 BOOLEAN VirtioGpuParseCapsForTest(const PCI_DEVICE_INFO *dev,
@@ -749,5 +759,10 @@ void VirtioGpuGetPciLocation(uint8_t *out_bus, uint8_t *out_dev, uint8_t *out_fu
     if (out_bus)  *out_bus  = 0;
     if (out_dev)  *out_dev  = 0;
     if (out_func) *out_func = 0;
+}
+
+NTSTATUS VirtioGpuSetMode(ULONG width, ULONG height, PVIDEO_MODE_INFO out_mode) {
+    UNUSED(width); UNUSED(height); UNUSED(out_mode);
+    return STATUS_OBJECT_NAME_NOT_FOUND;
 }
 #endif

@@ -3265,3 +3265,107 @@ __attribute__((ms_abi)) char   *CharNextExA(uint16_t cp, const char *s, uint32_t
     if (!s) return NULL;
     return (char *)(*s ? (s + 1) : s);
 }
+
+/* =========================================================================
+ * Milestone 54: Win32 Clipboard APIs (backed by kernel SSDT Table 2)
+ * ========================================================================= */
+#define U32_SYSCALL_CLIP_OPEN     0x2010U
+#define U32_SYSCALL_CLIP_CLOSE    0x2011U
+#define U32_SYSCALL_CLIP_EMPTY    0x2012U
+#define U32_SYSCALL_CLIP_SET_DATA 0x2013U
+#define U32_SYSCALL_CLIP_GET_DATA 0x2014U
+#define U32_SYSCALL_CLIP_HAS_FMT  0x2015U
+#define U32_SYSCALL_CLIP_ENUM_FMT 0x2016U
+
+static uint8_t g_U32ClipAnsiBuf[65536];
+static uint8_t g_U32ClipWideBuf[65536];
+static uint8_t g_U32ClipOtherBuf[65536];
+
+__attribute__((ms_abi))
+int32_t OpenClipboard(void *hWndNewOwner) {
+    int64_t rc = u32_syscall4(U32_SYSCALL_CLIP_OPEN, (uint64_t)(uintptr_t)hWndNewOwner, 0, 0, 0);
+    if (rc < 0) { u32_set_last_error(5U); return 0; }
+    u32_set_last_error(0U);
+    return 1;
+}
+
+__attribute__((ms_abi))
+int32_t CloseClipboard(void) {
+    int64_t rc = u32_syscall4(U32_SYSCALL_CLIP_CLOSE, 0, 0, 0, 0);
+    if (rc < 0) { u32_set_last_error(5U); return 0; }
+    u32_set_last_error(0U);
+    return 1;
+}
+
+__attribute__((ms_abi))
+int32_t EmptyClipboard(void) {
+    int64_t rc = u32_syscall4(U32_SYSCALL_CLIP_EMPTY, 0, 0, 0, 0);
+    if (rc < 0) { u32_set_last_error(5U); return 0; }
+    u32_set_last_error(0U);
+    return 1;
+}
+
+__attribute__((ms_abi))
+void *SetClipboardData(uint32_t uFormat, void *hMem) {
+    if (!hMem || uFormat == 0U) {
+        u32_set_last_error(U32_ERR_INVALID_PARAMETER);
+        return NULL;
+    }
+    uint32_t len = 0U;
+    if (uFormat == 1U) {
+        const char *s = (const char *)hMem;
+        while (len < 65535U && s[len] != '\0') len++;
+        len++;
+    } else if (uFormat == 13U) {
+        const uint16_t *w = (const uint16_t *)hMem;
+        uint32_t chars = 0U;
+        while (chars < 32767U && w[chars] != 0U) chars++;
+        len = (chars + 1U) * 2U;
+    } else {
+        len = 256U;
+    }
+    int64_t rc = u32_syscall4(U32_SYSCALL_CLIP_SET_DATA, (uint64_t)uFormat,
+                              (uint64_t)(uintptr_t)hMem, (uint64_t)len, 0);
+    if (rc < 0) {
+        u32_set_last_error(U32_ERR_INVALID_PARAMETER);
+        return NULL;
+    }
+    u32_set_last_error(0U);
+    return hMem;
+}
+
+__attribute__((ms_abi))
+void *GetClipboardData(uint32_t uFormat) {
+    uint8_t *dst = (uFormat == 1U) ? g_U32ClipAnsiBuf :
+                   (uFormat == 13U) ? g_U32ClipWideBuf : g_U32ClipOtherBuf;
+    uint32_t out_len = 0U;
+    int64_t rc = u32_syscall4(U32_SYSCALL_CLIP_GET_DATA, (uint64_t)uFormat,
+                              (uint64_t)(uintptr_t)dst, 65536ULL, (uint64_t)(uintptr_t)&out_len);
+    if (rc < 0 || out_len == 0U) {
+        u32_set_last_error(1168U);
+        return NULL;
+    }
+    u32_set_last_error(0U);
+    return (void *)dst;
+}
+
+__attribute__((ms_abi))
+int32_t IsClipboardFormatAvailable(uint32_t uFormat) {
+    int64_t rc = u32_syscall4(U32_SYSCALL_CLIP_HAS_FMT, (uint64_t)uFormat, 0, 0, 0);
+    return (rc >= 0) ? 1 : 0;
+}
+
+__attribute__((ms_abi))
+uint32_t EnumClipboardFormats(uint32_t format) {
+    uint32_t next_fmt = 0U;
+    int64_t rc = u32_syscall4(U32_SYSCALL_CLIP_ENUM_FMT, (uint64_t)format,
+                              (uint64_t)(uintptr_t)&next_fmt, 0, 0);
+    return (rc >= 0) ? next_fmt : 0U;
+}
+
+__attribute__((ms_abi))
+int32_t CountClipboardFormats(void) {
+    uint32_t cnt = 0U;
+    int64_t rc = u32_syscall4(U32_SYSCALL_CLIP_ENUM_FMT, 0, 0, (uint64_t)(uintptr_t)&cnt, 0);
+    return (rc >= 0) ? (int32_t)cnt : 0;
+}
