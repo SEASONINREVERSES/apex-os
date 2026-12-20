@@ -123,6 +123,7 @@ static void parse_multiboot_cmdline64(uint64_t multiboot_magic, uint64_t mbi_phy
         g_BootMode64 = APEX_BOOT_RELEASE;
     } else if (cmdline_has_token(g_BootCmdline64, "apex_mode=diag")) {
         g_BootMode64 = APEX_BOOT_DIAG;
+        Pe64DbgSetLoadTelemetry(TRUE);
     } else {
         g_BootMode64 = APEX_BOOT_TEST;
     }

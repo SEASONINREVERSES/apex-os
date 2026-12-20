@@ -1386,6 +1386,11 @@ typedef struct __attribute__((packed)) _APEX_RUNTIME_FUNCTION64 {
 } APEX_RUNTIME_FUNCTION64;
 
 static APEX_DBG_MODULE64 g_DbgModules64[APEX_DBG_MAX_MODULES64];
+static BOOLEAN           g_DbgLoadTelemetry64 = FALSE;
+
+void Pe64DbgSetLoadTelemetry(BOOLEAN enabled) {
+    g_DbgLoadTelemetry64 = enabled;
+}
 
 void Pe64DbgRegisterModule(PCSTR name, const PE64_LOADED_IMAGE *img) {
     if (!img || img->ImageBase == 0ULL || img->SizeOfImage == 0U) return;
@@ -1417,13 +1422,15 @@ void Pe64DbgRegisterModule(PCSTR name, const PE64_LOADED_IMAGE *img) {
     }
     m->Name[ni] = '\0';
 
-    Hal64Puts("[DBG_LOAD] module="); Hal64Puts(m->Name);
-    Hal64Puts(" base=");  Hal64PrintHex(m->ImageBase);
-    Hal64Puts(" size=");  Hal64PrintHex((uint64_t)m->SizeOfImage);
-    Hal64Puts(" entry="); Hal64PrintHex(m->EntryPoint);
-    Hal64Puts(" pdata="); Hal64PrintHex((uint64_t)m->PdataRva);
-    Hal64Puts(":");       Hal64PrintHex((uint64_t)m->PdataSize);
-    Hal64Puts("\n");
+    if (g_DbgLoadTelemetry64) {
+        Hal64Puts("[DBG_LOAD] module="); Hal64Puts(m->Name);
+        Hal64Puts(" base=");  Hal64PrintHex(m->ImageBase);
+        Hal64Puts(" size=");  Hal64PrintHex((uint64_t)m->SizeOfImage);
+        Hal64Puts(" entry="); Hal64PrintHex(m->EntryPoint);
+        Hal64Puts(" pdata="); Hal64PrintHex((uint64_t)m->PdataRva);
+        Hal64Puts(":");       Hal64PrintHex((uint64_t)m->PdataSize);
+        Hal64Puts("\n");
+    }
 }
 
 static BOOLEAN dbg64_read_user_bytes(uint64_t va, void *dst, SIZE_T len) {

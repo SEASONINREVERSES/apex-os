@@ -160,6 +160,7 @@ void     Pe64SetSearchDirectory(PCSTR dir);
 void     Pe64SetSearchDirFromExePath(PCSTR exe_path);
 PCSTR    Pe64GetSearchDirectory(void);
 void     Pe64FormatSha256(const uint8_t *data, SIZE_T len, char out_hex[65]);
+void     Pe64DbgSetLoadTelemetry(BOOLEAN enabled);
 void     Pe64DbgRegisterModule(PCSTR name, const PE64_LOADED_IMAGE *img);
 void     Pe64DbgDumpCrashBacktrace(uint64_t vector, uint64_t err_code,
                                    uint64_t rip, uint64_t rsp,
