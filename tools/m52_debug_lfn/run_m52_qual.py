@@ -31,7 +31,7 @@ REQUIRED_LOG_MARKERS = [
     "[M52_LFN_TEST] PASS",
     "[DBG_LOAD] module=M52CRASH.EXE",
     "[STUB_HIT] TESTDLL!TestFunc",
-    "[DBG_CRASH] vec=0xe",
+    "[DBG_CRASH] vec=0x000000000000000E",
     "terminating faulting process safely.",
 ]
 
@@ -212,7 +212,7 @@ def run_self_test() -> int:
         "[DBG_LOAD] module=M52CRASH.EXE base=0x140000000 size=0x8000 entry=0x140001000 pdata=0x5000:0x30",
         "[STUB_HIT] TESTDLL!TestFunc",
         "[PS64] User-mode exception caught (Vec=0xe RIP=0x140001040 CR2=0x0) — terminating faulting process safely.",
-        "[DBG_CRASH] vec=0xe err=0x6 rip=0x140001040 rsp=0x7ff000 rbp=0x7ff020 cr2=0x0",
+        "[DBG_CRASH] vec=0x000000000000000E err=0x6 rip=0x140001040 rsp=0x7ff000 rbp=0x7ff020 cr2=0x0",
         "[DBG_FRAME] #0 0x140001040 M52CRASH.EXE+0x1040 [pdata 0x1020..0x1060]",
         "[DBG_FRAME] #1 0x140001090 M52CRASH.EXE+0x1090 [pdata 0x1070..0x10c0]",
         "apex64-krnl> ci-exit",
