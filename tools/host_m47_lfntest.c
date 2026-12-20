@@ -356,10 +356,14 @@ int main(void) {
     assert(!NT_SUCCESS(Fat32GetAttributes("\\M47FIX\\caf?_module.dll", &attr, &fsz)));
     assert(!NT_SUCCESS(Fat32GetAttributes("\\M47FIX\\cafe_module.dll", &attr, &fsz)));
 
-    /* Test 5: Strict 8.3 write/create invariants remain enforced */
+    /* Test 5: Writable VFAT LFN (M52) succeeds; illegal LFN chars still rejected */
     const uint8_t wdata[] = "WRITE_TEST";
-    assert(!NT_SUCCESS(Fat32WriteWholeFile("\\APEX\\libstdc++-6.dll", wdata, sizeof(wdata) - 1U, 2U)));
-    assert(!NT_SUCCESS(Fat32CreateDirectory("\\M47FIX\\LongDirName")));
+    assert(!NT_SUCCESS(Fat32WriteWholeFile("\\APEX\\bad:name.txt", wdata, sizeof(wdata) - 1U, 2U)));
+    assert(NT_SUCCESS(Fat32WriteWholeFile("\\APEX\\libstdc++-6.dll", wdata, sizeof(wdata) - 1U, 2U)));
+    assert(NT_SUCCESS(Fat32ReadWholeFile("\\APEX\\libstdc++-6.dll", &buf, &sz)));
+    assert(sz == sizeof(wdata) - 1U && memcmp(buf, wdata, sz) == 0);
+    ExFreePoolWithTag(buf, 0);
+    assert(NT_SUCCESS(Fat32CreateDirectory("\\M47FIX\\LongDirName")));
     assert(NT_SUCCESS(Fat32WriteWholeFile("\\APEX\\M47OK.TXT", wdata, sizeof(wdata) - 1U, 2U)));
     assert(NT_SUCCESS(Fat32ReadWholeFile("\\APEX\\M47OK.TXT", &buf, &sz)));
     assert(sz == sizeof(wdata) - 1U && memcmp(buf, wdata, sz) == 0);

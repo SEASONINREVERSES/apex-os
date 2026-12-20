@@ -1869,6 +1869,30 @@ static void run_prompt64(void) {
                 Hal64Puts(")\n");
                 g_BootAllTestsPass64 = FALSE;
             }
+        } else if (str_eq(line, "lfn-test")) {
+            const uint8_t payload[] = "APEX_M52_WRITABLE_LFN_OK";
+            SIZE_T plen = sizeof(payload) - 1U;
+            BOOLEAN ok = FALSE;
+            if (NT_SUCCESS(Fat32CreateDirectory("\\APEX\\LongDir_M52")) &&
+                NT_SUCCESS(Fat32WriteWholeFile("\\APEX\\LongDir_M52\\Apex_Long_File_Test_01.txt",
+                                               payload, plen, 2U))) {
+                uint8_t *rbuf = NULL;
+                SIZE_T rsz = 0U;
+                if (NT_SUCCESS(Fat32ReadWholeFile("\\APEX\\LongDir_M52\\Apex_Long_File_Test_01.txt",
+                                                  &rbuf, &rsz))) {
+                    BOOLEAN eq = (rsz == plen);
+                    for (SIZE_T i = 0U; eq && i < plen; ++i) {
+                        if (rbuf[i] != payload[i]) eq = FALSE;
+                    }
+                    ExFreePoolWithTag(rbuf, FAT_POOL_TAG);
+                    if (eq &&
+                        NT_SUCCESS(Fat32DeleteFile("\\APEX\\LongDir_M52\\Apex_Long_File_Test_01.txt")) &&
+                        NT_SUCCESS(Fat32RemoveDirectory("\\APEX\\LongDir_M52"))) {
+                        ok = TRUE;
+                    }
+                }
+            }
+            Hal64Puts(ok ? "[M52_LFN_TEST] PASS\n" : "[M52_LFN_TEST] FAIL\n");
         } else if (str_eq(line, "win32hello")) {
             launch_disk_pe64("\\APEX\\WIN32HEL.EXE");
         } else if (str_eq(line, "gui")) {

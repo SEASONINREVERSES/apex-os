@@ -285,6 +285,7 @@ typedef struct _FAT32_ENUM_ENTRY {
     uint8_t  Attr;
     uint16_t Reserved;
     uint32_t FileSize;
+    char     LongName[256];
 } FAT32_ENUM_ENTRY;
 
 NTSTATUS Fat32GetAttributes(PCSTR path, ULONG *out_attr, ULONG *out_size);
