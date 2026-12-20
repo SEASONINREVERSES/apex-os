@@ -5,6 +5,7 @@
 #include "apex_drv.h"
 #include "apex_gdi_user.h"
 #include "apex_ext2.h"
+#include "apex_usb.h"
 #include "apex_rt_cfg.h"
 #include "apex_net_m36.h"
 #include "apex_audio_m37.h"
@@ -1920,6 +1921,99 @@ static void run_prompt64(void) {
                 Hal64PrintHex((uint64_t)(uint32_t)dst);
                 Hal64Puts("\n");
             }
+        } else if (str_eq(line, "usb-info")) {
+            const APEX_USB_INFO *uinfo = UsbGetInfo();
+            Hal64Puts("[M54_USB] ctrl="); Hal64PrintDec(uinfo->ControllerFound);
+            Hal64Puts(" ports="); Hal64PrintDec(uinfo->MaxPorts);
+            Hal64Puts(" devs="); Hal64PrintDec(uinfo->DeviceCount);
+            Hal64Puts(" kbd="); Hal64PrintDec(uinfo->HidKbdCount);
+            Hal64Puts(" mouse="); Hal64PrintDec(uinfo->HidMouseCount);
+            Hal64Puts(" msc="); Hal64PrintDec(uinfo->MassStorageCount);
+            Hal64Puts("\n");
+            for (ULONG d = 0U; d < uinfo->DeviceCount && d < APEX_USB_MAX_DEVICES; ++d) {
+                const APEX_USB_DEV_SUMMARY *dv = &uinfo->Devices[d];
+                if (!dv->Present) continue;
+                Hal64Puts("[M54_USB_DEV] slot="); Hal64PrintDec(dv->SlotId);
+                Hal64Puts(" port="); Hal64PrintDec(dv->PortId);
+                Hal64Puts(" kind="); Hal64PrintDec((ULONG)dv->Kind);
+                Hal64Puts(" blocks="); Hal64PrintDec((ULONG)dv->BlockCount);
+                if (dv->VendorStr[0]) {
+                    Hal64Puts(" vendor="); Hal64Puts(dv->VendorStr);
+                }
+                Hal64Puts("\n");
+            }
+        } else if (str_eq(line, "usb-test-fat32")) {
+            const APEX_USB_INFO *uinfo = UsbGetInfo();
+            BOOLEAN ok = FALSE;
+            for (ULONG d = 0U; d < uinfo->MassStorageCount; ++d) {
+                APEX_BLOCK_DEV *bdev = UsbMscGetBlockDev(d);
+                if (!bdev) continue;
+                if (NT_SUCCESS(Fat32MountBlockDev(bdev))) {
+                    const uint8_t payload[] = "APEX_M54_USB_FAT32_LFN_OK";
+                    SIZE_T plen = sizeof(payload) - 1U;
+                    NTSTATUS wst = Fat32WriteWholeFile("\\Apex_USB_LongFile_M54.txt", payload, plen, 2U);
+                    if (NT_SUCCESS(wst)) {
+                        uint8_t *rbuf = NULL;
+                        SIZE_T rsz = 0U;
+                        if (NT_SUCCESS(Fat32ReadWholeFile("\\Apex_USB_LongFile_M54.txt", &rbuf, &rsz))) {
+                            BOOLEAN eq = (rsz == plen);
+                            for (SIZE_T i = 0U; eq && i < plen; ++i) {
+                                if (rbuf[i] != payload[i]) eq = FALSE;
+                            }
+                            ExFreePoolWithTag(rbuf, 0x33544146U);
+                            if (eq) {
+                                ok = TRUE;
+                                Hal64Puts("[M54_USB_FAT32] drive="); Hal64PrintDec(d);
+                                Hal64Puts(" rw_lfn=PASS\n");
+                            }
+                        }
+                    }
+                    Fat32RestorePrimaryVolume();
+                    if (ok) break;
+                }
+            }
+            if (!ok) {
+                Hal64Puts("[M54_USB_FAT32] rw_lfn=FAIL\n");
+            }
+        } else if (str_eq(line, "usb-test-ext2")) {
+            const APEX_USB_INFO *uinfo = UsbGetInfo();
+            BOOLEAN ok = FALSE;
+            for (ULONG d = 0U; d < uinfo->MassStorageCount; ++d) {
+                APEX_BLOCK_DEV *bdev = UsbMscGetBlockDev(d);
+                if (!bdev) continue;
+                EXT2_VOLUME vol;
+                if (NT_SUCCESS(Ext2Mount(&vol, bdev, FALSE))) {
+                    const uint8_t payload[] = "APEX_M54_USB_EXT2_RW_OK";
+                    uint32_t plen = (uint32_t)(sizeof(payload) - 1U);
+                    uint32_t ino = 0U;
+                    NTSTATUS cst = Ext2CreateFile(&vol, "/apex_usb_m54.txt", 0644U, &ino);
+                    if (!NT_SUCCESS(cst)) {
+                        cst = Ext2Lookup(&vol, "/apex_usb_m54.txt", &ino);
+                    }
+                    if (NT_SUCCESS(cst) && ino != 0U) {
+                        uint32_t wr = 0U, rd = 0U;
+                        uint8_t rbuf[64];
+                        if (NT_SUCCESS(Ext2Write(&vol, ino, 0ULL, payload, plen, &wr)) && wr == plen &&
+                            NT_SUCCESS(Ext2Sync(&vol)) &&
+                            NT_SUCCESS(Ext2Read(&vol, ino, 0ULL, rbuf, plen, &rd)) && rd == plen) {
+                            BOOLEAN eq = TRUE;
+                            for (uint32_t i = 0U; i < plen; ++i) {
+                                if (rbuf[i] != payload[i]) eq = FALSE;
+                            }
+                            if (eq) {
+                                ok = TRUE;
+                                Hal64Puts("[M54_USB_EXT2] drive="); Hal64PrintDec(d);
+                                Hal64Puts(" rw=PASS\n");
+                            }
+                        }
+                    }
+                    (void)Ext2Unmount(&vol);
+                    if (ok) break;
+                }
+            }
+            if (!ok) {
+                Hal64Puts("[M54_USB_EXT2] rw=FAIL\n");
+            }
         } else if (str_eq(line, "net-info")) {
             APEX_NET_LIVE_INFO ninfo;
             if (NT_SUCCESS(NetLiveGetInfo(&ninfo))) {
@@ -2236,6 +2330,7 @@ void KiSystemStartup64(uint64_t multiboot_magic, uint64_t mbi_phys, uint64_t ker
     TermsrvInitialize();
     NdisInitialize();
     TcpIpInitialize();
+    (void)UsbXhciInitialize();
 
     Ke64YieldToNextThread();
 

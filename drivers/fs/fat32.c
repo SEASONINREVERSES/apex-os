@@ -2,6 +2,7 @@
 #include "apex_hal.h"
 #include "apex_ke.h"
 #include "apex_io.h"
+#include "apex_ext2.h"
 
 #define FAT_POOL_TAG 0x33544146U /* 'FAT3' */
 
@@ -81,7 +82,8 @@ typedef char _fat32_lfn_entry_size_check[(sizeof(FAT32_LFN_ENTRY) == 32U) ? 1 : 
 #define FAT32_DEFAULT_DATE                 0x5821U /* 2024-01-01 */
 
 typedef struct _FAT32_VOLUME {
-    PDEVICE_OBJECT StorageDevice;
+    PDEVICE_OBJECT  StorageDevice;
+    APEX_BLOCK_DEV *ExtBdev;
     ULONG          BytesPerSector;
     ULONG          SectorsPerCluster;
     ULONG          ClusterBytes;
@@ -108,6 +110,34 @@ typedef struct _FAT32_DIR_SCAN {
 
 static ULONG        g_Fat32InjectWriteFailCountdown = 0U;
 static FAT32_VOLUME g_Vol;
+static FAT32_VOLUME g_SavedPrimaryVol;
+static BOOLEAN      g_HasSavedPrimaryVol = FALSE;
+
+static NTSTATUS fat_dev_read(ULONGLONG byte_offset, void *buf, ULONG len, ULONG *out_bytes) {
+    if (g_Vol.ExtBdev != NULL && g_Vol.ExtBdev->ReadSectors != NULL) {
+        if ((byte_offset % 512ULL) != 0ULL || (len % 512U) != 0U) {
+            return STATUS_INVALID_PARAMETER;
+        }
+        NTSTATUS st = g_Vol.ExtBdev->ReadSectors(
+            g_Vol.ExtBdev->Context, byte_offset / 512ULL, len / 512U, buf);
+        if (out_bytes) *out_bytes = NT_SUCCESS(st) ? len : 0U;
+        return st;
+    }
+    return IoSynchronousRead(g_Vol.StorageDevice, byte_offset, buf, len, out_bytes);
+}
+
+static NTSTATUS fat_dev_write(ULONGLONG byte_offset, const void *buf, ULONG len, ULONG *out_bytes) {
+    if (g_Vol.ExtBdev != NULL && g_Vol.ExtBdev->WriteSectors != NULL) {
+        if ((byte_offset % 512ULL) != 0ULL || (len % 512U) != 0U) {
+            return STATUS_INVALID_PARAMETER;
+        }
+        NTSTATUS st = g_Vol.ExtBdev->WriteSectors(
+            g_Vol.ExtBdev->Context, byte_offset / 512ULL, len / 512U, buf);
+        if (out_bytes) *out_bytes = NT_SUCCESS(st) ? len : 0U;
+        return st;
+    }
+    return IoSynchronousWrite(g_Vol.StorageDevice, byte_offset, buf, len, out_bytes);
+}
 static VPB          g_Fat32Vpb;
 
 static char to_upper(char c) {
@@ -278,7 +308,7 @@ static ULONG cluster_to_lba(ULONG cluster) {
 static NTSTATUS read_cluster(ULONG cluster, uint8_t *buf) {
     ULONGLONG offset = (ULONGLONG)cluster_to_lba(cluster) * g_Vol.BytesPerSector;
     ULONG read_bytes = 0;
-    return IoSynchronousRead(g_Vol.StorageDevice, offset, buf, g_Vol.ClusterBytes, &read_bytes);
+    return fat_dev_read(offset, buf, g_Vol.ClusterBytes, &read_bytes);
 }
 
 static ULONG fat32_next_cluster(ULONG cluster) {
@@ -288,7 +318,7 @@ static ULONG fat32_next_cluster(ULONG cluster) {
 
     uint8_t sector_buf[512];
     ULONG bytes_read = 0;
-    if (!NT_SUCCESS(IoSynchronousRead(g_Vol.StorageDevice,
+    if (!NT_SUCCESS(fat_dev_read(
                                       (ULONGLONG)fat_sector * g_Vol.BytesPerSector,
                                       sector_buf, 512, &bytes_read))) {
         return 0x0FFFFFFFU;
@@ -669,6 +699,7 @@ NTSTATUS Fat32DriverEntry(void) {
     }
 
     g_Vol.StorageDevice     = part;
+    g_Vol.ExtBdev           = NULL;
     g_Vol.BytesPerSector    = bpb->BytesPerSector;
     g_Vol.SectorsPerCluster = bpb->SectorsPerCluster;
     g_Vol.ClusterBytes      = bpb->BytesPerSector * bpb->SectorsPerCluster;
@@ -843,7 +874,7 @@ static NTSTATUS fat32_write_sectors(ULONG lba, const void *buf, ULONG byte_len) 
         }
     }
     ULONG written = 0;
-    return IoSynchronousWrite(g_Vol.StorageDevice,
+    return fat_dev_write(
                               (ULONGLONG)lba * g_Vol.BytesPerSector,
                               buf, byte_len, &written);
 }
@@ -859,7 +890,7 @@ static NTSTATUS fat32_set_entry(ULONG cluster, ULONG value) {
     ULONG entry_off  = fat_offset % g_Vol.BytesPerSector;
     uint8_t sector_buf[512];
     ULONG bytes_read = 0;
-    NTSTATUS st = IoSynchronousRead(g_Vol.StorageDevice,
+    NTSTATUS st = fat_dev_read(
                                     (ULONGLONG)(g_Vol.FatStartLba + rel_sector) * g_Vol.BytesPerSector,
                                     sector_buf, 512, &bytes_read);
     if (!NT_SUCCESS(st)) return st;
@@ -893,7 +924,7 @@ static NTSTATUS fat32_update_fsinfo(void) {
     uint8_t sec[512];
     for (ULONG s = 0; s < g_Vol.FatSize32; ++s) {
         ULONG br = 0;
-        NTSTATUS rst = IoSynchronousRead(g_Vol.StorageDevice,
+        NTSTATUS rst = fat_dev_read(
                                          (ULONGLONG)(g_Vol.FatStartLba + s) * g_Vol.BytesPerSector,
                                          sec, 512, &br);
         if (!NT_SUCCESS(rst) || br != 512U) {
@@ -917,11 +948,11 @@ static NTSTATUS fat32_update_fsinfo(void) {
     *(uint32_t *)(sec + 492) = (uint32_t)next_free;
     *(uint32_t *)(sec + 508) = 0xAA550000U;
     ULONG bw1 = 0, bw2 = 0;
-    NTSTATUS wst1 = IoSynchronousWrite(g_Vol.StorageDevice, (ULONGLONG)1U * g_Vol.BytesPerSector, sec, 512, &bw1);
+    NTSTATUS wst1 = fat_dev_write((ULONGLONG)1U * g_Vol.BytesPerSector, sec, 512, &bw1);
     if (!NT_SUCCESS(wst1) || bw1 != 512U) {
         return !NT_SUCCESS(wst1) ? wst1 : STATUS_UNSUCCESSFUL;
     }
-    NTSTATUS wst2 = IoSynchronousWrite(g_Vol.StorageDevice, (ULONGLONG)7U * g_Vol.BytesPerSector, sec, 512, &bw2);
+    NTSTATUS wst2 = fat_dev_write((ULONGLONG)7U * g_Vol.BytesPerSector, sec, 512, &bw2);
     if (!NT_SUCCESS(wst2) || bw2 != 512U) {
         return !NT_SUCCESS(wst2) ? wst2 : STATUS_UNSUCCESSFUL;
     }
@@ -951,7 +982,7 @@ static NTSTATUS fat32_alloc_chain(ULONG count, ULONG *out_clusters) {
     uint8_t sector_buf[512];
     for (ULONG s = 0; s < g_Vol.FatSize32 && found < count; ++s) {
         ULONG bytes_read = 0;
-        NTSTATUS st = IoSynchronousRead(g_Vol.StorageDevice,
+        NTSTATUS st = fat_dev_read(
                                         (ULONGLONG)(g_Vol.FatStartLba + s) * g_Vol.BytesPerSector,
                                         sector_buf, 512, &bytes_read);
         if (!NT_SUCCESS(st)) return st;
@@ -2176,4 +2207,58 @@ NTSTATUS Fat32ReadFileRange(FAT32_READ_HANDLE *handle, ULONG offset,
     ExFreePoolWithTag(cbuf, FAT_POOL_TAG);
     *out_read = copied;
     return STATUS_SUCCESS;
+}
+
+NTSTATUS Fat32MountBlockDev(APEX_BLOCK_DEV *bdev) {
+    if (!bdev || !bdev->ReadSectors || bdev->SectorSize != 512U) {
+        return STATUS_INVALID_PARAMETER;
+    }
+    uint8_t boot_sec[512];
+    NTSTATUS st = bdev->ReadSectors(bdev->Context, 0ULL, 1U, boot_sec);
+    if (!NT_SUCCESS(st) || boot_sec[510] != 0x55U || boot_sec[511] != 0xAAU) {
+        return STATUS_UNSUCCESSFUL;
+    }
+    const FAT32_BPB *bpb = (const FAT32_BPB *)boot_sec;
+    if (bpb->BytesPerSector != 512U || bpb->FatSize32 == 0U || bpb->SectorsPerCluster == 0U) {
+        return STATUS_UNSUCCESSFUL;
+    }
+    if (!g_HasSavedPrimaryVol) {
+        g_SavedPrimaryVol = g_Vol;
+        g_HasSavedPrimaryVol = TRUE;
+    }
+    g_Vol.StorageDevice     = NULL;
+    g_Vol.ExtBdev           = bdev;
+    g_Vol.BytesPerSector    = bpb->BytesPerSector;
+    g_Vol.SectorsPerCluster = bpb->SectorsPerCluster;
+    g_Vol.ClusterBytes      = bpb->BytesPerSector * bpb->SectorsPerCluster;
+    g_Vol.FatStartLba       = bpb->ReservedSectors;
+    g_Vol.NumFats           = bpb->NumFats;
+    g_Vol.FatSize32         = bpb->FatSize32;
+    g_Vol.DataStartLba      = bpb->ReservedSectors + ((ULONG)bpb->NumFats * bpb->FatSize32);
+    ULONG vol_total_secs    = (bpb->TotalSectors32 != 0U) ? bpb->TotalSectors32 : (ULONG)bpb->TotalSectors16;
+    g_Vol.TotalSectors      = vol_total_secs;
+    {
+        ULONG data_secs = (vol_total_secs > g_Vol.DataStartLba)
+                        ? (vol_total_secs - g_Vol.DataStartLba) : 0U;
+        ULONG total_clusters = data_secs / bpb->SectorsPerCluster;
+        ULONG max_fat_entries = (bpb->FatSize32 * bpb->BytesPerSector) / 4U;
+        ULONG max_c = total_clusters + 1U;
+        if (max_fat_entries > 2U && max_c >= max_fat_entries) {
+            max_c = max_fat_entries - 1U;
+        }
+        g_Vol.MaxCluster = max_c;
+    }
+    g_Vol.RootCluster       = bpb->RootCluster;
+    g_Vol.Mounted           = TRUE;
+    return STATUS_SUCCESS;
+}
+
+void Fat32RestorePrimaryVolume(void) {
+    if (g_Vol.ExtBdev != NULL && g_Vol.ExtBdev->Flush != NULL) {
+        (void)g_Vol.ExtBdev->Flush(g_Vol.ExtBdev->Context);
+    }
+    if (g_HasSavedPrimaryVol) {
+        g_Vol = g_SavedPrimaryVol;
+        g_HasSavedPrimaryVol = FALSE;
+    }
 }
