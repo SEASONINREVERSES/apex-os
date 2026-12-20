@@ -119,7 +119,7 @@ static NTSTATUS fat_dev_read(ULONGLONG byte_offset, void *buf, ULONG len, ULONG 
             return STATUS_INVALID_PARAMETER;
         }
         NTSTATUS st = g_Vol.ExtBdev->ReadSectors(
-            g_Vol.ExtBdev->Context, byte_offset / 512ULL, len / 512U, buf);
+            g_Vol.ExtBdev, byte_offset / 512ULL, len / 512U, buf);
         if (out_bytes) *out_bytes = NT_SUCCESS(st) ? len : 0U;
         return st;
     }
@@ -132,7 +132,7 @@ static NTSTATUS fat_dev_write(ULONGLONG byte_offset, const void *buf, ULONG len,
             return STATUS_INVALID_PARAMETER;
         }
         NTSTATUS st = g_Vol.ExtBdev->WriteSectors(
-            g_Vol.ExtBdev->Context, byte_offset / 512ULL, len / 512U, buf);
+            g_Vol.ExtBdev, byte_offset / 512ULL, len / 512U, buf);
         if (out_bytes) *out_bytes = NT_SUCCESS(st) ? len : 0U;
         return st;
     }
@@ -2214,7 +2214,7 @@ NTSTATUS Fat32MountBlockDev(APEX_BLOCK_DEV *bdev) {
         return STATUS_INVALID_PARAMETER;
     }
     uint8_t boot_sec[512];
-    NTSTATUS st = bdev->ReadSectors(bdev->Context, 0ULL, 1U, boot_sec);
+    NTSTATUS st = bdev->ReadSectors(bdev, 0ULL, 1U, boot_sec);
     if (!NT_SUCCESS(st) || boot_sec[510] != 0x55U || boot_sec[511] != 0xAAU) {
         return STATUS_UNSUCCESSFUL;
     }
@@ -2255,7 +2255,7 @@ NTSTATUS Fat32MountBlockDev(APEX_BLOCK_DEV *bdev) {
 
 void Fat32RestorePrimaryVolume(void) {
     if (g_Vol.ExtBdev != NULL && g_Vol.ExtBdev->Flush != NULL) {
-        (void)g_Vol.ExtBdev->Flush(g_Vol.ExtBdev->Context);
+        (void)g_Vol.ExtBdev->Flush(g_Vol.ExtBdev);
     }
     if (g_HasSavedPrimaryVol) {
         g_Vol = g_SavedPrimaryVol;

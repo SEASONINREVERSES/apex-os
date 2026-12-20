@@ -594,6 +594,14 @@ static void xhci_probe_port(uint8_t port_idx) {
         pos = (uint16_t)(pos + dlen);
     }
 
+    HalDisplayString("[USB64] port="); HalPrintDec(d->PortId);
+    HalDisplayString(" spd="); HalPrintDec(speed);
+    HalDisplayString(" cfg_len="); HalPrintDec(total_len);
+    HalDisplayString(" cls="); HalPrintDec(cur_if_class);
+    HalDisplayString(" sub="); HalPrintDec(cur_if_sub);
+    HalDisplayString(" pro="); HalPrintDec(cur_if_proto);
+    HalDisplayString(" kind="); HalPrintDec((ULONG)sum->Kind);
+    HalDisplayString("\n");
     (void)xhci_control_xfer(d, 0x00U, 9U, cfg_val, 0U, 0U, NULL, FALSE); /* SET_CONFIGURATION */
 
     if (sum->Kind == UsbDevHidKeyboard || sum->Kind == UsbDevHidMouse) {
