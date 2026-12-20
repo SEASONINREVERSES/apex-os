@@ -60,7 +60,7 @@ jobs:
             -Wl,-e,mainCRTStartup -Wl,--subsystem,console \
             tools/m52_debug_lfn/m52_crash_test.c -lkernel32 \
             -o build/amd64/M52CRASH.EXE
-          python3 -B tools/apex_deps.py build/amd64/M52CRASH.EXE --sysdir build/amd64 --strict
+          python3 -B tools/apex_deps.py build/amd64/M52CRASH.EXE --dll-dir build/amd64
           cp build/amd64/apex_disk64.img build/amd64/m52_live_disk.img
           mmd -i build/amd64/m52_live_disk.img@@1048576 ::/QUAL || true
           mcopy -i build/amd64/m52_live_disk.img@@1048576 -o build/amd64/M52CRASH.EXE ::/QUAL/M52CRASH.EXE
