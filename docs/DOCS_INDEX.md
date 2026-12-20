@@ -76,3 +76,8 @@ Navigation guide for repository documentation in `docs/`, `third_party/`, and th
 - [`docs/M49_PE_QT_CLOSURE_DESIGN.md`](M49_PE_QT_CLOSURE_DESIGN.md) — M49 upstream ICU-free PE64 Qt `5.15.2` closure & Tier 2 DLL design spec (merged at `eef1ce4`)
 - [`docs/M50_PROMOTION_CHECKLIST.md`](M50_PROMOTION_CHECKLIST.md) — M50 / `v0.5.0` pre-promotion gate checklist, licensing audit, and owner sign-off steps
 - [`docs/RELEASE_NOTES_v0.5.0.md`](RELEASE_NOTES_v0.5.0.md) — Pre-promotion draft release notes for `v0.5.0` (`VERSION=0.4.5` held)
+
+## `v0.5.1` (`M51`–`M57`) & `v0.5.2` Design Specs
+
+- [`docs/M51_INTEGRATED_RUNTIME_DESIGN.md`](M51_INTEGRATED_RUNTIME_DESIGN.md) — M51 `512 MiB` integrated release disk template, out-of-the-box Qt `5.15.2` + Wine `10.0` + Tier 2 DLLs, `LGPL-3.0`/`GPL-3.0` compliance, and dual-backend CI gate
+- [`docs/ROADMAP.md`](ROADMAP.md) — Active `v0.5.1` (`M51`–`M57`: Integrated Runtime, Debugging Suite, Internet Connectivity, USB xHCI/HID/MSC, Explorer & Task Manager, NT Binary Wave, Browser) and `v0.5.2` (Dual Legacy BIOS + UEFI Boot) roadmap

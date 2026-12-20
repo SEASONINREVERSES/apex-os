@@ -32,6 +32,7 @@ import json
 import os
 import shutil
 import stat
+import struct
 import subprocess
 import sys
 import tarfile
@@ -87,9 +88,17 @@ def validate_release_payload_manifest(
     disk_filenames: list[str],
     bundle_filenames: list[str],
     root_dirs: list[str] | None = None,
+    integrated_mode: bool = False,
 ) -> None:
     expected_disk = sorted(f.upper() for f in payload_manifest["release_disk_files"])
-    actual_disk = sorted(f.upper() for f in disk_filenames)
+    if integrated_mode:
+        actual_disk = sorted(
+            f.upper().rstrip("/")
+            for f in disk_filenames
+            if f.upper().rstrip("/") != "QT5"
+        )
+    else:
+        actual_disk = sorted(f.upper() for f in disk_filenames)
     if actual_disk != expected_disk:
         missing = sorted(set(expected_disk) - set(actual_disk))
         extra = sorted(set(actual_disk) - set(expected_disk))
@@ -108,6 +117,8 @@ def validate_release_payload_manifest(
     expected_bundle = sorted(
         f.replace("{VERSION}", version) for f in payload_manifest["release_bundle_files"]
     )
+    if integrated_mode:
+        expected_bundle = sorted(set(expected_bundle) | {"COPYING.LGPL-2.1", "COPYING.LGPL-3.0"})
     actual_bundle = sorted(bundle_filenames)
     if actual_bundle != expected_bundle:
         missing = sorted(set(expected_bundle) - set(actual_bundle))
@@ -184,6 +195,25 @@ commit pins, and source SHA-256 digests are recorded in THIRD_PARTY_LICENSES.md.
 
 Note: Upstream Qt and Wine runtimes are NOT included in Apex OS v__APEX_VERSION__.
 """.replace("__APEX_VERSION__", VERSION)
+
+INTEGRATED_NOTICES_TEXT = NOTICES_TEXT.replace(
+    f"Note: Upstream Qt and Wine runtimes are NOT included in Apex OS v{VERSION}.",
+    """8. Upstream Wine 10.0 Selective Ring 3 PE64 DLLs (\\APEX\\QT5\\SHLWAPI.DLL, VERSION.DLL)
+   Upstream : https://www.winehq.org/ (wine-10.0, commit 2e9cb99369e5ead9d7fe9836dcd43c05e42890bc)
+   License  : LGPL-2.1-or-later (full license text included in COPYING.LGPL-2.1)
+   Source   : Built offline as separate dynamically linked Ring 3 PE32+ DLLs.
+
+9. Upstream ICU-Free Qt 5.15.2 (win64_mingw81) & MinGW-w64 8.1.0 Runtime (\\APEX\\QT5\\*)
+   Upstream : https://code.qt.io/cgit/qt/qtbase.git (Qt 5.15.2 win64_mingw81)
+   License  : LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only (full license text included in
+              COPYING.LGPL-3.0 and COPYING.GPL-3.0); MinGW-w64 runtime under GPL-3.0-or-later
+              with GCC Runtime Library Exception 3.1 / MIT winpthreads.
+   Linking  : Shipped as separate dynamically linked Ring 3 PE32+ DLLs preserving user relinking.
+
+10. Apex OS Tier 2 PE64 OS DLLs (15 DLLs in \\APEX\\QT5\\)
+   License  : MIT License (original Apex OS C11 implementations; see LICENSE).""",
+)
+
 
 DISK_README_BYTES = (
     f"Apex OS v{VERSION} (AMD64 Developer Preview)\r\n".encode("ascii")
@@ -861,6 +891,170 @@ def create_zip(bundle_dir: Path, out_zip: Path) -> None:
             zf.writestr(zi, p.read_bytes())
 
 
+def _mkfs_fat_supports_invariant() -> bool:
+    try:
+        r = subprocess.run(["mkfs.fat", "--help"], capture_output=True, text=True, timeout=5)
+        return "--invariant" in (r.stdout + r.stderr)
+    except Exception:
+        return False
+
+
+def list_fat32_root_dirs(disk_path: Path) -> list[str]:
+    if not shutil.which("mdir"):
+        return []
+    r = subprocess.run(
+        ["mdir", "-b", "-i", f"{disk_path}@@{PART_OFFSET}", "::/"],
+        capture_output=True,
+        text=True,
+    )
+    if r.returncode != 0:
+        return []
+    dirs = []
+    for ln in r.stdout.splitlines():
+        s = ln.strip()
+        if s.startswith("::/") and s.endswith("/"):
+            dirs.append(s[len("::/"):].rstrip("/").upper())
+    return sorted(dirs)
+
+
+def build_integrated_fat32_disk(
+    base_disk: Path,
+    out_disk: Path,
+    disk_size_mib: int,
+    wine_dlls_dir: Path | None,
+    tier2_dlls_dir: Path | None,
+    qt_bundle_dir: Path | None,
+) -> list[dict]:
+    r"""Master a deterministic MBR+FAT32 disk of disk_size_mib MiB with verbatim \APEX\ + \APEX\QT5\."""
+    if disk_size_mib < 64:
+        raise ValueError(f"Integrated disk_size_mib must be >= 64, got {disk_size_mib}")
+    total_bytes = disk_size_mib * 1024 * 1024
+    part_start_lba = PART_OFFSET // 512
+    total_sectors = total_bytes // 512
+    part_sectors = total_sectors - part_start_lba
+
+    with out_disk.open("wb") as f:
+        f.truncate(total_bytes)
+        mbr = bytearray(512)
+        struct.pack_into(
+            "<B3sB3sII",
+            mbr,
+            446,
+            0x80,
+            b"\x00\x00\x00",
+            0x0C,
+            b"\x00\x00\x00",
+            part_start_lba,
+            part_sectors,
+        )
+        mbr[510] = 0x55
+        mbr[511] = 0xAA
+        f.seek(0)
+        f.write(mbr)
+
+    with tempfile.TemporaryDirectory(prefix="apex_m51_fat32_") as td:
+        tdp = Path(td)
+        part_img = tdp / "part1.fat32"
+        with part_img.open("wb") as pf:
+            pf.truncate(part_sectors * 512)
+        mkfs_cmd = ["mkfs.fat", "-F", "32", "-s", "8", "-i", "41504558", "-n", "APEXOS"]
+        if _mkfs_fat_supports_invariant():
+            mkfs_cmd.append("--invariant")
+        mkfs_cmd.append(str(part_img))
+        subprocess.run(mkfs_cmd, check=True, capture_output=True, text=True)
+
+        with out_disk.open("r+b") as df, part_img.open("rb") as pf:
+            df.seek(PART_OFFSET)
+            shutil.copyfileobj(pf, df, length=1024 * 1024)
+
+        # Extract core \APEX\ from base_disk and copy verbatim into out_disk
+        tmp_apex = tdp / "apex_extract"
+        tmp_apex.mkdir(parents=True, exist_ok=True)
+        subprocess.run(
+            ["mcopy", "-s", "-i", f"{base_disk}@@{PART_OFFSET}", "::/APEX", str(tmp_apex)],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        img_spec = f"{out_disk}@@{PART_OFFSET}"
+        subprocess.run(
+            ["mcopy", "-s", "-i", img_spec, str(tmp_apex / "APEX"), "::/"],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+
+    img_spec = f"{out_disk}@@{PART_OFFSET}"
+    subprocess.run(["mmd", "-D", "o", "-i", img_spec, "::/APEX/QT5"], check=True, capture_output=True, text=True)
+
+    created_subdirs: set[str] = set()
+    staged_entries: list[dict] = []
+
+    def _ensure_subdir(rel_parent: str) -> None:
+        if not rel_parent or rel_parent == ".":
+            return
+        acc = ""
+        for part in rel_parent.split("/"):
+            acc = f"{acc}/{part}" if acc else part
+            if acc not in created_subdirs:
+                subprocess.run(
+                    ["mmd", "-D", "o", "-i", img_spec, f"::/APEX/QT5/{acc}"],
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                )
+                created_subdirs.add(acc)
+
+    if qt_bundle_dir is not None:
+        if not qt_bundle_dir.is_dir():
+            raise RuntimeError(f"Missing qt_bundle_dir: {qt_bundle_dir}")
+        for fp in sorted(qt_bundle_dir.rglob("*")):
+            if not fp.is_file():
+                continue
+            rel = fp.relative_to(qt_bundle_dir).as_posix()
+            _ensure_subdir(fp.relative_to(qt_bundle_dir).parent.as_posix())
+            subprocess.run(
+                ["mcopy", "-o", "-i", img_spec, str(fp), f"::/APEX/QT5/{rel}"],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            staged_entries.append({
+                "path": "\\APEX\\QT5\\" + rel.replace("/", "\\"),
+                "size": fp.stat().st_size,
+                "sha256": sha256_file(fp),
+                "source_group": "upstream_qt_5_15_2_mingw81",
+            })
+
+    for group_name, extra_dir in (
+        ("upstream_wine_10_0", wine_dlls_dir),
+        ("apex_tier2_mit", tier2_dlls_dir),
+    ):
+        if extra_dir is None:
+            continue
+        if not extra_dir.is_dir():
+            raise RuntimeError(f"Missing runtime DLL directory ({group_name}): {extra_dir}")
+        seen_names: set[str] = set()
+        for dll in sorted(list(extra_dir.glob("*.DLL")) + list(extra_dir.glob("*.dll"))):
+            if dll.name.upper() in seen_names:
+                continue
+            seen_names.add(dll.name.upper())
+            subprocess.run(
+                ["mcopy", "-o", "-i", img_spec, str(dll), f"::/APEX/QT5/{dll.name}"],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            staged_entries.append({
+                "path": f"\\APEX\\QT5\\{dll.name}",
+                "size": dll.stat().st_size,
+                "sha256": sha256_file(dll),
+                "source_group": group_name,
+            })
+
+    return staged_entries
+
+
 def build_bundle(
     repo_root: Path,
     build_dir: Path,
@@ -868,7 +1062,15 @@ def build_bundle(
     require_fsck: bool = True,
     mock_iso_bytes: bytes | None = None,
     mock_disk_bytes: bytes | None = None,
+    disk_size_mib: int = 16,
+    wine_dlls_dir: Path | None = None,
+    tier2_dlls_dir: Path | None = None,
+    qt_bundle_dir: Path | None = None,
 ) -> dict:
+    integrated_mode = (disk_size_mib > 16) or any(
+        d is not None for d in (wine_dlls_dir, tier2_dlls_dir, qt_bundle_dir)
+    )
+    effective_disk_mib = disk_size_mib if (not integrated_mode or disk_size_mib >= 64) else 512
     out_dir.mkdir(parents=True, exist_ok=True)
     bundle_dir = out_dir / BUNDLE_NAME
     if bundle_dir.exists():
@@ -888,6 +1090,7 @@ def build_bundle(
 
     disk_readme_tmp: Path | None = None
     disk_entries_built: list[dict] = []
+    integrated_entries_built: list[dict] = []
     if mock_disk_bytes is not None:
         disk_path.write_bytes(mock_disk_bytes)
         fsck_status = "mock-disk"
@@ -928,21 +1131,33 @@ def build_bundle(
             "role": "Bundled sample Markdown input for APEX DOC STUDIO",
         })
 
+        integrated_entries_built: list[dict] = []
         with tempfile.TemporaryDirectory(prefix="apex_m30_readme_") as td:
-            disk_readme_tmp = Path(td) / "README.TXT"
+            tdp = Path(td)
+            disk_readme_tmp = tdp / "README.TXT"
             disk_readme_tmp.write_bytes(DISK_README_BYTES)
+            mkdisk_target = (tdp / "base_16mib.img") if integrated_mode else disk_path
             cmd = [
                 sys.executable,
                 str(repo_root / "tools" / "mkdisk.py"),
                 str(native_exe),
                 str(system_hiv),
-                str(disk_path),
+                str(mkdisk_target),
                 str(cmd_exe),
                 str(gui_exe),
                 "--readme-file",
                 str(disk_readme_tmp),
             ] + extra_args
             subprocess.run(cmd, check=True)
+            if integrated_mode:
+                integrated_entries_built = build_integrated_fat32_disk(
+                    base_disk=mkdisk_target,
+                    out_disk=disk_path,
+                    disk_size_mib=effective_disk_mib,
+                    wine_dlls_dir=wine_dlls_dir,
+                    tier2_dlls_dir=tier2_dlls_dir,
+                    qt_bundle_dir=qt_bundle_dir,
+                )
         fsck_status = verify_fsck_fat(disk_path, require=require_fsck)
 
     # Write launchers, quickstart, and legal files
@@ -973,10 +1188,21 @@ def build_bundle(
     else:
         raise RuntimeError(f"Missing COPYING.GPL-3.0 at {gpl_lic}")
 
-    (bundle_dir / "NOTICES.txt").write_text(NOTICES_TEXT, encoding="utf-8", newline="\n")
+    extra_license_files: list[str] = []
+    if integrated_mode:
+        for lic_name in ("COPYING.LGPL-2.1", "COPYING.LGPL-3.0"):
+            lp = repo_root / lic_name
+            if not lp.is_file():
+                raise RuntimeError(f"Missing {lic_name} required for integrated bundle at {lp}")
+            shutil.copy2(lp, bundle_dir / lic_name)
+            extra_license_files.append(lic_name)
+        (bundle_dir / "NOTICES.txt").write_text(INTEGRATED_NOTICES_TEXT, encoding="utf-8", newline="\n")
+    else:
+        (bundle_dir / "NOTICES.txt").write_text(NOTICES_TEXT, encoding="utf-8", newline="\n")
 
     payload_manifest = load_payload_manifest(repo_root)
     rel_names = list_fat32_apex_entries(disk_path) if mock_disk_bytes is None else list(payload_manifest["release_disk_files"])
+    root_dirs = list_fat32_root_dirs(disk_path) if mock_disk_bytes is None else ["APEX"]
     omitted_from_release = sorted(payload_manifest["dev_only_excluded_files"])
     release_only = []
 
@@ -990,7 +1216,7 @@ def build_bundle(
         "COPYING.GPL-3.0",
         "THIRD_PARTY_LICENSES.md",
         "NOTICES.txt",
-    ]
+    ] + extra_license_files
     file_records = []
     for name in sorted(core_files):
         fp = bundle_dir / name
@@ -1031,7 +1257,7 @@ def build_bundle(
             "cpu": "qemu64",
             "memory": "256M",
             "video": "std (BGA 800x600x32 linear framebuffer)",
-            "storage_disk": "IDE index=0 raw 16 MiB MBR+FAT32 (writable copy of pristine template)",
+            "storage_disk": f"IDE index=0 raw {effective_disk_mib} MiB MBR+FAT32 (writable copy of pristine template)",
             "storage_cdrom": "IDE index=2 read-only Multiboot v1 GRUB2 ISO",
             "serial": "COM1 115200 8N1",
             "grub_boot_entries": [
@@ -1060,6 +1286,13 @@ def build_bundle(
             "omitted_regression_only_files": omitted_from_release,
             "release_only_files": release_only,
         },
+        "integrated_runtime": {
+            "enabled": integrated_mode,
+            "disk_size_mib": effective_disk_mib,
+            "qt5_dir": "\\APEX\\QT5" if integrated_mode else None,
+            "entry_count": len(integrated_entries_built),
+            "entries": integrated_entries_built,
+        },
         "bundle_files": file_records,
     }
 
@@ -1076,6 +1309,8 @@ def build_bundle(
         VERSION,
         rel_names,
         [p.name for p in bundle_dir.iterdir() if p.is_file()],
+        root_dirs=root_dirs,
+        integrated_mode=integrated_mode,
     )
 
     # Package tar.gz and zip
@@ -1238,7 +1473,45 @@ def run_self_test(repo_root: Path) -> int:
             pass
         else:
             raise AssertionError(f"Expected fail-closed manifest rejection for {label}")
-    print("[M30_BUNDLE_SELF_TEST] PASS (14/14 packaging, space-path, checksum, launcher & fail-closed manifest checks verified)")
+    # 7. M51 Integrated out-of-the-box runtime mode self-test
+    with tempfile.TemporaryDirectory(prefix="apex_m51_bundle_st_") as td_int:
+        tdi = Path(td_int)
+        out_int = tdi / "dist_int"
+        mock_iso_i = b"APEX_MOCK_ISO_M51_" + os.urandom(2048)
+        mock_disk_i = b"APEX_MOCK_DISK_M51_" + os.urandom(4096)
+        info_i = build_bundle(
+            repo_root=repo_root,
+            build_dir=tdi,
+            out_dir=out_int,
+            require_fsck=False,
+            mock_iso_bytes=mock_iso_i,
+            mock_disk_bytes=mock_disk_i,
+            disk_size_mib=512,
+        )
+        bdir_i = Path(info_i["bundle_dir"])
+        assert (bdir_i / "COPYING.LGPL-2.1").is_file(), "Missing COPYING.LGPL-2.1 in integrated bundle"
+        assert (bdir_i / "COPYING.LGPL-3.0").is_file(), "Missing COPYING.LGPL-3.0 in integrated bundle"
+        notices_i = (bdir_i / "NOTICES.txt").read_text(encoding="utf-8")
+        assert "Qt 5.15.2" in notices_i and "NOT included" not in notices_i, "Integrated NOTICES.txt mismatch"
+        mf_i = json.loads((bdir_i / "MANIFEST.json").read_text(encoding="utf-8"))
+        assert mf_i["integrated_runtime"]["enabled"] is True
+        assert mf_i["integrated_runtime"]["disk_size_mib"] == 512
+        n_inner_i = verify_checksums_file(bdir_i / "SHA256SUMS", bdir_i)
+        assert n_inner_i == 12, f"Expected 12 inner checksums in integrated mode, got {n_inner_i}"
+        good_bundle_i = good_bundle + ["COPYING.LGPL-2.1", "COPYING.LGPL-3.0"]
+        validate_release_payload_manifest(
+            pm, VERSION, good_disk + ["QT5/"], good_bundle_i, root_dirs=["APEX"], integrated_mode=True
+        )
+        try:
+            validate_release_payload_manifest(
+                pm, VERSION, good_disk + ["QT5/"], good_bundle_i, root_dirs=["APEX", "QUAL"], integrated_mode=True
+            )
+        except RuntimeError:
+            pass
+        else:
+            raise AssertionError("Expected QUAL dir rejection in integrated mode")
+
+    print("[M30_BUNDLE_SELF_TEST] PASS (18/18 minimal + M51 integrated packaging, LGPL-2.1/3.0, space-path, checksum, launcher & fail-closed manifest checks verified)")
     return 0
 
 
@@ -1248,6 +1521,10 @@ def main() -> int:
     ap.add_argument("--build-dir", default="build/amd64", help="Path to built AMD64 artifacts")
     ap.add_argument("--out-dir", default=f"build/amd64/release-v{VERSION}", help="Output directory for release bundle")
     ap.add_argument("--no-require-fsck", action="store_true", help="Allow skipping fsck.fat if unavailable")
+    ap.add_argument("--disk-size-mib", type=int, default=16, help="Disk template size in MiB (default: 16; 512 for M51 integrated runtime)")
+    ap.add_argument("--wine-dlls-dir", default=None, help="Directory with M48 Wine 10.0 PE64 DLLs to bundle into \\APEX\\QT5\\")
+    ap.add_argument("--tier2-dlls-dir", default=None, help="Directory with 15 M49 MIT Tier 2 DLLs to bundle into \\APEX\\QT5\\")
+    ap.add_argument("--qt-bundle-dir", default=None, help="Directory with upstream ICU-free Qt 5.15.2 + platforms/qwindows.dll + WO8QT.EXE")
     ap.add_argument("--self-test", action="store_true", help="Run offline bundle & launcher self-test")
     args = ap.parse_args()
 
@@ -1260,6 +1537,10 @@ def main() -> int:
         build_dir=Path(args.build_dir).resolve(),
         out_dir=Path(args.out_dir).resolve(),
         require_fsck=not args.no_require_fsck,
+        disk_size_mib=args.disk_size_mib,
+        wine_dlls_dir=Path(args.wine_dlls_dir).resolve() if args.wine_dlls_dir else None,
+        tier2_dlls_dir=Path(args.tier2_dlls_dir).resolve() if args.tier2_dlls_dir else None,
+        qt_bundle_dir=Path(args.qt_bundle_dir).resolve() if args.qt_bundle_dir else None,
     )
     print(f"[M30_BUNDLE] PASS built {BUNDLE_NAME} -> {info['out_dir'] if 'out_dir' in info else args.out_dir}")
     print(f"[M30_BUNDLE] fsck.fat template: {info['fsck_status']}")
