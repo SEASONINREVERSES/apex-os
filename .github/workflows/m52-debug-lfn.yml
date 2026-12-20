@@ -1,0 +1,82 @@
+name: M52 Debugging Suite & Writable VFAT LFN CI
+
+on:
+  push:
+    branches: ["main", "m52-*"]
+  pull_request:
+    branches: ["main"]
+
+jobs:
+  m52-debug-lfn:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install build, MinGW-w64, GRUB ISO, QEMU, and dosfstools dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            gcc gcc-mingw-w64-x86-64 binutils make python3 \
+            grub-common grub-pc-bin xorriso dosfstools mtools qemu-system-x86 python3-pil fonts-dejavu-core
+
+      - name: Self-test apex_deps.py and run_m52_qual.py
+        run: |
+          python3 -B tools/apex_deps.py --self-test
+          python3 -B tools/m52_debug_lfn/run_m52_qual.py --self-test
+
+      - name: Build amd64 kernel, ISO, core DLLs, and M47/M52 host LFN tests
+        run: |
+          make -j$(nproc) ARCH=amd64 all
+          mkdir -p iso_m52/boot/grub
+          cp build/amd64/apex_krnl64.elf iso_m52/boot/apex_krnl64.elf
+          cat > iso_m52/boot/grub/grub.cfg << 'GRUBEOF'
+          serial --unit=0 --speed=115200
+          terminal_output serial
+          set timeout=0
+          set default=0
+          menuentry "Apex OS amd64" {
+              multiboot /boot/apex_krnl64.elf apex_mode=diag
+              boot
+          }
+          GRUBEOF
+          grub-mkrescue -o build/amd64/apex_os64.iso iso_m52
+          ./build/host/host_m47_lfntest
+          gcc -O2 -Wall -Wextra -Werror -Ipublic/include -DAPEX_HOST_BUILD \
+            tools/m52_debug_lfn/host_m52_lfn_test.c drivers/fs/fat32.c \
+            -o build/host/host_m52_lfn_test
+
+      - name: Run M52 host writable VFAT LFN test and verify fsck.fat -n
+        run: |
+          truncate -s 64M build/amd64/m52_host_lfn.img
+          mkfs.fat -F 32 -n "APEXM52" build/amd64/m52_host_lfn.img
+          ./build/host/host_m52_lfn_test build/amd64/m52_host_lfn.img
+          fsck.fat -n build/amd64/m52_host_lfn.img
+
+      - name: Build M52CRASH.EXE, audit imports with apex_deps.py, and run live QEMU qualification
+        run: |
+          x86_64-w64-mingw32-gcc -O1 -fno-omit-frame-pointer -nostdlib \
+            -Wl,-e,mainCRTStartup -Wl,--subsystem,console \
+            tools/m52_debug_lfn/m52_crash_test.c -lkernel32 \
+            -o build/amd64/M52CRASH.EXE
+          python3 -B tools/apex_deps.py build/amd64/M52CRASH.EXE --dll-dir build/amd64
+          cp build/amd64/apex_disk64.img build/amd64/m52_live_disk.img
+          mmd -i build/amd64/m52_live_disk.img@@1048576 ::/QUAL || true
+          mcopy -i build/amd64/m52_live_disk.img@@1048576 -o build/amd64/M52CRASH.EXE ::/QUAL/M52CRASH.EXE
+          dd if=build/amd64/m52_live_disk.img of=build/amd64/m52_part1.img bs=512 skip=2048 status=none
+          fsck.fat -n build/amd64/m52_part1.img
+          python3 -B tools/m52_debug_lfn/run_m52_qual.py \
+            --iso build/amd64/apex_os64.iso \
+            --disk build/amd64/m52_live_disk.img \
+            --timeout 60 \
+            --json-out build/amd64/m52_qual_report.json
+          cat build/amd64/m52_qual_report.json
+
+      - name: Upload M52 qualification report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: m52-debug-lfn-report
+          path: build/amd64/m52_qual_report.json
+          if-no-files-found: ignore

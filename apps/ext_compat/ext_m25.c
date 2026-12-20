@@ -355,11 +355,12 @@ static void __attribute__((noreturn)) run_boot1(void) {
     if (!CreateDirectoryA("\\WORK\\SUB2", NULL)) fail("mkdir_sub2", GetLastError());
     if (!CreateDirectoryA("\\WORK\\TMPDIR", NULL)) fail("mkdir_tmpdir", GetLastError());
 
+    /* M52: writable VFAT LFN accepts >8.3 & multi-dot names; verify illegal VFAT chars, trailing dot, bad drive & missing parent fail */
     const char *bad_paths[6] = {
-        "\\WORK\\TOOLONGNAME.TXT",
-        "\\WORK\\A.TOOLONG",
+        "\\WORK\\BAD:NAME.TXT",
+        "\\WORK\\BAD*NAME.TXT",
         "\\WORK\\FOO.",
-        "\\WORK\\BAD.NAME.TXT",
+        "\\WORK\\BAD?NAME.TXT",
         "D:\\APEX\\FOO.TXT",
         "\\A\\B\\C\\D\\E\\F\\G\\H\\I"
     };

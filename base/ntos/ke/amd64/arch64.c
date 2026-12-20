@@ -1461,6 +1461,8 @@ void KiTrapHandler64(PKTRAP_FRAME64 frame) {
         Hal64Puts(" CR2="); Hal64PrintHex(cr2);
         Hal64Puts(") — terminating faulting process safely.\n");
         __asm__ __volatile__ ("swapgs" ::: "memory");
+        Pe64DbgDumpCrashBacktrace(frame->Vector, frame->ErrCode,
+                                  frame->Rip, frame->Rsp, frame->Rbp, cr2);
         Ps64TerminateCurrentNative(fault_st);
     }
 
@@ -5425,6 +5427,7 @@ NTSTATUS Ps64RunNativePeImageEx(const uint8_t *raw_pe, SIZE_T raw_size, PCSTR na
 
     KiSetUserTebGs64(user_teb_va);
 
+    Pe64DbgRegisterModule(name ? name : "native64.exe", &pe);
     Hal64Puts("[PS64] Launching Ring 3 PE32+ '");
     Hal64Puts(name ? name : "native64.exe");
     Hal64Puts("' Entry="); Hal64PrintHex(pe.EntryPoint); Hal64Puts("\n");
