@@ -79,5 +79,6 @@ Navigation guide for repository documentation in `docs/`, `third_party/`, and th
 
 ## `v0.5.1` (`M51`–`M57`) & `v0.5.2` Design Specs
 
-- [`docs/M51_INTEGRATED_RUNTIME_DESIGN.md`](M51_INTEGRATED_RUNTIME_DESIGN.md) — M51 `512 MiB` integrated release disk template, out-of-the-box Qt `5.15.2` + Wine `10.0` + Tier 2 DLLs, `LGPL-3.0`/`GPL-3.0` compliance, and dual-backend CI gate
+- [`docs/M51_INTEGRATED_RUNTIME_DESIGN.md`](M51_INTEGRATED_RUNTIME_DESIGN.md) *(merged at `b607792`)*
+- [`docs/M52_DEBUG_LFN_DESIGN.md`](M52_DEBUG_LFN_DESIGN.md) — M52 Win NT Debugging Suite (`apex-deps`, `[DBG_LOAD]`, `[STUB_HIT]`, `.pdata` crash stack-trace dumper) & Writable VFAT LFN design spec
 - [`docs/ROADMAP.md`](ROADMAP.md) — Active `v0.5.1` (`M51`–`M57`: Integrated Runtime, Debugging Suite, Internet Connectivity, USB xHCI/HID/MSC, Explorer & Task Manager, NT Binary Wave, Browser) and `v0.5.2` (Dual Legacy BIOS + UEFI Boot) roadmap
