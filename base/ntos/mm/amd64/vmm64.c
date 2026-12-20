@@ -1014,10 +1014,21 @@ NTSTATUS Pe64LoadImage(const uint8_t *raw_pe, SIZE_T raw_size, PE64_LOADED_IMAGE
         if (!NT_SUCCESS(st)) { fail_st = st; goto fail_rollback; }
     }
 
+    uint32_t pdata_rva = 0U, pdata_sz = 0U;
+    if (coff->SizeOfOptionalHeader >= (uint16_t)(sizeof(OPT_HDR64) + 4U * 8U) &&
+        opt->NumberOfRvaAndSizes > 3U) {
+        const uint32_t *dd3 = (const uint32_t *)(raw_pe + nt_off + 4U + sizeof(COFF_HDR) + sizeof(OPT_HDR64) + 3U * 8U);
+        if (dd3[0] < opt->SizeOfImage && dd3[1] <= opt->SizeOfImage - dd3[0]) {
+            pdata_rva = dd3[0];
+            pdata_sz  = dd3[1];
+        }
+    }
     out_info->ImageBase   = load_base;
     out_info->EntryPoint  = load_base + opt->AddressOfEntryPoint;
     out_info->SizeOfImage = opt->SizeOfImage;
     out_info->Subsystem   = opt->Subsystem;
+    out_info->PdataRva    = pdata_rva;
+    out_info->PdataSize   = pdata_sz;
     return STATUS_SUCCESS;
 
 fail_rollback:
@@ -1072,6 +1083,8 @@ NTSTATUS Pe64LoadImageFromFile(PCSTR path, PE64_LOADED_IMAGE *out_info, SIZE_T *
     uint32_t entry_rva    = opt_p->AddressOfEntryPoint;
     uint16_t subsystem    = opt_p->Subsystem;
     uint16_t coff_chars   = coff_p->Characteristics;
+    uint16_t opt_hdr_sz   = coff_p->SizeOfOptionalHeader;
+    uint32_t num_rvas     = opt_p->NumberOfRvaAndSizes;
     uint16_t num_secs     = coff_p->NumberOfSections;
     ULONG sec_off         = nt_off + 4U + (ULONG)sizeof(COFF_HDR) + (ULONG)coff_p->SizeOfOptionalHeader;
 
@@ -1105,6 +1118,17 @@ NTSTATUS Pe64LoadImageFromFile(PCSTR path, PE64_LOADED_IMAGE *out_info, SIZE_T *
         return NT_SUCCESS(st) ? STATUS_INVALID_PARAMETER : st;
     }
 
+    uint32_t pdata_rva = 0U, pdata_sz = 0U;
+    if (opt_hdr_sz >= (uint16_t)(sizeof(OPT_HDR64) + 4U * 8U) && num_rvas > 3U) {
+        ULONG dd3_off = nt_off + 4U + (ULONG)sizeof(COFF_HDR) + (ULONG)sizeof(OPT_HDR64) + 3U * 8U;
+        if (dd3_off + 8U <= size_of_headers) {
+            const uint32_t *dd3 = (const uint32_t *)(hdr_buf + dd3_off);
+            if (dd3[0] < size_of_image && dd3[1] <= size_of_image - dd3[0]) {
+                pdata_rva = dd3[0];
+                pdata_sz  = dd3[1];
+            }
+        }
+    }
     const SEC_HDR *sec_v = (const SEC_HDR *)(hdr_buf + sec_off);
     uint64_t hdr_end_aligned = ((uint64_t)size_of_headers + PAGE_SIZE - 1ULL) & ~(PAGE_SIZE - 1ULL);
     BOOLEAN entry_in_exec = FALSE;
@@ -1257,6 +1281,9 @@ NTSTATUS Pe64LoadImageFromFile(PCSTR path, PE64_LOADED_IMAGE *out_info, SIZE_T *
     out_info->EntryPoint  = load_base + entry_rva;
     out_info->SizeOfImage = size_of_image;
     out_info->Subsystem   = subsystem;
+    out_info->PdataRva    = pdata_rva;
+    out_info->PdataSize   = pdata_sz;
+    Pe64DbgRegisterModule(path, out_info);
     return STATUS_SUCCESS;
 
 fail_rollback:
@@ -1340,6 +1367,180 @@ typedef struct _APEX_PENDING_DYN_LOAD {
 
 static APEX_PENDING_DYN_LOAD g_PendingDynLoads[APEX_MAX_PENDING_DYN_LOADS];
 
+/* M52: In-guest Win NT Debugging Telemetry & .pdata Crash Stack-Trace Dumper */
+#define APEX_DBG_MAX_MODULES64 64U
+typedef struct _APEX_DBG_MODULE64 {
+    BOOLEAN  InUse;
+    uint64_t ImageBase;
+    uint32_t SizeOfImage;
+    uint64_t EntryPoint;
+    uint32_t PdataRva;
+    uint32_t PdataSize;
+    char     Name[64];
+} APEX_DBG_MODULE64;
+
+typedef struct __attribute__((packed)) _APEX_RUNTIME_FUNCTION64 {
+    uint32_t BeginAddress;
+    uint32_t EndAddress;
+    uint32_t UnwindData;
+} APEX_RUNTIME_FUNCTION64;
+
+static APEX_DBG_MODULE64 g_DbgModules64[APEX_DBG_MAX_MODULES64];
+
+void Pe64DbgRegisterModule(PCSTR name, const PE64_LOADED_IMAGE *img) {
+    if (!img || img->ImageBase == 0ULL || img->SizeOfImage == 0U) return;
+    PCSTR base_name = (name && name[0] != '\0') ? pe64_basename(name) : "unknown.pe";
+    if (!base_name || base_name[0] == '\0') base_name = "unknown.pe";
+
+    ULONG slot = APEX_DBG_MAX_MODULES64;
+    for (ULONG i = 0U; i < APEX_DBG_MAX_MODULES64; ++i) {
+        if (g_DbgModules64[i].InUse && g_DbgModules64[i].ImageBase == img->ImageBase) {
+            slot = i;
+            break;
+        }
+        if (!g_DbgModules64[i].InUse && slot == APEX_DBG_MAX_MODULES64) {
+            slot = i;
+        }
+    }
+    if (slot == APEX_DBG_MAX_MODULES64) slot = APEX_DBG_MAX_MODULES64 - 1U;
+
+    APEX_DBG_MODULE64 *m = &g_DbgModules64[slot];
+    m->InUse       = TRUE;
+    m->ImageBase   = img->ImageBase;
+    m->SizeOfImage = img->SizeOfImage;
+    m->EntryPoint  = img->EntryPoint;
+    m->PdataRva    = img->PdataRva;
+    m->PdataSize   = img->PdataSize;
+    SIZE_T ni = 0U;
+    for (; base_name[ni] != '\0' && ni + 1U < sizeof(m->Name); ++ni) {
+        m->Name[ni] = base_name[ni];
+    }
+    m->Name[ni] = '\0';
+
+    Hal64Puts("[DBG_LOAD] module="); Hal64Puts(m->Name);
+    Hal64Puts(" base=");  Hal64PrintHex(m->ImageBase);
+    Hal64Puts(" size=");  Hal64PrintHex((uint64_t)m->SizeOfImage);
+    Hal64Puts(" entry="); Hal64PrintHex(m->EntryPoint);
+    Hal64Puts(" pdata="); Hal64PrintHex((uint64_t)m->PdataRva);
+    Hal64Puts(":");       Hal64PrintHex((uint64_t)m->PdataSize);
+    Hal64Puts("\n");
+}
+
+static BOOLEAN dbg64_read_user_bytes(uint64_t va, void *dst, SIZE_T len) {
+    if (!dst || len == 0U) return FALSE;
+    if (va < 0x10000ULL || va >= MM_USER_PROBE_ADDRESS64 ||
+        len > (SIZE_T)(MM_USER_PROBE_ADDRESS64 - va)) {
+        return FALSE;
+    }
+    uint8_t *out = (uint8_t *)dst;
+    SIZE_T copied = 0U;
+    while (copied < len) {
+        uint64_t cur = va + (uint64_t)copied;
+        uint64_t phys = 0ULL, flags = 0ULL;
+        if (!Mm64TranslateVaToPhys(cur, &phys, &flags)) return FALSE;
+        if ((flags & (PAGE64_PRESENT | PAGE64_USER)) != (PAGE64_PRESENT | PAGE64_USER)) {
+            return FALSE;
+        }
+        SIZE_T page_off = (SIZE_T)(cur & (PAGE_SIZE - 1ULL));
+        SIZE_T chunk = (SIZE_T)PAGE_SIZE - page_off;
+        if (chunk > len - copied) chunk = len - copied;
+        const uint8_t *src = (const uint8_t *)phys_to_virt(phys);
+        for (SIZE_T i = 0U; i < chunk; ++i) {
+            out[copied + i] = src[i];
+        }
+        copied += chunk;
+    }
+    return TRUE;
+}
+
+static const APEX_DBG_MODULE64 *dbg64_find_module(uint64_t addr) {
+    for (ULONG i = 0U; i < APEX_DBG_MAX_MODULES64; ++i) {
+        const APEX_DBG_MODULE64 *m = &g_DbgModules64[i];
+        if (!m->InUse) continue;
+        if (addr >= m->ImageBase && addr < m->ImageBase + (uint64_t)m->SizeOfImage) {
+            return m;
+        }
+    }
+    return NULL;
+}
+
+static BOOLEAN dbg64_lookup_pdata(const APEX_DBG_MODULE64 *m, uint64_t addr,
+                                  uint32_t *out_begin, uint32_t *out_end) {
+    if (!m || m->PdataRva == 0U || m->PdataSize < sizeof(APEX_RUNTIME_FUNCTION64)) return FALSE;
+    uint32_t count = m->PdataSize / (uint32_t)sizeof(APEX_RUNTIME_FUNCTION64);
+    if (count == 0U) return FALSE;
+    if (count > 65536U) count = 65536U;
+    uint32_t rva = (uint32_t)(addr - m->ImageBase);
+
+    uint32_t lo = 0U, hi = count;
+    while (lo < hi) {
+        uint32_t mid = lo + ((hi - lo) >> 1U);
+        APEX_RUNTIME_FUNCTION64 rf;
+        uint64_t entry_va = m->ImageBase + (uint64_t)m->PdataRva +
+                            (uint64_t)mid * (uint64_t)sizeof(APEX_RUNTIME_FUNCTION64);
+        if (!dbg64_read_user_bytes(entry_va, &rf, sizeof(rf))) return FALSE;
+        if (rva < rf.BeginAddress) {
+            hi = mid;
+        } else if (rva >= rf.EndAddress) {
+            lo = mid + 1U;
+        } else {
+            if (out_begin) *out_begin = rf.BeginAddress;
+            if (out_end)   *out_end   = rf.EndAddress;
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+static void dbg64_print_frame(uint32_t idx, uint64_t addr) {
+    Hal64Puts("[DBG_FRAME] #"); Hal64PrintDec((uint64_t)idx);
+    Hal64Puts(" "); Hal64PrintHex(addr);
+    const APEX_DBG_MODULE64 *m = dbg64_find_module(addr);
+    if (m) {
+        Hal64Puts(" "); Hal64Puts(m->Name);
+        Hal64Puts("+"); Hal64PrintHex(addr - m->ImageBase);
+        uint32_t fn_beg = 0U, fn_end = 0U;
+        if (dbg64_lookup_pdata(m, addr, &fn_beg, &fn_end)) {
+            Hal64Puts(" [pdata "); Hal64PrintHex((uint64_t)fn_beg);
+            Hal64Puts("..");       Hal64PrintHex((uint64_t)fn_end);
+            Hal64Puts("]");
+        }
+    } else {
+        Hal64Puts(" <unknown>");
+    }
+    Hal64Puts("\n");
+}
+
+void Pe64DbgDumpCrashBacktrace(uint64_t vector, uint64_t err_code,
+                               uint64_t rip, uint64_t rsp,
+                               uint64_t rbp, uint64_t cr2) {
+    Hal64Puts("[DBG_CRASH] vec="); Hal64PrintHex(vector);
+    Hal64Puts(" err="); Hal64PrintHex(err_code);
+    Hal64Puts(" rip="); Hal64PrintHex(rip);
+    Hal64Puts(" rsp="); Hal64PrintHex(rsp);
+    Hal64Puts(" rbp="); Hal64PrintHex(rbp);
+    Hal64Puts(" cr2="); Hal64PrintHex(cr2);
+    Hal64Puts("\n");
+
+    dbg64_print_frame(0U, rip);
+
+    uint64_t cur_rbp = rbp;
+    for (uint32_t depth = 1U; depth < 8U; ++depth) {
+        if (cur_rbp < 0x10000ULL || (cur_rbp & 7ULL) != 0ULL ||
+            cur_rbp >= MM_USER_PROBE_ADDRESS64 - 16ULL) {
+            break;
+        }
+        uint64_t pair[2];
+        if (!dbg64_read_user_bytes(cur_rbp, pair, sizeof(pair))) break;
+        uint64_t next_rbp = pair[0];
+        uint64_t ret_rip  = pair[1];
+        if (ret_rip < 0x10000ULL || ret_rip >= MM_USER_PROBE_ADDRESS64) break;
+        dbg64_print_frame(depth, ret_rip);
+        if (next_rbp <= cur_rbp || (next_rbp - cur_rbp) > 0x100000ULL) break;
+        cur_rbp = next_rbp;
+    }
+}
+
 void Pe64ResetDynamicLoadState(void) {
     g_Pe64SearchDir[0] = '\0';
     g_NextLdrTxId64   = 0U;
@@ -1350,6 +1551,15 @@ void Pe64ResetDynamicLoadState(void) {
         g_PendingDynLoads[i].OwnerTid  = 0ULL;
         g_PendingDynLoads[i].ImageBase = 0;
         g_PendingDynLoads[i].Slot      = NULL;
+    }
+    for (ULONG i = 0U; i < APEX_DBG_MAX_MODULES64; ++i) {
+        g_DbgModules64[i].InUse       = FALSE;
+        g_DbgModules64[i].ImageBase   = 0ULL;
+        g_DbgModules64[i].SizeOfImage = 0U;
+        g_DbgModules64[i].EntryPoint  = 0ULL;
+        g_DbgModules64[i].PdataRva    = 0U;
+        g_DbgModules64[i].PdataSize   = 0U;
+        g_DbgModules64[i].Name[0]     = '\0';
     }
 }
 

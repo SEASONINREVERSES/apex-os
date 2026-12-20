@@ -111,6 +111,20 @@ APEX_DLLIMPORT void   APEX_WINAPI SetLastError(DWORD dwErrCode);
 APEX_DLLIMPORT BOOL   APEX_WINAPI QueryPerformanceCounter(LONGLONG *lpPerformanceCount);
 APEX_DLLIMPORT DWORD  APEX_WINAPI GetCurrentProcessId(void);
 APEX_DLLIMPORT DWORD  APEX_WINAPI GetCurrentThreadId(void);
+APEX_DLLIMPORT void   APEX_WINAPI OutputDebugStringA(LPCSTR lpOutputString);
+
+static inline void apex_t2_stub_hit(LPCSTR dll, LPCSTR func) {
+    char buf[160];
+    size_t i = 0;
+    const char *p = "[STUB_HIT] ";
+    while (*p && i + 1 < sizeof(buf)) buf[i++] = *p++;
+    if (dll)  { while (*dll  && i + 1 < sizeof(buf)) buf[i++] = *dll++; }
+    if (i + 1 < sizeof(buf)) buf[i++] = '!';
+    if (func) { while (*func && i + 1 < sizeof(buf)) buf[i++] = *func++; }
+    if (i + 1 < sizeof(buf)) buf[i++] = '\n';
+    buf[i] = '\0';
+    OutputDebugStringA(buf);
+}
 
 static inline uint64_t apex_t2_prng_next(uint64_t *state) {
     uint64_t x = *state;

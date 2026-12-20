@@ -150,6 +150,8 @@ typedef struct _PE64_LOADED_IMAGE {
     uint64_t EntryPoint;
     uint32_t SizeOfImage;
     uint16_t Subsystem;
+    uint32_t PdataRva;
+    uint32_t PdataSize;
 } PE64_LOADED_IMAGE;
 
 NTSTATUS Pe64LoadImage(const uint8_t *raw_pe, SIZE_T raw_size, PE64_LOADED_IMAGE *out_info);
@@ -158,6 +160,10 @@ void     Pe64SetSearchDirectory(PCSTR dir);
 void     Pe64SetSearchDirFromExePath(PCSTR exe_path);
 PCSTR    Pe64GetSearchDirectory(void);
 void     Pe64FormatSha256(const uint8_t *data, SIZE_T len, char out_hex[65]);
+void     Pe64DbgRegisterModule(PCSTR name, const PE64_LOADED_IMAGE *img);
+void     Pe64DbgDumpCrashBacktrace(uint64_t vector, uint64_t err_code,
+                                   uint64_t rip, uint64_t rsp,
+                                   uint64_t rbp, uint64_t cr2);
 typedef struct _APEX_USER_FAULT_INFO {
     BOOLEAN  Faulted;
     uint64_t Vector;
