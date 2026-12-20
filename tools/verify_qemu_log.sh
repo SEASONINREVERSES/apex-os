@@ -1963,7 +1963,7 @@ verify_m30_log() {
     if [ -z "${apex_ver}" ] && [ -f "${vfile}" ]; then
         apex_ver="$(tr -d ' \r\n' < "${vfile}")"
     fi
-    apex_ver="${apex_ver:-0.4.5}"
+    apex_ver="${apex_ver:-0.5.0}"
 
     # Boot 1: default release boot, About version, DOC STUDIO run & save, M30.1 context menu/clock/combos, clean exit
     local req_b1=(
@@ -2101,7 +2101,7 @@ run_m30_self_test() {
     if [ -z "${apex_ver}" ] && [ -f "${vfile}" ]; then
         apex_ver="$(tr -d ' \r\n' < "${vfile}")"
     fi
-    apex_ver="${apex_ver:-0.4.5}"
+    apex_ver="${apex_ver:-0.5.0}"
         sed "s/__VER__/${apex_ver}/g" > "${g1}" << 'SYN_M30_B1'
 [RELEASE64] BOOT_MODE=release version=__VER__
 [RELEASE64] RUNTIME_CHECK ok=10/10 missing=0

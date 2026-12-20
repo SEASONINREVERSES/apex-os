@@ -6,7 +6,7 @@ on:
       expected_version:
         description: "Expected Apex OS VERSION file value"
         required: true
-        default: "0.4.5"
+        default: "0.5.0"
         type: string
   push:
     branches:
@@ -102,7 +102,7 @@ jobs:
 
       - name: Build immutable Apex OS RC bundle in digest-pinned container (--network=none)
         env:
-          VER: ${{ inputs.expected_version || '0.4.5' }}
+          VER: ${{ inputs.expected_version || '0.5.0' }}
         run: |
           set -euo pipefail
           docker pull "${BUILD_CONTAINER}"
@@ -138,7 +138,7 @@ jobs:
 
       - name: Run PE32+ Qt closure & Apex OS gap audit
         env:
-          VER: ${{ inputs.expected_version || '0.4.5' }}
+          VER: ${{ inputs.expected_version || '0.5.0' }}
         run: |
           set -euo pipefail
           python3 -B tools/m45_wo8/audit_qt_pe_closure.py --self-test
@@ -149,7 +149,7 @@ jobs:
 
       - name: Run live Apex OS QEMU probe on exact pinned WO8QT.EXE (\QUAL\ staging only)
         env:
-          VER: ${{ inputs.expected_version || '0.4.5' }}
+          VER: ${{ inputs.expected_version || '0.5.0' }}
         run: |
           set -euo pipefail
           EXE_SHA="$(python3 -c 'import json; print(json.load(open("build/wo8-win-ref/wo8_windows_ref_report.json"))["fixture"]["sha256"])')"
