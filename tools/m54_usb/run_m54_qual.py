@@ -94,7 +94,7 @@ def wait_for_prompt(proc: subprocess.Popen, timeout: float, buf_list) -> bool:
             text = data.decode("latin1", errors="replace")
             buf_list.append(text)
             acc += text
-            if "apex64>" in acc or "ApeX64>" in acc or "apex>" in acc:
+            if "apex64-krnl>" in acc or "apex64>" in acc or "ApeX64>" in acc or "apex>" in acc:
                 return True
     return False
 

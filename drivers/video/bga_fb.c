@@ -30,6 +30,7 @@
 #define PCI_CONFIG_DATA          0x0CFCU
 
 static VIDEO_MODE_INFO g_VideoMode;
+static ULONG g_BgaMappedPages = 0U;
 static PCSTR           g_FallbackReason = "none";
 
 static inline void outw(uint16_t port, uint16_t val) {
@@ -133,6 +134,7 @@ NTSTATUS VideoMiniportInitialize(ULONG width, ULONG height) {
             if (!NT_SUCCESS(st)) return st;
         }
 
+        g_BgaMappedPages           = pages;
         g_VideoMode.PhysBase       = lfb_phys;
         g_VideoMode.Framebuffer    = (uint32_t *)(uintptr_t)VIDEO_FB_VA_BASE;
         g_VideoMode.HardwareBacked = TRUE;
@@ -218,7 +220,7 @@ NTSTATUS VideoSetMode(ULONG width, ULONG height) {
 
         ULONG fb_bytes = width * height * 4U;
         ULONG pages    = (fb_bytes + PAGE_SIZE - 1U) >> PAGE_SHIFT;
-        for (ULONG i = 0; i < pages; ++i) {
+        for (ULONG i = g_BgaMappedPages; i < pages; ++i) {
 #ifdef __x86_64__
             NTSTATUS st = Mm64MapPage(VIDEO_FB_VA_BASE + ((uint64_t)i << PAGE_SHIFT),
                                       (uint64_t)g_VideoMode.PhysBase + ((uint64_t)i << PAGE_SHIFT),
@@ -230,6 +232,7 @@ NTSTATUS VideoSetMode(ULONG width, ULONG height) {
 #endif
             if (!NT_SUCCESS(st)) return st;
         }
+        if (pages > g_BgaMappedPages) g_BgaMappedPages = pages;
         g_VideoMode.Width      = width;
         g_VideoMode.Height     = height;
         g_VideoMode.PitchBytes = width * 4U;

@@ -681,6 +681,9 @@ NTSTATUS UsbXhciInitialize(void) {
 
     /* Find PCI USB xHCI controller (Class 0x0C, Subclass 0x03, ProgIf 0x30) */
     const PCI_DEVICE_INFO *xhci = NULL;
+    if (PciGetDeviceCount() == 0U) {
+        PciEnumerateBus();
+    }
     ULONG cnt = PciGetDeviceCount();
     for (ULONG i = 0U; i < cnt; ++i) {
         const PCI_DEVICE_INFO *p = PciGetDevice(i);
