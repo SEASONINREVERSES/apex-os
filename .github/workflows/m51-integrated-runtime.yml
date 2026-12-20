@@ -1,0 +1,175 @@
+name: M51 Integrated Out-of-the-Box Runtime CI
+
+on:
+  push:
+    branches:
+      - "m51-*"
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: read
+
+env:
+  BUILD_CONTAINER: ghcr.io/seasoninreverses/apex-os-build@sha256:b725d44aa8be14a2413cf87c458ecbd2fcff080c9c7c076d110a24d703eab596
+
+jobs:
+  m51-windows-qt-bundle:
+    name: M51 Job 1 — ICU-Free Upstream Qt 5.15.2 Bundle (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Cache official Qt 5.15.2 win64_mingw81 & MinGW 8.1.0
+        id: cache-qt
+        uses: actions/cache@v4
+        with:
+          path: C:\QtM49
+          key: win64-qt-5.15.2-mingw81-v1
+
+      - name: Install official ICU-free Qt 5.15.2 win64_mingw81 + MinGW 8.1.0 via aqtinstall
+        if: steps.cache-qt.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade aqtinstall
+          python -m aqt install-qt windows desktop 5.15.2 win64_mingw81 -O C:\QtM49
+          python -m aqt install-tool windows desktop tools_mingw qt.tools.win64_mingw810 -O C:\QtM49
+
+      - name: Build & verify live Windows NT Qt 5.15.2 bundle (WO8QT.EXE + platforms/qwindows.dll)
+        shell: pwsh
+        run: |
+          $qtDir = "C:\QtM49\5.15.2\mingw81_64"
+          $mingwDir = "C:\QtM49\Tools\mingw810_64"
+          python tools/m49_qt/run_m49_windows_ref.py `
+            --src tools/m45_wo8/wo8_qt_ref.cpp `
+            --qt-dir "$qtDir" `
+            --mingw-dir "$mingwDir" `
+            --out-dir build/m51-win-qt
+
+      - name: Upload verified Qt 5.15.2 runtime bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: m51-windows-qt-bundle
+          if-no-files-found: error
+          path: |
+            build/m51-win-qt/wo8_windows_ref_report.json
+            build/m51-win-qt/bundle/**
+
+  m51-integrated-bundle-and-qual:
+    name: M51 Job 2 — 512 MiB Integrated Release Bundle & Dual-Backend Live QEMU Qualification
+    needs: m51-windows-qt-bundle
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Download verified Qt 5.15.2 runtime bundle from Job 1
+        uses: actions/download-artifact@v4
+        with:
+          name: m51-windows-qt-bundle
+          path: build/m51-win-qt
+
+      - name: Run offline M51 & compliance self-tests
+        run: |
+          set -euo pipefail
+          python3 -B tools/verify_m31_reuse_controls.py --repo-root .
+          python3 -B tools/verify_m31_reuse_controls.py --self-test
+          python3 -B tools/build_release_bundle.py --self-test
+          python3 -B tools/m51_runtime/run_m51_integrated_qual.py --self-test
+
+      - name: Login to GHCR and pull digest-pinned WO7 build container
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Cache verified upstream GNU GRUB 2.14 source tarball
+        uses: actions/cache@v4
+        with:
+          path: third_party/grub-2.14-dist
+          key: ${{ runner.os }}-grub-2.14-dist-bc8d3c73535b-v1
+
+      - name: Pre-fetch & verify declared upstream inputs
+        run: |
+          set -euo pipefail
+          bash tools/fetch_m16_xxd.sh
+          bash tools/fetch_m27_utils.sh
+          bash tools/fetch_m44_grub.sh --verify-only --cache-dir "$PWD/third_party/grub-2.14-dist"
+
+      - name: Build Apex OS, Wine 10.0 DLLs, 15 Tier 2 DLLs & 512 MiB Integrated Release Bundle offline
+        run: |
+          set -euo pipefail
+          docker pull "${BUILD_CONTAINER}"
+          VER="$(tr -d '[:space:]' < VERSION)"
+          SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          APEX_BUILD_ID="git-$(git rev-parse HEAD)"
+          mkdir -p build/m51-rc build/m51-wine-dlls build/m51-tier2-dlls
+          docker run --rm --network=none \
+            -e SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH}" \
+            -e APEX_BUILD_ID="${APEX_BUILD_ID}" \
+            -e TZ=UTC \
+            -e VER="${VER}" \
+            -v "$PWD:/workspace" \
+            -w /workspace \
+            "${BUILD_CONTAINER}" \
+            bash -euo pipefail -c '
+              python3 -B tools/m48_wine/build_wine_dlls.py --repo-root . --out-dir build/m51-wine-dlls
+              python3 -B tools/m49_qt/build_tier2_dlls.py --repo-root . --out-dir build/m51-tier2-dlls
+
+              bash tools/fetch_m44_grub.sh \
+                --prefix /workspace/third_party/grub-2.14-prefix \
+                --cache-dir /workspace/third_party/grub-2.14-dist
+              export PATH="/workspace/third_party/grub-2.14-prefix/bin:$PATH"
+              make -j4 ARCH=amd64 all
+
+              python3 -B tools/build_release_bundle.py \
+                --repo-root . \
+                --build-dir build/amd64 \
+                --out-dir "build/m51-rc/release-v${VER}" \
+                --disk-size-mib 512 \
+                --wine-dlls-dir build/m51-wine-dlls \
+                --tier2-dlls-dir build/m51-tier2-dlls \
+                --qt-bundle-dir build/m51-win-qt/bundle
+
+              python3 -B tools/verify_dll_contracts.py \
+                --disk-template "build/m51-rc/release-v${VER}/apex-os-v${VER}-disk-template.img"
+            '
+
+      - name: Install host QEMU & FAT32 tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 mtools dosfstools python3
+
+      - name: Verify out-of-the-box Qt 5.15.2 + Wine 10.0 on unmodified 512 MiB disk (BGA & virtio-gpu 2D)
+        run: |
+          set -euo pipefail
+          VER="$(tr -d '[:space:]' < VERSION)"
+          python3 -B tools/m51_runtime/run_m51_integrated_qual.py \
+            --iso "build/m51-rc/release-v${VER}/apex-os-v${VER}-amd64.iso" \
+            --disk-template "build/m51-rc/release-v${VER}/apex-os-v${VER}-disk-template.img" \
+            --out-dir build/m51-qual-out \
+            --min-disk-mib 512 \
+            --timeout 180
+
+      - name: Upload M51 integrated runtime qualification artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: m51-integrated-qual-artifacts
+          path: |
+            build/m51-qual-out/m51_integrated_qual_report.json
+            build/m51-qual-out/qemu_m51_*.log
+            build/m51-qual-out/*.ppm
+            build/m51-rc/release-v*/apex-os-v*-amd64/MANIFEST.json
+            build/m51-rc/release-v*/apex-os-v*-amd64/NOTICES.txt
+            build/m51-rc/release-v*/apex-os-v*-amd64/SHA256SUMS

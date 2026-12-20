@@ -2,8 +2,8 @@
   "schema_version": "1.0.0",
   "project": "Apex OS / Ape X",
   "project_license": "MIT",
-  "milestone": "M44",
-  "updated_utc": "2026-12-13T14:00:00Z",
+  "milestone": "M51",
+  "updated_utc": "2026-12-20T07:30:00Z",
   "reactos_pin": {
     "repository": "https://github.com/reactos/reactos",
     "revision": "9425bc517909906e8299c99653e2558c618a48bd",
@@ -187,6 +187,38 @@
       ],
       "delta_doc": "patches/wine/README.md",
       "sha256": "c5e0b3f5f7efafb30e9cd4d9c624b85c583171d33549d933cd3402f341ac3601"
+    },
+    {
+      "id": "qt-5.15.2-win64-mingw81",
+      "name": "Upstream ICU-Free Qt 5.15.2 (win64_mingw81) & MinGW-w64 8.1.0 Runtime",
+      "target_milestone": "M51",
+      "upstream_repo": "https://code.qt.io/cgit/qt/qtbase.git",
+      "revision": "v5.15.2",
+      "version_tag": "5.15.2",
+      "upstream_paths": [
+        "Qt5Core.dll",
+        "Qt5Gui.dll",
+        "Qt5Widgets.dll",
+        "platforms/qwindows.dll",
+        "libgcc_s_seh-1.dll",
+        "libstdc++-6.dll",
+        "libwinpthread-1.dll"
+      ],
+      "original_provenance": "The Qt Project (https://www.qt.io/) and MinGW-w64 / GCC Runtime",
+      "license_spdx": "LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only",
+      "license_audit_status": "VERIFIED",
+      "decision": "import",
+      "imported": true,
+      "modified": false,
+      "distribution_obligation": "LGPL-3.0-only separate dynamically linked Ring 3 PE32+ DLLs in \\APEX\\QT5\\: retain COPYING.LGPL-3.0, COPYING.GPL-3.0, THIRD_PARTY_LICENSES.md, NOTICES.txt, preserve user DLL relinking rights, and provide corresponding source alongside distributed integrated release binaries.",
+      "notice_files": [
+        "COPYING.LGPL-3.0",
+        "COPYING.GPL-3.0",
+        "THIRD_PARTY_LICENSES.md"
+      ],
+      "delta_doc": "none (unmodified official Qt 5.15.2 win64_mingw81 binaries fetched via aqtinstall; dynamically linked under \\APEX\\QT5\\)",
+      "sha256": null,
+      "copying_lgpl3_sha256": "e3a994d82e644b03a792a930f574002658412f62407f5fee083f2555c5f23118"
     }
   ],
   "candidates": [
