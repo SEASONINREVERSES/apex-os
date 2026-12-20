@@ -477,6 +477,7 @@ C_SRCS := \
     net/tcpip/net_stack_m36.c \
     net/tcpip/m36_selftest.c \
     net/tcpip/m44_net_qual.c \
+    net/tcpip/net_live.c \
     drivers/audio/ac97_audio.c \
     drivers/audio/m37_selftest.c \
     drivers/audio/ac97_hw_m44.c \

@@ -374,6 +374,19 @@ typedef struct _APEX64_CREATE_PROC_OUT {
 #define SYSCALL64_GDI_CLIP_OP            0x101AU
 #define SYSCALL64_GDI_TEXT_EXTENT        0x101BU
 
+/* Milestone 53: Live Networking & CSPRNG Syscall Table (0x2000..0x200A) */
+#define SYSCALL64_NET_SOCKET             0x2000U
+#define SYSCALL64_NET_CONNECT            0x2001U
+#define SYSCALL64_NET_SEND               0x2002U
+#define SYSCALL64_NET_RECV               0x2003U
+#define SYSCALL64_NET_SENDTO             0x2004U
+#define SYSCALL64_NET_RECVFROM           0x2005U
+#define SYSCALL64_NET_CLOSE              0x2006U
+#define SYSCALL64_NET_DNS_RESOLVE        0x2007U
+#define SYSCALL64_NET_GET_INFO           0x2008U
+#define SYSCALL64_NET_BIND               0x2009U
+#define SYSCALL64_NET_RANDOM             0x200AU
+
 #define APEX64_FOCUS_OP_GET_FOCUS        0ULL
 #define APEX64_FOCUS_OP_SET_FOCUS        1ULL
 #define APEX64_FOCUS_OP_WND_FROM_POINT   2ULL

@@ -25,6 +25,7 @@
 #include "apex_win32_subsys.h"
 #include "apex_compat_net_reg.h"
 #include "apex_net.h"
+#include "apex_net_live.h"
 #include "apex_termsrv.h"
 #include "apex_win32k.h"
 #include "apex_theme.h"
@@ -1869,6 +1870,61 @@ static void run_prompt64(void) {
                 Hal64Puts("->"); Hal64PrintDec(pg_after);
                 Hal64Puts(")\n");
                 g_BootAllTestsPass64 = FALSE;
+            }
+        } else if (str_eq(line, "net-dhcp")) {
+            NTSTATUS dst = NetLiveDhcpAcquire(4000U);
+            APEX_NET_LIVE_INFO ninfo;
+            if (NT_SUCCESS(dst) && NT_SUCCESS(NetLiveGetInfo(&ninfo))) {
+                Hal64Puts("[M53_DHCP] status=BOUND ip=");
+                Hal64PrintDec((ninfo.IpAddr >> 24) & 0xFFU); Hal64PutChar('.');
+                Hal64PrintDec((ninfo.IpAddr >> 16) & 0xFFU); Hal64PutChar('.');
+                Hal64PrintDec((ninfo.IpAddr >> 8)  & 0xFFU); Hal64PutChar('.');
+                Hal64PrintDec(ninfo.IpAddr & 0xFFU);
+                Hal64Puts(" gw=");
+                Hal64PrintDec((ninfo.GatewayIp >> 24) & 0xFFU); Hal64PutChar('.');
+                Hal64PrintDec((ninfo.GatewayIp >> 16) & 0xFFU); Hal64PutChar('.');
+                Hal64PrintDec((ninfo.GatewayIp >> 8)  & 0xFFU); Hal64PutChar('.');
+                Hal64PrintDec(ninfo.GatewayIp & 0xFFU);
+                Hal64Puts(" dns=");
+                Hal64PrintDec((ninfo.DnsServerIp >> 24) & 0xFFU); Hal64PutChar('.');
+                Hal64PrintDec((ninfo.DnsServerIp >> 16) & 0xFFU); Hal64PutChar('.');
+                Hal64PrintDec((ninfo.DnsServerIp >> 8)  & 0xFFU); Hal64PutChar('.');
+                Hal64PrintDec(ninfo.DnsServerIp & 0xFFU);
+                Hal64Puts("\n");
+            } else {
+                Hal64Puts("[M53_DHCP] status=ERR st=");
+                Hal64PrintHex((uint64_t)(uint32_t)dst);
+                Hal64Puts("\n");
+            }
+        } else if (str_eq(line, "net-info")) {
+            APEX_NET_LIVE_INFO ninfo;
+            if (NT_SUCCESS(NetLiveGetInfo(&ninfo))) {
+                Hal64Puts("[M53_NET_INFO] hw="); Hal64PrintDec(ninfo.HardwarePresent);
+                Hal64Puts(" dhcp="); Hal64PrintDec(ninfo.DhcpBound);
+                Hal64Puts(" ip=");
+                Hal64PrintDec((ninfo.IpAddr >> 24) & 0xFFU); Hal64PutChar('.');
+                Hal64PrintDec((ninfo.IpAddr >> 16) & 0xFFU); Hal64PutChar('.');
+                Hal64PrintDec((ninfo.IpAddr >> 8)  & 0xFFU); Hal64PutChar('.');
+                Hal64PrintDec(ninfo.IpAddr & 0xFFU);
+                Hal64Puts(" tx="); Hal64PrintDec(ninfo.TxPackets);
+                Hal64Puts(" rx="); Hal64PrintDec(ninfo.RxPackets);
+                Hal64Puts("\n");
+            }
+        } else if (line[0] == 'n' && line[1] == 'e' && line[2] == 't' && line[3] == '-' &&
+                   line[4] == 'd' && line[5] == 'n' && line[6] == 's' && line[7] == ' ') {
+            uint32_t rip = 0U;
+            NTSTATUS rst = NetLiveDnsResolve(&line[8], &rip, 3500U);
+            if (NT_SUCCESS(rst)) {
+                Hal64Puts("[M53_DNS] host="); Hal64Puts(&line[8]);
+                Hal64Puts(" ip=");
+                Hal64PrintDec((rip >> 24) & 0xFFU); Hal64PutChar('.');
+                Hal64PrintDec((rip >> 16) & 0xFFU); Hal64PutChar('.');
+                Hal64PrintDec((rip >> 8)  & 0xFFU); Hal64PutChar('.');
+                Hal64PrintDec(rip & 0xFFU);
+                Hal64Puts("\n");
+            } else {
+                Hal64Puts("[M53_DNS] host="); Hal64Puts(&line[8]);
+                Hal64Puts(" status=ERR\n");
             }
         } else if (str_eq(line, "lfn-test")) {
             const uint8_t payload[] = "APEX_M52_WRITABLE_LFN_OK";
