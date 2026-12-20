@@ -412,3 +412,378 @@ jobs:
             echo ""
             sed 's/^/    /' "build/amd64/release-v${VER}/apex-os-v${VER}-SHA256SUMS.txt"
           } >> "$GITHUB_STEP_SUMMARY"
+
+  m46-virtio-gpu-rc-qual:
+    name: M46 Exact-Bundle Virtio-GPU 2D & BGA Fallback Gate
+    needs: wo7-reproducible-rc-build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download exact immutable RC bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: rc-release-bundle-v${{ inputs.expected_version }}
+          path: build/amd64/release-v${{ inputs.expected_version }}
+
+      - name: Verify immutable RC bundle SHA-256 pre-qualification
+        env:
+          VER: ${{ inputs.expected_version }}
+        run: |
+          set -euo pipefail
+          (cd "build/amd64/release-v${VER}" && sha256sum -c "apex-os-v${VER}-SHA256SUMS.txt")
+
+      - name: Install host QEMU & FAT32 tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 mtools dosfstools python3
+
+      - name: Login to GHCR and build WO 6 fixtures in digest-pinned container
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build WO 6 fixtures inside digest-pinned container
+        run: |
+          set -euo pipefail
+          docker pull "${BUILD_CONTAINER}"
+          docker run --rm --network=none \
+            -v "${PWD}:/work" -w /work \
+            "${BUILD_CONTAINER}" \
+            python3 -B tools/m45_wo6/build_wo6_fixtures.py \
+              --out-dir /work/build/m46-rc-wo6-fixtures
+
+      - name: Run M46-T02..M46-T07 live QEMU QMP qualification on exact RC bundle
+        env:
+          VER: ${{ inputs.expected_version }}
+        run: |
+          set -euo pipefail
+          python3 -B tools/m46_virtio_gpu/run_m46_qual.py \
+            --iso "build/amd64/release-v${VER}/apex-os-v${VER}-amd64.iso" \
+            --disk-template "build/amd64/release-v${VER}/apex-os-v${VER}-disk-template.img" \
+            --wo6-fixtures-dir build/m46-rc-wo6-fixtures \
+            --out-dir build/m46-rc-qual-out
+
+      - name: Re-verify immutable RC bundle SHA-256 post-qualification
+        env:
+          VER: ${{ inputs.expected_version }}
+        run: |
+          set -euo pipefail
+          (cd "build/amd64/release-v${VER}" && sha256sum -c "apex-os-v${VER}-SHA256SUMS.txt")
+
+      - name: Upload M46 RC qualification artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rc-m46-virtio-gpu-qual-v${{ inputs.expected_version }}
+          path: build/m46-rc-qual-out
+
+  m47-pe64-loader-rc-qual:
+    name: M47 Exact-Bundle PE64 Loader, ABI Contracts & LFN Gate
+    needs: wo7-reproducible-rc-build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download exact immutable RC bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: rc-release-bundle-v${{ inputs.expected_version }}
+          path: build/amd64/release-v${{ inputs.expected_version }}
+
+      - name: Verify immutable RC bundle SHA-256 pre-qualification
+        env:
+          VER: ${{ inputs.expected_version }}
+        run: |
+          set -euo pipefail
+          (cd "build/amd64/release-v${VER}" && sha256sum -c "apex-os-v${VER}-SHA256SUMS.txt")
+
+      - name: Install host QEMU & FAT32 tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 mtools dosfstools python3
+
+      - name: Verify locked core DLL ABI contracts on exact RC disk template
+        env:
+          VER: ${{ inputs.expected_version }}
+        run: |
+          set -euo pipefail
+          python3 -B tools/verify_dll_contracts.py \
+            --disk-template "build/amd64/release-v${VER}/apex-os-v${VER}-disk-template.img"
+
+      - name: Login to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build M47 stock MinGW-w64 fixtures inside digest-pinned container
+        run: |
+          set -euo pipefail
+          docker pull "${BUILD_CONTAINER}"
+          docker run --rm --network=none \
+            -v "${PWD}:/work" -w /work \
+            "${BUILD_CONTAINER}" \
+            python3 -B tools/m47_qual/build_m47_fixtures.py \
+              --out-dir /work/build/m47-rc-fixtures
+
+      - name: Run M47-T01..M47-T06 live QEMU qualification on exact RC bundle
+        env:
+          VER: ${{ inputs.expected_version }}
+        run: |
+          set -euo pipefail
+          python3 -B tools/m47_qual/run_m47_qual.py \
+            --iso "build/amd64/release-v${VER}/apex-os-v${VER}-amd64.iso" \
+            --disk-template "build/amd64/release-v${VER}/apex-os-v${VER}-disk-template.img" \
+            --m47-fixtures-dir build/m47-rc-fixtures \
+            --out-dir build/m47-rc-qual-out
+
+      - name: Re-verify immutable RC bundle SHA-256 post-qualification
+        env:
+          VER: ${{ inputs.expected_version }}
+        run: |
+          set -euo pipefail
+          (cd "build/amd64/release-v${VER}" && sha256sum -c "apex-os-v${VER}-SHA256SUMS.txt")
+
+      - name: Upload M47 RC qualification artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rc-m47-pe64-loader-qual-v${{ inputs.expected_version }}
+          path: build/m47-rc-qual-out
+
+  m48-wine-pe64-rc-qual:
+    name: M48 Exact-Bundle Wine 10.0 PE64 DLL & LGPL-2.1 Gate
+    needs: wo7-reproducible-rc-build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download exact immutable RC bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: rc-release-bundle-v${{ inputs.expected_version }}
+          path: build/amd64/release-v${{ inputs.expected_version }}
+
+      - name: Verify immutable RC bundle SHA-256 pre-qualification
+        env:
+          VER: ${{ inputs.expected_version }}
+        run: |
+          set -euo pipefail
+          (cd "build/amd64/release-v${VER}" && sha256sum -c "apex-os-v${VER}-SHA256SUMS.txt")
+
+      - name: Verify upstream Wine 10.0 pin & license controls
+        run: |
+          set -euo pipefail
+          python3 -B tools/m48_wine/verify_wine_pin.py --repo-root .
+          python3 -B tools/m48_wine/verify_wine_pin.py --self-test
+
+      - name: Install host QEMU & FAT32 tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 mtools dosfstools python3
+
+      - name: Login to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build offline reproducible Wine 10.0 DLLs & M48 fixtures in digest-pinned container
+        run: |
+          set -euo pipefail
+          docker pull "${BUILD_CONTAINER}"
+          docker run --rm --network=none \
+            -v "${PWD}:/work" -w /work \
+            "${BUILD_CONTAINER}" \
+            bash -lc '
+              set -euo pipefail
+              python3 -B tools/m48_wine/build_wine_dlls.py --repo-root /work --out-dir /work/build/m48-rc-wine-dlls
+              python3 -B tools/m48_wine/build_m48_fixtures.py --out-dir /work/build/m48-rc-fixtures
+            '
+
+      - name: Run M48-T01..M48-T06 live QEMU qualification on exact RC bundle
+        env:
+          VER: ${{ inputs.expected_version }}
+        run: |
+          set -euo pipefail
+          python3 -B tools/m48_wine/run_m48_qual.py \
+            --iso "build/amd64/release-v${VER}/apex-os-v${VER}-amd64.iso" \
+            --disk-template "build/amd64/release-v${VER}/apex-os-v${VER}-disk-template.img" \
+            --wine-dlls-dir build/m48-rc-wine-dlls \
+            --fixtures-dir build/m48-rc-fixtures \
+            --out-dir build/m48-rc-qual-out
+
+      - name: Re-verify immutable RC bundle SHA-256 post-qualification
+        env:
+          VER: ${{ inputs.expected_version }}
+        run: |
+          set -euo pipefail
+          (cd "build/amd64/release-v${VER}" && sha256sum -c "apex-os-v${VER}-SHA256SUMS.txt")
+
+      - name: Upload M48 RC qualification & LGPL-2.1 corresponding-source artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rc-m48-wine-pe64-qual-v${{ inputs.expected_version }}
+          path: |
+            build/m48-rc-qual-out
+            build/m48-rc-wine-dlls/m48_wine_build_manifest.json
+            build/m48-rc-wine-dlls/m48-wine-10.0-corresponding-source.tar.gz
+
+  m49-qt-windows-ref:
+    name: M49 ICU-Free Upstream Qt 5.15.2 Windows Reference
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Cache official Qt 5.15.2 win64_mingw81 & MinGW 8.1.0
+        id: cache-qt
+        uses: actions/cache@v4
+        with:
+          path: C:\QtM49
+          key: win64-qt-5.15.2-mingw81-v1
+
+      - name: Install official ICU-free Qt 5.15.2 win64_mingw81 + MinGW 8.1.0 via aqtinstall
+        if: steps.cache-qt.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade aqtinstall
+          python -m aqt install-qt windows desktop 5.15.2 win64_mingw81 -O C:\QtM49
+          python -m aqt install-tool windows desktop tools_mingw qt.tools.win64_mingw810 -O C:\QtM49
+
+      - name: Build and verify WO8QT.EXE on native Windows NT
+        shell: pwsh
+        run: |
+          $qtDir = "C:\QtM49\5.15.2\mingw81_64"
+          $mingwDir = "C:\QtM49\Tools\mingw810_64"
+          python tools/m49_qt/run_m49_windows_ref.py `
+            --src tools/m45_wo8/wo8_qt_ref.cpp `
+            --qt-dir "$qtDir" `
+            --mingw-dir "$mingwDir" `
+            --out-dir build/m49-rc-win-ref
+
+      - name: Upload pinned ICU-free Qt 5.15.2 reference bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: rc-m49-windows-ref-v${{ inputs.expected_version }}
+          if-no-files-found: error
+          path: |
+            build/m49-rc-win-ref/wo8_windows_ref_report.json
+            build/m49-rc-win-ref/wo8_win_before.png
+            build/m49-rc-win-ref/wo8_win_after.png
+            build/m49-rc-win-ref/wo8_win_app.log
+            build/m49-rc-win-ref/wo8_qt_plugins.log
+            build/m49-rc-win-ref/bundle/**
+
+  m49-pe-qt-rc-qual:
+    name: M49 Exact-Bundle Dual-Backend Qt 5.15.2 Qualification Gate
+    needs: [wo7-reproducible-rc-build, m49-qt-windows-ref]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download exact immutable RC bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: rc-release-bundle-v${{ inputs.expected_version }}
+          path: build/amd64/release-v${{ inputs.expected_version }}
+
+      - name: Download pinned ICU-free Qt 5.15.2 Windows reference bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: rc-m49-windows-ref-v${{ inputs.expected_version }}
+          path: build/m49-rc-win-ref
+
+      - name: Verify immutable RC bundle SHA-256 pre-qualification
+        env:
+          VER: ${{ inputs.expected_version }}
+        run: |
+          set -euo pipefail
+          (cd "build/amd64/release-v${VER}" && sha256sum -c "apex-os-v${VER}-SHA256SUMS.txt")
+
+      - name: Install host QEMU & FAT32 tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 mtools dosfstools python3
+
+      - name: Login to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build offline Wine 10.0 & 15 MIT Tier 2 DLLs inside digest-pinned container
+        run: |
+          set -euo pipefail
+          docker pull "${BUILD_CONTAINER}"
+          docker run --rm --network=none \
+            -v "${PWD}:/work" -w /work \
+            "${BUILD_CONTAINER}" \
+            bash -lc '
+              set -euo pipefail
+              python3 -B tools/m48_wine/build_wine_dlls.py --repo-root /work --out-dir /work/build/m49-rc-wine-dlls
+              python3 -B tools/m49_qt/build_tier2_dlls.py --repo-root /work --out-dir /work/build/m49-rc-tier2-dlls
+            '
+
+      - name: Run M49 dual-backend (BGA + virtio-gpu 2D) Qt 5.15.2 qualification on exact RC bundle
+        env:
+          VER: ${{ inputs.expected_version }}
+        run: |
+          set -euo pipefail
+          EXE_SHA="$(python3 -c 'import json; print(json.load(open("build/m49-rc-win-ref/wo8_windows_ref_report.json"))["fixture"]["sha256"])')"
+          python3 -B tools/m49_qt/run_m49_qt_qual.py \
+            --iso "build/amd64/release-v${VER}/apex-os-v${VER}-amd64.iso" \
+            --disk-template "build/amd64/release-v${VER}/apex-os-v${VER}-disk-template.img" \
+            --bundle-dir build/m49-rc-win-ref/bundle \
+            --wine-dlls-dir build/m49-rc-wine-dlls \
+            --tier2-dlls-dir build/m49-rc-tier2-dlls \
+            --expected-exe-sha256 "${EXE_SHA}" \
+            --out-dir build/m49-rc-qual-out \
+            --timeout 180
+
+      - name: Re-verify immutable RC bundle SHA-256 post-qualification
+        env:
+          VER: ${{ inputs.expected_version }}
+        run: |
+          set -euo pipefail
+          (cd "build/amd64/release-v${VER}" && sha256sum -c "apex-os-v${VER}-SHA256SUMS.txt")
+
+      - name: Upload M49 RC qualification artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rc-m49-pe-qt-qual-v${{ inputs.expected_version }}
+          path: |
+            build/m49-rc-tier2-dlls/m49_tier2_build_manifest.json
+            build/m49-rc-qual-out/m49_pe_closure_audit.json
+            build/m49-rc-qual-out/m49_qt_qual_report.json
+            build/m49-rc-qual-out/*.log
+            build/m49-rc-qual-out/*.ppm

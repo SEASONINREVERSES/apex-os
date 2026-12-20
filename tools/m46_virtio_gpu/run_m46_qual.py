@@ -265,7 +265,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="M46 Virtio-GPU 2D & BGA Fallback QMP Qualification")
     ap.add_argument("--qemu", default="qemu-system-x86_64")
     ap.add_argument("--iso", required=True)
-    ap.add_argument("--kernel", required=True)
+    ap.add_argument("--kernel", required=False, default="")
     ap.add_argument("--disk-template", required=True)
     ap.add_argument("--wo6-fixtures-dir", required=True)
     ap.add_argument("--out-dir", required=True)
@@ -275,7 +275,7 @@ def main() -> int:
     out_dir = Path(args.out_dir).resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
     iso_path = Path(args.iso).resolve()
-    _ = Path(args.kernel).resolve()
+    _ = Path(args.kernel).resolve() if args.kernel else None
     disk_tmpl = Path(args.disk_template).resolve()
     fixtures_dir = Path(args.wo6_fixtures_dir).resolve()
 
