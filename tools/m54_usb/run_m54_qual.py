@@ -107,7 +107,7 @@ def run_qemu(iso: str, disk: str, usb_fat32: str, usb_ext2: str, timeout: int, j
         "-cdrom", iso,
         "-drive", f"file={disk},format=raw,if=ide,index=0",
         "-vga", "std",
-        "-device", "qemu-xhci,id=xhci",
+        "-device", "qemu-xhci,id=xhci,p2=8,p3=8",
         "-device", "usb-kbd,bus=xhci.0",
         "-device", "usb-mouse,bus=xhci.0",
         "-drive", f"if=none,id=usbfat,format=raw,file={usb_fat32}",
