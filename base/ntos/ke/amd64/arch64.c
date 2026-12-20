@@ -1460,9 +1460,9 @@ void KiTrapHandler64(PKTRAP_FRAME64 frame) {
         Hal64Puts(" RIP="); Hal64PrintHex(frame->Rip);
         Hal64Puts(" CR2="); Hal64PrintHex(cr2);
         Hal64Puts(") — terminating faulting process safely.\n");
+        __asm__ __volatile__ ("swapgs" ::: "memory");
         Pe64DbgDumpCrashBacktrace(frame->Vector, frame->ErrCode,
                                   frame->Rip, frame->Rsp, frame->Rbp, cr2);
-        __asm__ __volatile__ ("swapgs" ::: "memory");
         Ps64TerminateCurrentNative(fault_st);
     }
 
