@@ -16,9 +16,11 @@
 #include "arch/amd64/apex_arch64.h"
 #endif
 
+#ifndef APEX_HOST_BUILD
 static APEX_NET_STACK g_LiveNetStack;
 static uint8_t        g_LiveRxBuf[APEX_ETH_FRAME_MAX];
 static BOOLEAN        g_LiveNetReady = FALSE;
+#endif
 static uint64_t       g_RngState[4]  = {
     0x243F6A8885A308D3ULL, 0x13198A2E03707344ULL,
     0xA4093822299F31D0ULL, 0x082EFA98EC4E6C89ULL
@@ -81,6 +83,7 @@ static uint64_t nl_now_ticks(void) {
 #endif
 }
 
+#ifndef APEX_HOST_BUILD
 static uint64_t nl_ms_to_ticks(uint32_t ms) {
     /* Post-init PIT runs at 200 Hz (5 ms/tick) */
     uint64_t t = ((uint64_t)ms + 4ULL) / 5ULL;
@@ -88,7 +91,6 @@ static uint64_t nl_ms_to_ticks(uint32_t ms) {
 }
 
 static void nl_wait_step(void) {
-#ifndef APEX_HOST_BUILD
     uint64_t rflags = 0ULL;
     __asm__ __volatile__ ("pushfq; popq %0" : "=r"(rflags));
     if ((rflags & 0x200ULL) != 0ULL) {
@@ -96,8 +98,8 @@ static void nl_wait_step(void) {
     } else {
         __asm__ __volatile__ ("pause");
     }
-#endif
 }
+#endif
 
 /* ============================================================================
  * Early CSPRNG Entropy Pool (SplitMix64 + xoshiro256** + HW entropy mixing)
