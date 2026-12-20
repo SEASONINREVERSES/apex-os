@@ -49,7 +49,7 @@ jobs:
 
       - name: Run M52 host writable VFAT LFN test and verify fsck.fat -n
         run: |
-          truncate -s 16M build/amd64/m52_host_lfn.img
+          truncate -s 64M build/amd64/m52_host_lfn.img
           mkfs.fat -F 32 -n "APEXM52" build/amd64/m52_host_lfn.img
           ./build/host/host_m52_lfn_test build/amd64/m52_host_lfn.img
           fsck.fat -n build/amd64/m52_host_lfn.img

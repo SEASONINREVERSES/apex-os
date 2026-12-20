@@ -676,10 +676,11 @@ NTSTATUS Fat32DriverEntry(void) {
     g_Vol.NumFats           = bpb->NumFats;
     g_Vol.FatSize32         = bpb->FatSize32;
     g_Vol.DataStartLba      = bpb->ReservedSectors + ((ULONG)bpb->NumFats * bpb->FatSize32);
-    g_Vol.TotalSectors      = bpb->TotalSectors32;
+    ULONG vol_total_secs    = (bpb->TotalSectors32 != 0U) ? bpb->TotalSectors32 : (ULONG)bpb->TotalSectors16;
+    g_Vol.TotalSectors      = vol_total_secs;
     {
-        ULONG data_secs = (bpb->TotalSectors32 > g_Vol.DataStartLba)
-                        ? (bpb->TotalSectors32 - g_Vol.DataStartLba) : 0U;
+        ULONG data_secs = (vol_total_secs > g_Vol.DataStartLba)
+                        ? (vol_total_secs - g_Vol.DataStartLba) : 0U;
         ULONG total_clusters = data_secs / bpb->SectorsPerCluster;
         ULONG max_fat_entries = (bpb->FatSize32 * bpb->BytesPerSector) / 4U;
         ULONG max_c = total_clusters + 1U;
