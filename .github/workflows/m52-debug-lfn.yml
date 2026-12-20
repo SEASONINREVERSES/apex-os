@@ -19,7 +19,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             gcc gcc-mingw-w64-x86-64 binutils make python3 \
-            grub-pc-bin xorriso dosfstools mtools qemu-system-x86 python3-pil fonts-dejavu-core
+            grub-common grub-pc-bin xorriso dosfstools mtools qemu-system-x86 python3-pil fonts-dejavu-core
 
       - name: Self-test apex_deps.py and run_m52_qual.py
         run: |
@@ -28,7 +28,20 @@ jobs:
 
       - name: Build amd64 kernel, ISO, core DLLs, and M47/M52 host LFN tests
         run: |
-          make -j$(nproc) ARCH=amd64 all iso
+          make -j$(nproc) ARCH=amd64 all
+          mkdir -p iso_m52/boot/grub
+          cp build/amd64/apex_krnl64.elf iso_m52/boot/apex_krnl64.elf
+          cat > iso_m52/boot/grub/grub.cfg << 'GRUBEOF'
+          serial --unit=0 --speed=115200
+          terminal_output serial
+          set timeout=0
+          set default=0
+          menuentry "Apex OS amd64" {
+              multiboot /boot/apex_krnl64.elf
+              boot
+          }
+          GRUBEOF
+          grub-mkrescue -o build/amd64/apex_os64.iso iso_m52
           ./build/host/host_m47_lfntest
           gcc -O2 -Wall -Wextra -Werror -Ipublic/include -DAPEX_HOST_BUILD \
             tools/m52_debug_lfn/host_m52_lfn_test.c drivers/fs/fat32.c \
