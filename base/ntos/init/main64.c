@@ -29,6 +29,7 @@
 #include "apex_net_live.h"
 #include "apex_clipboard.h"
 #include "apex_sysmon.h"
+#include "apex_csprng.h"
 #include "apex_termsrv.h"
 #include "apex_win32k.h"
 #include "apex_theme.h"
@@ -2197,6 +2198,20 @@ static void run_prompt64(void) {
             AcpiRebootSystem();
         } else if (str_eq(line, "sessions")) {
             TermsrvDumpSessions();
+        } else if (str_eq(line, "csprng")) {
+            APEX_CSPRNG_INFO info;
+            uint8_t sample[8];
+            if (NT_SUCCESS(CsprngGenerateBytes(sample, sizeof(sample))) &&
+                NT_SUCCESS(CsprngGetInfo(&info))) {
+                uint64_t s64 = 0ULL;
+                for (int i = 0; i < 8; ++i) s64 = (s64 << 8) | (uint64_t)sample[i];
+                Hal64Puts("[CSPRNG] init="); Hal64PrintDec(info.Initialized);
+                Hal64Puts(" rdrand="); Hal64PrintDec(info.RdrandAvailable);
+                Hal64Puts(" reseeds="); Hal64PrintDec(info.ReseedCount);
+                Hal64Puts(" bytes="); Hal64PrintDec(info.BytesGenerated);
+                Hal64Puts(" sample="); Hal64PrintHex(s64);
+                Hal64Puts("\n");
+            }
         } else if (str_eq(line, "sysmon")) {
             APEX_SYSMON_SNAPSHOT snap;
             APEX_PROC_ENTRY ents[APEX_SYSMON_MAX_PROCS];
@@ -2407,6 +2422,7 @@ void KiSystemStartup64(uint64_t multiboot_magic, uint64_t mbi_phys, uint64_t ker
     Ps2InitializeInput(g_BootResW64, g_BootResH64);
     ClipInit();
     SysmonInitialize();
+    CsprngInitialize();
     Win32kInitialize();
     Win32SubsysInitialize();
     CompatNetRegInitialize();

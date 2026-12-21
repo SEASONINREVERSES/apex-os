@@ -85,3 +85,4 @@ Navigation guide for repository documentation in `docs/`, `third_party/`, and th
 - [`docs/ROADMAP.md`](ROADMAP.md) — Active `v0.5.1` (`M51`–`M57`: Integrated Runtime, Debugging Suite, Internet Connectivity, USB xHCI/HID/MSC, Explorer & Task Manager, NT Binary Wave, Browser) and `v0.5.2` (Dual Legacy BIOS + UEFI Boot) roadmap
 - [`M54_USB_DISPLAY_CLIPBOARD_DESIGN.md`](M54_USB_DISPLAY_CLIPBOARD_DESIGN.md) — Milestone 54 USB xHCI/HID/Mass Storage (FAT32 LFN & ext2), 1024x768/1280x720 Display Modes, and Win32 Clipboard design.
 - [M55_EXPLORER_TASKMGR_DESIGN.md](M55_EXPLORER_TASKMGR_DESIGN.md) — Milestone 55 source-informed File Explorer (APEXEXP.EXE), Task Manager (APEXTMGR.EXE), SHELL32.DLL, and kernel telemetry syscalls
+- `docs/M56_WINNT_COMPAT_WAVE_DESIGN.md` — M56 Win NT Binary Compatibility Wave (CSPRNG, BCRYPT, CRYPT32, NTDLL, ADVAPI32)
