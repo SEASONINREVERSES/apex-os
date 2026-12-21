@@ -8,8 +8,8 @@
 #define APEX_VERSION_MAJOR  0U
 #define APEX_VERSION_MINOR  5U
 #define APEX_VERSION_PATCH  0U
-#define APEX_VERSION_STRING "0.5.0"
-#define APEX_RELEASE_NAME   "Apex OS v0.5.0"
+#define APEX_VERSION_STRING "0.5.1"
+#define APEX_RELEASE_NAME   "Apex OS v0.5.1"
 #define APEX_PREVIEW_LABEL  "AMD64 Developer Preview"
 
 typedef int32_t   NTSTATUS;
