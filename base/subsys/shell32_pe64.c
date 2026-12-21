@@ -92,7 +92,7 @@ typedef struct _SHFILEOPSTRUCTW {
 __declspec(dllimport) void *__stdcall LocalAlloc(DWORD uFlags, uint64_t uBytes);
 __declspec(dllimport) BOOL  __stdcall DeleteFileA(LPCSTR lpFileName);
 __declspec(dllimport) BOOL  __stdcall MoveFileA(LPCSTR lpExistingFileName, LPCSTR lpNewFileName);
-__declspec(dllimport) BOOL  __stdcall CopyFileA(LPCSTR lpExistingFileName, LPCSTR lpNewFileName, BOOL bFailIfExists);
+__declspec(dllimport) BOOL  __stdcall CopyFileW(LPCWSTR lpExistingFileName, LPCWSTR lpNewFileName, BOOL bFailIfExists);
 
 static int64_t apex_syscall3(uint64_t num, uint64_t a1, uint64_t a2, uint64_t a3) {
     int64_t ret;
@@ -307,7 +307,7 @@ __declspec(dllexport) int32_t __stdcall SHFileOperationW(SHFILEOPSTRUCTW *lpFile
         case FO_RENAME:
             return MoveFileA(from_a, to_a) ? 0 : 2;
         case FO_COPY:
-            return CopyFileA(from_a, to_a, FALSE) ? 0 : 2;
+            return (lpFileOp->pTo && CopyFileW(lpFileOp->pFrom, lpFileOp->pTo, FALSE)) ? 0 : 2;
         default:
             return 87;
     }
