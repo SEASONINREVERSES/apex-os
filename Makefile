@@ -439,7 +439,9 @@ C_SRCS := \
     base/ntos/se/se.c \
     base/ntos/se/eventlog.c \
     drivers/storage/ata_pio.c \
+    drivers/storage/atapi.c \
     drivers/fs/fat32.c \
+    drivers/fs/iso9660.c \
     drivers/fs/tjf.c \
     drivers/acpi/acpi_pm.c \
     base/setup/setup_sif.c \
@@ -826,7 +828,9 @@ C_SRCS := \
     base/ntos/se/se.c \
     base/ntos/se/eventlog.c \
     drivers/storage/ata_pio.c \
+    drivers/storage/atapi.c \
     drivers/fs/fat32.c \
+    drivers/fs/iso9660.c \
     drivers/fs/tjf.c \
     drivers/acpi/acpi_pm.c \
     base/setup/setup_sif.c \

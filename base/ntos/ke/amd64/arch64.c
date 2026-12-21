@@ -6,6 +6,7 @@
 #include "apex_clipboard.h"
 #include "apex_sysmon.h"
 #include "apex_csprng.h"
+#include "apex_iso9660.h"
 #include "apex_cm.h"
 #include "apex_win32k.h"
 #include "apex_font.h"
@@ -281,6 +282,38 @@ static __attribute__((noinline)) BOOLEAN canonicalize_fat32_path64(PCSTR raw, PC
             out[pos++] = segs[i][k];
         }
     }
+    out[pos] = '\0';
+    return TRUE;
+}
+
+static BOOLEAN is_cdrom_path64(PCSTR raw, char *out, SIZE_T out_cap) {
+    if (!raw || raw[0] == '\0' || !out || out_cap < 4U) return FALSE;
+    if ((raw[0] == '\\' || raw[0] == '/') && (raw[1] == '\\' || raw[1] == '/') &&
+        (raw[2] == '?' || raw[2] == '.') && (raw[3] == '\\' || raw[3] == '/')) {
+        raw += 4;
+    }
+    if ((raw[0] == 'D' || raw[0] == 'd') && raw[1] == ':') {
+        raw += 2;
+    } else if ((raw[0] == '\\' || raw[0] == '/') &&
+               (raw[1] == 'C' || raw[1] == 'c') && (raw[2] == 'D' || raw[2] == 'd') &&
+               (raw[3] == 'R' || raw[3] == 'r') && (raw[4] == 'O' || raw[4] == 'o') &&
+               (raw[5] == 'M' || raw[5] == 'm') &&
+               (raw[6] == '\0' || raw[6] == '\\' || raw[6] == '/')) {
+        raw += 6;
+    } else {
+        return FALSE;
+    }
+    SIZE_T pos = 0U;
+    out[pos++] = '\\';
+    PCSTR p = raw;
+    while (*p == '\\' || *p == '/') p++;
+    while (*p && pos + 1U < out_cap) {
+        char c = *p++;
+        if (c == '/') c = '\\';
+        if (c == '\\' && out[pos - 1U] == '\\') continue;
+        out[pos++] = c;
+    }
+    if (pos > 1U && out[pos - 1U] == '\\') pos--;
     out[pos] = '\0';
     return TRUE;
 }
@@ -2322,6 +2355,24 @@ static __attribute__((noinline)) NTSTATUS ps64_handle_fs_op(uint64_t op, uint64_
         return ps64_copy_dos_path_out(canon1, a2, (uint64_t)cap, a3);
     }
 
+    if (is_cdrom_path64(raw1, canon1, sizeof(canon1))) {
+        if (op == APEX64_FS_OP_GET_ATTR) {
+            if (a2 == 0ULL) return STATUS_INVALID_PARAMETER;
+            ULONG attr = 0U;
+            NTSTATUS st = Iso9660GetAttributes(canon1, &attr, NULL);
+            if (!NT_SUCCESS(st)) return st;
+            volatile NTSTATUS cp_st = STATUS_SUCCESS;
+            APEX_TRY {
+                ProbeForWrite((void *)(uintptr_t)a2, sizeof(uint32_t), 4U);
+                *(uint32_t *)(uintptr_t)a2 = (uint32_t)attr;
+            } APEX_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
+                cp_st = ApexGetExceptionCode();
+            } APEX_END;
+            return cp_st;
+        }
+        return STATUS_ACCESS_DENIED;
+    }
+
     if (!normalize_fat32_path64_cwd(raw1, pr->Cwd, canon1, sizeof(canon1))) {
         return (NTSTATUS)0xC000003AL;
     }
@@ -2406,7 +2457,8 @@ static __attribute__((noinline)) NTSTATUS ps64_handle_find_first(uint64_t a0, ui
 
     uint32_t cp = ps64_current_proc_idx();
     PS64_USER_PROCESS *pr = &g_UserProcs64[cp];
-    if (!canonicalize_fat32_path64(raw, pr->Cwd, canon, sizeof(canon), TRUE)) {
+    BOOLEAN is_cdrom = is_cdrom_path64(raw, canon, sizeof(canon));
+    if (!is_cdrom && !canonicalize_fat32_path64(raw, pr->Cwd, canon, sizeof(canon), TRUE)) {
         return (NTSTATUS)0xC000003AL;
     }
     if (canon[0] == '\\' && canon[1] == '\0') return STATUS_OBJECT_NAME_NOT_FOUND;
@@ -2439,7 +2491,9 @@ static __attribute__((noinline)) NTSTATUS ps64_handle_find_first(uint64_t a0, ui
     if (!ents) return STATUS_NO_MEMORY;
 
     ULONG cnt = 0U;
-    NTSTATUS st = Fat32EnumDirectory(dir_path, pat, ents, APEX64_MAX_FIND_ENTRIES, &cnt);
+    NTSTATUS st = is_cdrom
+        ? Iso9660EnumDirectory(dir_path, pat, ents, APEX64_MAX_FIND_ENTRIES, &cnt)
+        : Fat32EnumDirectory(dir_path, pat, ents, APEX64_MAX_FIND_ENTRIES, &cnt);
     if (!NT_SUCCESS(st)) {
         ExFreePoolWithTag(ents, FAT_POOL_TAG);
         return st;
@@ -4045,7 +4099,8 @@ static int64_t ki_dispatch_syscall64_impl(uint64_t ordinal, uint64_t a0, uint64_
             }
             uint32_t cur_p = ps64_current_proc_idx();
             PS64_USER_PROCESS *cur_pr = &g_UserProcs64[cur_p];
-            if (!normalize_fat32_path64_cwd(user_path, cur_pr->Cwd, norm_path, sizeof(norm_path))) {
+            BOOLEAN is_cdrom = is_cdrom_path64(user_path, norm_path, sizeof(norm_path));
+            if (!is_cdrom && !normalize_fat32_path64_cwd(user_path, cur_pr->Cwd, norm_path, sizeof(norm_path))) {
                 return (NTSTATUS)0xC000003AL; /* STATUS_OBJECT_PATH_NOT_FOUND */
             }
             if (norm_path[0] == '\\' && norm_path[1] == '\0') {
@@ -4065,7 +4120,15 @@ static int64_t ki_dispatch_syscall64_impl(uint64_t ordinal, uint64_t a0, uint64_
             stream_rh.FirstCluster = 0U; stream_rh.FileSize = 0U;
             stream_rh.CurCluster = 0U; stream_rh.CurClusterIndex = 0U; stream_rh.ClusterBytes = 0U;
             NTSTATUS ok_status = STATUS_SUCCESS;
-            if (!want_write) {
+            if (is_cdrom) {
+                if (want_write) return STATUS_ACCESS_DENIED;
+                NTSTATUS fst = Iso9660ReadWholeFile(norm_path, &buf, &sz);
+                if (!NT_SUCCESS(fst)) {
+                    if (fst == STATUS_FILE_IS_A_DIRECTORY) return STATUS_ACCESS_DENIED;
+                    if (fst == (NTSTATUS)0xC000003AL) return fst;
+                    return STATUS_OBJECT_NAME_NOT_FOUND;
+                }
+            } else if (!want_write) {
                 NTSTATUS fst = Fat32OpenReadFile(norm_path, &stream_rh);
                 if (!NT_SUCCESS(fst)) {
                     if (fst == STATUS_FILE_IS_A_DIRECTORY) return STATUS_ACCESS_DENIED;
