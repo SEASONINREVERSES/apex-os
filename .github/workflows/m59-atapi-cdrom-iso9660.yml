@@ -31,14 +31,14 @@ jobs:
 
       - name: Build amd64 kernel, diagnostic ISO, and Ring 3 M59CD.EXE
         run: |
-          make amd64-iso
+          make -j$(nproc) ARCH=amd64 all
           mkdir -p iso_m59/boot/grub
           cp build/amd64/apex_krnl64.elf iso_m59/boot/apex_krnl64.elf
           cat > iso_m59/boot/grub/grub.cfg << 'EOF'
           set timeout=0
           set default=0
           menuentry "Apex OS M59 Diagnostic" {
-              multiboot /boot/apex_krnl64.elf diag_shell=1
+              multiboot /boot/apex_krnl64.elf apex_mode=diag
               boot
           }
           EOF
