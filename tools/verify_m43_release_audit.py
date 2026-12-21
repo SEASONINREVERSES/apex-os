@@ -33,7 +33,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-PHYS_LIMIT = 0x00800000  # g_NextFreePhys in base/ntos/mm/amd64/vmm64.c (8.00 MiB)
+PHYS_LIMIT = 0x01000000  # g_NextFreePhys in base/ntos/mm/amd64/vmm64.c (16.00 MiB)
 REACTOS_PIN = "9425bc517909906e8299c99653e2558c618a48bd"
 LOGO_HASH_HEX = "0x9C3D7EE6U"
 SHA256_LINE_RE = re.compile(r"^([0-9a-fA-F]{64}) [ *](.+)$")
@@ -326,7 +326,7 @@ def run_self_test() -> int:
     # 1. Negative: kernel physical end >= 0x00800000 (catches M42 BSS overflow)
     bad_elf = (
         "  LOAD 0x0000000000079000 0xffffffff8017c000 0x000000000017c000 "
-        "0x0000000000000284 0x00000000006ae1e4 RW 0x1000\n"
+        "0x0000000000000284 0x0000000000eae1e4 RW 0x1000\n"
     )
     if check_elf_phys_limit(bad_elf):
         passed += 1

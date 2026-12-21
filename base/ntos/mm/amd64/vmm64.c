@@ -5,7 +5,7 @@
 
 extern uint64_t boot64_pml4[512];
 
-static uint64_t  g_NextFreePhys   = 0x00800000ULL;
+static uint64_t  g_NextFreePhys   = 0x01000000ULL;
 static uint64_t  g_MaxPhysRam     = 0x10000000ULL;
 static uint64_t  g_PagesAllocated = 0;
 static uint64_t  g_PagesFreed     = 0;
@@ -73,7 +73,7 @@ void Mm64Initialize(uint64_t total_ram_bytes) {
     if (g_MaxPhysRam > 0x40000000ULL) {
         g_MaxPhysRam = 0x40000000ULL;
     }
-    g_NextFreePhys   = 0x00800000ULL;
+    g_NextFreePhys   = 0x01000000ULL;
     g_PagesAllocated = 0;
     g_PagesFreed     = 0;
     g_FreePhysHead   = 0;
@@ -114,7 +114,7 @@ void Mm64FreePhysPage(uint64_t phys) {
     KLOCK_STATE64 ls;
     Ke64AcquireSpinLockIrqSave(&g_PfnLock64, DISPATCH_LEVEL, &ls);
     phys &= ~0xFFFULL;
-    if (phys < 0x00800000ULL || phys >= g_MaxPhysRam || !phys_bmp_test(phys)) {
+    if (phys < 0x01000000ULL || phys >= g_MaxPhysRam || !phys_bmp_test(phys)) {
         Ke64ReleaseSpinLockIrqRestore(&g_PfnLock64, &ls);
         return; /* Reject unallocated or double-freed frame */
     }

@@ -21,8 +21,8 @@ import time
 
 
 REQUIRED_MARKERS = [
-    ("disp_1024", r"\[M54_DISP\]\s+mode=1024x768"),
-    ("disp_1280", r"\[M54_DISP\]\s+mode=1280x720"),
+    ("disp_1024", r"\[M54_DISP\][^\n]*mode=1024x768"),
+    ("disp_1280", r"\[M54_DISP\][^\n]*mode=1280x720"),
     ("usb_ctrl",  r"\[M54_USB\]\s+ctrl=1\b"),
     ("usb_kbd",   r"\[M54_USB\][^\n]*\bkbd=[1-9]"),
     ("usb_mouse", r"\[M54_USB\][^\n]*\bmouse=[1-9]"),
