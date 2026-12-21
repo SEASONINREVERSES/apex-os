@@ -90,12 +90,12 @@ def run_live(iso: str, disk: str, m59_exe: str, timeout: int) -> int:
     )
     buf = []
     try:
-        if not send_and_wait(proc, "", "apex64>", float(timeout), buf):
-            print("[M59 QUAL] FAIL: timed out waiting for apex64>", file=sys.stderr)
+        if not send_and_wait(proc, "", "apex64-krnl>", float(timeout), buf):
+            print("[M59 QUAL] FAIL: timed out waiting for apex64-krnl>", file=sys.stderr)
             return 1
 
         send_and_wait(proc, "cd-info", "iso_mounted=1", 15.0, buf)
-        send_and_wait(proc, "cd-ls", "apex64>", 15.0, buf)
+        send_and_wait(proc, "cd-ls", "apex64-krnl>", 15.0, buf)
         send_and_wait(proc, "cd-cat \\BOOT\\GRUB\\GRUB.CFG", "multiboot", 15.0, buf)
         send_and_wait(proc, "run-pe \\QUAL\\M59CD.EXE", "[M59_CDROM_R3] PASS", 45.0, buf)
         time.sleep(1.0)
