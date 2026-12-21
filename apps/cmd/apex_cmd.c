@@ -214,7 +214,7 @@ static int file_exists(const char *path) {
 }
 
 static int write_file_all(const char *path, const char *data, uint32_t len, int append) {
-    char merged[4096];
+    static char merged[4096];
     uint32_t total = 0U;
     if (append) {
         HANDLE hr = CreateFileA(path, GENERIC_READ, 0U, (void *)0, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, (HANDLE)0);

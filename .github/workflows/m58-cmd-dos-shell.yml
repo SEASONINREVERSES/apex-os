@@ -54,7 +54,7 @@ jobs:
             -e DllMain -Wl,--image-base,0x1A5000000,--out-implib,build/amd64/libiphlpapi_apex.a \
             base/subsys/iphlpapi_pe64.c -o build/amd64/IPHLPAPI.DLL
 
-          x86_64-w64-mingw32-gcc -O2 -nostdlib -fno-builtin \
+          x86_64-w64-mingw32-gcc -O2 -nostdlib -fno-builtin -mno-stack-arg-probe \
             -Wl,-e,mainCRTStartup -Wl,--subsystem,console \
             apps/cmd/apex_cmd.c \
             build/amd64/libiphlpapi_apex.a -lkernel32 \
