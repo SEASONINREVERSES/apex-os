@@ -20,7 +20,7 @@ jobs:
             gcc binutils nasm make python3 \
             gcc-mingw-w64-x86-64 binutils-mingw-w64-x86-64 \
             grub-pc-bin grub-common xorriso mtools dosfstools \
-            qemu-system-x86
+            qemu-system-x86 python3-pil fonts-dejavu-core
 
       - name: Run M59 harness self-test & host ISO9660 unit tests
         run: |
@@ -35,6 +35,8 @@ jobs:
           mkdir -p iso_m59/boot/grub
           cp build/amd64/apex_krnl64.elf iso_m59/boot/apex_krnl64.elf
           cat > iso_m59/boot/grub/grub.cfg << 'EOF'
+          serial --unit=0 --speed=115200
+          terminal_output serial
           set timeout=0
           set default=0
           menuentry "Apex OS M59 Diagnostic" {
