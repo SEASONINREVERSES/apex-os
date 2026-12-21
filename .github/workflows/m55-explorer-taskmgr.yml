@@ -1,0 +1,99 @@
+name: M55 File Explorer, Task Manager & SHELL32 CI
+
+on:
+  push:
+    branches: ["main", "m55-*"]
+  pull_request:
+    branches: ["main"]
+
+jobs:
+  m55-explorer-taskmgr:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install build, MinGW-w64, GRUB ISO, QEMU, and FAT32 dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            gcc gcc-mingw-w64-x86-64 binutils make python3 \
+            grub-common grub-pc-bin xorriso mtools dosfstools \
+            qemu-system-x86 python3-pil fonts-dejavu-core
+
+      - name: Self-test run_m55_qual.py and run M55 host unit tests
+        run: |
+          python3 -B tools/m55_apps/run_m55_qual.py --self-test
+          mkdir -p build/host
+          gcc -O2 -Wall -Wextra -Werror -Ipublic/include -DAPEX_HOST_BUILD \
+            tools/m55_apps/host_m55_test.c base/ntos/ke/amd64/sysmon64.c \
+            -o build/host/host_m55_test
+          ./build/host/host_m55_test
+
+      - name: Build amd64 kernel, diagnostic ISO, SHELL32.DLL, APEXEXP.EXE, and APEXTMGR.EXE
+        run: |
+          make -j$(nproc) ARCH=amd64 all
+          python3 -B tools/verify_dll_contracts.py --dir build/amd64
+          mkdir -p iso_m55/boot/grub
+          cp build/amd64/apex_krnl64.elf iso_m55/boot/apex_krnl64.elf
+          cat > iso_m55/boot/grub/grub.cfg << 'GRUBEOF'
+          serial --unit=0 --speed=115200
+          terminal_output serial
+          set timeout=0
+          set default=0
+          menuentry "Apex OS amd64" {
+              multiboot /boot/apex_krnl64.elf apex_mode=diag
+              boot
+          }
+          GRUBEOF
+          grub-mkrescue -o build/amd64/apex_os64.iso iso_m55
+
+          x86_64-w64-mingw32-gcc -O2 -shared -nostdlib -fno-builtin \
+            -Wl,-e,DllMain -Wl,--out-implib,build/amd64/libshell32_apex.a \
+            base/subsys/shell32_pe64.c -lkernel32 \
+            -o build/amd64/SHELL32.DLL
+
+          x86_64-w64-mingw32-gcc -O2 -nostdlib -fno-builtin \
+            -Wl,-e,mainCRTStartup -Wl,--subsystem,console \
+            apps/explorer/apex_explorer.c \
+            -Lbuild/amd64 -lshell32_apex -luser32 -lkernel32 \
+            -o build/amd64/APEXEXP.EXE
+
+          x86_64-w64-mingw32-gcc -O2 -nostdlib -fno-builtin \
+            -Wl,-e,mainCRTStartup -Wl,--subsystem,console \
+            apps/taskmgr/apex_taskmgr.c \
+            -luser32 -lkernel32 \
+            -o build/amd64/APEXTMGR.EXE
+
+          python3 -B tools/apex_deps.py build/amd64/SHELL32.DLL --dll-dir build/amd64
+          python3 -B tools/apex_deps.py build/amd64/APEXEXP.EXE --dll-dir build/amd64
+          python3 -B tools/apex_deps.py build/amd64/APEXTMGR.EXE --dll-dir build/amd64
+
+      - name: Stage SHELL32.DLL + apps on FAT32 disk and run live QEMU qualification
+        run: |
+          cp build/amd64/apex_disk64.img build/amd64/m55_live_disk.img
+          mmd -i build/amd64/m55_live_disk.img@@1048576 ::/QUAL || true
+          mcopy -i build/amd64/m55_live_disk.img@@1048576 -o build/amd64/SHELL32.DLL ::/APEX/SHELL32.DLL
+          mcopy -i build/amd64/m55_live_disk.img@@1048576 -o build/amd64/APEXEXP.EXE ::/APEX/APEXEXP.EXE
+          mcopy -i build/amd64/m55_live_disk.img@@1048576 -o build/amd64/APEXTMGR.EXE ::/APEX/APEXTMGR.EXE
+          mcopy -i build/amd64/m55_live_disk.img@@1048576 -o build/amd64/APEXEXP.EXE ::/QUAL/APEXEXP.EXE
+          mcopy -i build/amd64/m55_live_disk.img@@1048576 -o build/amd64/APEXTMGR.EXE ::/QUAL/APEXTMGR.EXE
+
+          python3 -B tools/m55_apps/run_m55_qual.py \
+            --iso build/amd64/apex_os64.iso \
+            --disk build/amd64/m55_live_disk.img \
+            --timeout 60 \
+            --json-out build/amd64/m55_qual_report.json
+          cat build/amd64/m55_qual_report.json
+
+          dd if=build/amd64/m55_live_disk.img of=build/amd64/m55_part1.img bs=512 skip=2048 status=none
+          fsck.fat -n build/amd64/m55_part1.img
+
+      - name: Upload M55 qualification report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: m55-explorer-taskmgr-report
+          path: build/amd64/m55_qual_report.json
+          if-no-files-found: ignore

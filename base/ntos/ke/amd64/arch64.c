@@ -4,6 +4,7 @@
 #include "apex_io.h"
 #include "apex_net_live.h"
 #include "apex_clipboard.h"
+#include "apex_sysmon.h"
 #include "apex_cm.h"
 #include "apex_win32k.h"
 #include "apex_font.h"
@@ -3631,6 +3632,46 @@ static int64_t ki_dispatch_syscall64_impl(uint64_t ordinal, uint64_t a0, uint64_
             }
             case SYSCALL64_DISP_SET_MODE: {
                 return VideoSetMode((ULONG)a0, (ULONG)a1);
+            }
+            case SYSCALL64_SYSMON_SNAPSHOT: {
+                APEX_SYSMON_SNAPSHOT snap;
+                if (a0 == 0ULL) return STATUS_INVALID_PARAMETER;
+                NTSTATUS st = SysmonGetSnapshot(&snap);
+                if (!NT_SUCCESS(st)) return st;
+                return gui64_copy_to_user(a0, &snap, sizeof(snap)) ? STATUS_SUCCESS : STATUS_ACCESS_VIOLATION;
+            }
+            case SYSCALL64_SYSMON_ENUM_PROCS: {
+                APEX_PROC_ENTRY ents[APEX_SYSMON_MAX_PROCS];
+                uint32_t max_e = (uint32_t)a1;
+                if (max_e > APEX_SYSMON_MAX_PROCS) max_e = APEX_SYSMON_MAX_PROCS;
+                uint32_t cnt = 0U;
+                NTSTATUS st = SysmonEnumProcesses(ents, max_e, &cnt);
+                if (!NT_SUCCESS(st)) return st;
+                if (a0 != 0ULL && cnt > 0U) {
+                    if (!gui64_copy_to_user(a0, ents, (size_t)cnt * sizeof(APEX_PROC_ENTRY))) {
+                        return STATUS_ACCESS_VIOLATION;
+                    }
+                }
+                if (a2 != 0ULL) {
+                    if (!gui64_copy_to_user(a2, &cnt, sizeof(cnt))) {
+                        return STATUS_ACCESS_VIOLATION;
+                    }
+                }
+                return STATUS_SUCCESS;
+            }
+            case SYSCALL64_SYSMON_TERMINATE: {
+                return SysmonTerminateProcess((uint32_t)a0);
+            }
+            case SYSCALL64_SHELL_EXEC: {
+                char kpath[128];
+                ULONG attr = 0U;
+                (void)a1;
+                if (!copy_user_cstr64(a0, kpath, sizeof(kpath))) return STATUS_ACCESS_VIOLATION;
+                if (kpath[0] == '\0') return STATUS_INVALID_PARAMETER;
+                if (!NT_SUCCESS(Fat32GetAttributes(kpath, &attr, NULL))) {
+                    return STATUS_OBJECT_NAME_NOT_FOUND;
+                }
+                return SysmonRecordShellExec(kpath);
             }
             default:
                 return STATUS_INVALID_SYSTEM_SERVICE;
