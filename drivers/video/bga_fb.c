@@ -30,6 +30,7 @@
 #define PCI_CONFIG_DATA          0x0CFCU
 
 static VIDEO_MODE_INFO g_VideoMode;
+static ULONG g_BgaMappedPages = 0U;
 static PCSTR           g_FallbackReason = "none";
 
 static inline void outw(uint16_t port, uint16_t val) {
@@ -133,6 +134,7 @@ NTSTATUS VideoMiniportInitialize(ULONG width, ULONG height) {
             if (!NT_SUCCESS(st)) return st;
         }
 
+        g_BgaMappedPages           = pages;
         g_VideoMode.PhysBase       = lfb_phys;
         g_VideoMode.Framebuffer    = (uint32_t *)(uintptr_t)VIDEO_FB_VA_BASE;
         g_VideoMode.HardwareBacked = TRUE;
@@ -176,4 +178,66 @@ void VideoPresentFull(void) {
         VirtioGpuPresentRect(0, 0, (LONG)g_VideoMode.Width, (LONG)g_VideoMode.Height);
     }
 #endif
+}
+
+static BOOLEAN video_mode_supported(ULONG width, ULONG height) {
+    return (width == 800U  && height == 600U) ||
+           (width == 1024U && height == 768U) ||
+           (width == 1280U && height == 720U);
+}
+
+NTSTATUS VideoSetMode(ULONG width, ULONG height) {
+    if (!video_mode_supported(width, height)) {
+        return STATUS_INVALID_PARAMETER;
+    }
+    if (!g_VideoMode.HardwareBacked) {
+        g_VideoMode.Width      = width;
+        g_VideoMode.Height     = height;
+        g_VideoMode.PitchBytes = width * 4U;
+        Ps2SetScreenBounds(width, height);
+        return STATUS_SUCCESS;
+    }
+    if (g_VideoMode.Width == width && g_VideoMode.Height == height) {
+        return STATUS_SUCCESS;
+    }
+#ifdef __x86_64__
+    if (g_VideoMode.Backend == VideoBackendVirtioGpu2d) {
+        NTSTATUS vst = VirtioGpuSetMode(width, height, &g_VideoMode);
+        if (NT_SUCCESS(vst)) {
+            Ps2SetScreenBounds(width, height);
+        }
+        return vst;
+    }
+#endif
+    if (g_VideoMode.Backend == VideoBackendBga && g_VideoMode.PhysBase != 0U) {
+        bga_write(VBE_DISPI_INDEX_ENABLE, VBE_DISPI_DISABLED);
+        bga_write(VBE_DISPI_INDEX_XRES,   (uint16_t)width);
+        bga_write(VBE_DISPI_INDEX_YRES,   (uint16_t)height);
+        bga_write(VBE_DISPI_INDEX_BPP,    32);
+        bga_write(VBE_DISPI_INDEX_VIRT_W, (uint16_t)width);
+        bga_write(VBE_DISPI_INDEX_VIRT_H, (uint16_t)height);
+        bga_write(VBE_DISPI_INDEX_ENABLE, VBE_DISPI_ENABLED | VBE_DISPI_LFB_ENABLED);
+
+        ULONG fb_bytes = width * height * 4U;
+        ULONG pages    = (fb_bytes + PAGE_SIZE - 1U) >> PAGE_SHIFT;
+        for (ULONG i = g_BgaMappedPages; i < pages; ++i) {
+#ifdef __x86_64__
+            NTSTATUS st = Mm64MapPage(VIDEO_FB_VA_BASE + ((uint64_t)i << PAGE_SHIFT),
+                                      (uint64_t)g_VideoMode.PhysBase + ((uint64_t)i << PAGE_SHIFT),
+                                      0x03ULL);
+#else
+            NTSTATUS st = MmMapPage(VIDEO_FB_VA_BASE + (i << PAGE_SHIFT),
+                                    g_VideoMode.PhysBase + (i << PAGE_SHIFT),
+                                    PTE_PRESENT | PTE_WRITABLE);
+#endif
+            if (!NT_SUCCESS(st)) return st;
+        }
+        if (pages > g_BgaMappedPages) g_BgaMappedPages = pages;
+        g_VideoMode.Width      = width;
+        g_VideoMode.Height     = height;
+        g_VideoMode.PitchBytes = width * 4U;
+        Ps2SetScreenBounds(width, height);
+        return STATUS_SUCCESS;
+    }
+    return STATUS_UNSUCCESSFUL;
 }

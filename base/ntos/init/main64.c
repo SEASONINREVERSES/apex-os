@@ -5,6 +5,7 @@
 #include "apex_drv.h"
 #include "apex_gdi_user.h"
 #include "apex_ext2.h"
+#include "apex_usb.h"
 #include "apex_rt_cfg.h"
 #include "apex_net_m36.h"
 #include "apex_audio_m37.h"
@@ -26,6 +27,7 @@
 #include "apex_compat_net_reg.h"
 #include "apex_net.h"
 #include "apex_net_live.h"
+#include "apex_clipboard.h"
 #include "apex_termsrv.h"
 #include "apex_win32k.h"
 #include "apex_theme.h"
@@ -49,6 +51,8 @@ typedef enum _APEX_BOOT_MODE64 {
 } APEX_BOOT_MODE64;
 
 static APEX_BOOT_MODE64 g_BootMode64 = APEX_BOOT_TEST;
+static ULONG            g_BootResW64 = 800U;
+static ULONG            g_BootResH64 = 600U;
 static char             g_BootCmdline64[256];
 static ULONG            g_ReleaseMissingCount64 = 0U;
 
@@ -119,6 +123,13 @@ static void parse_multiboot_cmdline64(uint64_t multiboot_magic, uint64_t mbi_phy
         VideoSetVirtioGpuMode(VIDEO_VIRTIO_FAIL);
     } else if (cmdline_has_token(g_BootCmdline64, "apex_virtio_gpu=off")) {
         VideoSetVirtioGpuMode(VIDEO_VIRTIO_OFF);
+    }
+    if (cmdline_has_token(g_BootCmdline64, "apex_res=1024x768")) {
+        g_BootResW64 = 1024U;
+        g_BootResH64 = 768U;
+    } else if (cmdline_has_token(g_BootCmdline64, "apex_res=1280x720")) {
+        g_BootResW64 = 1280U;
+        g_BootResH64 = 720U;
     }
     if (cmdline_has_token(g_BootCmdline64, "apex_mode=release")) {
         g_BootMode64 = APEX_BOOT_RELEASE;
@@ -1871,6 +1882,20 @@ static void run_prompt64(void) {
                 Hal64Puts(")\n");
                 g_BootAllTestsPass64 = FALSE;
             }
+        } else if (str_eq(line, "display-mode 1024 768") || str_eq(line, "display-mode 1280 720") || str_eq(line, "display-mode 800 600")) {
+            ULONG tw = (line[13] == '1' && line[14] == '0') ? 1024U :
+                       (line[13] == '1' && line[14] == '2') ? 1280U : 800U;
+            ULONG th = (tw == 1024U) ? 768U : (tw == 1280U) ? 720U : 600U;
+            NTSTATUS vst = VideoSetMode(tw, th);
+            PVIDEO_MODE_INFO vm = VideoGetModeInfo();
+            if (NT_SUCCESS(vst) && vm) {
+                Hal64Puts("[M54_DISP] status=OK mode=");
+                Hal64PrintDec(vm->Width); Hal64PutChar('x'); Hal64PrintDec(vm->Height);
+                Hal64Puts("x32 backend=");
+                Hal64Puts((vm->Backend == VideoBackendVirtioGpu2d) ? "virtio-gpu-2d\n" : "bga-lfb\n");
+            } else {
+                Hal64Puts("[M54_DISP] status=FAILED\n");
+            }
         } else if (str_eq(line, "net-dhcp")) {
             NTSTATUS dst = NetLiveDhcpAcquire(4000U);
             APEX_NET_LIVE_INFO ninfo;
@@ -1895,6 +1920,99 @@ static void run_prompt64(void) {
                 Hal64Puts("[M53_DHCP] status=ERR st=");
                 Hal64PrintHex((uint64_t)(uint32_t)dst);
                 Hal64Puts("\n");
+            }
+        } else if (str_eq(line, "usb-info")) {
+            const APEX_USB_INFO *uinfo = UsbGetInfo();
+            Hal64Puts("[M54_USB] ctrl="); Hal64PrintDec(uinfo->ControllerFound);
+            Hal64Puts(" ports="); Hal64PrintDec(uinfo->MaxPorts);
+            Hal64Puts(" devs="); Hal64PrintDec(uinfo->DeviceCount);
+            Hal64Puts(" kbd="); Hal64PrintDec(uinfo->HidKbdCount);
+            Hal64Puts(" mouse="); Hal64PrintDec(uinfo->HidMouseCount);
+            Hal64Puts(" msc="); Hal64PrintDec(uinfo->MassStorageCount);
+            Hal64Puts("\n");
+            for (ULONG d = 0U; d < uinfo->DeviceCount && d < APEX_USB_MAX_DEVICES; ++d) {
+                const APEX_USB_DEV_SUMMARY *dv = &uinfo->Devices[d];
+                if (!dv->Present) continue;
+                Hal64Puts("[M54_USB_DEV] slot="); Hal64PrintDec(dv->SlotId);
+                Hal64Puts(" port="); Hal64PrintDec(dv->PortId);
+                Hal64Puts(" kind="); Hal64PrintDec((ULONG)dv->Kind);
+                Hal64Puts(" blocks="); Hal64PrintDec((ULONG)dv->BlockCount);
+                if (dv->VendorStr[0]) {
+                    Hal64Puts(" vendor="); Hal64Puts(dv->VendorStr);
+                }
+                Hal64Puts("\n");
+            }
+        } else if (str_eq(line, "usb-test-fat32")) {
+            const APEX_USB_INFO *uinfo = UsbGetInfo();
+            BOOLEAN ok = FALSE;
+            for (ULONG d = 0U; d < uinfo->MassStorageCount; ++d) {
+                APEX_BLOCK_DEV *bdev = UsbMscGetBlockDev(d);
+                if (!bdev) continue;
+                if (NT_SUCCESS(Fat32MountBlockDev(bdev))) {
+                    const uint8_t payload[] = "APEX_M54_USB_FAT32_LFN_OK";
+                    SIZE_T plen = sizeof(payload) - 1U;
+                    NTSTATUS wst = Fat32WriteWholeFile("\\Apex_USB_LongFile_M54.txt", payload, plen, 2U);
+                    if (NT_SUCCESS(wst)) {
+                        uint8_t *rbuf = NULL;
+                        SIZE_T rsz = 0U;
+                        if (NT_SUCCESS(Fat32ReadWholeFile("\\Apex_USB_LongFile_M54.txt", &rbuf, &rsz))) {
+                            BOOLEAN eq = (rsz == plen);
+                            for (SIZE_T i = 0U; eq && i < plen; ++i) {
+                                if (rbuf[i] != payload[i]) eq = FALSE;
+                            }
+                            ExFreePoolWithTag(rbuf, 0x33544146U);
+                            if (eq) {
+                                ok = TRUE;
+                                Hal64Puts("[M54_USB_FAT32] drive="); Hal64PrintDec(d);
+                                Hal64Puts(" rw_lfn=PASS\n");
+                            }
+                        }
+                    }
+                    Fat32RestorePrimaryVolume();
+                    if (ok) break;
+                }
+            }
+            if (!ok) {
+                Hal64Puts("[M54_USB_FAT32] rw_lfn=FAIL\n");
+            }
+        } else if (str_eq(line, "usb-test-ext2")) {
+            const APEX_USB_INFO *uinfo = UsbGetInfo();
+            BOOLEAN ok = FALSE;
+            for (ULONG d = 0U; d < uinfo->MassStorageCount; ++d) {
+                APEX_BLOCK_DEV *bdev = UsbMscGetBlockDev(d);
+                if (!bdev) continue;
+                EXT2_VOLUME vol;
+                if (NT_SUCCESS(Ext2Mount(&vol, bdev, FALSE))) {
+                    const uint8_t payload[] = "APEX_M54_USB_EXT2_RW_OK";
+                    uint32_t plen = (uint32_t)(sizeof(payload) - 1U);
+                    uint32_t ino = 0U;
+                    NTSTATUS cst = Ext2CreateFile(&vol, "/apex_usb_m54.txt", 0644U, &ino);
+                    if (!NT_SUCCESS(cst)) {
+                        cst = Ext2Lookup(&vol, "/apex_usb_m54.txt", &ino);
+                    }
+                    if (NT_SUCCESS(cst) && ino != 0U) {
+                        uint32_t wr = 0U, rd = 0U;
+                        uint8_t rbuf[64];
+                        if (NT_SUCCESS(Ext2Write(&vol, ino, 0ULL, payload, plen, &wr)) && wr == plen &&
+                            NT_SUCCESS(Ext2Sync(&vol)) &&
+                            NT_SUCCESS(Ext2Read(&vol, ino, 0ULL, rbuf, plen, &rd)) && rd == plen) {
+                            BOOLEAN eq = TRUE;
+                            for (uint32_t i = 0U; i < plen; ++i) {
+                                if (rbuf[i] != payload[i]) eq = FALSE;
+                            }
+                            if (eq) {
+                                ok = TRUE;
+                                Hal64Puts("[M54_USB_EXT2] drive="); Hal64PrintDec(d);
+                                Hal64Puts(" rw=PASS\n");
+                            }
+                        }
+                    }
+                    (void)Ext2Unmount(&vol);
+                    if (ok) break;
+                }
+            }
+            if (!ok) {
+                Hal64Puts("[M54_USB_EXT2] rw=FAIL\n");
             }
         } else if (str_eq(line, "net-info")) {
             APEX_NET_LIVE_INFO ninfo;
@@ -2212,6 +2330,7 @@ void KiSystemStartup64(uint64_t multiboot_magic, uint64_t mbi_phys, uint64_t ker
     TermsrvInitialize();
     NdisInitialize();
     TcpIpInitialize();
+    (void)UsbXhciInitialize();
 
     Ke64YieldToNextThread();
 
@@ -2235,25 +2354,33 @@ void KiSystemStartup64(uint64_t multiboot_magic, uint64_t mbi_phys, uint64_t ker
         Hal64InitPicAndPit(200U);
     }
 
-    /* BGA 800x600x32 Video Miniport, PS/2 Input, win32k.sys & SCM on amd64 */
-    if (NT_SUCCESS(VideoMiniportInitialize(800U, 600U))) {
+    /* Video Miniport (800x600 / 1024x768 / 1280x720 x 32-bpp), PS/2 Input, win32k.sys & Clipboard */
+    if (NT_SUCCESS(VideoMiniportInitialize(g_BootResW64, g_BootResH64))) {
         PVIDEO_MODE_INFO vm = VideoGetModeInfo();
+        ULONG mw = vm ? vm->Width : g_BootResW64;
+        ULONG mh = vm ? vm->Height : g_BootResH64;
         if (vm && vm->Backend == VideoBackendVirtioGpu2d) {
             uint8_t vb = 0, vd = 0, vf = 0;
             VirtioGpuGetPciLocation(&vb, &vd, &vf);
-            Hal64Puts("[VIDEO64] backend=virtio-gpu-2d mode=800x600x32 pci=");
+            Hal64Puts("[VIDEO64] backend=virtio-gpu-2d mode=");
+            Hal64PrintDec(mw); Hal64PutChar('x'); Hal64PrintDec(mh); Hal64Puts("x32 pci=");
             Hal64PrintDec(vb); Hal64PutChar(':'); Hal64PrintDec(vd); Hal64PutChar('.'); Hal64PrintDec(vf);
             Hal64Puts(" resource_id=1 scanout=0\n");
         } else {
-            Hal64Puts("[VIDEO64] backend=bga-lfb mode=800x600x32 lfb=0xFFFF900000000000 fallback_reason=");
+            Hal64Puts("[VIDEO64] backend=bga-lfb mode=");
+            Hal64PrintDec(mw); Hal64PutChar('x'); Hal64PrintDec(mh);
+            Hal64Puts("x32 lfb=0xFFFF900000000000 fallback_reason=");
             Hal64Puts(VideoGetFallbackReason());
             Hal64Puts("\n");
-            Hal64Puts("[VIDEO64] BGA 800x600x32 linear framebuffer mapped at 0xFFFF900000000000.\n");
+            Hal64Puts("[VIDEO64] BGA ");
+            Hal64PrintDec(mw); Hal64PutChar('x'); Hal64PrintDec(mh);
+            Hal64Puts("x32 linear framebuffer mapped at 0xFFFF900000000000.\n");
         }
     } else if (g_BootMode64 == APEX_BOOT_RELEASE) {
         Hal64Puts("[RELEASE64] VIDEO_FALLBACK=headless (boot with -vga std for desktop)\n");
     }
-    Ps2InitializeInput(800U, 600U);
+    Ps2InitializeInput(g_BootResW64, g_BootResH64);
+    ClipInit();
     Win32kInitialize();
     Win32SubsysInitialize();
     CompatNetRegInitialize();

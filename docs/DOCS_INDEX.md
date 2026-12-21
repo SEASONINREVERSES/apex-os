@@ -83,3 +83,4 @@ Navigation guide for repository documentation in `docs/`, `third_party/`, and th
 - [`docs/M52_DEBUG_LFN_DESIGN.md`](M52_DEBUG_LFN_DESIGN.md) — M52 Win NT Debugging Suite (`apex-deps`, `[DBG_LOAD]`, `[STUB_HIT]`, `.pdata` crash stack-trace dumper) & Writable VFAT LFN design spec
 - `docs/M53_LIVE_INTERNET_DESIGN.md` — Milestone 53 live internet connectivity, kernel socket syscalls, and Ring 3 `WS2_32.DLL` / `IPHLPAPI.DLL` design
 - [`docs/ROADMAP.md`](ROADMAP.md) — Active `v0.5.1` (`M51`–`M57`: Integrated Runtime, Debugging Suite, Internet Connectivity, USB xHCI/HID/MSC, Explorer & Task Manager, NT Binary Wave, Browser) and `v0.5.2` (Dual Legacy BIOS + UEFI Boot) roadmap
+- [`M54_USB_DISPLAY_CLIPBOARD_DESIGN.md`](M54_USB_DISPLAY_CLIPBOARD_DESIGN.md) — Milestone 54 USB xHCI/HID/Mass Storage (FAT32 LFN & ext2), 1024x768/1280x720 Display Modes, and Win32 Clipboard design.

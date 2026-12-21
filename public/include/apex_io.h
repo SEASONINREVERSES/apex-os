@@ -267,6 +267,9 @@ NTSTATUS AtaMasterFlush(void);
 NTSTATUS AtaSlaveFlush(void);
 
 NTSTATUS Fat32DriverEntry(void);
+struct _APEX_BLOCK_DEV;
+NTSTATUS Fat32MountBlockDev(struct _APEX_BLOCK_DEV *bdev);
+void     Fat32RestorePrimaryVolume(void);
 BOOLEAN  Fat32IsMounted(void);
 NTSTATUS Fat32ListDirectory(PCSTR path);
 NTSTATUS Fat32ReadWholeFile(PCSTR path, uint8_t **out_buffer, SIZE_T *out_size);

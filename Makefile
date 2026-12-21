@@ -449,8 +449,10 @@ C_SRCS := \
     base/setup/m42_selftest.c \
     drivers/video/bga_fb.c \
     drivers/video/virtio_gpu.c \
+    drivers/usb/xhci.c \
     drivers/input/ps2_input.c \
     windows/core/win32k.c \
+	windows/core/clipboard.c \
     windows/core/gdi_surf.c \
     windows/core/user_wm.c \
     windows/core/m33_selftest.c \

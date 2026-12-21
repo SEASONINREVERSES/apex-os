@@ -71,6 +71,8 @@ typedef struct _VIDEO_MODE_INFO {
 
 /* Video Miniport (Virtio-GPU 2D with BGA / VBE fallback) */
 NTSTATUS         VideoMiniportInitialize(ULONG width, ULONG height);
+NTSTATUS         VideoSetMode(ULONG width, ULONG height);
+NTSTATUS         VirtioGpuSetMode(ULONG width, ULONG height, PVIDEO_MODE_INFO out_mode);
 PVIDEO_MODE_INFO VideoGetModeInfo(void);
 void             VideoPresentRect(LONG x, LONG y, LONG w, LONG h);
 void             VideoPresentFull(void);
@@ -114,6 +116,9 @@ BOOLEAN      Ps2PopMouseEvent(LONG *out_x, LONG *out_y, UCHAR *out_buttons, UCHA
 ULONG        Ps2PeekNextInputKind(void);
 void         Ps2FlushMouseQueue(void);
 void         Ps2ResetMousePosition(LONG x, LONG y);
+void         Ps2SetScreenBounds(ULONG screen_w, ULONG screen_h);
+void         Ps2InjectKeyEvent(ULONG vk, ULONG scancode, char ascii, UCHAR mods);
+void         Ps2InjectMouseDelta(LONG dx, LONG dy, UCHAR buttons);
 
 /* Kernel Graphics Engine & Interactive Window Manager (Phase 9) */
 #define HIT_NONE        0
