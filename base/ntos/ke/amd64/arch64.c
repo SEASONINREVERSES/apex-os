@@ -5,6 +5,7 @@
 #include "apex_net_live.h"
 #include "apex_clipboard.h"
 #include "apex_sysmon.h"
+#include "apex_csprng.h"
 #include "apex_cm.h"
 #include "apex_win32k.h"
 #include "apex_font.h"
@@ -3672,6 +3673,32 @@ static int64_t ki_dispatch_syscall64_impl(uint64_t ordinal, uint64_t a0, uint64_
                     return STATUS_OBJECT_NAME_NOT_FOUND;
                 }
                 return SysmonRecordShellExec(kpath);
+            }
+            case SYSCALL64_CSPRNG_GEN: {
+                uint8_t kbuf[256];
+                size_t req = (size_t)a1;
+                if (a0 == 0ULL || req == 0U || req > APEX_CSPRNG_MAX_REQUEST) {
+                    return STATUS_INVALID_PARAMETER;
+                }
+                size_t off = 0U;
+                while (off < req) {
+                    size_t chunk = req - off;
+                    if (chunk > sizeof(kbuf)) chunk = sizeof(kbuf);
+                    NTSTATUS st = CsprngGenerateBytes(kbuf, chunk);
+                    if (!NT_SUCCESS(st)) return st;
+                    if (!gui64_copy_to_user(a0 + (uint64_t)off, kbuf, chunk)) {
+                        return STATUS_ACCESS_VIOLATION;
+                    }
+                    off += chunk;
+                }
+                return STATUS_SUCCESS;
+            }
+            case SYSCALL64_CSPRNG_INFO: {
+                APEX_CSPRNG_INFO info;
+                if (a0 == 0ULL) return STATUS_INVALID_PARAMETER;
+                NTSTATUS st = CsprngGetInfo(&info);
+                if (!NT_SUCCESS(st)) return st;
+                return gui64_copy_to_user(a0, &info, sizeof(info)) ? STATUS_SUCCESS : STATUS_ACCESS_VIOLATION;
             }
             default:
                 return STATUS_INVALID_SYSTEM_SERVICE;
