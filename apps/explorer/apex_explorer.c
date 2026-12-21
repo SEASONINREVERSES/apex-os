@@ -152,10 +152,10 @@ static void a2w_lit(WCHAR *dst, const char *src) {
 void mainCRTStartup(void) {
     g_Out = GetStdHandle(STD_OUTPUT_HANDLE);
 
-    const char *dir_path   = "\\APEX\\M55_Explorer_Dir";
-    const char *file_orig  = "\\APEX\\M55_Explorer_Dir\\Long_File_Name_Report.txt";
-    const char *file_copy  = "\\APEX\\M55_Explorer_Dir\\Copied_Long_Report.txt";
-    const char *file_moved = "\\APEX\\M55_Explorer_Dir\\Renamed_Long_Report.txt";
+    const char *dir_path   = "\\APEX\\M55DIR";
+    const char *file_orig  = "\\APEX\\M55DIR\\Long_File_Name_Report.txt";
+    const char *file_copy  = "\\APEX\\M55DIR\\COPY83.TXT";
+    const char *file_moved = "\\APEX\\M55DIR\\MOVE83.TXT";
     const char *payload    = "Apex OS M55 File Explorer LFN Verification Payload\n";
 
     int lfn_ok = 0, copy_ok = 0, move_ok = 0, clip_ok = 0, shfolder_ok = 0, shellexec_ok = 0;
@@ -186,7 +186,7 @@ void mainCRTStartup(void) {
 
     /* 2. Enumerate LFN directory */
     WIN32_FIND_DATAA fd;
-    HANDLE hfind = FindFirstFileA("\\APEX\\M55_Explorer_Dir\\*", &fd);
+    HANDLE hfind = FindFirstFileA("\\APEX\\M55DIR\\*", &fd);
     if (hfind != INVALID_HANDLE_VALUE && hfind != (HANDLE)0) {
         do {
             enum_count++;
@@ -248,7 +248,7 @@ void mainCRTStartup(void) {
 
     /* 6. SHELL32 SHGetFolderPathW + CommandLineToArgvW + ShellExecuteExW */
     WCHAR folder_w[260];
-    if (SHGetFolderPathW((HWND)0, CSIDL_PERSONAL, (HANDLE)0, 0U, folder_w) == 0 && folder_w[0] == (WCHAR)'\\') {
+    if (SHGetFolderPathW((HWND)0, CSIDL_PERSONAL, (HANDLE)0, 0U, folder_w) == 0 && folder_w[0] == (WCHAR)'C' && folder_w[1] == (WCHAR)':') {
         shfolder_ok = 1;
     }
 
