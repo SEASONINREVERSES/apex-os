@@ -30,6 +30,8 @@
 #include "apex_clipboard.h"
 #include "apex_sysmon.h"
 #include "apex_csprng.h"
+#include "apex_atapi.h"
+#include "apex_iso9660.h"
 #include "apex_termsrv.h"
 #include "apex_win32k.h"
 #include "apex_theme.h"
@@ -64,6 +66,14 @@ static int str_eq(const char *a, const char *b) {
         a++; b++;
     }
     return (*a == '\0' && *b == '\0');
+}
+
+static int str_starts_with(const char *s, const char *p) {
+    while (*p) {
+        if (*s != *p) return 0;
+        s++; p++;
+    }
+    return 1;
 }
 
 static BOOLEAN cmdline_has_token(const char *cmd, const char *tok) {
@@ -2198,6 +2208,56 @@ static void run_prompt64(void) {
             AcpiRebootSystem();
         } else if (str_eq(line, "sessions")) {
             TermsrvDumpSessions();
+        } else if (str_eq(line, "cd-info")) {
+            const APEX_ATAPI_INFO *ai = AtapiGetInfo();
+            const ISO9660_VOLUME_INFO *vi = Iso9660GetVolumeInfo();
+            Hal64Puts("[CDROM] present="); Hal64PrintDec(ai->Present ? 1U : 0U);
+            Hal64Puts(" model="); Hal64Puts(ai->Model[0] ? ai->Model : "none");
+            Hal64Puts(" iso_mounted="); Hal64PrintDec(vi->Mounted ? 1U : 0U);
+            Hal64Puts(" vol="); Hal64Puts(vi->VolumeId[0] ? vi->VolumeId : "none");
+            Hal64Puts(" blocks="); Hal64PrintDec(vi->VolumeBlocks);
+            Hal64Puts(" blksize="); Hal64PrintDec(vi->LogicalBlockSize);
+            Hal64Puts("\n");
+        } else if (str_eq(line, "cd-ls") || str_starts_with(line, "cd-ls ")) {
+            const char *cpath = str_eq(line, "cd-ls") ? "\\" : (line + 6);
+            FAT32_ENUM_ENTRY *ents = (FAT32_ENUM_ENTRY *)ExAllocatePoolWithTag(
+                32U * sizeof(FAT32_ENUM_ENTRY), 0x33544146U);
+            if (!ents) {
+                Hal64Puts("[CDROM] out of memory\n");
+            } else {
+                ULONG cnt = 0U;
+                NTSTATUS st = Iso9660EnumDirectory(cpath, "*", ents, 32U, &cnt);
+                if (!NT_SUCCESS(st)) {
+                    Hal64Puts("[CDROM] cd-ls failed\n");
+                } else {
+                    Hal64Puts("[CDROM] ls "); Hal64Puts(cpath);
+                    Hal64Puts(" count="); Hal64PrintDec(cnt); Hal64Puts("\n");
+                    for (ULONG i = 0U; i < cnt; ++i) {
+                        Hal64Puts((ents[i].Attr & 0x10U) ? "  <DIR> " : "  FILE  ");
+                        Hal64Puts(ents[i].LongName[0] ? ents[i].LongName : ents[i].Name);
+                        Hal64Puts(" ("); Hal64PrintDec(ents[i].FileSize); Hal64Puts("B)\n");
+                    }
+                }
+                ExFreePoolWithTag(ents, 0x33544146U);
+            }
+        } else if (str_starts_with(line, "cd-cat ")) {
+            const char *cpath = line + 7;
+            uint8_t *cbuf = NULL;
+            SIZE_T csz = 0U;
+            NTSTATUS st = Iso9660ReadWholeFile(cpath, &cbuf, &csz);
+            if (!NT_SUCCESS(st)) {
+                Hal64Puts("[CDROM] cd-cat failed\n");
+            } else {
+                Hal64Puts("[CDROM] cat "); Hal64Puts(cpath);
+                Hal64Puts(" bytes="); Hal64PrintDec((ULONG)csz); Hal64Puts("\n");
+                SIZE_T lim = (csz > 512U) ? 512U : csz;
+                for (SIZE_T i = 0U; i < lim; ++i) {
+                    char ch[2]; ch[0] = (char)cbuf[i]; ch[1] = '\0';
+                    Hal64Puts(ch);
+                }
+                Hal64Puts("\n");
+                ExFreePoolWithTag(cbuf, 0x33544146U);
+            }
         } else if (str_eq(line, "csprng")) {
             APEX_CSPRNG_INFO info;
             uint8_t sample[8];
@@ -2423,6 +2483,7 @@ void KiSystemStartup64(uint64_t multiboot_magic, uint64_t mbi_phys, uint64_t ker
     ClipInit();
     SysmonInitialize();
     CsprngInitialize();
+    if (NT_SUCCESS(AtapiDriverEntry())) { (void)Iso9660MountAtapi(); }
     Win32kInitialize();
     Win32SubsysInitialize();
     CompatNetRegInitialize();

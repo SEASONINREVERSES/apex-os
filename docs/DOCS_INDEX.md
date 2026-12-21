@@ -88,3 +88,4 @@ Navigation guide for repository documentation in `docs/`, `third_party/`, and th
 - `docs/M56_WINNT_COMPAT_WAVE_DESIGN.md` — M56 Win NT Binary Compatibility Wave (CSPRNG, BCRYPT, CRYPT32, NTDLL, ADVAPI32)
 - `docs/M57_BROWSER_BRINGUP_DESIGN.md` — M57 Browser Bring-Up (Stepping-Stone HTTP/HTML Browser & MPL-2.0 Firefox/UXP Staging)
 - `docs/M58_CMD_DOS_SHELL_DESIGN.md` — M58 Full Ring 3 CMD.EXE (CP/M-DOS Shell, Batch Engine & NT CLI Tools)
+- `docs/M59_ATAPI_CDROM_ISO9660_DESIGN.md` — M59 ATAPI CD-ROM Driver & Read-Only ISO9660 (`D:\`) Design
