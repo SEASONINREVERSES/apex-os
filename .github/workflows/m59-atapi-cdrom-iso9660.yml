@@ -48,7 +48,7 @@ jobs:
           x86_64-w64-mingw32-gcc -O2 -nostdlib -fno-builtin -mno-stack-arg-probe \
             -e mainCRTStartup -Wl,--subsystem,console \
             tools/m59_cdrom/m59_cd_test.c -lkernel32 -o build/amd64/M59CD.EXE
-          python3 -B tools/apex_deps.py build/amd64/M59CD.EXE --contracts base/subsys/contracts
+          python3 -B tools/apex_deps.py --repo-root . build/amd64/M59CD.EXE
 
       - name: Run M59 live QEMU ATAPI CD-ROM & ISO9660 D:\ qualification
         run: |

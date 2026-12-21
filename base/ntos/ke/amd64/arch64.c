@@ -287,7 +287,7 @@ static __attribute__((noinline)) BOOLEAN canonicalize_fat32_path64(PCSTR raw, PC
 }
 
 static BOOLEAN is_cdrom_path64(PCSTR raw, char *out, SIZE_T out_cap) {
-    if (!raw || raw[0] == '\0' || !out || out_cap < 4U) return FALSE;
+    if (!Iso9660IsMounted() || !raw || raw[0] == '\0' || !out || out_cap < 4U) return FALSE;
     if ((raw[0] == '\\' || raw[0] == '/') && (raw[1] == '\\' || raw[1] == '/') &&
         (raw[2] == '?' || raw[2] == '.') && (raw[3] == '\\' || raw[3] == '/')) {
         raw += 4;
