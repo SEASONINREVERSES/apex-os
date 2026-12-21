@@ -28,6 +28,7 @@
 #include "apex_net.h"
 #include "apex_net_live.h"
 #include "apex_clipboard.h"
+#include "apex_sysmon.h"
 #include "apex_termsrv.h"
 #include "apex_win32k.h"
 #include "apex_theme.h"
@@ -2196,6 +2197,28 @@ static void run_prompt64(void) {
             AcpiRebootSystem();
         } else if (str_eq(line, "sessions")) {
             TermsrvDumpSessions();
+        } else if (str_eq(line, "sysmon")) {
+            APEX_SYSMON_SNAPSHOT snap;
+            APEX_PROC_ENTRY ents[APEX_SYSMON_MAX_PROCS];
+            uint32_t cnt = 0U;
+            if (NT_SUCCESS(SysmonGetSnapshot(&snap))) {
+                Hal64Puts("[SYSMON] procs="); Hal64PrintDec(snap.ProcessCount);
+                Hal64Puts(" threads="); Hal64PrintDec(snap.ThreadCount);
+                Hal64Puts(" pfn="); Hal64PrintDec(snap.ActivePfnPages);
+                Hal64Puts(" pool_used="); Hal64PrintDec(snap.PoolUsedBytes);
+                Hal64Puts(" shell_exec="); Hal64PrintDec(snap.ShellExecCount);
+                Hal64Puts("\n");
+            }
+            if (NT_SUCCESS(SysmonEnumProcesses(ents, APEX_SYSMON_MAX_PROCS, &cnt))) {
+                for (uint32_t i = 0U; i < cnt; ++i) {
+                    Hal64Puts("[SYSMON_PROC] pid="); Hal64PrintDec(ents[i].Pid);
+                    Hal64Puts(" ppid="); Hal64PrintDec(ents[i].ParentPid);
+                    Hal64Puts(" prot="); Hal64PrintDec(ents[i].Protected);
+                    Hal64Puts(" ws_kb="); Hal64PrintDec(ents[i].WorkingSetKb);
+                    Hal64Puts(" name="); Hal64Puts(ents[i].Name);
+                    Hal64Puts("\n");
+                }
+            }
         } else if (str_eq(line, "run-native64")) {
             NTSTATUS exit_st = STATUS_UNSUCCESSFUL;
             Ps64RunNativePeImage(g_NativePe64Image, sizeof(g_NativePe64Image), "native_hello64.exe", &exit_st);
@@ -2218,7 +2241,9 @@ static void run_prompt64(void) {
                 ExQueryPoolStats(&pool_pre);
                 uint64_t pfn_pre = Mm64GetActivePages();
                 NTSTATUS exit_st = STATUS_UNSUCCESSFUL;
+                (void)SysmonRegisterProcess(1000U, 240U, arg, 256U, FALSE);
                 NTSTATUS load_st = launch_disk_pe64_ex(arg, &exit_st);
+                SysmonUnregisterProcess(1000U);
                 int entered = NT_SUCCESS(load_st) ? 1 : 0;
                 ExQueryPoolStats(&pool_post);
                 uint64_t pfn_post = Mm64GetActivePages();
@@ -2381,6 +2406,7 @@ void KiSystemStartup64(uint64_t multiboot_magic, uint64_t mbi_phys, uint64_t ker
     }
     Ps2InitializeInput(g_BootResW64, g_BootResH64);
     ClipInit();
+    SysmonInitialize();
     Win32kInitialize();
     Win32SubsysInitialize();
     CompatNetRegInitialize();
