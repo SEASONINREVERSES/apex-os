@@ -66,8 +66,9 @@ def run_live(iso: str, disk: str, m59_exe: str, timeout: int) -> int:
     work_disk = os.path.join(work_dir, "apex_m59_disk.img")
     shutil.copyfile(disk, work_disk)
 
-    subprocess.run(["mmd", "-D", "s", "-i", work_disk, "::/QUAL"], check=False)
-    subprocess.run(["mcopy", "-o", "-i", work_disk, m59_exe, "::/QUAL/M59CD.EXE"], check=True)
+    part_spec = f"{work_disk}@@1048576"
+    subprocess.run(["mmd", "-D", "s", "-i", part_spec, "::/QUAL"], check=False)
+    subprocess.run(["mcopy", "-o", "-i", part_spec, m59_exe, "::/QUAL/M59CD.EXE"], check=True)
 
     qemu_cmd = [
         "qemu-system-x86_64",
