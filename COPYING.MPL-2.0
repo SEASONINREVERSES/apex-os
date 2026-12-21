@@ -1,0 +1,17 @@
+Mozilla Public License Version 2.0
+==================================
+
+This file records Apex OS compliance with the Mozilla Public License, v. 2.0
+(https://mozilla.org/MPL/2.0/) for Firefox-lineage / UXP (Unified XUL Platform,
+Pale Moon / Basilisk) browser binaries and libraries staged in \APEX\BROWSER\UXP\.
+
+Per MPL 2.0 Sections 3.1 and 3.2:
+- Covered Software distributed in Executable Form must also be made available
+  in Source Code Form, or instructions provided on how to obtain it at no charge.
+- Modifications to MPL-2.0 files remain under MPL-2.0; Larger Works combining
+  MPL-2.0 components with MIT/LGPL/GPL components (such as Apex OS) are permitted
+  under Section 3.3.
+- Unbranded builds (avoiding Mozilla Firefox trademarked logos/names) are used
+  for redistributed binaries unless built under an explicit trademark license.
+
+Full canonical text: https://www.mozilla.org/media/MPL/2.0/index.f75d2927d3c1.txt

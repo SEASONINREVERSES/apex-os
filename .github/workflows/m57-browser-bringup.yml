@@ -1,0 +1,106 @@
+name: M57 Browser Bring-Up (APEXWEB.EXE + MPL-2.0 UXP Staging) CI
+
+on:
+  push:
+    branches: ["main", "m57-*"]
+  pull_request:
+    branches: ["main"]
+
+jobs:
+  m57-browser-bringup:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install build, MinGW-w64, GRUB ISO, QEMU, and FAT32 dependencies
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            gcc gcc-mingw-w64-x86-64 binutils make python3 \
+            grub-common grub-pc-bin xorriso mtools dosfstools \
+            qemu-system-x86 python3-pil fonts-dejavu-core
+
+      - name: Run M57 host parser unit tests and tool self-tests
+        run: |
+          python3 -B tools/m57_browser/run_m57_qual.py --self-test
+          python3 -B tools/m57_browser/stage_uxp_browser.py --self-test
+          mkdir -p build/host
+          gcc -O2 -Wall -Wextra -Werror -I. \
+            tools/m57_browser/host_m57_test.c \
+            -o build/host/host_m57_test
+          ./build/host/host_m57_test
+
+      - name: Build amd64 kernel, diagnostic ISO, WS2_32.DLL, BCRYPT.DLL, and APEXWEB.EXE
+        run: |
+          make -j$(nproc) ARCH=amd64 all
+          python3 -B tools/verify_dll_contracts.py --dir build/amd64
+          mkdir -p iso_m57/boot/grub
+          cp build/amd64/apex_krnl64.elf iso_m57/boot/apex_krnl64.elf
+          cat > iso_m57/boot/grub/grub.cfg << 'GRUBEOF'
+          serial --unit=0 --speed=115200
+          terminal_output serial
+          set timeout=0
+          set default=0
+          menuentry "Apex OS amd64" {
+              multiboot /boot/apex_krnl64.elf apex_mode=diag
+              boot
+          }
+          GRUBEOF
+          grub-mkrescue -o build/amd64/apex_os64.iso iso_m57
+
+          x86_64-w64-mingw32-gcc -O2 -shared -nostdlib -fno-builtin \
+            -e DllMain -Wl,--image-base,0x1A4000000,--out-implib,build/amd64/libws2_32_apex.a \
+            base/subsys/ws2_32_pe64.c -o build/amd64/WS2_32.DLL
+
+          x86_64-w64-mingw32-gcc -O2 -shared -nostdlib -fno-builtin \
+            -Wl,-e,DllMain -Wl,--out-implib,build/amd64/libbcrypt_apex.a \
+            base/subsys/bcrypt_pe64.c -lkernel32 -o build/amd64/BCRYPT.DLL
+
+          x86_64-w64-mingw32-gcc -O2 -nostdlib -fno-builtin \
+            -Wl,-e,mainCRTStartup -Wl,--subsystem,console \
+            apps/browser/apex_web.c \
+            build/amd64/libws2_32_apex.a build/amd64/libbcrypt_apex.a -luser32 -lkernel32 \
+            -o build/amd64/APEXWEB.EXE
+
+          python3 -B tools/m57_browser/stage_uxp_browser.py \
+            --apexweb build/amd64/APEXWEB.EXE \
+            --mpl-license COPYING.MPL-2.0 \
+            --dll-dir build/amd64 \
+            --manifest-out build/amd64/browser_manifest.json
+
+      - name: Stage browser runtime + MPL-2.0 layout and run live QEMU SLIRP qualification
+        run: |
+          cp build/amd64/apex_disk64.img build/amd64/m57_live_disk.img
+          mmd -i build/amd64/m57_live_disk.img@@1048576 ::/QUAL || true
+          mmd -i build/amd64/m57_live_disk.img@@1048576 ::/APEX/BROWSER || true
+          mmd -i build/amd64/m57_live_disk.img@@1048576 ::/APEX/BROWSER/UXP || true
+          mcopy -i build/amd64/m57_live_disk.img@@1048576 -o build/amd64/WS2_32.DLL ::/APEX/WS2_32.DLL
+          mcopy -i build/amd64/m57_live_disk.img@@1048576 -o build/amd64/BCRYPT.DLL ::/APEX/BCRYPT.DLL
+          mcopy -i build/amd64/m57_live_disk.img@@1048576 -o build/amd64/APEXWEB.EXE ::/APEX/BROWSER/APEXWEB.EXE
+          mcopy -i build/amd64/m57_live_disk.img@@1048576 -o COPYING.MPL-2.0 ::/APEX/BROWSER/COPYING.MPL-2.0
+          mcopy -i build/amd64/m57_live_disk.img@@1048576 -o build/amd64/browser_manifest.json ::/APEX/BROWSER/browser_manifest.json
+          mcopy -i build/amd64/m57_live_disk.img@@1048576 -o build/amd64/APEXWEB.EXE ::/QUAL/APEXWEB.EXE
+
+          python3 -B tools/m57_browser/run_m57_qual.py \
+            --iso build/amd64/apex_os64.iso \
+            --disk build/amd64/m57_live_disk.img \
+            --timeout 60 \
+            --json-out build/amd64/m57_qual_report.json
+          cat build/amd64/m57_qual_report.json
+
+          dd if=build/amd64/m57_live_disk.img of=build/amd64/m57_part1.img bs=512 skip=2048 status=none
+          fsck.fat -n build/amd64/m57_part1.img
+          mtype -i build/amd64/m57_live_disk.img@@1048576 ::/APEX/BROWSER/Apex_Web_Cache.html | grep -q "Apex OS Web Portal"
+
+      - name: Upload M57 browser qualification & manifest reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: m57-browser-bringup-report
+          path: |
+            build/amd64/m57_qual_report.json
+            build/amd64/browser_manifest.json
+          if-no-files-found: ignore
