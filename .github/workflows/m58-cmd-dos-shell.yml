@@ -1,0 +1,90 @@
+name: M58 Full Ring 3 CMD.EXE (CP/M-DOS Shell & Batch) CI
+
+on:
+  push:
+    branches: ["main", "m58-*"]
+  pull_request:
+    branches: ["main"]
+
+jobs:
+  m58-cmd-dos-shell:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install build, MinGW-w64, GRUB ISO, QEMU, and FAT32 dependencies
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            gcc gcc-mingw-w64-x86-64 binutils make python3 \
+            grub-common grub-pc-bin xorriso mtools dosfstools \
+            qemu-system-x86 python3-pil fonts-dejavu-core
+
+      - name: Run M58 host command/batch engine unit tests and self-test
+        run: |
+          python3 -B tools/m58_cmd/run_m58_qual.py --self-test
+          mkdir -p build/host
+          gcc -O2 -Wall -Wextra -Werror -I. \
+            tools/m58_cmd/host_m58_test.c \
+            -o build/host/host_m58_test
+          ./build/host/host_m58_test
+
+      - name: Build amd64 kernel, diagnostic ISO, IPHLPAPI.DLL, and CMD.EXE
+        run: |
+          make -j$(nproc) ARCH=amd64 all
+          python3 -B tools/verify_dll_contracts.py --dir build/amd64
+          mkdir -p iso_m58/boot/grub
+          cp build/amd64/apex_krnl64.elf iso_m58/boot/apex_krnl64.elf
+          cat > iso_m58/boot/grub/grub.cfg << 'GRUBEOF'
+          serial --unit=0 --speed=115200
+          terminal_output serial
+          set timeout=0
+          set default=0
+          menuentry "Apex OS amd64" {
+              multiboot /boot/apex_krnl64.elf apex_mode=diag
+              boot
+          }
+          GRUBEOF
+          grub-mkrescue -o build/amd64/apex_os64.iso iso_m58
+
+          x86_64-w64-mingw32-gcc -O2 -shared -nostdlib -fno-builtin \
+            -e DllMain -Wl,--image-base,0x1A5000000,--out-implib,build/amd64/libiphlpapi_apex.a \
+            base/subsys/iphlpapi_pe64.c -o build/amd64/IPHLPAPI.DLL
+
+          x86_64-w64-mingw32-gcc -O2 -nostdlib -fno-builtin -mno-stack-arg-probe \
+            -Wl,-e,mainCRTStartup -Wl,--subsystem,console \
+            apps/cmd/apex_cmd.c \
+            build/amd64/libiphlpapi_apex.a -lkernel32 \
+            -o build/amd64/CMD.EXE
+
+          python3 -B tools/apex_deps.py build/amd64/CMD.EXE --dll-dir build/amd64
+
+      - name: Stage CMD.EXE + M58TEST.BAT and run live QEMU qualification
+        run: |
+          cp build/amd64/apex_disk64.img build/amd64/m58_live_disk.img
+          mmd -i build/amd64/m58_live_disk.img@@1048576 ::/QUAL || true
+          mcopy -i build/amd64/m58_live_disk.img@@1048576 -o build/amd64/IPHLPAPI.DLL ::/APEX/IPHLPAPI.DLL
+          mcopy -i build/amd64/m58_live_disk.img@@1048576 -o build/amd64/CMD.EXE ::/APEX/CMD.EXE
+          mcopy -i build/amd64/m58_live_disk.img@@1048576 -o tools/m58_cmd/m58_test.bat ::/APEX/M58TEST.BAT
+          mcopy -i build/amd64/m58_live_disk.img@@1048576 -o build/amd64/CMD.EXE ::/QUAL/CMD.EXE
+
+          python3 -B tools/m58_cmd/run_m58_qual.py \
+            --iso build/amd64/apex_os64.iso \
+            --disk build/amd64/m58_live_disk.img \
+            --timeout 60 \
+            --json-out build/amd64/m58_qual_report.json
+          cat build/amd64/m58_qual_report.json
+
+          dd if=build/amd64/m58_live_disk.img of=build/amd64/m58_part1.img bs=512 skip=2048 status=none
+          fsck.fat -n build/amd64/m58_part1.img
+
+      - name: Upload M58 qualification report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: m58-cmd-dos-shell-report
+          path: build/amd64/m58_qual_report.json
+          if-no-files-found: ignore
