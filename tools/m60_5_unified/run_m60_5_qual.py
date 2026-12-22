@@ -16,7 +16,9 @@ import select
 import shutil
 import subprocess
 import sys
+import http.server
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -116,6 +118,22 @@ def main() -> int:
             subprocess.run(["mcopy", "-i", spec, "-n", f"::/APEX/{app}", str(extracted)], env=env, check=True)
             subprocess.run(["mcopy", "-i", spec, "-o", str(extracted), f"::/QUAL/{app}"], env=env, check=True)
 
+        # Start local HTTP server on 127.0.0.1:18057 for APEXWEB.EXE (SLIRP 10.0.2.2:18057)
+        class _Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                body = b"<html><head><title>Apex Unified</title></head><body><a href=\"https://apex.local/docs\">Docs</a></body></html>"
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            def log_message(self, fmt, *args):
+                pass
+
+        httpd = http.server.HTTPServer(("127.0.0.1", 18057), _Handler)
+        t_http = threading.Thread(target=httpd.serve_forever, daemon=True)
+        t_http.start()
+
         qemu_cmd = [
             "qemu-system-x86_64",
             "-machine", "pc",
@@ -158,6 +176,8 @@ def main() -> int:
                 proc.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 proc.kill()
+            httpd.shutdown()
+            httpd.server_close()
 
         log = "".join(buf)
         res = evaluate(log)
