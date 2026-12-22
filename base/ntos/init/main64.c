@@ -33,6 +33,7 @@
 #include "apex_atapi.h"
 #include "apex_iso9660.h"
 #include "apex_blk.h"
+#include "apex_ahci.h"
 #include "apex_multiboot2.h"
 #include "apex_gop_fb.h"
 #include "apex_termsrv.h"
@@ -2346,7 +2347,9 @@ void KiSystemStartup64(uint64_t multiboot_magic, uint64_t mbi_phys, uint64_t ker
 
     Ke64YieldToNextThread();
 
-    BOOLEAN disk_ok = (NT_SUCCESS(AtaDriverEntry()) && NT_SUCCESS(Fat32DriverEntry()));
+    BOOLEAN ata_ok  = NT_SUCCESS(AtaDriverEntry());
+    BOOLEAN ahci_ok = NT_SUCCESS(AhciDriverEntry());
+    BOOLEAN disk_ok = ((ata_ok || ahci_ok) && NT_SUCCESS(Fat32DriverEntry()));
     if (g_BootMode64 == APEX_BOOT_TEST) {
         if (disk_ok) {
             mount_hive_and_exec_disk64();

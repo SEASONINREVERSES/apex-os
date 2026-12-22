@@ -180,7 +180,7 @@ Boot with `apex_mode=diag` (or launch from headless QEMU) to access:
 
 ### Disk Partitioning & Volume Management (`DISKPART.EXE` & `apex_blk`)
 
-Apex OS routes all storage controllers (ATA PIO, ATAPI CD-ROM, USB xHCI Mass Storage, and upcoming AHCI/NVMe/VirtIO-SCSI drivers) through the unified `apex_blk` / `apex_vol` block and volume layer.
+Apex OS routes all storage controllers (ATA PIO, ATAPI CD-ROM, USB xHCI Mass Storage, SATA/AHCI 1.3.1 on `-machine q35` / `ich9-ahci`, and upcoming NVMe/VirtIO-SCSI drivers) through the unified `apex_blk` / `apex_vol` block and volume layer. Use `ahci-info` in the serial shell to inspect detected AHCI controllers and SATA ports (`ahci0..N`).
 
 - **Kernel serial diagnostic commands:**
   - `disk-list` — lists all registered block devices (`ata0`, `ata1`, `atapi0`, `usb0`), bus type, sector size, capacity, and partition table scheme (`RAW`, `MBR`, `GPT`, `ISO9660`).

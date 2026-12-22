@@ -440,6 +440,7 @@ C_SRCS := \
     base/ntos/se/eventlog.c \
     drivers/storage/ata_pio.c \
     drivers/storage/atapi.c \
+    drivers/storage/ahci.c \
     drivers/storage/blk_core.c \
     drivers/storage/part_mgr.c \
     base/ntos/ke/amd64/ssdt2_blk64.c \
