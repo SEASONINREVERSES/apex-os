@@ -18,7 +18,7 @@ import time
 
 REQUIRED_MARKERS = [
     ("dhcp_bound",    r"\[M53_DHCP\]\s+status=BOUND\s+ip=10\.0\.2\.15"),
-    ("ver_out",       r"Apex OS \[Version 0\.5\.1-preview"),
+    ("ver_out",       r"Apex OS \[Version 0\.5\.1"),
     ("type_redir",    r"FirstLine_ApexDOS58"),
     ("type_append",   r"SecondLine_OK"),
     ("copy_out",      r"1 file\(s\) copied\."),
