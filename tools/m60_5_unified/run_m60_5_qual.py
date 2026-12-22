@@ -121,7 +121,7 @@ def main() -> int:
         # Start local HTTP server on 127.0.0.1:18057 for APEXWEB.EXE (SLIRP 10.0.2.2:18057)
         class _Handler(http.server.BaseHTTPRequestHandler):
             def do_GET(self):
-                body = b"<html><head><title>Apex Unified</title></head><body><a href=\"https://apex.local/docs\">Docs</a></body></html>"
+                body = b"<html><head><title>Apex Unified</title></head><body><a href=\"https://apex.local/docs\">Docs</a><a href=\"https://apex.local/manual\">Manual</a></body></html>"
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html")
                 self.send_header("Content-Length", str(len(body)))
