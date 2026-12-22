@@ -6,6 +6,7 @@
 #include "apex_clipboard.h"
 #include "apex_sysmon.h"
 #include "apex_csprng.h"
+#include "apex_blk.h"
 #include "apex_iso9660.h"
 #include "apex_cm.h"
 #include "apex_win32k.h"
@@ -1673,6 +1674,18 @@ static BOOLEAN gui64_copy_to_user(uint64_t user_ptr, const void *ksrc, SIZE_T le
         ok = FALSE;
     } APEX_END;
     return ok;
+}
+
+BOOLEAN ApexCopyFromUser64(uint64_t user_va, void *kdst, size_t len) {
+    return gui64_copy_from_user(user_va, kdst, (SIZE_T)len);
+}
+
+BOOLEAN ApexCopyToUser64(uint64_t user_va, const void *ksrc, size_t len) {
+    return gui64_copy_to_user(user_va, ksrc, (SIZE_T)len);
+}
+
+BOOLEAN ApexCopyUserCStr64(uint64_t user_va, char *kdst, size_t cap) {
+    return copy_user_cstr64(user_va, kdst, (SIZE_T)cap);
 }
 
 static GUI64_WND *gui64_find_wnd(uint32_t pidx, HWND hwnd) {
@@ -3754,6 +3767,17 @@ static int64_t ki_dispatch_syscall64_impl(uint64_t ordinal, uint64_t a0, uint64_
                 if (!NT_SUCCESS(st)) return st;
                 return gui64_copy_to_user(a0, &info, sizeof(info)) ? STATUS_SUCCESS : STATUS_ACCESS_VIOLATION;
             }
+            case SYSCALL64_BLK_LIST_DISKS:
+            case SYSCALL64_BLK_LIST_PARTS:
+            case SYSCALL64_BLK_LIST_VOLS:
+            case SYSCALL64_BLK_CLEAN:
+            case SYSCALL64_BLK_CONVERT:
+            case SYSCALL64_BLK_CREATE_PART:
+            case SYSCALL64_BLK_DELETE_PART:
+            case SYSCALL64_BLK_SET_ACTIVE:
+            case SYSCALL64_BLK_FORMAT_PART:
+            case SYSCALL64_BLK_RESCAN:
+                return ApexDispatchBlkSyscall64(ordinal, a0, a1, a2, a3);
             default:
                 return STATUS_INVALID_SYSTEM_SERVICE;
         }

@@ -178,6 +178,18 @@ Boot with `apex_mode=diag` (or launch from headless QEMU) to access:
 
 ---
 
+### Disk Partitioning & Volume Management (`DISKPART.EXE` & `apex_blk`)
+
+Apex OS routes all storage controllers (ATA PIO, ATAPI CD-ROM, USB xHCI Mass Storage, and upcoming AHCI/NVMe/VirtIO-SCSI drivers) through the unified `apex_blk` / `apex_vol` block and volume layer.
+
+- **Kernel serial diagnostic commands:**
+  - `disk-list` — lists all registered block devices (`ata0`, `ata1`, `atapi0`, `usb0`), bus type, sector size, capacity, and partition table scheme (`RAW`, `MBR`, `GPT`, `ISO9660`).
+  - `part-list <disk_id>` — inspects MBR or UEFI GPT partitions (with CRC32 verification) on `<disk_id>`.
+  - `vol-list` — rescans and lists detected volumes and drive letters (`C:`, `D:`, `E:`, ...).
+- **Ring 3 `DISKPART.EXE` (`C:\APEX\DISKPART.EXE`):**
+  - Supports `LIST DISK`, `SELECT DISK <n>`, `LIST PARTITION`, `LIST VOLUME`, `CLEAN`, `CONVERT MBR`, `CONVERT GPT`, `CREATE PARTITION PRIMARY [SIZE=<mb>] [TYPE=FAT32|EXT2]`, `CREATE PARTITION EFI [SIZE=<mb>]`, `CREATE PARTITION BIOS [SIZE=<mb>]`, `DELETE PARTITION <n>`, `ACTIVE`, `FORMAT FS=FAT32|EXT2 [LABEL=<name>]`, `RESCAN`, and `EXIT`.
+  - Executes cleanly via SSDT Table 2 storage syscalls (`0x2030`–`0x2039`); GPT tables pass `sgdisk --verify`, FAT32 partitions pass `fsck.fat -n -v`, and ext2 partitions pass `e2fsck -fn`.
+
 ## 6. Networking, Internet Connectivity & Web Browser (`APEXWEB.EXE`)
 
 ### 6.1 Enabling Networking in QEMU

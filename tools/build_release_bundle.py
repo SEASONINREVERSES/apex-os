@@ -675,6 +675,7 @@ RELEASE_EXTRA_SPECS = [
     ("APEXEXP.EXE",  "APEXEXP.EXE",  "Native Ring 3 File Explorer"),
     ("APEXTMGR.EXE", "APEXTMGR.EXE", "Native Ring 3 Task Manager"),
     ("APEXWEB.EXE",  "APEXWEB.EXE",  "Native Ring 3 HTTP/HTML Web Browser"),
+    ("DISKPART.EXE", "DISKPART.EXE", "Native Ring 3 MBR/GPT Disk Partitioning & Formatting Utility"),
     ("EXTM28.EXE",   "EXTM28.EXE",   "Featured desktop app: APEX DOC STUDIO"),
     ("MD2HTML.EXE",  "MD2HTML.EXE",  "Unmodified upstream mity/md4c v0.6.0 (MIT)"),
     ("MINIGZIP.EXE", "MINIGZIP.EXE", "Unmodified upstream madler/zlib v1.3.2 (zlib)"),

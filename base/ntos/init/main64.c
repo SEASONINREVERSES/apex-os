@@ -32,6 +32,7 @@
 #include "apex_csprng.h"
 #include "apex_atapi.h"
 #include "apex_iso9660.h"
+#include "apex_blk.h"
 #include "apex_multiboot2.h"
 #include "apex_gop_fb.h"
 #include "apex_termsrv.h"
@@ -1967,99 +1968,8 @@ static void run_prompt64(void) {
                 Hal64PrintHex((uint64_t)(uint32_t)dst);
                 Hal64Puts("\n");
             }
-        } else if (str_eq(line, "usb-info")) {
-            const APEX_USB_INFO *uinfo = UsbGetInfo();
-            Hal64Puts("[M54_USB] ctrl="); Hal64PrintDec(uinfo->ControllerFound);
-            Hal64Puts(" ports="); Hal64PrintDec(uinfo->MaxPorts);
-            Hal64Puts(" devs="); Hal64PrintDec(uinfo->DeviceCount);
-            Hal64Puts(" kbd="); Hal64PrintDec(uinfo->HidKbdCount);
-            Hal64Puts(" mouse="); Hal64PrintDec(uinfo->HidMouseCount);
-            Hal64Puts(" msc="); Hal64PrintDec(uinfo->MassStorageCount);
-            Hal64Puts("\n");
-            for (ULONG d = 0U; d < uinfo->DeviceCount && d < APEX_USB_MAX_DEVICES; ++d) {
-                const APEX_USB_DEV_SUMMARY *dv = &uinfo->Devices[d];
-                if (!dv->Present) continue;
-                Hal64Puts("[M54_USB_DEV] slot="); Hal64PrintDec(dv->SlotId);
-                Hal64Puts(" port="); Hal64PrintDec(dv->PortId);
-                Hal64Puts(" kind="); Hal64PrintDec((ULONG)dv->Kind);
-                Hal64Puts(" blocks="); Hal64PrintDec((ULONG)dv->BlockCount);
-                if (dv->VendorStr[0]) {
-                    Hal64Puts(" vendor="); Hal64Puts(dv->VendorStr);
-                }
-                Hal64Puts("\n");
-            }
-        } else if (str_eq(line, "usb-test-fat32")) {
-            const APEX_USB_INFO *uinfo = UsbGetInfo();
-            BOOLEAN ok = FALSE;
-            for (ULONG d = 0U; d < uinfo->MassStorageCount; ++d) {
-                APEX_BLOCK_DEV *bdev = UsbMscGetBlockDev(d);
-                if (!bdev) continue;
-                if (NT_SUCCESS(Fat32MountBlockDev(bdev))) {
-                    const uint8_t payload[] = "APEX_M54_USB_FAT32_LFN_OK";
-                    SIZE_T plen = sizeof(payload) - 1U;
-                    NTSTATUS wst = Fat32WriteWholeFile("\\Apex_USB_LongFile_M54.txt", payload, plen, 2U);
-                    if (NT_SUCCESS(wst)) {
-                        uint8_t *rbuf = NULL;
-                        SIZE_T rsz = 0U;
-                        if (NT_SUCCESS(Fat32ReadWholeFile("\\Apex_USB_LongFile_M54.txt", &rbuf, &rsz))) {
-                            BOOLEAN eq = (rsz == plen);
-                            for (SIZE_T i = 0U; eq && i < plen; ++i) {
-                                if (rbuf[i] != payload[i]) eq = FALSE;
-                            }
-                            ExFreePoolWithTag(rbuf, 0x33544146U);
-                            if (eq) {
-                                ok = TRUE;
-                                Hal64Puts("[M54_USB_FAT32] drive="); Hal64PrintDec(d);
-                                Hal64Puts(" rw_lfn=PASS\n");
-                            }
-                        }
-                    }
-                    Fat32RestorePrimaryVolume();
-                    if (ok) break;
-                }
-            }
-            if (!ok) {
-                Hal64Puts("[M54_USB_FAT32] rw_lfn=FAIL\n");
-            }
-        } else if (str_eq(line, "usb-test-ext2")) {
-            const APEX_USB_INFO *uinfo = UsbGetInfo();
-            BOOLEAN ok = FALSE;
-            for (ULONG d = 0U; d < uinfo->MassStorageCount; ++d) {
-                APEX_BLOCK_DEV *bdev = UsbMscGetBlockDev(d);
-                if (!bdev) continue;
-                EXT2_VOLUME vol;
-                if (NT_SUCCESS(Ext2Mount(&vol, bdev, FALSE))) {
-                    const uint8_t payload[] = "APEX_M54_USB_EXT2_RW_OK";
-                    uint32_t plen = (uint32_t)(sizeof(payload) - 1U);
-                    uint32_t ino = 0U;
-                    NTSTATUS cst = Ext2CreateFile(&vol, "/apex_usb_m54.txt", 0644U, &ino);
-                    if (!NT_SUCCESS(cst)) {
-                        cst = Ext2Lookup(&vol, "/apex_usb_m54.txt", &ino);
-                    }
-                    if (NT_SUCCESS(cst) && ino != 0U) {
-                        uint32_t wr = 0U, rd = 0U;
-                        uint8_t rbuf[64];
-                        if (NT_SUCCESS(Ext2Write(&vol, ino, 0ULL, payload, plen, &wr)) && wr == plen &&
-                            NT_SUCCESS(Ext2Sync(&vol)) &&
-                            NT_SUCCESS(Ext2Read(&vol, ino, 0ULL, rbuf, plen, &rd)) && rd == plen) {
-                            BOOLEAN eq = TRUE;
-                            for (uint32_t i = 0U; i < plen; ++i) {
-                                if (rbuf[i] != payload[i]) eq = FALSE;
-                            }
-                            if (eq) {
-                                ok = TRUE;
-                                Hal64Puts("[M54_USB_EXT2] drive="); Hal64PrintDec(d);
-                                Hal64Puts(" rw=PASS\n");
-                            }
-                        }
-                    }
-                    (void)Ext2Unmount(&vol);
-                    if (ok) break;
-                }
-            }
-            if (!ok) {
-                Hal64Puts("[M54_USB_EXT2] rw=FAIL\n");
-            }
+        } else if (ApexShellHandleStorageCmd(line)) {
+            /* Handled by base/ntos/init/shell64_storage.c */
         } else if (str_eq(line, "net-info")) {
             APEX_NET_LIVE_INFO ninfo;
             if (NT_SUCCESS(NetLiveGetInfo(&ninfo))) {
@@ -2267,56 +2177,6 @@ static void run_prompt64(void) {
             Hal64Puts(" oem=");
             Hal64Puts(AcpiGetRsdpOemId());
             Hal64Puts("\n");
-        } else if (str_eq(line, "cd-info")) {
-            const APEX_ATAPI_INFO *ai = AtapiGetInfo();
-            const ISO9660_VOLUME_INFO *vi = Iso9660GetVolumeInfo();
-            Hal64Puts("[CDROM] present="); Hal64PrintDec(ai->Present ? 1U : 0U);
-            Hal64Puts(" model="); Hal64Puts(ai->Model[0] ? ai->Model : "none");
-            Hal64Puts(" iso_mounted="); Hal64PrintDec(vi->Mounted ? 1U : 0U);
-            Hal64Puts(" vol="); Hal64Puts(vi->VolumeId[0] ? vi->VolumeId : "none");
-            Hal64Puts(" blocks="); Hal64PrintDec(vi->VolumeBlocks);
-            Hal64Puts(" blksize="); Hal64PrintDec(vi->LogicalBlockSize);
-            Hal64Puts("\n");
-        } else if (str_eq(line, "cd-ls") || str_starts_with(line, "cd-ls ")) {
-            const char *cpath = str_eq(line, "cd-ls") ? "\\" : (line + 6);
-            FAT32_ENUM_ENTRY *ents = (FAT32_ENUM_ENTRY *)ExAllocatePoolWithTag(
-                32U * sizeof(FAT32_ENUM_ENTRY), 0x33544146U);
-            if (!ents) {
-                Hal64Puts("[CDROM] out of memory\n");
-            } else {
-                ULONG cnt = 0U;
-                NTSTATUS st = Iso9660EnumDirectory(cpath, "*", ents, 32U, &cnt);
-                if (!NT_SUCCESS(st)) {
-                    Hal64Puts("[CDROM] cd-ls failed\n");
-                } else {
-                    Hal64Puts("[CDROM] ls "); Hal64Puts(cpath);
-                    Hal64Puts(" count="); Hal64PrintDec(cnt); Hal64Puts("\n");
-                    for (ULONG i = 0U; i < cnt; ++i) {
-                        Hal64Puts((ents[i].Attr & 0x10U) ? "  <DIR> " : "  FILE  ");
-                        Hal64Puts(ents[i].LongName[0] ? ents[i].LongName : ents[i].Name);
-                        Hal64Puts(" ("); Hal64PrintDec(ents[i].FileSize); Hal64Puts("B)\n");
-                    }
-                }
-                ExFreePoolWithTag(ents, 0x33544146U);
-            }
-        } else if (str_starts_with(line, "cd-cat ")) {
-            const char *cpath = line + 7;
-            uint8_t *cbuf = NULL;
-            SIZE_T csz = 0U;
-            NTSTATUS st = Iso9660ReadWholeFile(cpath, &cbuf, &csz);
-            if (!NT_SUCCESS(st)) {
-                Hal64Puts("[CDROM] cd-cat failed\n");
-            } else {
-                Hal64Puts("[CDROM] cat "); Hal64Puts(cpath);
-                Hal64Puts(" bytes="); Hal64PrintDec((ULONG)csz); Hal64Puts("\n");
-                SIZE_T lim = (csz > 512U) ? 512U : csz;
-                for (SIZE_T i = 0U; i < lim; ++i) {
-                    char ch[2]; ch[0] = (char)cbuf[i]; ch[1] = '\0';
-                    Hal64Puts(ch);
-                }
-                Hal64Puts("\n");
-                ExFreePoolWithTag(cbuf, 0x33544146U);
-            }
         } else if (str_eq(line, "csprng")) {
             APEX_CSPRNG_INFO info;
             uint8_t sample[8];
@@ -2489,6 +2349,7 @@ void KiSystemStartup64(uint64_t multiboot_magic, uint64_t mbi_phys, uint64_t ker
     TermsrvInitialize();
     NdisInitialize();
     TcpIpInitialize();
+    ApexBlkInitialize();
     (void)UsbXhciInitialize();
 
     Ke64YieldToNextThread();
@@ -2549,6 +2410,7 @@ void KiSystemStartup64(uint64_t multiboot_magic, uint64_t mbi_phys, uint64_t ker
     SysmonInitialize();
     CsprngInitialize();
     if (NT_SUCCESS(AtapiDriverEntry())) { (void)Iso9660MountAtapi(); }
+    (void)ApexVolRescanAll();
     Win32kInitialize();
     Win32SubsysInitialize();
     CompatNetRegInitialize();

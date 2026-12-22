@@ -63,6 +63,12 @@
 #define APEX_OPT_EXT2_W       98
 #define APEX_OPT_EXT2_H       26
 
+/* M61: Partition table scheme toggle (MBR / GPT) on Disk Select page */
+#define APEX_OPT_SCHEME_X     276
+#define APEX_OPT_SCHEME_Y     94
+#define APEX_OPT_SCHEME_W     108
+#define APEX_OPT_SCHEME_H     26
+
 /* Mode flags for kernel interactive QEMU launcher (M44-06 / M44-04) */
 #define M44_INST_MODE_HOLD_PROGRESS 0x00000001U
 #define M44_INST_MODE_NO_PAYLOAD    0x00000002U
@@ -116,6 +122,7 @@ struct _APEX_GUI_INSTALLER {
 
     APEX_GUI_INST_PAGE               Page;
     APEX_GUI_FOCUS_ID                FocusControl;
+    BOOLEAN                          UseGpt;
     APEX_INSTALL_STAGE               CurrentStage;
     uint32_t                         StageCallbackCount;
     uint32_t                         SelectedFs;      /* APEX_INSTALL_FS_EXT2 (sole supported root fs) */
@@ -144,6 +151,7 @@ typedef struct _APEX_GUI_LOGO_PIXELS {
     uint32_t WhitePixels;
 } APEX_GUI_LOGO_PIXELS;
 
+void     GuiInstallerSetPartitionScheme(APEX_GUI_INSTALLER *ctx, BOOLEAN use_gpt);
 NTSTATUS GuiInstallerCreate(APEX_GUI_INSTALLER *ctx, APEX_BLOCK_DEV *target_disk, const char *hostname);
 void     GuiInstallerSetPayload(APEX_GUI_INSTALLER *ctx, const void *kernel_image,
                                 uint32_t kernel_size, uint32_t expected_fnv1a);

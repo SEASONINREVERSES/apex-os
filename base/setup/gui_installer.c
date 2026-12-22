@@ -766,6 +766,15 @@ NTSTATUS GuiInstallerRender(APEX_GUI_INSTALLER *ctx) {
                                ext2_sel ? ApexFontUiBold : ApexFontUiRegular,
                                GUI_COL_WHITE, FALSE);
 
+        /* M61: Partition table scheme toggle button (MBR / GPT) */
+        uint32_t c_sch = ctx->UseGpt ? GUI_COL_ACCENT : GUI_COL_BTN_IDLE;
+        gui_fill_box(s, APEX_OPT_SCHEME_X, APEX_OPT_SCHEME_Y, APEX_OPT_SCHEME_W, APEX_OPT_SCHEME_H, c_sch);
+        gui_draw_frame(s, APEX_OPT_SCHEME_X, APEX_OPT_SCHEME_Y, APEX_OPT_SCHEME_W, APEX_OPT_SCHEME_H,
+                       ctx->UseGpt ? GUI_COL_WHITE : GUI_COL_BORDER);
+        gui_draw_text_centered(ctx, APEX_OPT_SCHEME_X, APEX_OPT_SCHEME_Y, APEX_OPT_SCHEME_W, APEX_OPT_SCHEME_H,
+                               ctx->UseGpt ? "Table: GPT" : "Table: MBR",
+                               ApexFontUiBold, GUI_COL_WHITE, FALSE);
+
         const char *note = (ctx->LastStatus == STATUS_NOT_SUPPORTED)
                            ? ctx->StatusText
                            : "ext2 is the sole supported root filesystem.";
@@ -1079,6 +1088,11 @@ NTSTATUS GuiInstallerHandleClick(APEX_GUI_INSTALLER *ctx, int32_t x, int32_t y) 
     }
 
     if (ctx->Page == APEX_GUI_PAGE_DISK_SELECT) {
+        if (gui_hit(x, y, APEX_OPT_SCHEME_X, APEX_OPT_SCHEME_Y, APEX_OPT_SCHEME_W, APEX_OPT_SCHEME_H)) {
+            ctx->UseGpt = ctx->UseGpt ? FALSE : TRUE;
+            ctx->LastStatus = STATUS_SUCCESS;
+            return GuiInstallerRender(ctx);
+        }
         if (gui_hit(x, y, APEX_OPT_EXT2_X, APEX_OPT_EXT2_Y, APEX_OPT_EXT2_W, APEX_OPT_EXT2_H)) {
             ctx->SelectedFs   = APEX_INSTALL_FS_EXT2;
             ctx->FocusControl = APEX_GUI_FOCUS_FS_EXT2;
@@ -1143,4 +1157,9 @@ void GuiInstallerVerifyLogoPixels(const APEX_GUI_INSTALLER *ctx, APEX_GUI_LOGO_P
             }
         }
     }
+}
+
+void GuiInstallerSetPartitionScheme(APEX_GUI_INSTALLER *ctx, BOOLEAN use_gpt) {
+    if (!ctx) return;
+    ctx->UseGpt = use_gpt ? TRUE : FALSE;
 }
