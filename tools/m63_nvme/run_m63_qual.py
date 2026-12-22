@@ -7,7 +7,7 @@ Verifies:
   2. NVMe 1.4 controller initialization over 64-bit BAR0, MSI-X capability
      affinity configuration targeting the initiating CPU APIC ID, Admin
      IDENTIFY Controller/Namespace, Create IO CQ/SQ, and registration of
-     nvme0 (bus=NVME) into apex_blk alongside ahci0 (boot disk).
+     nvme0 (bus=NVMe) into apex_blk alongside ahci0 (boot disk).
   3. Ring 3 DISKPART.EXE partitioning & formatting nvme0 (GPT + 36 MiB ESP
      FAT32 + 20 MiB ext2 Root + 2 MiB BIOS Boot) verified on host via:
        * sgdisk --verify (0 problems)
@@ -211,7 +211,7 @@ def main() -> int:
         assert "[PCIE] MCFG segments=" in log, "ACPI MCFG / PCIe ECAM not detected on Q35"
         assert "[NVME] Controller pci=" in log, "NVMe controller not detected on Q35"
         assert "[NVME] dev=nvme0 nsid=1" in log, "nvme0 namespace 1 not initialized"
-        assert "name=nvme0 bus=NVME" in log, "apex_blk did not report name=nvme0 bus=NVME"
+        assert "name=nvme0 bus=NVMe" in log, "apex_blk did not report name=nvme0 bus=NVMe"
         assert "[M61_DISKPART] DONE failures=0" in log, "DISKPART script failed on NVMe disk"
         assert "[APEX_PART] disk=1 scheme=GPT count=3" in log, "GPT partitions not persisted on nvme0"
 
