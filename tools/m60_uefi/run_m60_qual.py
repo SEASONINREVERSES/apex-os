@@ -4,6 +4,7 @@
 import json
 import os
 import re
+import select
 import shutil
 import subprocess
 import sys
@@ -45,18 +46,22 @@ def self_test() -> int:
 
 def read_until(proc, marker: str, timeout_s: float, buf: list, start_idx: int = 0) -> str:
     deadline = time.time() + timeout_s
+    fd = proc.stdout.fileno()
     while time.time() < deadline:
-        ch = proc.stdout.read(1)
-        if not ch:
+        rem = max(0.05, min(0.2, deadline - time.time()))
+        r, _, _ = select.select([fd], [], [], rem)
+        if not r:
             if proc.poll() is not None:
                 break
-            time.sleep(0.02)
             continue
-        buf.append(ch.decode("latin1", errors="replace"))
-        if marker:
-            tail = "".join(buf[start_idx:])
-            if marker in tail:
-                return "".join(buf)
+        chunk = os.read(fd, 4096)
+        if not chunk:
+            if proc.poll() is not None:
+                break
+            continue
+        buf.append(chunk.decode("latin1", errors="replace"))
+        if marker and marker in "".join(buf[start_idx:]):
+            return "".join(buf)
     return "".join(buf)
 
 
@@ -116,7 +121,6 @@ def boot_and_probe(qemu_cmd: list, timeout_s: float = 45.0) -> str:
     try:
         read_until(proc, "apex64-krnl>", timeout_s, buf)
         send_cmd(proc, "boot-info", "apex64-krnl>", 15.0, buf)
-        send_cmd(proc, "ci-exit", "", 2.0, buf)
     finally:
         proc.terminate()
         try:
