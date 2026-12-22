@@ -10,6 +10,8 @@
 #include "apex_iso9660.h"
 #include "apex_blk.h"
 #include "apex_ahci.h"
+#include "apex_pcie.h"
+#include "apex_nvme.h"
 
 /* ============================================================================
  * Apex OS Milestone 61: Modular Serial Shell Storage Commands
@@ -51,6 +53,14 @@ static uint32_t sh_parse_u32(const char *s) {
 BOOLEAN ApexShellHandleStorageCmd(const char *line) {
     if (!line) return FALSE;
 
+    if (sh_str_eq(line, "mcfg-info")) {
+        PcieDumpMcfgInfo();
+        return TRUE;
+    }
+    if (sh_str_eq(line, "nvme-info")) {
+        NvmeDumpInfo();
+        return TRUE;
+    }
     if (sh_str_eq(line, "ahci-info")) {
         AhciDumpInfo();
         return TRUE;
