@@ -277,7 +277,7 @@ static int exec_parsed(const CMD_PARSED_LINE *pl, char *goto_label_out, size_t g
         return 0;
     }
     if (cmd_strieq(cmd, "VER")) {
-        out_puts("Apex OS [Version 0.5.1 / NT 10.0.19045 AMD64]\r\n");
+        out_puts("Apex OS [Version 0.5.1.1 / NT 10.0.19045 AMD64]\r\n");
         return 0;
     }
     if (cmd_strieq(cmd, "CLS")) {
@@ -622,7 +622,7 @@ void mainCRTStartup(void) {
         ExitProcess((DWORD)(rc < 0 ? 1 : rc));
     }
 
-    out_puts("Apex OS [Version 0.5.1]\r\nType HELP for commands or EXIT to quit.\r\n\r\n");
+    out_puts("Apex OS [Version 0.5.1.1]\r\nType HELP for commands or EXIT to quit.\r\n\r\n");
     while (!g_ShouldExit) {
         out_puts("C:"); out_puts(g_State.Cwd); out_puts(">");
         char line[CMD_MAX_LINE];
