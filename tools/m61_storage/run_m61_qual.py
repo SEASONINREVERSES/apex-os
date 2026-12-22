@@ -50,9 +50,10 @@ def stage_boot_disk(dst_img: Path, dp_script: str):
         tf.write(dp_script)
         script_path = Path(tf.name)
     try:
-        run_cmd(["mmd", "-D", "s", "-i", str(dst_img), "::/QUAL"], check=False)
-        run_cmd(["mcopy", "-o", "-i", str(dst_img), str(DP_EXE), "::/QUAL/DISKPART.EXE"])
-        run_cmd(["mcopy", "-o", "-i", str(dst_img), str(script_path), "::/QUAL/DP.TXT"])
+        part_spec = f"{dst_img}@@1048576"
+        run_cmd(["mmd", "-D", "s", "-i", part_spec, "::/QUAL"], check=False)
+        run_cmd(["mcopy", "-o", "-i", part_spec, str(DP_EXE), "::/QUAL/DISKPART.EXE"])
+        run_cmd(["mcopy", "-o", "-i", part_spec, str(script_path), "::/QUAL/DP.TXT"])
     finally:
         script_path.unlink(missing_ok=True)
 
