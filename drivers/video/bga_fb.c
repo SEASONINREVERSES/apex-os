@@ -207,7 +207,7 @@ NTSTATUS VideoSetMode(ULONG width, ULONG height) {
     }
 #ifdef __x86_64__
     if (g_VideoMode.Backend == VideoBackendUefiGop) {
-        return STATUS_NOT_SUPPORTED;
+        return STATUS_NOT_IMPLEMENTED;
     }
     if (g_VideoMode.Backend == VideoBackendVirtioGpu2d) {
         NTSTATUS vst = VirtioGpuSetMode(width, height, &g_VideoMode);
