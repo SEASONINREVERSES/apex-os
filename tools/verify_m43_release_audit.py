@@ -38,7 +38,7 @@ REACTOS_PIN = "9425bc517909906e8299c99653e2558c618a48bd"
 LOGO_HASH_HEX = "0x9C3D7EE6U"
 SHA256_LINE_RE = re.compile(r"^([0-9a-fA-F]{64}) [ *](.+)$")
 ASSET_VER_RE = re.compile(
-    r"^apex-os-v([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.]+)*?)"
+    r"^apex-os-v([0-9]+\.[0-9]+\.[0-9]+(?:\.[0-9]+)?(?:-[0-9A-Za-z.]+)*?)"
     r"-(?:amd64|i386|disk-template|SHA256SUMS|source|src)(?:\.|$)"
 )
 
