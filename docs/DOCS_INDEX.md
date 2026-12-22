@@ -31,7 +31,10 @@ Navigation guide for repository documentation in `docs/`, `third_party/`, and th
 - [`I386_FREEZE_BASELINE.md`](I386_FREEZE_BASELINE.md) & [`I386_SHARED_CODE_AUDIT.md`](I386_SHARED_CODE_AUDIT.md) — Frozen standalone i386 baseline (`i386-freeze-v0.2.38c`, `42b154e`) and shared-code audit.
 - [`PE32_ON_AMD64_COMPATIBILITY_PLAN.md`](PE32_ON_AMD64_COMPATIBILITY_PLAN.md) — Future engineering plan for 32-bit Windows PE32 compatibility on AMD64.
 
-## 4. `v0.5.1` (`M51`–`M59`) Design Specs (All Merged to `main`)
+## 4. `v0.5.2` (In Progress) & `v0.5.1` (`M51`–`M59`) Design Specs
+- [`M60_UEFI_MULTIBOOT2_GOP_DESIGN.md`](M60_UEFI_MULTIBOOT2_GOP_DESIGN.md) — Dual Legacy BIOS + UEFI Boot (Multiboot2, 4 GiB Early Map, UEFI GOP, ACPI RSDP & OVMF CI)
+
+### `v0.5.1` (`M51`–`M59`, All Merged to `main`)
 - [`M51_INTEGRATED_RUNTIME_DESIGN.md`](M51_INTEGRATED_RUNTIME_DESIGN.md) — `512 MiB` integrated Qt `5.15.2` + Wine `10.0` + Tier 2 runtime & `LGPL-3.0` compliance (`b607792`).
 - [`M52_DEBUG_LFN_DESIGN.md`](M52_DEBUG_LFN_DESIGN.md) — Win NT Debugging Suite (`apex_deps.py`, `[DBG_LOAD]`, `[STUB_HIT]`, `.pdata` crash dumper) & Writable VFAT LFN (`5f15289`).
 - [`M53_LIVE_INTERNET_DESIGN.md`](M53_LIVE_INTERNET_DESIGN.md) — Live SLIRP Internet connectivity (RTL8139, DHCPv4, ARP, DNS, TCP/UDP) & Ring 3 `WS2_32.DLL` / `IPHLPAPI.DLL` (`2ed86c4`).

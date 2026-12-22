@@ -74,6 +74,10 @@ void     TjfRunSelfTest(void);
 /* Two-Stage Setup & ACPI Power */
 void     SetupRunStage1DryRun(void);
 void __attribute__((noreturn)) AcpiShutdownSystem(void);
+void AcpiRegisterRsdp(uint64_t rsdp_addr, uint8_t revision, PCSTR oem_id);
+uint8_t AcpiGetRsdpRevision(void);
+uint64_t AcpiGetRsdpAddr(void);
+PCSTR AcpiGetRsdpOemId(void);
 void __attribute__((noreturn)) AcpiRebootSystem(void);
 
 #endif /* APEX_TJF_H */

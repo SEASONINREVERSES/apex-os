@@ -32,3 +32,21 @@ void __attribute__((noreturn)) AcpiRebootSystem(void) {
         __asm__ __volatile__ ("hlt");
     }
 }
+
+static uint64_t g_AcpiRsdpAddr = 0ULL;
+static uint8_t  g_AcpiRsdpRev  = 0U;
+static char     g_AcpiOemId[8] = "NONE";
+
+void AcpiRegisterRsdp(uint64_t rsdp_addr, uint8_t revision, PCSTR oem_id) {
+    g_AcpiRsdpAddr = rsdp_addr;
+    g_AcpiRsdpRev  = revision;
+    if (oem_id && oem_id[0]) {
+        size_t i = 0;
+        while (i < 6U && oem_id[i]) { g_AcpiOemId[i] = oem_id[i]; i++; }
+        g_AcpiOemId[i] = '\0';
+    }
+}
+
+uint8_t AcpiGetRsdpRevision(void) { return g_AcpiRsdpRev; }
+uint64_t AcpiGetRsdpAddr(void)    { return g_AcpiRsdpAddr; }
+PCSTR AcpiGetRsdpOemId(void)      { return g_AcpiOemId; }
