@@ -442,7 +442,9 @@ C_SRCS := \
     drivers/storage/ata_pio.c \
     drivers/storage/atapi.c \
     drivers/storage/ahci.c \
+    drivers/storage/scsi_core.c \
     drivers/storage/nvme.c \
+    drivers/storage/virtio_scsi.c \
     drivers/storage/blk_core.c \
     drivers/storage/part_mgr.c \
     base/ntos/ke/amd64/ssdt2_blk64.c \
@@ -903,6 +905,7 @@ C_SRCS := \
     base/ntos/se/se.c \
     base/ntos/se/eventlog.c \
     drivers/storage/ata_pio.c \
+    drivers/storage/scsi_core.c \
     drivers/storage/atapi.c \
     drivers/fs/fat32.c \
     drivers/fs/iso9660.c \

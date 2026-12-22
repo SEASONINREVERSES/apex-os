@@ -12,6 +12,7 @@
 #include "apex_ahci.h"
 #include "apex_pcie.h"
 #include "apex_nvme.h"
+#include "apex_virtio_scsi.h"
 
 /* ============================================================================
  * Apex OS Milestone 61: Modular Serial Shell Storage Commands
@@ -59,6 +60,10 @@ BOOLEAN ApexShellHandleStorageCmd(const char *line) {
     }
     if (sh_str_eq(line, "nvme-info")) {
         NvmeDumpInfo();
+        return TRUE;
+    }
+    if (sh_str_eq(line, "vscsi-info")) {
+        VirtioScsiPrintInfo();
         return TRUE;
     }
     if (sh_str_eq(line, "ahci-info")) {
