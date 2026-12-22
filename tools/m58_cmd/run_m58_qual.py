@@ -18,7 +18,7 @@ import time
 
 REQUIRED_MARKERS = [
     ("dhcp_bound",    r"\[M53_DHCP\]\s+status=BOUND\s+ip=10\.0\.2\.15"),
-    ("ver_out",       r"Apex OS \[Version 0\.5\.1-preview"),
+    ("ver_out",       r"Apex OS \[Version 0\.5\.1"),
     ("type_redir",    r"FirstLine_ApexDOS58"),
     ("type_append",   r"SecondLine_OK"),
     ("copy_out",      r"1 file\(s\) copied\."),
@@ -44,7 +44,7 @@ def evaluate_transcript(log: str) -> dict:
 def self_test() -> int:
     sample_pass = "\n".join([
         "[M53_DHCP] status=BOUND ip=10.0.2.15 gw=10.0.2.2 dns=10.0.2.3",
-        "Apex OS [Version 0.5.1-preview / NT 10.0.19045 AMD64]",
+        "Apex OS [Version 0.5.1 / NT 10.0.19045 AMD64]",
         "FirstLine_ApexDOS58",
         "SecondLine_OK",
         "        1 file(s) copied.",

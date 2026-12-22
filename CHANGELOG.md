@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.5.1] - 2026-12-21 (AMD64 — M51–M59 Complete)
+
+- **Operating & Developer Manual (`docs/APEX_OS_MANUAL.md`):** Added comprehensive manual with projected bare-metal & QEMU VM minimum/recommended system requirements, File Manager, Task Manager, `CMD.EXE` & kernel shell reference, networking, native Windows NT PE64 binary debugging workflow, and QEMU troubleshooting.
+- **M59 (`b59a2eb`, [PR #17](https://github.com/SEASONINREVERSES/apex-os/pull/17)):** ATAPI CD-ROM PIO driver (`0x170`/`0x1F0`, SCSI `READ(12)`) + read-only ISO9660 filesystem auto-mounted as `D:\` for kernel (`cd-info`, `cd-ls`, `cd-cat`) and Ring 3 Win32 user space.
+- **M58 (`e70e759`, [PR #16](https://github.com/SEASONINREVERSES/apex-os/pull/16)):** Full Ring 3 `CMD.EXE` (CP/M–DOS syntax, `.bat`/`.cmd` scripting, `>`/`>>` redirection, `%VAR%` expansion, `TASKLIST`, `TASKKILL`, `IPCONFIG`, `APEXCTL`).
+- **M57 (`317df81`, [PR #15](https://github.com/SEASONINREVERSES/apex-os/pull/15)):** Stepping-stone HTTP/1.1 + HTML/DOM browser (`APEXWEB.EXE`), `COPYING.MPL-2.0`, and Firefox/UXP staging & import audit tooling.
+- **M56 (`0909ef8`, [PR #14](https://github.com/SEASONINREVERSES/apex-os/pull/14)):** Kernel ChaCha20 CSPRNG (`0x2024..0x2025`), `BCRYPT.DLL` (CSPRNG + FIPS 180-4 SHA-256), `CRYPT32.DLL`, `NTDLL.DLL`, and `ADVAPI32.DLL`.
+- **M55 (`be433df`, [PR #13](https://github.com/SEASONINREVERSES/apex-os/pull/13)):** Source-informed File Explorer (`APEXEXP.EXE`), Task Manager (`APEXTMGR.EXE`), `SHELL32.DLL`, and kernel sysmon syscalls (`0x2020..0x2023`).
+- **M54 (`2cd7457`, [PR #12](https://github.com/SEASONINREVERSES/apex-os/pull/12)):** PCI USB `xHCI` 1.1, HID keyboard/mouse, USB Mass Storage (FAT32 LFN & `ext2`), `1024x768`/`1280x720` display modes, and kernel-backed Win32 Clipboard.
+- **M53 (`2ed86c4`, [PR #11](https://github.com/SEASONINREVERSES/apex-os/pull/11)):** Live SLIRP Internet connectivity over RTL8139 (DHCPv4, ARP, RFC 1035 DNS, TCP/UDP) + Ring 3 `WS2_32.DLL` and `IPHLPAPI.DLL`.
+- **M52 (`5f15289`, [PR #10](https://github.com/SEASONINREVERSES/apex-os/pull/10)):** Win NT PE64 Debugging Suite (`tools/apex_deps.py`, `[DBG_LOAD]`, `[ODS]`, `[STUB_HIT]`, `.pdata` crash stack-trace dumper) + full read/write VFAT LFN (`fsck.fat -n` verified).
+- **M51 (`b607792`, [PR #9](https://github.com/SEASONINREVERSES/apex-os/pull/9)):** `512 MiB` out-of-the-box integrated runtime (ICU-free Qt `5.15.2`, Wine `10.0` PE64 DLLs, `15` MIT Tier 2 DLLs, `COPYING.LGPL-3.0`) qualified on BGA + `virtio-gpu` 2D.
+
 ## [0.5.0] - 2026-12-19 (Release Candidate — M45–M50)
 
 ### M50 — `v0.5.0` Release Preparation & Documentation Overhaul ([PR #7](https://github.com/SEASONINREVERSES/apex-os/pull/7) merged at `fcd84b4` + Phase 3 RC)
