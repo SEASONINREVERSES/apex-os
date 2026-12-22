@@ -2252,21 +2252,21 @@ static void run_prompt64(void) {
                 else if (vm->Backend == VideoBackendVirtioGpu2d) fb = "virtio";
                 else if (vm->Backend == VideoBackendBga) fb = "bga";
             }
-            HalDisplayString("[BOOT_INFO] protocol=");
-            HalDisplayString(proto);
-            HalDisplayString(" firmware=");
-            HalDisplayString(fw);
-            HalDisplayString(" fb=");
-            HalDisplayString(fb);
-            HalDisplayString(" res=");
-            HalDisplayDec(vm ? vm->Width : 0U);
-            HalDisplayString("x");
-            HalDisplayDec(vm ? vm->Height : 0U);
-            HalDisplayString(" acpi_rev=");
-            HalDisplayDec((ULONG)AcpiGetRsdpRevision());
-            HalDisplayString(" oem=");
-            HalDisplayString(AcpiGetRsdpOemId());
-            HalDisplayString("\n");
+            Hal64Puts("[BOOT_INFO] protocol=");
+            Hal64Puts(proto);
+            Hal64Puts(" firmware=");
+            Hal64Puts(fw);
+            Hal64Puts(" fb=");
+            Hal64Puts(fb);
+            Hal64Puts(" res=");
+            Hal64PrintDec(vm ? vm->Width : 0U);
+            Hal64Puts("x");
+            Hal64PrintDec(vm ? vm->Height : 0U);
+            Hal64Puts(" acpi_rev=");
+            Hal64PrintDec((ULONG)AcpiGetRsdpRevision());
+            Hal64Puts(" oem=");
+            Hal64Puts(AcpiGetRsdpOemId());
+            Hal64Puts("\n");
         } else if (str_eq(line, "cd-info")) {
             const APEX_ATAPI_INFO *ai = AtapiGetInfo();
             const ISO9660_VOLUME_INFO *vi = Iso9660GetVolumeInfo();
