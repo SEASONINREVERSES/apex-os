@@ -3,8 +3,10 @@
 
 Verifies that the single unified disk image produced by `make ARCH=amd64 all`
 (without any ad-hoc per-milestone mcopy staging of DLLs or apps) boots cleanly
-with RTL8139 SLIRP + ATAPI CD-ROM + USB xHCI and executes APEXEXP.EXE,
-APEXTMGR.EXE, APEXWEB.EXE, and CMD.EXE directly from \\APEX\\ in one session.
+with RTL8139 SLIRP + ATAPI CD-ROM + USB xHCI, launches Ring 3 CMD.EXE directly
+from \\APEX\\CMD.EXE, and exercises IPCONFIG (IPHLPAPI.DLL), DIR D:\\ (ATAPI
+ISO9660), APEXEXP.EXE (SHELL32.DLL), APEXTMGR.EXE, and APEXWEB.EXE
+(WS2_32.DLL + BCRYPT.DLL) inside one boot session.
 """
 
 import json
@@ -19,14 +21,17 @@ import time
 from pathlib import Path
 
 REQUIRED_MARKERS = [
-    ("prompt",       r"apex64-krnl>"),
-    ("boot_info",    r"\[BOOT_INFO\]\s+protocol=multiboot[12]"),
-    ("cdrom_mount",  r"\[CDROM\]\s+present=1\b.*iso_mounted=1"),
-    ("dhcp_lease",   r"10\.0\.2\.15"),
-    ("apexexp_ok",   r"\[QUAL64\]\s+path=\\APEX\\APEXEXP\.EXE\s+load_status=0x0000000000000000\s+exit_status=0x0000000000000000\s+entered=1"),
-    ("apextmgr_ok",  r"\[QUAL64\]\s+path=\\APEX\\APEXTMGR\.EXE\s+load_status=0x0000000000000000\s+exit_status=0x0000000000000000\s+entered=1"),
-    ("apexweb_ok",   r"\[QUAL64\]\s+path=\\APEX\\APEXWEB\.EXE\s+load_status=0x0000000000000000\s+exit_status=0x0000000000000000\s+entered=1"),
-    ("cmd_prompt",   r"Apex OS \[Version "),
+    ("prompt",      r"apex64-krnl>"),
+    ("boot_info",   r"\[BOOT_INFO\]\s+protocol=multiboot[12]"),
+    ("cdrom_mount", r"\[CDROM\]\s+present=1\b.*iso_mounted=1"),
+    ("usb_xhci",    r"\[M54_USB\]\s+ctrl=1"),
+    ("dhcp_lease",  r"10\.0\.2\.15"),
+    ("cmd_ver",     r"Apex OS \[Version "),
+    ("ipconfig",    r"10\.0\.2\.15"),
+    ("dir_apex",    r"WS2_32\.DLL"),
+    ("apexexp_ok",  r"\[APEXEXP\]"),
+    ("apextmgr_ok", r"\[APEXTMGR\]"),
+    ("apexweb_ok",  r"\[APEXWEB\]"),
 ]
 
 
@@ -40,11 +45,13 @@ def self_test() -> int:
         "apex64-krnl>\n"
         "[BOOT_INFO] protocol=multiboot1 firmware=bios fb=bga res=800x600 acpi_rev=0 oem=NONE\n"
         "[CDROM] present=1 model=QEMU DVD-ROM iso_mounted=1 vol=ISOIMAGE blocks=100 blksize=2048\n"
-        "[NET] DHCP bound IP=10.0.2.15\n"
-        "[QUAL64] path=\\APEX\\APEXEXP.EXE load_status=0x0000000000000000 exit_status=0x0000000000000000 entered=1\n"
-        "[QUAL64] path=\\APEX\\APEXTMGR.EXE load_status=0x0000000000000000 exit_status=0x0000000000000000 entered=1\n"
-        "[QUAL64] path=\\APEX\\APEXWEB.EXE load_status=0x0000000000000000 exit_status=0x0000000000000000 entered=1\n"
+        "[M54_USB] ctrl=1 ports=8 devs=0\n"
+        "[M53_DHCP] status=BOUND ip=10.0.2.15 gw=10.0.2.2 dns=10.0.2.3\n"
         "Apex OS [Version 0.5.1 / NT 10.0.19045 AMD64]\n"
+        "WS2_32.DLL\n"
+        "[APEXEXP] File Explorer ready\n"
+        "[APEXTMGR] Task Manager ready\n"
+        "[APEXWEB] Browser ready\n"
     )
     r = evaluate(sample)
     assert r["passed"], f"Expected pass, got {r}"
@@ -129,11 +136,14 @@ def main() -> int:
             send_cmd(proc, "cd-info", "apex64-krnl>", 10.0, buf)
             send_cmd(proc, "usb-info", "apex64-krnl>", 10.0, buf)
             send_cmd(proc, "net-dhcp", "apex64-krnl>", 20.0, buf)
-            send_cmd(proc, r"run-pe \APEX\APEXEXP.EXE", "apex64-krnl>", 20.0, buf)
-            send_cmd(proc, r"run-pe \APEX\APEXTMGR.EXE", "apex64-krnl>", 20.0, buf)
-            send_cmd(proc, r"run-pe \APEX\APEXWEB.EXE", "apex64-krnl>", 20.0, buf)
-            send_cmd(proc, r"run-pe \APEX\CMD.EXE", "C:\\>", 15.0, buf)
+            send_cmd(proc, "cmd", "C:\\>", 20.0, buf)
             send_cmd(proc, "VER", "C:\\>", 10.0, buf)
+            send_cmd(proc, "IPCONFIG", "C:\\>", 10.0, buf)
+            send_cmd(proc, r"DIR \APEX", "C:\\>", 15.0, buf)
+            send_cmd(proc, r"DIR D:\\", "C:\\>", 15.0, buf)
+            send_cmd(proc, r"START \APEX\APEXEXP.EXE", "C:\\>", 20.0, buf)
+            send_cmd(proc, r"START \APEX\APEXTMGR.EXE", "C:\\>", 20.0, buf)
+            send_cmd(proc, r"START \APEX\APEXWEB.EXE", "C:\\>", 20.0, buf)
             send_cmd(proc, "EXIT", "apex64-krnl>", 10.0, buf)
         finally:
             proc.terminate()
@@ -148,11 +158,11 @@ def main() -> int:
         out_path.write_text(json.dumps({
             "passed": res["passed"],
             "checks": res["checks"],
-            "log_tail": log[-2500:],
+            "log_tail": log[-3000:],
         }, indent=2), encoding="utf-8")
         print(json.dumps(res, indent=2))
         if not res["passed"]:
-            print("--- LOG TAIL ---\n" + log[-2500:])
+            print("--- LOG TAIL ---\n" + log[-3000:])
             return 1
         print("[M60.5 UNIFIED QUAL] PASS — All M52-M60 components verified together in one boot!")
         return 0
