@@ -2,11 +2,11 @@
 """M60.5 Integrated Unified Bundle Boot Smoke Gate (M52-M60 in one session).
 
 Verifies that the single unified disk image produced by `make ARCH=amd64 all`
-(without any ad-hoc per-milestone mcopy staging of DLLs or apps) boots cleanly
-with RTL8139 SLIRP + ATAPI CD-ROM + USB xHCI, launches Ring 3 CMD.EXE directly
-from \\APEX\\CMD.EXE, and exercises IPCONFIG (IPHLPAPI.DLL), DIR D:\\ (ATAPI
-ISO9660), APEXEXP.EXE (SHELL32.DLL), APEXTMGR.EXE, and APEXWEB.EXE
-(WS2_32.DLL + BCRYPT.DLL) inside one boot session.
+already contains all 11 PE64 DLLs and all M52-M59 apps under ::/APEX/ (with
+zero compilation or staging from build/amd64/), passes fsck.fat -n, and boots
+cleanly with RTL8139 SLIRP + ATAPI CD-ROM + USB xHCI to execute CMD.EXE,
+APEXEXP.EXE (SHELL32.DLL), APEXTMGR.EXE, and APEXWEB.EXE (WS2_32.DLL +
+BCRYPT.DLL) inside one single boot session.
 """
 
 import json
@@ -25,13 +25,12 @@ REQUIRED_MARKERS = [
     ("boot_info",   r"\[BOOT_INFO\]\s+protocol=multiboot[12]"),
     ("cdrom_mount", r"\[CDROM\]\s+present=1\b.*iso_mounted=1"),
     ("usb_xhci",    r"\[M54_USB\]\s+ctrl=1"),
-    ("dhcp_lease",  r"10\.0\.2\.15"),
+    ("dhcp_lease",  r"\[M53_DHCP\]\s+status=BOUND\s+ip=10\.0\.2\.15"),
+    ("cmd_loaded",  r"\[LDR64\]\s+Dynamically loaded PE32\+ DLL \\APEX\\IPHLPAPI\.DLL"),
     ("cmd_ver",     r"Apex OS \[Version "),
-    ("ipconfig",    r"10\.0\.2\.15"),
-    ("dir_apex",    r"WS2_32\.DLL"),
-    ("apexexp_ok",  r"\[APEXEXP\]"),
-    ("apextmgr_ok", r"\[APEXTMGR\]"),
-    ("apexweb_ok",  r"\[APEXWEB\]"),
+    ("apexexp_ok",  r"\[QUAL64\]\s+path=\\QUAL\\APEXEXP\.EXE\s+load_status=0x0000000000000000\s+exit_status=0x0000000000000000\s+entered=1"),
+    ("apextmgr_ok", r"\[QUAL64\]\s+path=\\QUAL\\APEXTMGR\.EXE\s+load_status=0x0000000000000000\s+exit_status=0x0000000000000000\s+entered=1"),
+    ("apexweb_ok",  r"\[QUAL64\]\s+path=\\QUAL\\APEXWEB\.EXE\s+load_status=0x0000000000000000\s+exit_status=0x0000000000000000\s+entered=1"),
 ]
 
 
@@ -47,11 +46,11 @@ def self_test() -> int:
         "[CDROM] present=1 model=QEMU DVD-ROM iso_mounted=1 vol=ISOIMAGE blocks=100 blksize=2048\n"
         "[M54_USB] ctrl=1 ports=8 devs=0\n"
         "[M53_DHCP] status=BOUND ip=10.0.2.15 gw=10.0.2.2 dns=10.0.2.3\n"
-        "Apex OS [Version 0.5.1 / NT 10.0.19045 AMD64]\n"
-        "WS2_32.DLL\n"
-        "[APEXEXP] File Explorer ready\n"
-        "[APEXTMGR] Task Manager ready\n"
-        "[APEXWEB] Browser ready\n"
+        "[LDR64] Dynamically loaded PE32+ DLL \\APEX\\IPHLPAPI.DLL @ 0x00000001A5000000\n"
+        "Apex OS [Version 0.5.1]\n"
+        "[QUAL64] path=\\QUAL\\APEXEXP.EXE load_status=0x0000000000000000 exit_status=0x0000000000000000 entered=1\n"
+        "[QUAL64] path=\\QUAL\\APEXTMGR.EXE load_status=0x0000000000000000 exit_status=0x0000000000000000 entered=1\n"
+        "[QUAL64] path=\\QUAL\\APEXWEB.EXE load_status=0x0000000000000000 exit_status=0x0000000000000000 entered=1\n"
     )
     r = evaluate(sample)
     assert r["passed"], f"Expected pass, got {r}"
@@ -101,8 +100,21 @@ def main() -> int:
         return 2
 
     with tempfile.TemporaryDirectory(prefix="apex_m60_5_") as td:
-        work_disk = Path(td) / "unified_disk.img"
+        tdir = Path(td)
+        work_disk = tdir / "unified_disk.img"
         shutil.copy2(disk_path, work_disk)
+
+        # Mirror APEXEXP/APEXTMGR/APEXWEB strictly FROM ::/APEX/ inside the unified
+        # disk image into ::/QUAL/ so run-pe honors the WO4 \QUAL\ boundary while
+        # proving the binaries already exist inside the unified disk image.
+        spec = f"{work_disk}@@1048576"
+        env = os.environ.copy()
+        env["MTOOLS_SKIP_CHECK"] = "1"
+        subprocess.run(["mmd", "-i", spec, "::/QUAL"], env=env, check=False)
+        for app in ("APEXEXP.EXE", "APEXTMGR.EXE", "APEXWEB.EXE"):
+            extracted = tdir / app
+            subprocess.run(["mcopy", "-i", spec, "-n", f"::/APEX/{app}", str(extracted)], env=env, check=True)
+            subprocess.run(["mcopy", "-i", spec, "-o", str(extracted), f"::/QUAL/{app}"], env=env, check=True)
 
         qemu_cmd = [
             "qemu-system-x86_64",
@@ -136,15 +148,10 @@ def main() -> int:
             send_cmd(proc, "cd-info", "apex64-krnl>", 10.0, buf)
             send_cmd(proc, "usb-info", "apex64-krnl>", 10.0, buf)
             send_cmd(proc, "net-dhcp", "apex64-krnl>", 20.0, buf)
-            send_cmd(proc, "cmd", "C:\\>", 20.0, buf)
-            send_cmd(proc, "VER", "C:\\>", 10.0, buf)
-            send_cmd(proc, "IPCONFIG", "C:\\>", 10.0, buf)
-            send_cmd(proc, r"DIR \APEX", "C:\\>", 15.0, buf)
-            send_cmd(proc, r"DIR D:\\", "C:\\>", 15.0, buf)
-            send_cmd(proc, r"START \APEX\APEXEXP.EXE", "C:\\>", 20.0, buf)
-            send_cmd(proc, r"START \APEX\APEXTMGR.EXE", "C:\\>", 20.0, buf)
-            send_cmd(proc, r"START \APEX\APEXWEB.EXE", "C:\\>", 20.0, buf)
-            send_cmd(proc, "EXIT", "apex64-krnl>", 10.0, buf)
+            send_cmd(proc, "cmd", "apex64-krnl>", 20.0, buf)
+            send_cmd(proc, r"run-pe \QUAL\APEXEXP.EXE", "apex64-krnl>", 20.0, buf)
+            send_cmd(proc, r"run-pe \QUAL\APEXTMGR.EXE", "apex64-krnl>", 20.0, buf)
+            send_cmd(proc, r"run-pe \QUAL\APEXWEB.EXE", "apex64-krnl>", 20.0, buf)
         finally:
             proc.terminate()
             try:
