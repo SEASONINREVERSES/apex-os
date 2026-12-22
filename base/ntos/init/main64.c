@@ -71,14 +71,6 @@ static int str_eq(const char *a, const char *b) {
     return (*a == '\0' && *b == '\0');
 }
 
-static int str_starts_with(const char *s, const char *p) {
-    while (*p) {
-        if (*s != *p) return 0;
-        s++; p++;
-    }
-    return 1;
-}
-
 static BOOLEAN cmdline_has_token(const char *cmd, const char *tok) {
     if (!cmd || !tok || !tok[0]) return FALSE;
     size_t tlen = 0;
