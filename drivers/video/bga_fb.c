@@ -2,6 +2,7 @@
 #include "apex_hal.h"
 #include "apex_io.h"
 #include "apex_win32k.h"
+#include "apex_gop_fb.h"
 #ifdef __x86_64__
 #include "arch/amd64/apex_arch64.h"
 #define VIDEO_FB_VA_BASE 0xFFFF900000000000ULL
@@ -104,6 +105,10 @@ NTSTATUS VideoMiniportInitialize(ULONG width, ULONG height) {
             return STATUS_SUCCESS;
         }
         g_FallbackReason = virtio_failed ? "init_failed" : "no_device";
+        if (GopFbIsAvailable() && NT_SUCCESS(GopFbInitialize(&g_VideoMode))) {
+            g_FallbackReason = "none";
+            return STATUS_SUCCESS;
+        }
     }
 #endif
 
@@ -201,6 +206,9 @@ NTSTATUS VideoSetMode(ULONG width, ULONG height) {
         return STATUS_SUCCESS;
     }
 #ifdef __x86_64__
+    if (g_VideoMode.Backend == VideoBackendUefiGop) {
+        return STATUS_NOT_SUPPORTED;
+    }
     if (g_VideoMode.Backend == VideoBackendVirtioGpu2d) {
         NTSTATUS vst = VirtioGpuSetMode(width, height, &g_VideoMode);
         if (NT_SUCCESS(vst)) {
@@ -227,7 +235,7 @@ NTSTATUS VideoSetMode(ULONG width, ULONG height) {
                                       0x03ULL);
 #else
             NTSTATUS st = MmMapPage(VIDEO_FB_VA_BASE + (i << PAGE_SHIFT),
-                                    g_VideoMode.PhysBase + (i << PAGE_SHIFT),
+                                    (uint32_t)g_VideoMode.PhysBase + (i << PAGE_SHIFT),
                                     PTE_PRESENT | PTE_WRITABLE);
 #endif
             if (!NT_SUCCESS(st)) return st;

@@ -451,6 +451,8 @@ C_SRCS := \
     base/setup/m41_selftest.c \
     base/setup/gui_installer.c \
     base/setup/m42_selftest.c \
+    base/boot/multiboot2.c \
+    drivers/video/gop_fb.c \
     drivers/video/bga_fb.c \
     drivers/video/virtio_gpu.c \
     drivers/usb/xhci.c \
@@ -836,6 +838,8 @@ C_SRCS := \
     base/setup/setup_sif.c \
     base/setup/oobe_gui.c \
     base/setup/installer_logo.c \
+    base/boot/multiboot2.c \
+    drivers/video/gop_fb.c \
     drivers/video/bga_fb.c \
     drivers/input/ps2_input.c \
     windows/core/win32k.c \

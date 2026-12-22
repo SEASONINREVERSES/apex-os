@@ -32,6 +32,8 @@
 #include "apex_csprng.h"
 #include "apex_atapi.h"
 #include "apex_iso9660.h"
+#include "apex_multiboot2.h"
+#include "apex_gop_fb.h"
 #include "apex_termsrv.h"
 #include "apex_win32k.h"
 #include "apex_theme.h"
@@ -102,6 +104,7 @@ static uint64_t g_MbMagic64 = 0ULL;
 static uint64_t g_MbiPhys64 = 0ULL;
 static uint32_t g_MbFlags64 = 0U;
 static uint32_t g_MbCmdPhys64 = 0U;
+static APEX_MB2_INFO g_Mb2Info64;
 
 static void parse_multiboot_cmdline64(uint64_t multiboot_magic, uint64_t mbi_phys) {
     g_MbMagic64 = multiboot_magic;
@@ -110,26 +113,57 @@ static void parse_multiboot_cmdline64(uint64_t multiboot_magic, uint64_t mbi_phy
     g_MbCmdPhys64 = 0U;
     g_BootCmdline64[0] = '\0';
     g_BootMode64 = APEX_BOOT_TEST;
-    if (multiboot_magic != 0x2BADB002ULL) return;
-    if (mbi_phys < 0x1000ULL || mbi_phys > 0x3FFF0000ULL) return;
+    g_Mb2Info64.Valid = FALSE;
+    g_Mb2Info64.HasEfi64 = FALSE;
+    if (mbi_phys < 0x1000ULL || mbi_phys > 0xFFFF0000ULL) return;
 
-    const volatile uint32_t *mbi = (const volatile uint32_t *)(uintptr_t)(0xFFFF800000000000ULL + mbi_phys);
-    uint32_t flags = mbi[0];
-    g_MbFlags64 = flags;
-    if ((flags & (1U << 2)) == 0U) return;
+    if (multiboot_magic == 0x2BADB002ULL) {
+        const volatile uint32_t *mbi = (const volatile uint32_t *)(uintptr_t)(0xFFFF800000000000ULL + mbi_phys);
+        uint32_t flags = mbi[0];
+        g_MbFlags64 = flags;
+        if ((flags & (1U << 2)) == 0U) return;
 
-    uint32_t cmd_phys = mbi[4]; /* Multiboot v1 cmdline field at offset +16 */
-    g_MbCmdPhys64 = cmd_phys;
-    if (cmd_phys < 0x1000U || cmd_phys > 0x3FFF0000U) return;
+        uint32_t cmd_phys = mbi[4]; /* Multiboot v1 cmdline field at offset +16 */
+        g_MbCmdPhys64 = cmd_phys;
+        if (cmd_phys < 0x1000U || cmd_phys > 0xFFFF0000U) return;
 
-    const volatile char *src = (const volatile char *)(uintptr_t)(0xFFFF800000000000ULL + (uint64_t)cmd_phys);
-    size_t n = 0;
-    while (n + 1 < sizeof(g_BootCmdline64)) {
-        char c = src[n];
-        if (c == '\0') break;
-        g_BootCmdline64[n++] = c;
+        const volatile char *src = (const volatile char *)(uintptr_t)(0xFFFF800000000000ULL + (uint64_t)cmd_phys);
+        size_t n = 0;
+        while (n + 1 < sizeof(g_BootCmdline64)) {
+            char c = src[n];
+            if (c == '\0') break;
+            g_BootCmdline64[n++] = c;
+        }
+        g_BootCmdline64[n] = '\0';
+    } else if (multiboot_magic == (uint64_t)MULTIBOOT2_BOOTLOADER_MAGIC) {
+        const void *mb2_va = (const void *)(uintptr_t)(0xFFFF800000000000ULL + mbi_phys);
+        if (!Mb2ParseInfo(mb2_va, 65536U, &g_Mb2Info64)) return;
+        g_MbFlags64 = g_Mb2Info64.TagCount;
+        if (g_Mb2Info64.HasCmdline) {
+            size_t n = 0;
+            while (n + 1 < sizeof(g_BootCmdline64) && g_Mb2Info64.Cmdline[n]) {
+                g_BootCmdline64[n] = g_Mb2Info64.Cmdline[n];
+                n++;
+            }
+            g_BootCmdline64[n] = '\0';
+        }
+        if (g_Mb2Info64.HasFramebuffer &&
+            g_Mb2Info64.FbType == MB2_FB_TYPE_RGB &&
+            g_Mb2Info64.FbBpp == 32U) {
+            GopFbRegisterBootFramebuffer(g_Mb2Info64.FbAddr,
+                                         g_Mb2Info64.FbWidth,
+                                         g_Mb2Info64.FbHeight,
+                                         g_Mb2Info64.FbPitch,
+                                         g_Mb2Info64.FbBpp);
+        }
+        if (g_Mb2Info64.HasAcpiRsdp) {
+            AcpiRegisterRsdp(g_Mb2Info64.AcpiRsdtOrXsdtAddr,
+                             g_Mb2Info64.AcpiRevision,
+                             g_Mb2Info64.AcpiOemId);
+        }
+    } else {
+        return;
     }
-    g_BootCmdline64[n] = '\0';
 
     if (cmdline_has_token(g_BootCmdline64, "apex_virtio_gpu=fail")) {
         VideoSetVirtioGpuMode(VIDEO_VIRTIO_FAIL);
@@ -2208,6 +2242,31 @@ static void run_prompt64(void) {
             AcpiRebootSystem();
         } else if (str_eq(line, "sessions")) {
             TermsrvDumpSessions();
+        } else if (str_eq(line, "boot-info")) {
+            PVIDEO_MODE_INFO vm = VideoGetModeInfo();
+            PCSTR proto = (g_MbMagic64 == (uint64_t)MULTIBOOT2_BOOTLOADER_MAGIC) ? "multiboot2" : "multiboot1";
+            PCSTR fw = g_Mb2Info64.HasEfi64 ? "uefi" : "bios";
+            PCSTR fb = "none";
+            if (vm) {
+                if (vm->Backend == VideoBackendUefiGop) fb = "gop";
+                else if (vm->Backend == VideoBackendVirtioGpu2d) fb = "virtio";
+                else if (vm->Backend == VideoBackendBga) fb = "bga";
+            }
+            HalDisplayString("[BOOT_INFO] protocol=");
+            HalDisplayString(proto);
+            HalDisplayString(" firmware=");
+            HalDisplayString(fw);
+            HalDisplayString(" fb=");
+            HalDisplayString(fb);
+            HalDisplayString(" res=");
+            HalDisplayDec(vm ? vm->Width : 0U);
+            HalDisplayString("x");
+            HalDisplayDec(vm ? vm->Height : 0U);
+            HalDisplayString(" acpi_rev=");
+            HalDisplayDec((ULONG)AcpiGetRsdpRevision());
+            HalDisplayString(" oem=");
+            HalDisplayString(AcpiGetRsdpOemId());
+            HalDisplayString("\n");
         } else if (str_eq(line, "cd-info")) {
             const APEX_ATAPI_INFO *ai = AtapiGetInfo();
             const ISO9660_VOLUME_INFO *vi = Iso9660GetVolumeInfo();

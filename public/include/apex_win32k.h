@@ -51,7 +51,8 @@ typedef struct _MSG {
 typedef enum _VIDEO_BACKEND_TYPE {
     VideoBackendNone        = 0,
     VideoBackendBga         = 1,
-    VideoBackendVirtioGpu2d = 2
+    VideoBackendVirtioGpu2d = 2,
+    VideoBackendUefiGop     = 3
 } VIDEO_BACKEND_TYPE;
 
 #define VIDEO_VIRTIO_AUTO 0U
@@ -63,7 +64,7 @@ typedef struct _VIDEO_MODE_INFO {
     ULONG              Height;
     ULONG              PitchBytes;
     ULONG              Bpp;
-    ULONG              PhysBase;
+    uint64_t           PhysBase;
     uint32_t          *Framebuffer;
     BOOLEAN            HardwareBacked;
     VIDEO_BACKEND_TYPE Backend;

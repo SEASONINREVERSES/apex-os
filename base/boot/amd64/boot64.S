@@ -1,23 +1,52 @@
 /*
- * Project Monolith: Apex — Phase 6 amd64 Multiboot -> 64-bit Long Mode Bootstrap
- *   - Enters in 32-bit Protected Mode from GRUB Multiboot v1 at physical 0x00100000
+ * Project Monolith: Apex — Phase 6 amd64 Dual Multiboot v1 + Multiboot2 -> 64-bit Long Mode Bootstrap
+ *   - Supports both Legacy BIOS (Multiboot v1 0x1BADB002) and 64-bit UEFI (Multiboot2 0xE85250D6)
+ *   - Enters in 32-bit Protected Mode from GRUB at physical 0x00100000
  *   - Builds 4-level paging (PML4 -> PDPT -> PD with 2 MiB pages):
- *       0x00000000'00000000 .. +1 GiB  (temporary identity map)
- *       0xFFFF8000'00000000 .. +1 GiB  (direct physical RAM map)
+ *       0x00000000'00000000 .. +4 GiB  (temporary identity map)
+ *       0xFFFF8000'00000000 .. +4 GiB  (direct physical RAM + UEFI GOP/MMIO map)
  *       0xFFFFFFFF'80000000 .. +1 GiB  (higher-half kernel -mcmodel=kernel)
  *   - Enables PAE, EFER.LME | EFER.NXE | EFER.SCE, CR0.PG | CR0.WP
  *   - Transitions to 64-bit Long Mode and calls KiSystemStartup64
  */
 
-.set MULTIBOOT_MAGIC,    0x1BADB002
-.set MULTIBOOT_FLAGS,    0x00000003
-.set MULTIBOOT_CHECKSUM, -(MULTIBOOT_MAGIC + MULTIBOOT_FLAGS)
+.set MULTIBOOT_MAGIC,     0x1BADB002
+.set MULTIBOOT_FLAGS,     0x00000003
+.set MULTIBOOT_CHECKSUM,  -(MULTIBOOT_MAGIC + MULTIBOOT_FLAGS)
+
+.set MULTIBOOT2_MAGIC,    0xE85250D6
+.set MULTIBOOT2_ARCH,     0
+.set MULTIBOOT2_HDR_LEN,  (mb2_header_end - mb2_header_start)
+.set MULTIBOOT2_CHECKSUM, -(MULTIBOOT2_MAGIC + MULTIBOOT2_ARCH + MULTIBOOT2_HDR_LEN)
 
 .section .multiboot, "a"
 .align 4
     .long MULTIBOOT_MAGIC
     .long MULTIBOOT_FLAGS
     .long MULTIBOOT_CHECKSUM
+
+.align 8
+mb2_header_start:
+    .long MULTIBOOT2_MAGIC
+    .long MULTIBOOT2_ARCH
+    .long MULTIBOOT2_HDR_LEN
+    .long MULTIBOOT2_CHECKSUM
+
+    /* Multiboot2 Framebuffer Tag (type=5, flags=1 optional, 800x600x32) */
+    .align 8
+    .word 5
+    .word 1
+    .long 20
+    .long 800
+    .long 600
+    .long 32
+
+    /* Multiboot2 End Tag (type=0, flags=0, size=8) */
+    .align 8
+    .word 0
+    .word 0
+    .long 8
+mb2_header_end:
 
 .section .boot.bss, "aw", @nobits
 .align 4096
@@ -28,8 +57,8 @@ boot64_pdpt_low:
     .skip 4096
 boot64_pdpt_high:
     .skip 4096
-boot64_pd_1g:
-    .skip 4096
+boot64_pd_low:
+    .skip 16384                 /* 4 PDs x 4096 B = 2048 x 2 MiB pages = 4 GiB */
 
 .section .boot.rodata, "a"
 .align 16
@@ -47,11 +76,11 @@ boot64_gdtr:
 .type _start, @function
 _start:
     cli
-    movl %eax, %esi             /* Multiboot magic */
+    movl %eax, %esi             /* Multiboot v1/v2 magic */
     movl %ebx, %edi             /* Multiboot info physical pointer */
 
-    /* Populate boot64_pd_1g with 512 x 2 MiB identity entries (1 GiB) */
-    movl $boot64_pd_1g, %edx
+    /* Populate boot64_pd_low with 2048 x 2 MiB identity entries (4 GiB) */
+    movl $boot64_pd_low, %edx
     xorl %ecx, %ecx
     movl $0x00000083, %eax      /* Present | RW | PS (2 MiB) */
 1:
@@ -59,19 +88,27 @@ _start:
     movl $0,  4(%edx, %ecx, 8)
     addl $0x00200000, %eax
     incl %ecx
-    cmpl $512, %ecx
+    cmpl $2048, %ecx
     jl 1b
 
-    /* PDPT_low[0] = boot64_pd_1g (covers 0x0..1 GiB and 0xFFFF8000'00000000..+1 GiB) */
-    movl $boot64_pd_1g, %eax
+    /* PDPT_low[0..3] = boot64_pd_low + 0..3*4096 (covers 0x0..4 GiB and 0xFFFF8000'00000000..+4 GiB) */
+    movl $boot64_pd_low, %eax
     orl  $0x00000003, %eax
     movl %eax, boot64_pdpt_low + (0 * 8)
+    addl $4096, %eax
+    movl %eax, boot64_pdpt_low + (1 * 8)
+    addl $4096, %eax
+    movl %eax, boot64_pdpt_low + (2 * 8)
+    addl $4096, %eax
+    movl %eax, boot64_pdpt_low + (3 * 8)
 
-    /* PDPT_high[510] = boot64_pd_1g (covers 0xFFFFFFFF'80000000..+1 GiB) */
+    /* PDPT_high[510] = boot64_pd_low[0] (covers 0xFFFFFFFF'80000000..+1 GiB) */
+    movl $boot64_pd_low, %eax
+    orl  $0x00000003, %eax
     movl %eax, boot64_pdpt_high + (510 * 8)
 
-    /* PML4[0] = PDPT_low (identity) */
-    /* PML4[256] = PDPT_low (0xFFFF8000'00000000 direct physical map) */
+    /* PML4[0] = PDPT_low (identity 0..4 GiB) */
+    /* PML4[256] = PDPT_low (0xFFFF8000'00000000 direct physical 0..4 GiB) */
     /* PML4[511] = PDPT_high (0xFFFFFFFF'80000000 kernel higher-half) */
     movl $boot64_pdpt_low, %eax
     orl  $0x00000003, %eax
