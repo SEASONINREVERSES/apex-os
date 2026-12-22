@@ -863,7 +863,8 @@ NTSTATUS ApexPartFormat(uint32_t disk_id,
     if (fs_type == APEX_FS_FAT32 || fs_type == APEX_FS_EFI_SYS) {
         st = pm_format_fat32_slice(&slice, target->StartLba, label);
     } else if (fs_type == APEX_FS_EXT2) {
-        st = Ext2Format(&slice, 1024U, (label && label[0] != '\0') ? label : "APEXROOT");
+        uint32_t ext2_bs = (target->SectorCount >= 16384ULL) ? 4096U : 1024U;
+        st = Ext2Format(&slice, ext2_bs, (label && label[0] != '\0') ? label : "APEXROOT");
     } else {
         return STATUS_NOT_SUPPORTED;
     }
