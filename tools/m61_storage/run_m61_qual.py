@@ -219,7 +219,7 @@ def main():
 
         mbr_script = "\n".join([
             "LIST DISK",
-            "SELECT DISK 1",
+            "SELECT DISK 2",
             "CLEAN",
             "CONVERT MBR",
             "CREATE PARTITION PRIMARY SIZE=40",
@@ -233,7 +233,7 @@ def main():
 
         log1 = run_qemu_session(
             boot1_disk, mbr_disk, None, usb_img,
-            ["disk-list", "run-pe \\QUAL\\DISKPART.EXE", "part-list 1", "vol-list"],
+            ["disk-list", "run-pe \\QUAL\\DISKPART.EXE", "part-list 2", "vol-list"],
             timeout_s=120,
         )
         for marker in [
@@ -246,7 +246,7 @@ def main():
             "[M61_DISKPART] ACTIVE part=1 OK",
             "[M61_DISKPART] FORMAT part=1 fs=FAT32 OK",
             "[M61_DISKPART] DONE failures=0",
-            "[APEX_PART] disk=1 scheme=MBR count=1",
+            "[APEX_PART] disk=2 scheme=MBR count=1",
         ]:
             assert marker in log1, f"Boot 1 missing expected marker: {marker}"
 

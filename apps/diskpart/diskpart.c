@@ -120,11 +120,14 @@ __declspec(dllimport) void   __stdcall ExitProcess(uint32_t uExitCode);
 
 static inline uint64_t apex_syscall4(uint64_t num, uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3) {
     uint64_t ret;
-    register uint64_t r10 __asm__("r10") = a3;
+    register uint64_t r10 __asm__("r10") = a0;
+    register uint64_t rdx __asm__("rdx") = a1;
+    register uint64_t r8  __asm__("r8")  = a2;
+    register uint64_t r9  __asm__("r9")  = a3;
     __asm__ __volatile__(
         "syscall"
         : "=a"(ret)
-        : "a"(num), "D"(a0), "S"(a1), "d"(a2), "r"(r10)
+        : "a"(num), "r"(r10), "r"(rdx), "r"(r8), "r"(r9)
         : "rcx", "r11", "memory"
     );
     return ret;
