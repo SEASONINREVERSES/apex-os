@@ -110,19 +110,16 @@ def run_qemu_session(boot_disk: Path, target_disk: Path, cd_iso: Path | None, us
                 full_text += decoded
 
                 if "apex64-krnl>" in full_text:
-                    if not prompt_seen:
-                        prompt_seen = True
-                    # Count prompts seen
                     prompts = full_text.count("apex64-krnl>")
-                    if waiting_for_prompt and prompts > cmd_idx:
+                    if prompts > cmd_idx:
                         if cmd_idx < len(commands):
                             c = commands[cmd_idx]
                             cmd_idx += 1
-                            proc.stdin.write((c + "\r\n").encode("ascii"))
+                            proc.stdin.write((c + "\n").encode("ascii"))
                             proc.stdin.flush()
                         else:
                             # All commands completed
-                            proc.stdin.write(b"shutdown\r\n")
+                            proc.stdin.write(b"shutdown\n")
                             proc.stdin.flush()
                             time.sleep(1.0)
                             break
