@@ -433,6 +433,7 @@ C_SRCS := \
     base/ntos/io/m32_selftest.c \
     base/ntos/mm/amd64/mm_dma64.c \
     drivers/bus/pci_bus.c \
+    drivers/bus/pcie_ecam.c \
     third_party/imported/ros-null-drv/null.c \
     base/ntos/cm/cm.c \
     base/ntos/lpc/lpc.c \
@@ -441,6 +442,7 @@ C_SRCS := \
     drivers/storage/ata_pio.c \
     drivers/storage/atapi.c \
     drivers/storage/ahci.c \
+    drivers/storage/nvme.c \
     drivers/storage/blk_core.c \
     drivers/storage/part_mgr.c \
     base/ntos/ke/amd64/ssdt2_blk64.c \

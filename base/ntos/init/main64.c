@@ -34,6 +34,8 @@
 #include "apex_iso9660.h"
 #include "apex_blk.h"
 #include "apex_ahci.h"
+#include "apex_pcie.h"
+#include "apex_nvme.h"
 #include "apex_multiboot2.h"
 #include "apex_gop_fb.h"
 #include "apex_termsrv.h"
@@ -2348,7 +2350,9 @@ void KiSystemStartup64(uint64_t multiboot_magic, uint64_t mbi_phys, uint64_t ker
     Ke64YieldToNextThread();
 
     BOOLEAN ata_ok  = NT_SUCCESS(AtaDriverEntry());
+    (void)PcieEcamInitialize();
     BOOLEAN ahci_ok = NT_SUCCESS(AhciDriverEntry());
+    (void)NvmeDriverEntry();
     BOOLEAN disk_ok = ((ata_ok || ahci_ok) && NT_SUCCESS(Fat32DriverEntry()));
     if (g_BootMode64 == APEX_BOOT_TEST) {
         if (disk_ok) {
