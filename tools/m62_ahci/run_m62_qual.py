@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""
+r"""
 Apex OS Milestone 62 Live QEMU Qualification Gate (SATA / AHCI on -machine q35)
 Verifies:
   1. ICH9 AHCI controller detection & initialization on QEMU -machine q35
@@ -175,21 +175,22 @@ def main() -> int:
         boot_disk = tmp / "boot_ahci0.img"
         target_disk = tmp / "target_ahci1.img"
         with open(target_disk, "wb") as f:
-            f.truncate(64 * 1024 * 1024)
+            f.truncate(96 * 1024 * 1024)
 
-        dp_script = (
-            "list disk\n"
-            "select disk 1\n"
-            "clean\n"
-            "convert gpt\n"
-            "create partition efi size=16\n"
-            "format fs=fat32 label=APEX_AHCI_ESP\n"
-            "create partition ext2 size=32\n"
-            "format fs=ext2 label=APEX_AHCI_ROOT\n"
-            "create partition biosboot size=2\n"
-            "list partition\n"
-            "list volume\n"
-        )
+        dp_script = "\n".join([
+            "LIST DISK",
+            "SELECT DISK 1",
+            "CLEAN",
+            "CONVERT GPT",
+            "CREATE PARTITION EFI SIZE=36",
+            "FORMAT FS=FAT32 LABEL=AHCIESP",
+            "CREATE PARTITION PRIMARY SIZE=20 TYPE=EXT2",
+            "FORMAT FS=EXT2 LABEL=AHCIROOT",
+            "CREATE PARTITION BIOS SIZE=2",
+            "LIST PARTITION",
+            "LIST VOLUME",
+            "EXIT",
+        ]) + "\n"
         stage_boot_disk(boot_disk, dp_script)
 
         log = run_qemu_q35(
@@ -198,8 +199,8 @@ def main() -> int:
             commands=[
                 "ahci-info",
                 "disk-list",
-                "exec-disk /QUAL/DISKPART.EXE /s /QUAL/DP.TXT",
-                "disk-list",
+                "run-pe \\QUAL\\DISKPART.EXE",
+                "part-list 1",
                 "vol-list",
             ],
         )
@@ -209,7 +210,8 @@ def main() -> int:
         assert "dev=ahci1" in log, "ahci1 not registered"
         assert "[FAT32] Mounted" in log, "Root FAT32 not mounted off AHCI disk 0"
         assert "bus=AHCI" in log, "apex_blk did not report bus=AHCI"
-        assert "[DISKPART] Completed script (failures=0)" in log, "DISKPART script failed on AHCI disk"
+        assert "[M61_DISKPART] DONE failures=0" in log, "DISKPART script failed on AHCI disk"
+        assert "[APEX_PART] disk=1 scheme=GPT count=3" in log, "GPT partitions not persisted on ahci1"
 
         verify_gpt_and_filesystems(target_disk, tmp)
 

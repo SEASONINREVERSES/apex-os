@@ -717,11 +717,11 @@ NTSTATUS AhciDriverEntry(void) {
     HalPrintDec(ahci->Bus); HalPutChar(':');
     HalPrintDec(ahci->Device); HalPutChar('.');
     HalPrintDec(ahci->Function);
-    HalDisplayString(" ABAR=0x");
+    HalDisplayString(" ABAR=");
     HalPrintHex((ULONG)abar_phys);
-    HalDisplayString(" VS=0x");
+    HalDisplayString(" VS=");
     HalPrintHex(g_AhciVersion);
-    HalDisplayString(" PI=0x");
+    HalDisplayString(" PI=");
     HalPrintHex(pi);
     HalDisplayString("\n");
 
