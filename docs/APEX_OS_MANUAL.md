@@ -47,7 +47,7 @@ Use these settings when running Apex OS `v0.5.1` in `qemu-system-x86_64`:
 ## 2. Boot-Up, Desktop & Storage Layout
 
 ### 2.1 Boot Modes (GRUB `2.14` Kernel Command Line)
-Apex OS boots via GNU GRUB `2.14` into one of two modes:
+Apex OS supports **Dual Legacy BIOS (Multiboot v1) and 64-bit UEFI (Multiboot2 + GOP + ACPI RSDP)** boot from a single hybrid ISO via GNU GRUB `2.14`, into one of two modes:
 - **Release Desktop Mode (Default):** Boots directly into the 32-bpp double-buffered GUI desktop (`APEX DOC STUDIO`, CMOS RTC clock, right-click context menu, taskbar/window chrome).
 - **Diagnostic Shell Mode (`apex_mode=diag`):** Drops to the interactive serial/console kernel diagnostic shell (`apex64-krnl>`), ideal for running `CMD.EXE`, testing PE64 binaries (`run-pe`), inspecting hardware (`pci`, `usb-info`, `cd-info`, `net-info`), or launching `gui-release` / `inst-gui` on demand.
 
@@ -65,7 +65,8 @@ Both the Bochs Graphics Adapter (BGA, `-vga std`) and modern PCI `virtio-gpu` 2D
   APEXCTL DISPLAY 1024 768
   APEXCTL DISPLAY 1280 720
   ```
-- **Automatic BGA Fallback:** If `-device virtio-gpu-pci` is absent (or `apex_virtio_gpu=fail` is passed on the kernel command line), Apex OS falls back seamlessly to BGA.
+- **Automatic Video Backend Priority:** `VirtIO-GPU 2D` -> `UEFI GOP Linear Framebuffer` (when booted under 64-bit UEFI Multiboot2) -> `Bochs BGA LFB` (`-vga std`). Note that UEFI GOP operates at the firmware-configured resolution; runtime `display-mode` switching is supported on `VirtIO-GPU 2D` and `BGA`.
+- **Inspecting Firmware & Display Backend:** Run `boot-info` in `apex64-krnl>` to print `[BOOT_INFO] protocol=multiboot1|multiboot2 firmware=bios|uefi fb=gop|virtio|bga res=WxH acpi_rev=N oem=...`.
 
 ### 2.3 Drive Letters & Directory Layout
 - **`C:\` (Primary Master IDE — Writable FAT32 with Full VFAT LFN):**

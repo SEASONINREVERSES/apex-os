@@ -18,7 +18,8 @@ BIOS_MARKERS = [
 
 UEFI_MARKERS = [
     ("uefi_prompt", r"apex64-krnl>"),
-    ("uefi_info",   r"\[BOOT_INFO\]\s+protocol=multiboot2\s+firmware=uefi\s+fb=(gop|virtio|bga)\s+res=\d+x\d+\s+acpi_rev=[12]"),
+    ("uefi_gop_log", r"\[VIDEO64\]\s+backend=uefi-gop\s+mode=\d+x\d+x32"),
+    ("uefi_info",   r"\[BOOT_INFO\]\s+protocol=multiboot2\s+firmware=uefi\s+fb=gop\s+res=\d+x\d+\s+acpi_rev=[12]"),
 ]
 
 
@@ -33,7 +34,7 @@ def evaluate(bios_log: str, uefi_log: str) -> dict:
 
 def self_test() -> int:
     bios_ok = "apex64-krnl>\n[BOOT_INFO] protocol=multiboot1 firmware=bios fb=bga res=800x600 acpi_rev=0 oem=NONE\n"
-    uefi_ok = "apex64-krnl>\n[BOOT_INFO] protocol=multiboot2 firmware=uefi fb=gop res=800x600 acpi_rev=2 oem=BOCHS\n"
+    uefi_ok = "[VIDEO64] backend=uefi-gop mode=800x600x32\napex64-krnl>\n[BOOT_INFO] protocol=multiboot2 firmware=uefi fb=gop res=800x600 acpi_rev=2 oem=BOCHS\n"
     r = evaluate(bios_ok, uefi_ok)
     assert r["passed"], f"Expected pass, got {r}"
     r2 = evaluate(bios_ok, uefi_ok.replace("firmware=uefi", "firmware=bios"))
@@ -42,7 +43,7 @@ def self_test() -> int:
     return 0
 
 
-def read_until(proc, marker: str, timeout_s: float, buf: list) -> str:
+def read_until(proc, marker: str, timeout_s: float, buf: list, start_idx: int = 0) -> str:
     deadline = time.time() + timeout_s
     while time.time() < deadline:
         ch = proc.stdout.read(1)
@@ -52,16 +53,18 @@ def read_until(proc, marker: str, timeout_s: float, buf: list) -> str:
             time.sleep(0.02)
             continue
         buf.append(ch.decode("latin1", errors="replace"))
-        joined = "".join(buf)
-        if marker in joined:
-            return joined
+        if marker:
+            tail = "".join(buf[start_idx:])
+            if marker in tail:
+                return "".join(buf)
     return "".join(buf)
 
 
 def send_cmd(proc, cmd: str, wait_marker: str, timeout_s: float, buf: list) -> str:
+    start_idx = len(buf)
     proc.stdin.write((cmd + "\n").encode("ascii"))
     proc.stdin.flush()
-    return read_until(proc, wait_marker, timeout_s, buf)
+    return read_until(proc, wait_marker, timeout_s, buf, start_idx=start_idx)
 
 
 def find_ovmf_firmware():
@@ -112,9 +115,8 @@ def boot_and_probe(qemu_cmd: list, timeout_s: float = 45.0) -> str:
     buf = []
     try:
         read_until(proc, "apex64-krnl>", timeout_s, buf)
-        send_cmd(proc, "boot-info", "[BOOT_INFO]", 15.0, buf)
-        time.sleep(0.3)
-        send_cmd(proc, "ci-exit", "", 3.0, buf)
+        send_cmd(proc, "boot-info", "apex64-krnl>", 15.0, buf)
+        send_cmd(proc, "ci-exit", "", 2.0, buf)
     finally:
         proc.terminate()
         try:

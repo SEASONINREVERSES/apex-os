@@ -2525,6 +2525,12 @@ void KiSystemStartup64(uint64_t multiboot_magic, uint64_t mbi_phys, uint64_t ker
             Hal64PrintDec(mw); Hal64PutChar('x'); Hal64PrintDec(mh); Hal64Puts("x32 pci=");
             Hal64PrintDec(vb); Hal64PutChar(':'); Hal64PrintDec(vd); Hal64PutChar('.'); Hal64PrintDec(vf);
             Hal64Puts(" resource_id=1 scanout=0\n");
+        } else if (vm && vm->Backend == VideoBackendUefiGop) {
+            Hal64Puts("[VIDEO64] backend=uefi-gop mode=");
+            Hal64PrintDec(mw); Hal64PutChar('x'); Hal64PrintDec(mh);
+            Hal64Puts("x32 lfb=0xFFFF900000000000 fallback_reason=");
+            Hal64Puts(VideoGetFallbackReason());
+            Hal64Puts("\n");
         } else {
             Hal64Puts("[VIDEO64] backend=bga-lfb mode=");
             Hal64PrintDec(mw); Hal64PutChar('x'); Hal64PrintDec(mh);
