@@ -747,8 +747,69 @@ $(EXTHELLO_EXE): apps/ext_compat/ext_hello.c
 	x86_64-w64-mingw32-gcc -O2 -nostdlib -fno-asynchronous-unwind-tables -e mainCRTStartup -Wl,--subsystem,console -Wl,--image-base,0x140000000 $< -lkernel32 -o $@
 	x86_64-w64-mingw32-objdump -p $@ | grep -E 'DLL Name|GetStdHandle|WriteConsoleA|SetLastError|GetLastError|GetTickCount64|ExitProcess'
 
-$(DISK_IMG): $(NATIVE_EXE) $(SYSTEM_HIV) $(CMD_EXE) $(GUI_EXE) $(KERNEL32_DLL) $(MSVCRT_DLL) $(USER32_DLL) $(GDI32_DLL) $(WIN32HEL_EXE) $(M13_FIXTURE) $(M16_FIXTURE) $(M27_DOC_FIX) $(M27_DATA_FIX) $(M27_BAD_FIX) $(if $(HAVE_MINGW64),$(EXTHELLO_EXE) $(EXTMOD_DLL) $(EXTFAIL_DLL) $(EXTM12_EXE) $(EXTM17A_DLL) $(EXTM17F_DLL) $(SHLWAPI_DLL) $(VERSION_DLL) $(QWINDOWS_DLL) $(APEXQT_EXE) $(EXTM17_EXE) $(EXTM18_EXE) $(EXTM19_EXE) $(EXTM19C_EXE) $(EXTM20_EXE) $(EXTM21_EXE) $(EXTM23_EXE) $(EXTM24_EXE) $(EXTM24C_EXE) $(EXTM25_EXE) $(EXTM25C_EXE) $(EXTM26_EXE) $(EXTM27_EXE) $(EXTM28_EXE) $(EXTM29_EXE) $(EXTM29L_EXE) $(EXTCKSUM_EXE) $(if $(HAVE_XXD_SRC),$(XXD_EXE),) $(if $(HAVE_ZLIB_SRC),$(MINIGZIP_EXE),) $(if $(HAVE_MD4C_SRC),$(MD2HTML_EXE),),) $(FONTS_PAK) $(ICONS_PAK) tools/mkdisk.py
-	python3 tools/mkdisk.py $(NATIVE_EXE) $(SYSTEM_HIV) $(DISK_IMG) $(CMD_EXE) $(GUI_EXE) --fonts-pak $(FONTS_PAK) --icons-pak $(ICONS_PAK) --extra KERNEL32.DLL=$(KERNEL32_DLL) --extra MSVCRT.DLL=$(MSVCRT_DLL) --extra USER32.DLL=$(USER32_DLL) --extra GDI32.DLL=$(GDI32_DLL) --extra WIN32HEL.EXE=$(WIN32HEL_EXE) --extra M13FIX.TXT=$(M13_FIXTURE) --extra M16FIX.TXT=$(M16_FIXTURE) --extra M27DOC.MD=$(M27_DOC_FIX) --extra M27DATA.BIN=$(M27_DATA_FIX) --extra M27BAD.GZ=$(M27_BAD_FIX) $(if $(HAVE_MINGW64),--extra EXTHELLO.EXE=$(EXTHELLO_EXE) --extra EXTMOD.DLL=$(EXTMOD_DLL) --extra EXTFAIL.DLL=$(EXTFAIL_DLL) --extra EXTM12.EXE=$(EXTM12_EXE) --extra EXTM17A.DLL=$(EXTM17A_DLL) --extra EXTM17F.DLL=$(EXTM17F_DLL) --extra SHLWAPI.DLL=$(SHLWAPI_DLL) --extra VERSION.DLL=$(VERSION_DLL) --extra QWINDOWS.DLL=$(QWINDOWS_DLL) --extra APEXQT.EXE=$(APEXQT_EXE) --extra EXTM17.EXE=$(EXTM17_EXE) --extra EXTM18.EXE=$(EXTM18_EXE) --extra EXTM19.EXE=$(EXTM19_EXE) --extra EXTM19C.EXE=$(EXTM19C_EXE) --extra EXTM20.EXE=$(EXTM20_EXE) --extra EXTM21.EXE=$(EXTM21_EXE) --extra EXTM23.EXE=$(EXTM23_EXE) --extra EXTM24.EXE=$(EXTM24_EXE) --extra EXTM24C.EXE=$(EXTM24C_EXE) --extra EXTM25.EXE=$(EXTM25_EXE) --extra EXTM25C.EXE=$(EXTM25C_EXE) --extra EXTM26.EXE=$(EXTM26_EXE) --extra EXTM27.EXE=$(EXTM27_EXE) --extra EXTM28.EXE=$(EXTM28_EXE) --extra EXTM29.EXE=$(EXTM29_EXE) --extra EXTM29L.EXE=$(EXTM29L_EXE) --extra EXTCKSUM.EXE=$(EXTCKSUM_EXE) $(if $(HAVE_XXD_SRC),--extra XXD.EXE=$(XXD_EXE),) $(if $(HAVE_ZLIB_SRC),--extra MINIGZIP.EXE=$(MINIGZIP_EXE),) $(if $(HAVE_MD4C_SRC),--extra MD2HTML.EXE=$(MD2HTML_EXE),),)
+
+# M60.5 Unified Declarative Staging: M53-M58 PE64 DLLs & Ring 3 Apps
+WS2_32_DLL   := $(BUILD_DIR)/WS2_32.DLL
+IPHLPAPI_DLL := $(BUILD_DIR)/IPHLPAPI.DLL
+SHELL32_DLL  := $(BUILD_DIR)/SHELL32.DLL
+BCRYPT_DLL   := $(BUILD_DIR)/BCRYPT.DLL
+CRYPT32_DLL  := $(BUILD_DIR)/CRYPT32.DLL
+NTDLL_DLL    := $(BUILD_DIR)/NTDLL.DLL
+ADVAPI32_DLL := $(BUILD_DIR)/ADVAPI32.DLL
+M58_CMD_EXE  := $(BUILD_DIR)/CMD.EXE
+APEXEXP_EXE  := $(BUILD_DIR)/APEXEXP.EXE
+APEXTMGR_EXE := $(BUILD_DIR)/APEXTMGR.EXE
+APEXWEB_EXE  := $(BUILD_DIR)/APEXWEB.EXE
+
+M52_M59_UNIFIED_DLLS := $(WS2_32_DLL) $(IPHLPAPI_DLL) $(SHELL32_DLL) $(BCRYPT_DLL) $(CRYPT32_DLL) $(NTDLL_DLL) $(ADVAPI32_DLL)
+M52_M59_UNIFIED_APPS := $(M58_CMD_EXE) $(APEXEXP_EXE) $(APEXTMGR_EXE) $(APEXWEB_EXE)
+
+$(WS2_32_DLL): base/subsys/ws2_32_pe64.c
+	@mkdir -p $(dir $@)
+	x86_64-w64-mingw32-gcc -O2 -shared -nostdlib -fno-builtin -e DllMain -Wl,--image-base,0x1A4000000,--out-implib,$(BUILD_DIR)/libws2_32_apex.a $< -o $@
+
+$(IPHLPAPI_DLL): base/subsys/iphlpapi_pe64.c
+	@mkdir -p $(dir $@)
+	x86_64-w64-mingw32-gcc -O2 -shared -nostdlib -fno-builtin -e DllMain -Wl,--image-base,0x1A5000000,--out-implib,$(BUILD_DIR)/libiphlpapi_apex.a $< -o $@
+
+$(SHELL32_DLL): base/subsys/shell32_pe64.c
+	@mkdir -p $(dir $@)
+	x86_64-w64-mingw32-gcc -O2 -shared -nostdlib -fno-builtin -Wl,-e,DllMain -Wl,--image-base,0x1A6000000,--out-implib,$(BUILD_DIR)/libshell32_apex.a $< -lkernel32 -o $@
+
+$(BCRYPT_DLL): base/subsys/bcrypt_pe64.c
+	@mkdir -p $(dir $@)
+	x86_64-w64-mingw32-gcc -O2 -shared -nostdlib -fno-builtin -Wl,-e,DllMain -Wl,--image-base,0x1A7000000,--out-implib,$(BUILD_DIR)/libbcrypt_apex.a $< -lkernel32 -o $@
+
+$(CRYPT32_DLL): base/subsys/crypt32_pe64.c
+	@mkdir -p $(dir $@)
+	x86_64-w64-mingw32-gcc -O2 -shared -nostdlib -fno-builtin -Wl,-e,DllMain -Wl,--image-base,0x1A8000000,--out-implib,$(BUILD_DIR)/libcrypt32_apex.a $< -lkernel32 -o $@
+
+$(NTDLL_DLL): base/subsys/ntdll_pe64.c
+	@mkdir -p $(dir $@)
+	x86_64-w64-mingw32-gcc -O2 -shared -nostdlib -fno-builtin -Wl,-e,DllMain -Wl,--image-base,0x1A9000000,--out-implib,$(BUILD_DIR)/libntdll_apex.a $< -lkernel32 -o $@
+
+$(ADVAPI32_DLL): base/subsys/advapi32_pe64.c
+	@mkdir -p $(dir $@)
+	x86_64-w64-mingw32-gcc -O2 -shared -nostdlib -fno-builtin -Wl,-e,DllMain -Wl,--image-base,0x1AA000000,--out-implib,$(BUILD_DIR)/libadvapi32_apex.a $< -o $@
+
+$(M58_CMD_EXE): apps/cmd/apex_cmd.c $(IPHLPAPI_DLL)
+	@mkdir -p $(dir $@)
+	x86_64-w64-mingw32-gcc -O2 -nostdlib -fno-builtin -mno-stack-arg-probe -Wl,-e,mainCRTStartup -Wl,--subsystem,console $< $(BUILD_DIR)/libiphlpapi_apex.a -lkernel32 -o $@
+
+$(APEXEXP_EXE): apps/explorer/apex_explorer.c $(SHELL32_DLL)
+	@mkdir -p $(dir $@)
+	x86_64-w64-mingw32-gcc -O2 -nostdlib -fno-builtin -Wl,-e,mainCRTStartup -Wl,--subsystem,console $< -L$(BUILD_DIR) -lshell32_apex -luser32 -lkernel32 -o $@
+
+$(APEXTMGR_EXE): apps/taskmgr/apex_taskmgr.c
+	@mkdir -p $(dir $@)
+	x86_64-w64-mingw32-gcc -O2 -nostdlib -fno-builtin -Wl,-e,mainCRTStartup -Wl,--subsystem,console $< -luser32 -lkernel32 -o $@
+
+$(APEXWEB_EXE): apps/browser/apex_web.c $(WS2_32_DLL) $(BCRYPT_DLL)
+	@mkdir -p $(dir $@)
+	x86_64-w64-mingw32-gcc -O2 -nostdlib -fno-builtin -Wl,-e,mainCRTStartup -Wl,--subsystem,console $< $(BUILD_DIR)/libws2_32_apex.a $(BUILD_DIR)/libbcrypt_apex.a -luser32 -lkernel32 -o $@
+
+$(DISK_IMG): $(NATIVE_EXE) $(SYSTEM_HIV) $(CMD_EXE) $(GUI_EXE) $(KERNEL32_DLL) $(MSVCRT_DLL) $(USER32_DLL) $(GDI32_DLL) $(WIN32HEL_EXE) $(M13_FIXTURE) $(M16_FIXTURE) $(M27_DOC_FIX) $(M27_DATA_FIX) $(M27_BAD_FIX) $(if $(HAVE_MINGW64),$(M52_M59_UNIFIED_DLLS) $(M52_M59_UNIFIED_APPS) $(EXTHELLO_EXE) $(EXTMOD_DLL) $(EXTFAIL_DLL) $(EXTM12_EXE) $(EXTM17A_DLL) $(EXTM17F_DLL) $(SHLWAPI_DLL) $(VERSION_DLL) $(QWINDOWS_DLL) $(APEXQT_EXE) $(EXTM17_EXE) $(EXTM18_EXE) $(EXTM19_EXE) $(EXTM19C_EXE) $(EXTM20_EXE) $(EXTM21_EXE) $(EXTM23_EXE) $(EXTM24_EXE) $(EXTM24C_EXE) $(EXTM25_EXE) $(EXTM25C_EXE) $(EXTM26_EXE) $(EXTM27_EXE) $(EXTM28_EXE) $(EXTM29_EXE) $(EXTM29L_EXE) $(EXTCKSUM_EXE) $(if $(HAVE_XXD_SRC),$(XXD_EXE),) $(if $(HAVE_ZLIB_SRC),$(MINIGZIP_EXE),) $(if $(HAVE_MD4C_SRC),$(MD2HTML_EXE),),) $(FONTS_PAK) $(ICONS_PAK) tools/mkdisk.py
+	python3 tools/mkdisk.py $(NATIVE_EXE) $(SYSTEM_HIV) $(DISK_IMG) $(if $(HAVE_MINGW64),$(M58_CMD_EXE),$(CMD_EXE)) $(GUI_EXE) --fonts-pak $(FONTS_PAK) --icons-pak $(ICONS_PAK) --extra KERNEL32.DLL=$(KERNEL32_DLL) --extra MSVCRT.DLL=$(MSVCRT_DLL) --extra USER32.DLL=$(USER32_DLL) --extra GDI32.DLL=$(GDI32_DLL) --extra WIN32HEL.EXE=$(WIN32HEL_EXE) --extra M13FIX.TXT=$(M13_FIXTURE) --extra M16FIX.TXT=$(M16_FIXTURE) --extra M27DOC.MD=$(M27_DOC_FIX) --extra M27DATA.BIN=$(M27_DATA_FIX) --extra M27BAD.GZ=$(M27_BAD_FIX) $(if $(HAVE_MINGW64),--extra WS2_32.DLL=$(WS2_32_DLL) --extra IPHLPAPI.DLL=$(IPHLPAPI_DLL) --extra SHELL32.DLL=$(SHELL32_DLL) --extra BCRYPT.DLL=$(BCRYPT_DLL) --extra CRYPT32.DLL=$(CRYPT32_DLL) --extra NTDLL.DLL=$(NTDLL_DLL) --extra ADVAPI32.DLL=$(ADVAPI32_DLL) --extra APEXEXP.EXE=$(APEXEXP_EXE) --extra APEXTMGR.EXE=$(APEXTMGR_EXE) --extra APEXWEB.EXE=$(APEXWEB_EXE) --extra EXTHELLO.EXE=$(EXTHELLO_EXE) --extra EXTMOD.DLL=$(EXTMOD_DLL) --extra EXTFAIL.DLL=$(EXTFAIL_DLL) --extra EXTM12.EXE=$(EXTM12_EXE) --extra EXTM17A.DLL=$(EXTM17A_DLL) --extra EXTM17F.DLL=$(EXTM17F_DLL) --extra SHLWAPI.DLL=$(SHLWAPI_DLL) --extra VERSION.DLL=$(VERSION_DLL) --extra QWINDOWS.DLL=$(QWINDOWS_DLL) --extra APEXQT.EXE=$(APEXQT_EXE) --extra EXTM17.EXE=$(EXTM17_EXE) --extra EXTM18.EXE=$(EXTM18_EXE) --extra EXTM19.EXE=$(EXTM19_EXE) --extra EXTM19C.EXE=$(EXTM19C_EXE) --extra EXTM20.EXE=$(EXTM20_EXE) --extra EXTM21.EXE=$(EXTM21_EXE) --extra EXTM23.EXE=$(EXTM23_EXE) --extra EXTM24.EXE=$(EXTM24_EXE) --extra EXTM24C.EXE=$(EXTM24C_EXE) --extra EXTM25.EXE=$(EXTM25_EXE) --extra EXTM25C.EXE=$(EXTM25C_EXE) --extra EXTM26.EXE=$(EXTM26_EXE) --extra EXTM27.EXE=$(EXTM27_EXE) --extra EXTM28.EXE=$(EXTM28_EXE) --extra EXTM29.EXE=$(EXTM29_EXE) --extra EXTM29L.EXE=$(EXTM29L_EXE) --extra EXTCKSUM.EXE=$(EXTCKSUM_EXE) $(if $(HAVE_XXD_SRC),--extra XXD.EXE=$(XXD_EXE),) $(if $(HAVE_ZLIB_SRC),--extra MINIGZIP.EXE=$(MINIGZIP_EXE),) $(if $(HAVE_MD4C_SRC),--extra MD2HTML.EXE=$(MD2HTML_EXE),),)
 	$(if $(HAVE_MINGW64),python3 tools/check_pe64_imports.py $(BUILD_DIR) $(EXTM20_EXE) $(EXTM21_EXE) $(EXTM23_EXE) $(EXTM24_EXE) $(EXTM24C_EXE) $(EXTM25_EXE) $(EXTM25C_EXE) $(EXTM26_EXE) $(EXTM27_EXE) $(EXTM28_EXE) $(EXTM29_EXE) $(EXTM29L_EXE) $(if $(HAVE_XXD_SRC),$(XXD_EXE),) $(if $(HAVE_ZLIB_SRC),$(MINIGZIP_EXE),) $(if $(HAVE_MD4C_SRC),$(MD2HTML_EXE),),)
 	@echo "[AMD64 STAGE 2 OK] Mastered 16 MiB FAT32 Disk Image (NATIVE+CMD+GUIAPP+KERNEL32.DLL+WIN32HEL.EXE): $(DISK_IMG)"
 

@@ -1,0 +1,74 @@
+{
+  "schema": "apex-core-dll-abi-contract-v1",
+  "baseline_release": "v0.5.1.1",
+  "dll_name": "ADVAPI32.DLL",
+  "image_base": "0x1AA000000",
+  "require_fixed_flags": false,
+  "ordinal_policy": "append_only_never_renumber_never_recycle",
+  "ordinal_base": 1,
+  "high_water_mark": 12,
+  "forbidden_imports": [],
+  "retired_ordinals": [],
+  "exports": [
+    {
+      "ordinal": 1,
+      "name": "CryptAcquireContextA",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 2,
+      "name": "CryptAcquireContextW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 3,
+      "name": "CryptGenRandom",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 4,
+      "name": "CryptReleaseContext",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 5,
+      "name": "GetUserNameA",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 6,
+      "name": "GetUserNameW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 7,
+      "name": "RegCloseKey",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 8,
+      "name": "RegOpenKeyExA",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 9,
+      "name": "RegOpenKeyExW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 10,
+      "name": "RegQueryValueExA",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 11,
+      "name": "RegQueryValueExW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 12,
+      "name": "SystemFunction036",
+      "kind": "CODE"
+    }
+  ]
+}

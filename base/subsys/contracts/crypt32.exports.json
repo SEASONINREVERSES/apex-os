@@ -1,0 +1,79 @@
+{
+  "schema": "apex-core-dll-abi-contract-v1",
+  "baseline_release": "v0.5.1.1",
+  "dll_name": "CRYPT32.DLL",
+  "image_base": "0x1A8000000",
+  "require_fixed_flags": false,
+  "ordinal_policy": "append_only_never_renumber_never_recycle",
+  "ordinal_base": 1,
+  "high_water_mark": 13,
+  "forbidden_imports": [],
+  "retired_ordinals": [],
+  "exports": [
+    {
+      "ordinal": 1,
+      "name": "CertAddEncodedCertificateToStore",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 2,
+      "name": "CertCloseStore",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 3,
+      "name": "CertCreateCertificateContext",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 4,
+      "name": "CertDuplicateCertificateContext",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 5,
+      "name": "CertEnumCertificatesInStore",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 6,
+      "name": "CertFreeCertificateContext",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 7,
+      "name": "CertOpenStore",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 8,
+      "name": "CertOpenSystemStoreA",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 9,
+      "name": "CertOpenSystemStoreW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 10,
+      "name": "CryptBinaryToStringA",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 11,
+      "name": "CryptProtectData",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 12,
+      "name": "CryptStringToBinaryA",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 13,
+      "name": "CryptUnprotectData",
+      "kind": "CODE"
+    }
+  ]
+}

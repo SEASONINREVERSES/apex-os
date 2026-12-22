@@ -1,0 +1,60 @@
+name: M60.5 Unified Bundle, WO5 11-DLL ABI & Integrated Boot CI
+
+on:
+  push:
+    branches: [ main, 'm60-5-*', 'm61-*' ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  m60-5-unified-bundle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install toolchain and QEMU
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            gcc gcc-multilib nasm make xorriso grub-pc-bin mtools dosfstools \
+            qemu-system-x86 python3 python3-pil fonts-dejavu-core \
+            gcc-mingw-w64-x86-64 binutils-mingw-w64-x86-64
+
+      - name: Self-test unified bundle & qualification harnesses
+        run: |
+          python3 -B tools/build_release_bundle.py --self-test
+          python3 -B tools/m60_5_unified/run_m60_5_qual.py --self-test
+
+      - name: Build unified amd64 kernel, 11 PE64 DLLs, M52-M59 apps, and disk image
+        run: |
+          make ARCH=amd64 all
+          mkdir -p iso_m60_5/boot/grub
+          cp build/amd64/apex_krnl64.elf iso_m60_5/boot/apex_krnl64.elf
+          cat > iso_m60_5/boot/grub/grub.cfg << 'GRUBEOF'
+          set timeout=0
+          set default=0
+          menuentry "Apex OS M60.5 Unified" {
+              multiboot /boot/apex_krnl64.elf apex_mode=diag
+              boot
+          }
+          GRUBEOF
+          grub-mkrescue -o build/amd64/apex_os64.iso iso_m60_5
+
+      - name: Verify WO 5 ABI contracts across all 11 PE64 DLLs (directory + FAT32 disk)
+        run: |
+          python3 -B tools/verify_dll_contracts.py --dir build/amd64
+          python3 -B tools/verify_dll_contracts.py --disk-template build/amd64/apex_disk64.img
+
+      - name: Run integrated M52-M60 single-session live QEMU smoke test
+        run: |
+          python3 -B tools/m60_5_unified/run_m60_5_qual.py
+
+      - name: Upload M60.5 unified qualification report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: m60-5-unified-report
+          path: build/amd64/m60_5_qual_report.json
+          if-no-files-found: ignore
