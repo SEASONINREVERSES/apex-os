@@ -805,7 +805,7 @@ NTSTATUS Ext2Format(APEX_BLOCK_DEV *bdev, uint32_t block_size, const char *volum
         uint32_t g_len = blocks_per_group;
         if (g_start + g_len > total_blocks) g_len = total_blocks - g_start;
 
-        uint32_t meta_start = (g == 0U) ? (gdt_block + gdt_blocks) : g_start;
+        uint32_t meta_start = g_start + 1U + gdt_blocks;
         uint32_t bbm_blk = meta_start;
         uint32_t ibm_blk = bbm_blk + 1U;
         uint32_t itab_blk = ibm_blk + 1U;
@@ -955,6 +955,17 @@ NTSTATUS Ext2Format(APEX_BLOCK_DEV *bdev, uint32_t block_size, const char *volum
     }
 
     st = bdev_write_bytes(bdev, EXT2_SUPER_OFFSET, (uint32_t)sizeof(EXT2_SUPER_BLOCK), &sb);
+    if (NT_SUCCESS(st)) {
+        for (uint32_t g = 1U; g < group_count; ++g) {
+            uint32_t g_start = first_data_block + g * blocks_per_group;
+            EXT2_SUPER_BLOCK bsb = sb;
+            bsb.s_block_group_nr = (uint16_t)g;
+            st = bdev_write_bytes(bdev, (uint64_t)g_start * block_size, (uint32_t)sizeof(EXT2_SUPER_BLOCK), &bsb);
+            if (!NT_SUCCESS(st)) break;
+            st = bdev_write_bytes(bdev, (uint64_t)(g_start + 1U) * block_size, gdt_blocks * block_size, gdt);
+            if (!NT_SUCCESS(st)) break;
+        }
+    }
     ExFreePoolWithTag(blk_buf, EXT2_POOL_TAG);
     ExFreePoolWithTag(gdt, EXT2_POOL_TAG);
     if (!NT_SUCCESS(st)) return st;

@@ -4,6 +4,9 @@
 
 #include "apex_types.h"
 #include "apex_usb.h"
+#ifdef __x86_64__
+#include "apex_blk.h"
+#endif
 #ifndef STATUS_INSUFFICIENT_RESOURCES
 #define STATUS_INSUFFICIENT_RESOURCES ((NTSTATUS)0xC000009AL)
 #endif
@@ -676,6 +679,16 @@ static void xhci_probe_port(uint8_t port_idx) {
                 bd->ReadSectors  = usb_bdev_read;
                 bd->WriteSectors = usb_bdev_write;
                 bd->Flush        = usb_bdev_flush;
+#ifdef __x86_64__
+                {
+                    char uname[16];
+                    uname[0] = 'u'; uname[1] = 's'; uname[2] = 'b';
+                    uname[3] = (char)('0' + (drv % 10U));
+                    uname[4] = '\0';
+                    (void)ApexBlkRegisterDisk(uname, sum->VendorStr[0] ? sum->VendorStr : "USB Mass Storage",
+                                              APEX_BLK_BUS_USB_MSC, TRUE, bd, NULL);
+                }
+#endif
             }
         }
     }

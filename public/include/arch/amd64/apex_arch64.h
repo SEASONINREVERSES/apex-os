@@ -403,6 +403,18 @@ typedef struct _APEX64_CREATE_PROC_OUT {
 #define SYSCALL64_CSPRNG_GEN             0x2024U
 #define SYSCALL64_CSPRNG_INFO            0x2025U
 
+/* Milestone 61: Unified Block Device, Volume & Partition Manager Syscalls (0x2030..0x2039) */
+#define SYSCALL64_BLK_LIST_DISKS         0x2030U
+#define SYSCALL64_BLK_LIST_PARTS         0x2031U
+#define SYSCALL64_BLK_LIST_VOLS          0x2032U
+#define SYSCALL64_BLK_CLEAN              0x2033U
+#define SYSCALL64_BLK_CONVERT            0x2034U
+#define SYSCALL64_BLK_CREATE_PART        0x2035U
+#define SYSCALL64_BLK_DELETE_PART        0x2036U
+#define SYSCALL64_BLK_SET_ACTIVE         0x2037U
+#define SYSCALL64_BLK_FORMAT_PART        0x2038U
+#define SYSCALL64_BLK_RESCAN             0x2039U
+
 #define APEX64_FOCUS_OP_GET_FOCUS        0ULL
 #define APEX64_FOCUS_OP_SET_FOCUS        1ULL
 #define APEX64_FOCUS_OP_WND_FROM_POINT   2ULL

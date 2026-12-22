@@ -2,6 +2,9 @@
 #include "apex_hal.h"
 #include "apex_ke.h"
 #include "apex_io.h"
+#ifdef __x86_64__
+#include "apex_blk.h"
+#endif
 
 /* Primary IDE/ATA I/O Ports */
 #define ATA_PRIMARY_IO      0x1F0U
@@ -234,6 +237,12 @@ static NTSTATUS ata_dispatch_ioctl(PDEVICE_OBJECT dev, PIRP irp) {
     return STATUS_NOT_IMPLEMENTED;
 }
 
+
+#ifdef __x86_64__
+static void ata_register_blk0(void);
+static void ata_register_blk1(void);
+#endif
+
 NTSTATUS AtaDriverEntry(void) {
     /* Select Primary Master and issue IDENTIFY DEVICE */
     HalOutByte(ATA_PRIMARY_CTRL, 0x02); /* Disable ATA IRQ (use PIO polling) */
@@ -309,6 +318,10 @@ NTSTATUS AtaDriverEntry(void) {
         }
     }
 
+#ifdef __x86_64__
+    ata_register_blk0();
+    (void)AtaSlaveProbe(NULL);
+#endif
     return STATUS_SUCCESS;
 }
 
@@ -384,6 +397,9 @@ BOOLEAN AtaSlaveProbe(PDISK_GEOMETRY out_geom) {
     }
     g_Disk1Geom.Model[end] = '\0';
     g_Disk1Present = TRUE;
+#ifdef __x86_64__
+    ata_register_blk1();
+#endif
     if (out_geom) {
         *out_geom = g_Disk1Geom;
     }
@@ -479,3 +495,98 @@ NTSTATUS AtaSlaveFlush(void) {
     HalOutByte(ATA_REG_COMMAND, 0xE7U);
     return ata_wait_flush_complete();
 }
+
+#ifdef __x86_64__
+static APEX_BLOCK_DEV g_Ata0BlkDev;
+static APEX_BLOCK_DEV g_Ata1BlkDev;
+
+static NTSTATUS ata0_blk_read(APEX_BLOCK_DEV *dev, uint64_t lba, uint32_t count, void *buf) {
+    if (!dev || !buf || !g_Disk0Present) return STATUS_INVALID_PARAMETER;
+    if (lba > ATA_LBA28_MAX || count > g_Disk0Geom.TotalSectors || lba > g_Disk0Geom.TotalSectors - count) {
+        return STATUS_INVALID_PARAMETER;
+    }
+    uint8_t *dst = (uint8_t *)buf;
+    uint16_t sec[256];
+    for (uint32_t s = 0U; s < count; ++s) {
+        NTSTATUS st = ata_read_sector_lba28((ULONG)(lba + s), sec);
+        if (!NT_SUCCESS(st)) return st;
+        const uint8_t *sb = (const uint8_t *)sec;
+        for (int b = 0; b < 512; ++b) dst[s * 512U + (uint32_t)b] = sb[b];
+    }
+    dev->ReadOps += count;
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS ata0_blk_write(APEX_BLOCK_DEV *dev, uint64_t lba, uint32_t count, const void *buf) {
+    if (!dev || !buf || !g_Disk0Present) return STATUS_INVALID_PARAMETER;
+    if (lba > ATA_LBA28_MAX || count > g_Disk0Geom.TotalSectors || lba > g_Disk0Geom.TotalSectors - count) {
+        return STATUS_INVALID_PARAMETER;
+    }
+    const uint8_t *src = (const uint8_t *)buf;
+    uint16_t sec[256];
+    for (uint32_t s = 0U; s < count; ++s) {
+        uint8_t *sb = (uint8_t *)sec;
+        for (int b = 0; b < 512; ++b) sb[b] = src[s * 512U + (uint32_t)b];
+        NTSTATUS st = ata_write_sector_lba28((ULONG)(lba + s), sec);
+        if (!NT_SUCCESS(st)) return st;
+    }
+    dev->WriteOps += count;
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS ata0_blk_flush(APEX_BLOCK_DEV *dev) {
+    if (dev) dev->FlushOps++;
+    return AtaMasterFlush();
+}
+
+static NTSTATUS ata1_blk_read(APEX_BLOCK_DEV *dev, uint64_t lba, uint32_t count, void *buf) {
+    if (!dev || !buf || !g_Disk1Present) return STATUS_INVALID_PARAMETER;
+    dev->ReadOps += count;
+    return AtaSlaveReadSectors((ULONG)lba, (ULONG)count, buf);
+}
+
+static NTSTATUS ata1_blk_write(APEX_BLOCK_DEV *dev, uint64_t lba, uint32_t count, const void *buf) {
+    if (!dev || !buf || !g_Disk1Present) return STATUS_INVALID_PARAMETER;
+    dev->WriteOps += count;
+    return AtaSlaveWriteSectors((ULONG)lba, (ULONG)count, buf);
+}
+
+static NTSTATUS ata1_blk_flush(APEX_BLOCK_DEV *dev) {
+    if (dev) dev->FlushOps++;
+    return AtaSlaveFlush();
+}
+
+static void ata_register_blk0(void) {
+    if (!g_Disk0Present) return;
+    g_Ata0BlkDev.SectorCount     = (uint64_t)g_Disk0Geom.TotalSectors;
+    g_Ata0BlkDev.SectorSize      = 512U;
+    g_Ata0BlkDev.ReadOnly        = FALSE;
+    g_Ata0BlkDev.Context         = NULL;
+    g_Ata0BlkDev.ReadSectors     = ata0_blk_read;
+    g_Ata0BlkDev.WriteSectors    = ata0_blk_write;
+    g_Ata0BlkDev.Flush           = ata0_blk_flush;
+    g_Ata0BlkDev.ReadOps         = 0ULL;
+    g_Ata0BlkDev.WriteOps        = 0ULL;
+    g_Ata0BlkDev.FlushOps        = 0ULL;
+    g_Ata0BlkDev.FaultEnabled    = FALSE;
+    g_Ata0BlkDev.FailAfterWrites = 0U;
+    (void)ApexBlkRegisterDisk("ata0", g_Disk0Geom.Model, APEX_BLK_BUS_ATA_PIO, FALSE, &g_Ata0BlkDev, NULL);
+}
+
+static void ata_register_blk1(void) {
+    if (!g_Disk1Present) return;
+    g_Ata1BlkDev.SectorCount     = (uint64_t)g_Disk1Geom.TotalSectors;
+    g_Ata1BlkDev.SectorSize      = 512U;
+    g_Ata1BlkDev.ReadOnly        = FALSE;
+    g_Ata1BlkDev.Context         = NULL;
+    g_Ata1BlkDev.ReadSectors     = ata1_blk_read;
+    g_Ata1BlkDev.WriteSectors    = ata1_blk_write;
+    g_Ata1BlkDev.Flush           = ata1_blk_flush;
+    g_Ata1BlkDev.ReadOps         = 0ULL;
+    g_Ata1BlkDev.WriteOps        = 0ULL;
+    g_Ata1BlkDev.FlushOps        = 0ULL;
+    g_Ata1BlkDev.FaultEnabled    = FALSE;
+    g_Ata1BlkDev.FailAfterWrites = 0U;
+    (void)ApexBlkRegisterDisk("ata1", g_Disk1Geom.Model, APEX_BLK_BUS_ATA_PIO, FALSE, &g_Ata1BlkDev, NULL);
+}
+#endif

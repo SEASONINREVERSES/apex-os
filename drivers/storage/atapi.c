@@ -1,6 +1,9 @@
 #include "apex_types.h"
 #include "apex_hal.h"
 #include "apex_atapi.h"
+#ifdef __x86_64__
+#include "apex_blk.h"
+#endif
 
 #ifndef STATUS_NO_SUCH_DEVICE
 #define STATUS_NO_SUCH_DEVICE  ((NTSTATUS)0xC000000EL)
@@ -121,6 +124,10 @@ static BOOLEAN atapi_probe_device(uint16_t io, uint16_t ctrl, uint8_t drive_sel)
     return TRUE;
 }
 
+#ifdef __x86_64__
+static void atapi_register_blk(void);
+#endif
+
 NTSTATUS AtapiDriverEntry(void) {
     g_AtapiInfo.Present = FALSE;
     g_AtapiInfo.IoBase = 0U;
@@ -140,6 +147,9 @@ NTSTATUS AtapiDriverEntry(void) {
             HalDisplayString("[ATAPI] CD-ROM detected: ");
             HalDisplayString(g_AtapiInfo.Model[0] ? g_AtapiInfo.Model : "ATAPI CD-ROM");
             HalDisplayString("\n");
+#ifdef __x86_64__
+            atapi_register_blk();
+#endif
             return STATUS_SUCCESS;
         }
     }
@@ -215,3 +225,36 @@ NTSTATUS AtapiReadSector2048(uint32_t lba, void *buf2048) {
     }
     return STATUS_IO_DEVICE_ERROR;
 }
+
+#ifdef __x86_64__
+static APEX_BLOCK_DEV g_AtapiBlkDev;
+
+static NTSTATUS atapi_blk_read(APEX_BLOCK_DEV *dev, uint64_t lba, uint32_t count, void *buf) {
+    if (!dev || !buf || !g_AtapiInfo.Present) return STATUS_INVALID_PARAMETER;
+    uint8_t *dst = (uint8_t *)buf;
+    for (uint32_t i = 0U; i < count; ++i) {
+        NTSTATUS st = AtapiReadSector2048((uint32_t)(lba + i), dst + (size_t)i * ATAPI_SECTOR_SIZE);
+        if (!NT_SUCCESS(st)) return st;
+    }
+    dev->ReadOps += count;
+    return STATUS_SUCCESS;
+}
+
+static void atapi_register_blk(void) {
+    if (!g_AtapiInfo.Present) return;
+    g_AtapiBlkDev.SectorCount     = 327680ULL; /* standard 640 MiB optical ceiling; ISO9660 bounds actual reads */
+    g_AtapiBlkDev.SectorSize      = ATAPI_SECTOR_SIZE;
+    g_AtapiBlkDev.ReadOnly        = TRUE;
+    g_AtapiBlkDev.Context         = NULL;
+    g_AtapiBlkDev.ReadSectors     = atapi_blk_read;
+    g_AtapiBlkDev.WriteSectors    = NULL;
+    g_AtapiBlkDev.Flush           = NULL;
+    g_AtapiBlkDev.ReadOps         = 0ULL;
+    g_AtapiBlkDev.WriteOps        = 0ULL;
+    g_AtapiBlkDev.FlushOps        = 0ULL;
+    g_AtapiBlkDev.FaultEnabled    = FALSE;
+    g_AtapiBlkDev.FailAfterWrites = 0U;
+    (void)ApexBlkRegisterDisk("atapi0", g_AtapiInfo.Model[0] ? g_AtapiInfo.Model : "ATAPI CD-ROM",
+                              APEX_BLK_BUS_ATAPI, TRUE, &g_AtapiBlkDev, NULL);
+}
+#endif
