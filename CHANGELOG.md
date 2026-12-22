@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.5.1.1] - 2026-12-22
+### Added
+- **M60 — Dual Legacy BIOS + 64-bit UEFI Boot:** Multiboot2 (`0xE85250D6`) header + `4 GiB` early direct physical map (`boot64.S`), host-tested Multiboot2 tag parser (`base/boot/multiboot2.c`), UEFI GOP linear framebuffer backend (`drivers/video/gop_fb.c`), ACPI RSDP handoff (`drivers/acpi/acpi_pm.c`), `boot-info` diag command, and live Dual BIOS + OVMF UEFI CI gate.
+- **M60.5 — Unified Release Bundle, 11-DLL WO 5 ABI & SPDX Licenses:** Declarative `Makefile` / `tools/release_payload_manifest.json` / `tools/build_release_bundle.py` staging of all 11 PE64 DLLs and Ring 3 apps (`CMD.EXE`, `APEXEXP.EXE`, `APEXTMGR.EXE`, `APEXWEB.EXE`), 7 new `base/subsys/contracts/*.exports.json` contracts, verbatim SPDX `COPYING.MPL-2.0` + `COPYING.GPL-2.0`, and single-session M52–M60 live QEMU smoke gate.
+
 ## [0.5.1] - 2026-12-21 (AMD64 — M51–M59 Complete)
 
 - **Operating & Developer Manual (`docs/APEX_OS_MANUAL.md`):** Added comprehensive manual with projected bare-metal & QEMU VM minimum/recommended system requirements, File Manager, Task Manager, `CMD.EXE` & kernel shell reference, networking, native Windows NT PE64 binary debugging workflow, and QEMU troubleshooting.
