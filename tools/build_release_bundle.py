@@ -664,7 +664,17 @@ RELEASE_EXTRA_SPECS = [
     ("KERNEL32.DLL", "KERNEL32.DLL", "Apex MIT PE32+ Win32 core DLL (108 exports)"),
     ("MSVCRT.DLL",   "MSVCRT.DLL",   "Apex MIT PE32+ C runtime DLL (159 exports)"),
     ("USER32.DLL",   "USER32.DLL",   "Apex MIT PE32+ window/input DLL (42 exports)"),
-    ("GDI32.DLL",    "GDI32.DLL",    "Apex MIT PE32+ GDI/DIB DLL (22 exports, 2 PE sections)"),
+    ("GDI32.DLL",    "GDI32.DLL",    "Apex MIT PE32+ GDI/DIB DLL (53 exports, 2 PE sections)"),
+    ("WS2_32.DLL",   "WS2_32.DLL",   "Apex MIT PE32+ Winsock2 networking DLL (27 exports)"),
+    ("IPHLPAPI.DLL", "IPHLPAPI.DLL", "Apex MIT PE32+ IP Helper DLL (3 exports)"),
+    ("SHELL32.DLL",  "SHELL32.DLL",  "Apex MIT PE32+ Win32 Shell DLL (8 exports)"),
+    ("BCRYPT.DLL",   "BCRYPT.DLL",   "Apex MIT PE32+ CNG Cryptography DLL (8 exports)"),
+    ("CRYPT32.DLL",  "CRYPT32.DLL",  "Apex MIT PE32+ Certificate/Crypto DLL (13 exports)"),
+    ("NTDLL.DLL",    "NTDLL.DLL",    "Apex MIT PE32+ Native Runtime DLL (11 exports)"),
+    ("ADVAPI32.DLL", "ADVAPI32.DLL", "Apex MIT PE32+ Registry/Security DLL (12 exports)"),
+    ("APEXEXP.EXE",  "APEXEXP.EXE",  "Native Ring 3 File Explorer"),
+    ("APEXTMGR.EXE", "APEXTMGR.EXE", "Native Ring 3 Task Manager"),
+    ("APEXWEB.EXE",  "APEXWEB.EXE",  "Native Ring 3 HTTP/HTML Web Browser"),
     ("EXTM28.EXE",   "EXTM28.EXE",   "Featured desktop app: APEX DOC STUDIO"),
     ("MD2HTML.EXE",  "MD2HTML.EXE",  "Unmodified upstream mity/md4c v0.6.0 (MIT)"),
     ("MINIGZIP.EXE", "MINIGZIP.EXE", "Unmodified upstream madler/zlib v1.3.2 (zlib)"),
@@ -1097,7 +1107,7 @@ def build_bundle(
     else:
         native_exe = build_dir / "native_hello64.exe"
         system_hiv = build_dir / "SYSTEM.HIV"
-        cmd_exe = build_dir / "cmd64.exe"
+        cmd_exe = (build_dir / "CMD.EXE") if (build_dir / "CMD.EXE").is_file() else (build_dir / "cmd64.exe")
         gui_exe = build_dir / "guiapp64.exe"
         doc_fix = repo_root / "apps" / "ext_compat" / "m27_doc.md"
         for req in (native_exe, system_hiv, cmd_exe, gui_exe, doc_fix):
@@ -1182,11 +1192,12 @@ def build_bundle(
     else:
         raise RuntimeError(f"Missing THIRD_PARTY_LICENSES.md at {tp_lic}")
 
-    gpl_lic = repo_root / "COPYING.GPL-3.0"
-    if gpl_lic.is_file():
-        shutil.copy2(gpl_lic, bundle_dir / "COPYING.GPL-3.0")
-    else:
-        raise RuntimeError(f"Missing COPYING.GPL-3.0 at {gpl_lic}")
+    for req_lic in ("COPYING.GPL-3.0", "COPYING.GPL-2.0", "COPYING.MPL-2.0"):
+        lp = repo_root / req_lic
+        if lp.is_file():
+            shutil.copy2(lp, bundle_dir / req_lic)
+        else:
+            raise RuntimeError(f"Missing {req_lic} at {lp}")
 
     extra_license_files: list[str] = []
     if integrated_mode:
@@ -1213,7 +1224,9 @@ def build_bundle(
         "launch-apex-os.bat",
         "QUICKSTART.md",
         "LICENSE",
+        "COPYING.GPL-2.0",
         "COPYING.GPL-3.0",
+        "COPYING.MPL-2.0",
         "THIRD_PARTY_LICENSES.md",
         "NOTICES.txt",
     ] + extra_license_files
@@ -1372,7 +1385,7 @@ def run_self_test(repo_root: Path) -> int:
             tf.extractall(space_tar_dir)
         extracted_tar = space_tar_dir / BUNDLE_NAME
         n_inner = verify_checksums_file(extracted_tar / "SHA256SUMS", extracted_tar)
-        assert n_inner == 10, f"Expected 10 inner checksums, got {n_inner}"
+        assert n_inner == 12, f"Expected 12 inner checksums, got {n_inner}"
 
         # 3. Extract .zip into a directory with spaces and verify exact byte parity + +x bit
         space_zip_dir = tdp / f"Apex OS Test Dir v{VERSION} (zip)"
@@ -1497,7 +1510,7 @@ def run_self_test(repo_root: Path) -> int:
         assert mf_i["integrated_runtime"]["enabled"] is True
         assert mf_i["integrated_runtime"]["disk_size_mib"] == 512
         n_inner_i = verify_checksums_file(bdir_i / "SHA256SUMS", bdir_i)
-        assert n_inner_i == 12, f"Expected 12 inner checksums in integrated mode, got {n_inner_i}"
+        assert n_inner_i == 14, f"Expected 14 inner checksums in integrated mode, got {n_inner_i}"
         good_bundle_i = good_bundle + ["COPYING.LGPL-2.1", "COPYING.LGPL-3.0"]
         validate_release_payload_manifest(
             pm, VERSION, good_disk + ["QT5/"], good_bundle_i, root_dirs=["APEX"], integrated_mode=True

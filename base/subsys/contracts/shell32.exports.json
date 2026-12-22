@@ -1,0 +1,54 @@
+{
+  "schema": "apex-core-dll-abi-contract-v1",
+  "baseline_release": "v0.5.1.1",
+  "dll_name": "SHELL32.DLL",
+  "image_base": "0x1A6000000",
+  "require_fixed_flags": false,
+  "ordinal_policy": "append_only_never_renumber_never_recycle",
+  "ordinal_base": 1,
+  "high_water_mark": 8,
+  "forbidden_imports": [],
+  "retired_ordinals": [],
+  "exports": [
+    {
+      "ordinal": 1,
+      "name": "CommandLineToArgvW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 2,
+      "name": "SHFileOperationW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 3,
+      "name": "SHGetFolderPathA",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 4,
+      "name": "SHGetFolderPathW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 5,
+      "name": "ShellExecuteA",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 6,
+      "name": "ShellExecuteExA",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 7,
+      "name": "ShellExecuteExW",
+      "kind": "CODE"
+    },
+    {
+      "ordinal": 8,
+      "name": "ShellExecuteW",
+      "kind": "CODE"
+    }
+  ]
+}

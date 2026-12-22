@@ -47,6 +47,13 @@ CONTRACT_FILES = (
     "msvcrt.exports.json",
     "user32.exports.json",
     "gdi32.exports.json",
+    "ws2_32.exports.json",
+    "iphlpapi.exports.json",
+    "shell32.exports.json",
+    "bcrypt.exports.json",
+    "crypt32.exports.json",
+    "ntdll.exports.json",
+    "advapi32.exports.json",
 )
 
 
@@ -241,6 +248,7 @@ def verify_dll_against_contract(data: bytes, contract: dict, v045_bytes: bytes |
     errs: list[str] = []
     pe = parse_pe64(data)
     dll_name = contract["dll_name"]
+    require_fixed_flags = require_fixed_flags and bool(contract.get("require_fixed_flags", True))
 
     if pe["machine"] != 0x8664:
         errs.append(f"machine=0x{pe['machine']:04X} != 0x8664")
