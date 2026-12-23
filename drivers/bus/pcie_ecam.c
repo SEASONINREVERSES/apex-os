@@ -126,6 +126,46 @@ static void parse_mcfg(uint64_t mcfg_phys) {
     }
 }
 
+static uint64_t g_Mb2AcpiRootPhys = 0ULL;
+static uint8_t  g_Mb2AcpiRev      = 0U;
+
+void PcieEcamSetAcpiRoot(uint64_t rsdt_or_xsdt_phys, uint8_t acpi_rev) {
+    g_Mb2AcpiRootPhys = rsdt_or_xsdt_phys;
+    g_Mb2AcpiRev      = acpi_rev;
+}
+
+static void scan_xsdt(uint64_t xsdt_phys) {
+    if (xsdt_phys == 0ULL || xsdt_phys >= 0x100000000ULL) return;
+    const ACPI_SDT_HEADER *xsdt = (const ACPI_SDT_HEADER *)phys_to_va(xsdt_phys);
+    if (!sig_match(xsdt->Signature, "XSDT", 4U) || xsdt->Length < sizeof(ACPI_SDT_HEADER)) return;
+    uint32_t cnt = (xsdt->Length - (uint32_t)sizeof(ACPI_SDT_HEADER)) / 8U;
+    const uint64_t *ptrs = (const uint64_t *)(phys_to_va(xsdt_phys) + sizeof(ACPI_SDT_HEADER));
+    for (uint32_t i = 0U; i < cnt; ++i) {
+        if (ptrs[i] != 0ULL && ptrs[i] < 0x100000000ULL) {
+            const ACPI_SDT_HEADER *t = (const ACPI_SDT_HEADER *)phys_to_va(ptrs[i]);
+            if (sig_match(t->Signature, "MCFG", 4U)) {
+                parse_mcfg(ptrs[i]);
+            }
+        }
+    }
+}
+
+static void scan_rsdt(uint64_t rsdt_phys) {
+    if (rsdt_phys == 0ULL || rsdt_phys >= 0x100000000ULL) return;
+    const ACPI_SDT_HEADER *rsdt = (const ACPI_SDT_HEADER *)phys_to_va(rsdt_phys);
+    if (!sig_match(rsdt->Signature, "RSDT", 4U) || rsdt->Length < sizeof(ACPI_SDT_HEADER)) return;
+    uint32_t cnt = (rsdt->Length - (uint32_t)sizeof(ACPI_SDT_HEADER)) / 4U;
+    const uint32_t *ptrs = (const uint32_t *)(phys_to_va(rsdt_phys) + sizeof(ACPI_SDT_HEADER));
+    for (uint32_t i = 0U; i < cnt; ++i) {
+        if (ptrs[i] != 0U) {
+            const ACPI_SDT_HEADER *t = (const ACPI_SDT_HEADER *)phys_to_va((uint64_t)ptrs[i]);
+            if (sig_match(t->Signature, "MCFG", 4U)) {
+                parse_mcfg((uint64_t)ptrs[i]);
+            }
+        }
+    }
+}
+
 NTSTATUS PcieEcamInitialize(void) {
     g_EcamSegCount = 0U;
     g_EcamPresent  = FALSE;
@@ -135,43 +175,27 @@ NTSTATUS PcieEcamInitialize(void) {
         g_EcamCache[i].VaPage   = NULL;
     }
 
-    uint64_t rsdp_phys = find_rsdp_phys();
-    if (rsdp_phys == 0ULL) {
-        return STATUS_OBJECT_NAME_NOT_FOUND;
-    }
-
-    const ACPI_RSDP_V1 *rsdp1 = (const ACPI_RSDP_V1 *)phys_to_va(rsdp_phys);
-    if (rsdp1->Revision >= 2U) {
-        const ACPI_RSDP_V2 *rsdp2 = (const ACPI_RSDP_V2 *)rsdp1;
-        if (rsdp2->XsdtAddress != 0ULL && rsdp2->XsdtAddress < 0x100000000ULL) {
-            const ACPI_SDT_HEADER *xsdt = (const ACPI_SDT_HEADER *)phys_to_va(rsdp2->XsdtAddress);
-            if (sig_match(xsdt->Signature, "XSDT", 4U) && xsdt->Length >= sizeof(ACPI_SDT_HEADER)) {
-                uint32_t cnt = (xsdt->Length - (uint32_t)sizeof(ACPI_SDT_HEADER)) / 8U;
-                const uint64_t *ptrs = (const uint64_t *)(phys_to_va(rsdp2->XsdtAddress) + sizeof(ACPI_SDT_HEADER));
-                for (uint32_t i = 0U; i < cnt; ++i) {
-                    if (ptrs[i] != 0ULL && ptrs[i] < 0x100000000ULL) {
-                        const ACPI_SDT_HEADER *t = (const ACPI_SDT_HEADER *)phys_to_va(ptrs[i]);
-                        if (sig_match(t->Signature, "MCFG", 4U)) {
-                            parse_mcfg(ptrs[i]);
-                        }
-                    }
-                }
-            }
+    /* 1. Prefer UEFI / Multiboot2 ACPI root (XSDT/RSDT) when provided */
+    if (g_Mb2AcpiRootPhys != 0ULL) {
+        if (g_Mb2AcpiRev >= 2U) {
+            scan_xsdt(g_Mb2AcpiRootPhys);
+        }
+        if (g_EcamSegCount == 0U) {
+            scan_rsdt(g_Mb2AcpiRootPhys);
         }
     }
 
-    if (g_EcamSegCount == 0U && rsdp1->RsdtAddress != 0U) {
-        const ACPI_SDT_HEADER *rsdt = (const ACPI_SDT_HEADER *)phys_to_va((uint64_t)rsdp1->RsdtAddress);
-        if (sig_match(rsdt->Signature, "RSDT", 4U) && rsdt->Length >= sizeof(ACPI_SDT_HEADER)) {
-            uint32_t cnt = (rsdt->Length - (uint32_t)sizeof(ACPI_SDT_HEADER)) / 4U;
-            const uint32_t *ptrs = (const uint32_t *)(phys_to_va((uint64_t)rsdp1->RsdtAddress) + sizeof(ACPI_SDT_HEADER));
-            for (uint32_t i = 0U; i < cnt; ++i) {
-                if (ptrs[i] != 0U) {
-                    const ACPI_SDT_HEADER *t = (const ACPI_SDT_HEADER *)phys_to_va((uint64_t)ptrs[i]);
-                    if (sig_match(t->Signature, "MCFG", 4U)) {
-                        parse_mcfg((uint64_t)ptrs[i]);
-                    }
-                }
+    /* 2. Fallback to Legacy BIOS EBDA / 0xE0000-0xFFFFF RSDP scan */
+    if (g_EcamSegCount == 0U) {
+        uint64_t rsdp_phys = find_rsdp_phys();
+        if (rsdp_phys != 0ULL) {
+            const ACPI_RSDP_V1 *rsdp1 = (const ACPI_RSDP_V1 *)phys_to_va(rsdp_phys);
+            if (rsdp1->Revision >= 2U) {
+                const ACPI_RSDP_V2 *rsdp2 = (const ACPI_RSDP_V2 *)rsdp1;
+                scan_xsdt(rsdp2->XsdtAddress);
+            }
+            if (g_EcamSegCount == 0U && rsdp1->RsdtAddress != 0U) {
+                scan_rsdt((uint64_t)rsdp1->RsdtAddress);
             }
         }
     }
