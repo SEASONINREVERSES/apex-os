@@ -152,9 +152,8 @@ static NTSTATUS Mm64MapPageInSpace(uint64_t cr3_phys, uint64_t va, uint64_t phys
     va &= ~(PAGE_SIZE - 1ULL);
     for (uint32_t i = 0U; i < HOST_MAX_MOCK_PTES; ++i) {
         if (g_HostPtes[i].InUse && g_HostPtes[i].Cr3 == cr3_phys && g_HostPtes[i].Va == va) {
-            g_HostPtes[i].Phys  = phys;
-            g_HostPtes[i].Flags = flags;
-            return STATUS_SUCCESS;
+            /* Match kernel vmm64.c: reject overwriting an already-present PTE */
+            return STATUS_INVALID_PARAMETER;
         }
     }
     for (uint32_t i = 0U; i < HOST_MAX_MOCK_PTES; ++i) {
@@ -703,6 +702,7 @@ NTSTATUS Mm65ProtectVad(uint64_t cr3_phys, uint64_t base_va, uint64_t size, uint
                     if (target->ResidentPages > 0ULL) target->ResidentPages--;
                 }
             } else {
+                (void)Mm64UnmapPageInSpaceKeepPhys(cr3_phys, va);
                 (void)Mm64MapPageInSpace(cr3_phys, va, phys, new_pte);
                 mm65_invlpg(va);
             }
@@ -970,12 +970,16 @@ NTSTATUS Mm65HandlePageFault(uint64_t cr3_phys, uint64_t fault_va, uint64_t err_
             }
             mm65_copy(mm65_phys_to_virt(priv_phys), mm65_phys_to_virt(old_phys), PAGE_SIZE);
             uint64_t rw_flags = PAGE64_USER | PAGE64_PRESENT | PAGE64_RW | PAGE64_NX;
+            (void)Mm64UnmapPageInSpaceKeepPhys(cr3_phys, page_va);
             NTSTATUS mst = Mm64MapPageInSpace(cr3_phys, page_va, priv_phys, rw_flags);
             if (!NT_SUCCESS(mst)) {
+                (void)Mm64MapPageInSpace(cr3_phys, page_va, old_phys, old_fl);
+                mm65_invlpg(page_va);
                 Mm64FreePhysPageToStandby(priv_phys);
                 MM65_UNLOCK();
                 return mst;
             }
+            mm65_invlpg(page_va);
             g_CommitChargePages++;
             sp->PrivateCommitPages++;
             g_CowFaults++;
