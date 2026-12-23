@@ -6,7 +6,7 @@
   "image_base": "0x180000000",
   "ordinal_policy": "append_only_never_renumber_never_recycle",
   "ordinal_base": 1,
-  "high_water_mark": 224,
+  "high_water_mark": 227,
   "expected_section_count": 3,
   "expected_sections": [
     ".text",
@@ -1143,6 +1143,24 @@
       "name": "RemoveVectoredExceptionHandler",
       "kind": "CODE",
       "locked_in": "m49"
+    },
+    {
+      "ordinal": 225,
+      "name": "HeapSize",
+      "kind": "CODE",
+      "locked_in": "m65"
+    },
+    {
+      "ordinal": 226,
+      "name": "CreateFileMappingA",
+      "kind": "CODE",
+      "locked_in": "m65"
+    },
+    {
+      "ordinal": 227,
+      "name": "OpenFileMappingA",
+      "kind": "CODE",
+      "locked_in": "m65"
     }
   ]
 }

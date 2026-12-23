@@ -1,4 +1,5 @@
 #include "arch/amd64/apex_arch64.h"
+#include "apex_mm65.h"
 
 #define MAX_KTHREADS64 8U
 
@@ -54,6 +55,7 @@ void Mm64DestroyAddressSpace(uint64_t pml4_phys) {
     if (pml4_phys == 0 || pml4_phys == (boot_phys & ~0xFFFULL)) {
         return;
     }
+    Mm65DestroyAddressSpace(pml4_phys);
     uint64_t *pml4 = (uint64_t *)(uintptr_t)(DIRECT_PHYS_MAP_BASE + pml4_phys);
     for (int p4 = 0; p4 < 256; ++p4) {
         if ((pml4[p4] & 1ULL) == 0) continue;

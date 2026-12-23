@@ -169,7 +169,7 @@ Paragon OS provides two command-line environments:
 
 ### 5.3 Kernel Diagnostic Shell (`apex64-krnl>`) Quick Reference
 Boot with `apex_mode=diag` (or launch from headless QEMU) to access:
-- **System & Memory:** `help`, `version`, `clock`, `mem`, `sysmon`, `threads`, `kpcr`, `ob`, `io`, `scm`, `eventlog`, `csprng`, `pci`
+- **System & Memory:** `help`, `version`, `clock`, `mem`, `mm-stats`, `pool-tags`, `sysmon`, `threads`, `kpcr`, `ob`, `io`, `scm`, `eventlog`, `csprng`, `pci`
 - **Storage & Optical:** `disk`, `ls`, `reg`, `lfn-test`, `cd-info`, `cd-ls [path]`, `cd-cat <path>`
 - **USB (xHCI):** `usb-info`, `usb-test-fat32`, `usb-test-ext2`
 - **Networking:** `net-dhcp`, `net-info`, `net-dns <host>`, `net`, `ping`
@@ -192,6 +192,13 @@ Paragon OS routes all storage controllers—ATA PIO, ATAPI CD-ROM, USB xHCI Mass
 - **Ring 3 `DISKPART.EXE` (`C:\APEX\DISKPART.EXE`):**
   - Supports `LIST DISK`, `SELECT DISK <n>`, `LIST PARTITION`, `LIST VOLUME`, `CLEAN`, `CONVERT MBR`, `CONVERT GPT`, `CREATE PARTITION PRIMARY [SIZE=<mb>] [TYPE=FAT32|EXT2]`, `CREATE PARTITION EFI [SIZE=<mb>]`, `CREATE PARTITION BIOS [SIZE=<mb>]`, `DELETE PARTITION <n>`, `ACTIVE`, `FORMAT FS=FAT32|EXT2 [LABEL=<name>]`, `RESCAN`, and `EXIT`.
   - Executes cleanly via SSDT Table 2 storage syscalls (`0x2030`–`0x2039`); GPT tables pass `sgdisk --verify`, FAT32 partitions pass `fsck.fat -n -v`, and ext2 partitions pass `e2fsck -fn`.
+
+### Memory Management Diagnostics (`mm-stats` & `pool-tags`, M65+)
+
+Paragon OS tracks per-process virtual address ranges in a kernel Virtual Address Descriptor (VAD) table with 64 KiB null-guard enforcement, strict W^X, demand-zero `VirtualAlloc` commit, guard-page thread stacks (`STATUS_STACK_OVERFLOW` on exhaustion), dynamic multi-segment `MSVCRT.DLL` and Win32 `Heap*` allocators, 4-state PFN lists (`Free`, `Zeroed`, `Active`, `Standby`), global Commit Charge vs. Commit Limit, 4-byte ASCII kernel Pool Tagging, and kernel Section objects (`CreateFileMappingA/W`, `OpenFileMappingA/W`, `MapViewOfFile` shared & `FILE_MAP_COPY` copy-on-write, `UnmapViewOfFile`).
+
+- `mm-stats` — prints 4-state PFN page counts (`Total`, `Free`, `Zeroed`, `Active`, `Standby`, `Reclaimed`), Commit Charge vs. Commit Limit, per-process Working Set / Private Bytes, and Demand-Zero / Guard-Page / Copy-on-Write fault counters plus active VAD and Section counts.
+- `pool-tags` — prints the 4-byte ASCII kernel Pool Tag table (active allocations, frees, bytes in use, and peak bytes per tag).
 
 ## 6. Networking, Internet Connectivity & Web Browser (`APEXWEB.EXE`)
 

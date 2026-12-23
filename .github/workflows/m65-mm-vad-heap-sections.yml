@@ -1,0 +1,60 @@
+name: M65 Memory Manager Overhaul (VAD, Heaps, Sections, PFN & Pool Tags)
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  m65-mm-vad-heap-sections:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install toolchain, MinGW-w64, and QEMU
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            gcc binutils nasm mtools dosfstools xorriso \
+            grub-pc-bin grub-efi-amd64-bin grub-common \
+            gcc-mingw-w64-x86-64 binutils-mingw-w64-x86-64 \
+            qemu-system-x86 python3 python3-pil fonts-dejavu-core
+
+      - name: Run M65 host unit tests under ASan + UBSan
+        run: |
+          gcc -O2 -g -Wall -Wextra -Werror -fsanitize=address,undefined -DAPEX_HOST_BUILD \
+            -Ipublic/include tools/m65_mm/host_m65_test.c base/ntos/mm/amd64/mm_vad64.c \
+            -o build_host_m65_test
+          ./build_host_m65_test
+          rm -f build_host_m65_test
+          python3 -B tools/m65_mm/run_m65_qual.py --self-test
+
+      - name: Build Apex OS AMD64, M65TEST.EXE, M65SOF.EXE, and diag ISO
+        run: |
+          make -j$(nproc) ARCH=amd64 all
+          x86_64-w64-mingw32-gcc -O2 -Wall -Wextra -Werror \
+            tools/m65_mm/m65_mm_test.c -o build/amd64/M65TEST.EXE
+          x86_64-w64-mingw32-gcc -O2 -Wall -Wextra -Werror \
+            tools/m65_mm/m65_sof_test.c -o build/amd64/M65SOF.EXE
+          mkdir -p iso_m65/boot/grub
+          cp build/amd64/apex_krnl64.elf iso_m65/boot/apex_krnl64.elf
+          cat > iso_m65/boot/grub/grub.cfg << 'GRUBEOF'
+          serial --unit=0 --speed=115200
+          terminal_output serial
+          set timeout=0
+          set default=0
+          menuentry "Apex OS amd64 M65 Diag" {
+              multiboot /boot/apex_krnl64.elf apex_mode=diag
+              boot
+          }
+          GRUBEOF
+          grub-mkrescue -o build/amd64/apex_os_amd64.iso iso_m65
+
+      - name: Run M65 live QEMU qualification (VAD, Heaps, Sections, Guard Stacks, PFN & Pool Tags)
+        run: |
+          python3 -B tools/m65_mm/run_m65_qual.py

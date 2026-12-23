@@ -426,6 +426,7 @@ C_SRCS := \
     base/ntos/ke/amd64/csprng64.c \
     base/ntos/ke/amd64/hal64_bridge.c \
     base/ntos/mm/amd64/vmm64.c \
+    base/ntos/mm/amd64/mm_vad64.c \
     base/ntos/ob/ob.c \
     base/ntos/io/io.c \
     base/ntos/io/io_irq_dpc.c \

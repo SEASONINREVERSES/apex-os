@@ -3,6 +3,7 @@
 #include "apex_ke.h"
 #include "apex_drv.h"
 #include "arch/amd64/apex_arch64.h"
+#include "apex_mm65.h"
 
 /* M32: Expanded 2 MiB spinlock-protected pool with bidirectional coalescing & tag stats */
 #define POOL64_SIZE (2U * 1024U * 1024U)
@@ -25,6 +26,49 @@ static SIZE_T        g_PoolPeakBytes     = 0;
 static ULONG         g_PoolActiveAllocs  = 0;
 static ULONG         g_PoolTagMismatches = 0;
 static ULONG         g_PoolDoubleFrees   = 0;
+static APEX_POOL_TAG_ENTRY g_PoolTagTbl[APEX_MAX_POOL_TAGS];
+static uint32_t            g_PoolTagCount = 0U;
+
+static void pool64_tag_to_str(ULONG tag, char out[5]) {
+    for (uint32_t i = 0U; i < 4U; ++i) {
+        char c = (char)((tag >> (i * 8U)) & 0xFFU);
+        out[i] = (c >= 32 && c <= 126) ? c : '.';
+    }
+    out[4] = '\0';
+}
+
+static void pool64_record_tag_alloc_locked(ULONG tag, SIZE_T sz) {
+    for (uint32_t i = 0U; i < g_PoolTagCount; ++i) {
+        if (g_PoolTagTbl[i].Tag == tag) {
+            g_PoolTagTbl[i].Allocs++;
+            g_PoolTagTbl[i].BytesInUse += (uint64_t)sz;
+            if (g_PoolTagTbl[i].BytesInUse > g_PoolTagTbl[i].PeakBytes) {
+                g_PoolTagTbl[i].PeakBytes = g_PoolTagTbl[i].BytesInUse;
+            }
+            return;
+        }
+    }
+    if (g_PoolTagCount < APEX_MAX_POOL_TAGS) {
+        APEX_POOL_TAG_ENTRY *e = &g_PoolTagTbl[g_PoolTagCount++];
+        e->Tag        = tag;
+        pool64_tag_to_str(tag, e->TagStr);
+        e->Allocs     = 1U;
+        e->Frees      = 0U;
+        e->BytesInUse = (uint64_t)sz;
+        e->PeakBytes  = (uint64_t)sz;
+    }
+}
+
+static void pool64_record_tag_free_locked(ULONG tag, SIZE_T sz) {
+    for (uint32_t i = 0U; i < g_PoolTagCount; ++i) {
+        if (g_PoolTagTbl[i].Tag == tag) {
+            g_PoolTagTbl[i].Frees++;
+            if (g_PoolTagTbl[i].BytesInUse >= (uint64_t)sz) g_PoolTagTbl[i].BytesInUse -= (uint64_t)sz;
+            else g_PoolTagTbl[i].BytesInUse = 0ULL;
+            return;
+        }
+    }
+}
 static uint16_t      g_PicMask64         = 0xFFFEU; /* IRQ0 unmasked by default */
 
 void HalDisplayString(PCSTR text) { Hal64Puts(text); }
@@ -57,6 +101,14 @@ void ExInitializePool(void) {
     g_PoolActiveAllocs  = 0;
     g_PoolTagMismatches = 0;
     g_PoolDoubleFrees   = 0;
+    g_PoolTagCount      = 0U;
+    for (uint32_t i = 0U; i < APEX_MAX_POOL_TAGS; ++i) {
+        g_PoolTagTbl[i].Tag        = 0U;
+        g_PoolTagTbl[i].Allocs     = 0U;
+        g_PoolTagTbl[i].Frees      = 0U;
+        g_PoolTagTbl[i].BytesInUse = 0ULL;
+        g_PoolTagTbl[i].PeakBytes  = 0ULL;
+    }
 }
 
 PVOID ExAllocatePoolWithTag(SIZE_T num_bytes, ULONG tag) {
@@ -87,6 +139,7 @@ PVOID ExAllocatePoolWithTag(SIZE_T num_bytes, ULONG tag) {
                 g_PoolPeakBytes = g_PoolAllocBytes;
             }
             g_PoolActiveAllocs++;
+            pool64_record_tag_alloc_locked(tag, cur->Size);
             Ke64ReleaseSpinLockIrqRestore(&g_PoolLock64, &ls);
             return (PVOID)(cur + 1);
         }
@@ -119,6 +172,7 @@ void ExFreePoolWithTag(PVOID ptr, ULONG tag) {
     if (g_PoolAllocBytes >= hdr->Size) g_PoolAllocBytes -= hdr->Size;
     else g_PoolAllocBytes = 0;
     if (g_PoolActiveAllocs > 0) g_PoolActiveAllocs--;
+    pool64_record_tag_free_locked(hdr->Tag, hdr->Size);
 
     hdr->InUse = 0;
     hdr->Tag   = POOL64_FREE_TAG;
@@ -187,4 +241,31 @@ KIRQL KeGetCurrentIrql(void) {
     uint64_t cr8 = 0;
     __asm__ __volatile__ ("movq %%cr8, %0" : "=r"(cr8));
     return (KIRQL)(cr8 & 0x0FU);
+}
+
+void ExQueryPoolTagStats(APEX_POOL_TAG_ENTRY *out_entries, uint32_t max_entries, uint32_t *out_count) {
+    KLOCK_STATE64 ls;
+    Ke64AcquireSpinLockIrqSave(&g_PoolLock64, DISPATCH_LEVEL, &ls);
+    uint32_t n = g_PoolTagCount;
+    if (out_entries && max_entries > 0U) {
+        uint32_t cp = (n < max_entries) ? n : max_entries;
+        for (uint32_t i = 0U; i < cp; ++i) out_entries[i] = g_PoolTagTbl[i];
+    }
+    if (out_count) *out_count = n;
+    Ke64ReleaseSpinLockIrqRestore(&g_PoolLock64, &ls);
+}
+
+void ExDumpPoolTags(void) {
+    APEX_POOL_TAG_ENTRY snap[APEX_MAX_POOL_TAGS];
+    uint32_t cnt = 0U;
+    ExQueryPoolTagStats(snap, APEX_MAX_POOL_TAGS, &cnt);
+    Hal64Puts("[M65_POOL_TAGS] count="); Hal64PrintDec((uint64_t)cnt); Hal64Puts("\n");
+    for (uint32_t i = 0U; i < cnt; ++i) {
+        Hal64Puts("  tag="); Hal64Puts(snap[i].TagStr);
+        Hal64Puts(" allocs="); Hal64PrintDec((uint64_t)snap[i].Allocs);
+        Hal64Puts(" frees="); Hal64PrintDec((uint64_t)snap[i].Frees);
+        Hal64Puts(" bytes="); Hal64PrintDec(snap[i].BytesInUse);
+        Hal64Puts(" peak="); Hal64PrintDec(snap[i].PeakBytes);
+        Hal64Puts("\n");
+    }
 }
