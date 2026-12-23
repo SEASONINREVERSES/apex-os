@@ -155,4 +155,14 @@ const IMAGE_RUNTIME_FUNCTION_ENTRY *LdrLookupRuntimeFunction64(
                                               uintptr_t image_base, SIZE_T image_size,
                                               uint64_t control_pc);
 
+
+/* Milestone 66: PE64 Export Hint-Index Fast Path & App-Local (.local) DLL Probing */
+NTSTATUS         LdrGetExportByNameHintEx(uintptr_t image_base, SIZE_T image_size,
+                                          uint16_t hint, PCSTR func_name,
+                                          uintptr_t *out_va, BOOLEAN *out_hint_hit);
+void             LdrGetHintStats(uint64_t *out_hits, uint64_t *out_misses);
+void             LdrResetHintStats(void);
+ULONG            LdrBuildAppLocalDllPaths(PCSTR app_exe_path, PCSTR dll_name,
+                                          char out_paths[3][160]);
+
 #endif /* APEX_LDR_H */

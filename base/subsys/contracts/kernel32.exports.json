@@ -6,7 +6,7 @@
   "image_base": "0x180000000",
   "ordinal_policy": "append_only_never_renumber_never_recycle",
   "ordinal_base": 1,
-  "high_water_mark": 227,
+  "high_water_mark": 234,
   "expected_section_count": 3,
   "expected_sections": [
     ".text",
@@ -1161,6 +1161,48 @@
       "name": "OpenFileMappingA",
       "kind": "CODE",
       "locked_in": "m65"
+    },
+    {
+      "ordinal": 228,
+      "name": "InitializeCriticalSectionAndSpinCount",
+      "kind": "CODE",
+      "locked_in": "m66"
+    },
+    {
+      "ordinal": 229,
+      "name": "CreateIoCompletionPort",
+      "kind": "CODE",
+      "locked_in": "m66"
+    },
+    {
+      "ordinal": 230,
+      "name": "GetQueuedCompletionStatus",
+      "kind": "CODE",
+      "locked_in": "m66"
+    },
+    {
+      "ordinal": 231,
+      "name": "GetQueuedCompletionStatusEx",
+      "kind": "CODE",
+      "locked_in": "m66"
+    },
+    {
+      "ordinal": 232,
+      "name": "PostQueuedCompletionStatus",
+      "kind": "CODE",
+      "locked_in": "m66"
+    },
+    {
+      "ordinal": 233,
+      "name": "CancelSynchronousIo",
+      "kind": "CODE",
+      "locked_in": "m66"
+    },
+    {
+      "ordinal": 234,
+      "name": "GetOverlappedResult",
+      "kind": "CODE",
+      "locked_in": "m66"
     }
   ]
 }

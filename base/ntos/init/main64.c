@@ -30,6 +30,7 @@
 #include "apex_clipboard.h"
 #include "apex_sysmon.h"
 #include "apex_mm65.h"
+#include "apex_m66.h"
 #include "apex_csprng.h"
 #include "apex_atapi.h"
 #include "apex_iso9660.h"
@@ -39,6 +40,7 @@
 #include "apex_nvme.h"
 #include "apex_virtio_scsi.h"
 #include "apex_multiboot2.h"
+extern void Init64RunBootSubsystems(const APEX_MB2_INFO *mb2, BOOLEAN *out_disk_ok);
 #include "apex_gop_fb.h"
 #include "apex_termsrv.h"
 #include "apex_win32k.h"
@@ -2056,6 +2058,14 @@ static void run_prompt64(void) {
             Mm64DumpStats();
         } else if (str_eq(line, "pool-tags")) {
             ExDumpPoolTags();
+        } else if (str_eq(line, "exec-stats")) {
+            M66DumpExecStats();
+        } else if (str_eq(line, "locks")) {
+            M66DumpLocks();
+        } else if (str_eq(line, "m66-selftest")) {
+            if (!M66RunKernelSelftest()) {
+                Hal64Puts("[M66_KERNEL_SELFTEST] FAIL\n");
+            }
         } else if (str_eq(line, "kpcr")) {
             PKPCR64 pcr = KeGetPcr64();
             Hal64Puts("KPCR64 (IA32_GS_BASE): Self="); Hal64PrintHex(pcr->Self);
@@ -2336,32 +2346,8 @@ void KiSystemStartup64(uint64_t multiboot_magic, uint64_t mbi_phys, uint64_t ker
     KeLowerIrql64(0);
     __asm__ __volatile__ ("sti");
 
-    ObInitializeObjectManager();
-    LdrInitialize();
-    K32Initialize();
-    IoInitializeManager();
-    KiInitializeInterruptAndDpcSubsystem();
-    CmInitializeRegistry();
-    LpcInitialize();
-    EventLogInitialize();
-    SeInitializeSecurityMonitor();
-    TermsrvInitialize();
-    NdisInitialize();
-    TcpIpInitialize();
-    ApexBlkInitialize();
-    (void)UsbXhciInitialize();
-
-    Ke64YieldToNextThread();
-
-    BOOLEAN ata_ok  = NT_SUCCESS(AtaDriverEntry());
-    if (g_Mb2Info64.HasAcpiRsdp) {
-        PcieEcamSetAcpiRoot(g_Mb2Info64.AcpiRsdtOrXsdtAddr, g_Mb2Info64.AcpiRevision);
-    }
-    (void)PcieEcamInitialize();
-    BOOLEAN ahci_ok = NT_SUCCESS(AhciDriverEntry());
-    (void)NvmeDriverEntry();
-    (void)VirtioScsiDriverEntry();
-    BOOLEAN disk_ok = ((ata_ok || ahci_ok) && NT_SUCCESS(Fat32DriverEntry()));
+    BOOLEAN disk_ok = FALSE;
+    Init64RunBootSubsystems(&g_Mb2Info64, &disk_ok);
     if (g_BootMode64 == APEX_BOOT_TEST) {
         if (disk_ok) {
             mount_hive_and_exec_disk64();

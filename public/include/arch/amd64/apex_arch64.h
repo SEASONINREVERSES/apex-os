@@ -427,6 +427,24 @@ typedef struct _APEX64_CREATE_PROC_OUT {
 #define SYSCALL64_MM_CLOSE_SECTION       0x2048U
 #define SYSCALL64_MM_QUERY_STATS         0x2049U
 
+/* M66 (v0.5.3): Executive Concurrency, IOCP/Overlapped I/O, CancelSynchronousIo & RDTSC Telemetry */
+#define SYSCALL64_M66_IOCP_CREATE        0x2050U
+#define SYSCALL64_M66_IOCP_POST          0x2051U
+#define SYSCALL64_M66_IOCP_DEQUEUE       0x2052U
+#define SYSCALL64_M66_IOCP_CLOSE         0x2053U
+#define SYSCALL64_M66_IOCP_POST_FILE     0x2054U
+#define SYSCALL64_M66_CANCEL_SYNC_IO     0x2055U
+#define SYSCALL64_M66_QUERY_EXEC_STATS   0x2056U
+
+/* M66 Modular Syscall Dispatchers & Safe User-Copy Primitives */
+BOOLEAN  Arch64CopyFromUser(uint64_t user_ptr, void *kbuf, SIZE_T len);
+BOOLEAN  Arch64CopyToUser(uint64_t user_ptr, const void *kbuf, SIZE_T len);
+BOOLEAN  Arch64CopyUserCstr(uint64_t user_ptr, char *kbuf, SIZE_T kbuf_sz);
+NTSTATUS Sys64DispatchNet(uint64_t ordinal, uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3);
+NTSTATUS Sys64DispatchSysmon(uint64_t ordinal, uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3);
+NTSTATUS Sys64DispatchCrypto(uint64_t ordinal, uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3);
+NTSTATUS Sys64DispatchM66(uint64_t ordinal, uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3);
+
 #define APEX64_FOCUS_OP_GET_FOCUS        0ULL
 #define APEX64_FOCUS_OP_SET_FOCUS        1ULL
 #define APEX64_FOCUS_OP_WND_FROM_POINT   2ULL

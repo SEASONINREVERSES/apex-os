@@ -255,6 +255,28 @@ WS2_EXPORT int32_t WS2_API WSACleanup(void) {
     return 0;
 }
 
+#define WS2_SOCK_HANDLE_TAG 0x53000000ULL
+#define WS2_SOL_SOCKET      0xFFFF
+#define WS2_SO_SNDBUF       0x1001
+#define WS2_SO_SNDTIMEO     0x1005
+#define WS2_SO_RCVTIMEO     0x1006
+
+typedef struct _WS2_SOCK_OPTS {
+    uint32_t SndTimeoMs;
+    uint32_t RcvTimeoMs;
+    uint32_t SndBuf;
+} WS2_SOCK_OPTS;
+
+static WS2_SOCK_OPTS g_Ws2SockOpts[64];
+
+static inline uint32_t ws2_handle_to_sid(uintptr_t s) {
+    uint64_t raw = (uint64_t)s;
+    if ((raw & 0xFF000000ULL) == WS2_SOCK_HANDLE_TAG) {
+        raw &= 0x00FFFFFFULL;
+    }
+    return (raw > 0ULL) ? (uint32_t)(raw - 1ULL) : 0xFFFFFFFFU;
+}
+
 WS2_EXPORT uintptr_t WS2_API socket(int32_t af, int32_t type, int32_t protocol) {
     (void)protocol;
     if (af != AF_INET) {
@@ -273,8 +295,13 @@ WS2_EXPORT uintptr_t WS2_API socket(int32_t af, int32_t type, int32_t protocol) 
         g_WsaLastError = WSAEMFILE;
         return INVALID_SOCKET;
     }
+    if (sid < 64U) {
+        g_Ws2SockOpts[sid].SndTimeoMs = 3000U;
+        g_Ws2SockOpts[sid].RcvTimeoMs = 3000U;
+        g_Ws2SockOpts[sid].SndBuf     = 8192U;
+    }
     g_WsaLastError = 0;
-    return (uintptr_t)(sid + 1U); /* 1-based SOCKET handle */
+    return (uintptr_t)(WS2_SOCK_HANDLE_TAG | (uint64_t)(sid + 1U)); /* M66 native tagged SOCKET handle */
 }
 
 WS2_EXPORT int32_t WS2_API closesocket(uintptr_t s) {
@@ -282,7 +309,7 @@ WS2_EXPORT int32_t WS2_API closesocket(uintptr_t s) {
         g_WsaLastError = WSAENOTSOCK;
         return SOCKET_ERROR;
     }
-    int32_t st = ws2_syscall4(SYSCALL64_NET_CLOSE, (uint64_t)(s - 1U), 0ULL, 0ULL, 0ULL);
+    int32_t st = ws2_syscall4(SYSCALL64_NET_CLOSE, (uint64_t)ws2_handle_to_sid(s), 0ULL, 0ULL, 0ULL);
     if (st < 0) {
         g_WsaLastError = WSAENOTSOCK;
         return SOCKET_ERROR;
@@ -295,7 +322,7 @@ WS2_EXPORT int32_t WS2_API bind(uintptr_t s, const SOCKADDR_IN *addr, int32_t na
     if (s == 0U || s == INVALID_SOCKET) { g_WsaLastError = WSAENOTSOCK; return SOCKET_ERROR; }
     if (!addr || namelen < (int32_t)sizeof(SOCKADDR_IN)) { g_WsaLastError = WSAEINVAL; return SOCKET_ERROR; }
     uint16_t port = bswap16(addr->sin_port);
-    int32_t st = ws2_syscall4(SYSCALL64_NET_BIND, (uint64_t)(s - 1U), (uint64_t)port, 0ULL, 0ULL);
+    int32_t st = ws2_syscall4(SYSCALL64_NET_BIND, (uint64_t)ws2_handle_to_sid(s), (uint64_t)port, 0ULL, 0ULL);
     if (st < 0) { g_WsaLastError = WSAEINVAL; return SOCKET_ERROR; }
     g_WsaLastError = 0;
     return 0;
@@ -306,7 +333,7 @@ WS2_EXPORT int32_t WS2_API connect(uintptr_t s, const SOCKADDR_IN *addr, int32_t
     if (!addr || namelen < (int32_t)sizeof(SOCKADDR_IN)) { g_WsaLastError = WSAEINVAL; return SOCKET_ERROR; }
     uint32_t ip_host = bswap32(addr->sin_addr);
     uint16_t port_host = bswap16(addr->sin_port);
-    int32_t st = ws2_syscall4(SYSCALL64_NET_CONNECT, (uint64_t)(s - 1U),
+    int32_t st = ws2_syscall4(SYSCALL64_NET_CONNECT, (uint64_t)ws2_handle_to_sid(s),
                               (uint64_t)ip_host, (uint64_t)port_host, 4000ULL);
     if (st < 0) {
         g_WsaLastError = ((uint32_t)st == 0xC000020DU) ? WSAECONNREFUSED : WSAETIMEDOUT;
@@ -321,7 +348,7 @@ WS2_EXPORT int32_t WS2_API send(uintptr_t s, const char *buf, int32_t len, int32
     if ((!buf && len > 0) || len < 0) { g_WsaLastError = WSAEINVAL; return SOCKET_ERROR; }
     uint32_t sent = 0U;
     APEX_NET_IO_ARGS args;
-    args.SockId           = (uint32_t)(s - 1U);
+    args.SockId           = ws2_handle_to_sid(s);
     args.FlagsOrTimeoutMs = (uint32_t)flags;
     args.UserBuf          = (uint64_t)(uintptr_t)buf;
     args.LenOrCap         = (uint32_t)len;
@@ -345,8 +372,9 @@ WS2_EXPORT int32_t WS2_API recv(uintptr_t s, char *buf, int32_t len, int32_t fla
     if (!buf || len <= 0) { g_WsaLastError = WSAEINVAL; return SOCKET_ERROR; }
     uint32_t got = 0U;
     APEX_NET_IO_ARGS args;
-    args.SockId           = (uint32_t)(s - 1U);
-    args.FlagsOrTimeoutMs = 3000U;
+    args.SockId           = ws2_handle_to_sid(s);
+    uint32_t _rsid = ws2_handle_to_sid(s);
+    args.FlagsOrTimeoutMs = (_rsid < 64U && g_Ws2SockOpts[_rsid].RcvTimeoMs > 0U) ? g_Ws2SockOpts[_rsid].RcvTimeoMs : 3000U;
     args.UserBuf          = (uint64_t)(uintptr_t)buf;
     args.LenOrCap         = (uint32_t)len;
     args.DstIp            = 0U;
@@ -370,7 +398,7 @@ WS2_EXPORT int32_t WS2_API sendto(uintptr_t s, const char *buf, int32_t len, int
     if (!to || tolen < (int32_t)sizeof(SOCKADDR_IN) || len < 0) { g_WsaLastError = WSAEINVAL; return SOCKET_ERROR; }
     uint32_t sent = 0U;
     APEX_NET_IO_ARGS args;
-    args.SockId           = (uint32_t)(s - 1U);
+    args.SockId           = ws2_handle_to_sid(s);
     args.FlagsOrTimeoutMs = 0U;
     args.UserBuf          = (uint64_t)(uintptr_t)buf;
     args.LenOrCap         = (uint32_t)len;
@@ -397,8 +425,9 @@ WS2_EXPORT int32_t WS2_API recvfrom(uintptr_t s, char *buf, int32_t len, int32_t
     APEX_NET_LIVE_PEER peer;
     peer.IpAddr = 0U; peer.Port = 0U; peer.Reserved = 0U;
     APEX_NET_IO_ARGS args;
-    args.SockId           = (uint32_t)(s - 1U);
-    args.FlagsOrTimeoutMs = 3000U;
+    args.SockId           = ws2_handle_to_sid(s);
+    uint32_t _rsid = ws2_handle_to_sid(s);
+    args.FlagsOrTimeoutMs = (_rsid < 64U && g_Ws2SockOpts[_rsid].RcvTimeoMs > 0U) ? g_Ws2SockOpts[_rsid].RcvTimeoMs : 3000U;
     args.UserBuf          = (uint64_t)(uintptr_t)buf;
     args.LenOrCap         = (uint32_t)len;
     args.DstIp            = 0U;
@@ -431,18 +460,30 @@ WS2_EXPORT int32_t WS2_API shutdown(uintptr_t s, int32_t how) {
 
 WS2_EXPORT int32_t WS2_API setsockopt(uintptr_t s, int32_t level, int32_t optname,
                                       const char *optval, int32_t optlen) {
-    (void)level; (void)optname; (void)optval; (void)optlen;
     if (s == 0U || s == INVALID_SOCKET) { g_WsaLastError = WSAENOTSOCK; return SOCKET_ERROR; }
+    uint32_t sid = ws2_handle_to_sid(s);
+    if (level == WS2_SOL_SOCKET && optval && optlen >= 4 && sid < 64U) {
+        uint32_t v = *(const uint32_t *)optval;
+        if (optname == WS2_SO_SNDTIMEO)      g_Ws2SockOpts[sid].SndTimeoMs = v;
+        else if (optname == WS2_SO_RCVTIMEO) g_Ws2SockOpts[sid].RcvTimeoMs = v;
+        else if (optname == WS2_SO_SNDBUF)   g_Ws2SockOpts[sid].SndBuf     = v;
+    }
     g_WsaLastError = 0;
     return 0;
 }
 
 WS2_EXPORT int32_t WS2_API getsockopt(uintptr_t s, int32_t level, int32_t optname,
                                       char *optval, int32_t *optlen) {
-    (void)level; (void)optname;
     if (s == 0U || s == INVALID_SOCKET) { g_WsaLastError = WSAENOTSOCK; return SOCKET_ERROR; }
+    uint32_t sid = ws2_handle_to_sid(s);
     if (optval && optlen && *optlen >= 4) {
-        *(int32_t *)optval = 0;
+        uint32_t out_v = 0U;
+        if (level == WS2_SOL_SOCKET && sid < 64U) {
+            if (optname == WS2_SO_SNDTIMEO)      out_v = g_Ws2SockOpts[sid].SndTimeoMs;
+            else if (optname == WS2_SO_RCVTIMEO) out_v = g_Ws2SockOpts[sid].RcvTimeoMs;
+            else if (optname == WS2_SO_SNDBUF)   out_v = g_Ws2SockOpts[sid].SndBuf;
+        }
+        *(uint32_t *)optval = out_v;
         *optlen = 4;
     }
     g_WsaLastError = 0;

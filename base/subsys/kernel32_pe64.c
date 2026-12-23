@@ -57,6 +57,19 @@
 #define SYSCALL64_MM_UNMAP_SECTION   0x2047ULL
 #define SYSCALL64_MM_CLOSE_SECTION   0x2048ULL
 #define SYSCALL64_MM_QUERY_STATS     0x2049ULL
+#define SYSCALL64_NET_SEND           0x2002ULL
+#define SYSCALL64_NET_RECV           0x2003ULL
+#define SYSCALL64_M66_IOCP_CREATE    0x2050ULL
+#define SYSCALL64_M66_IOCP_POST      0x2051ULL
+#define SYSCALL64_M66_IOCP_DEQUEUE   0x2052ULL
+#define SYSCALL64_M66_IOCP_CLOSE     0x2053ULL
+#define SYSCALL64_M66_IOCP_POST_FILE 0x2054ULL
+#define SYSCALL64_M66_CANCEL_SYNC_IO 0x2055ULL
+#define SYSCALL64_M66_QUERY_EXEC_STATS 0x2056ULL
+#define K32_M66_IOCP_HANDLE_BASE     0x66000000ULL
+#define K32_M66_MAX_IOCPS            16ULL
+#define K32_WS2_SOCK_TAG             0x53000000ULL
+#define K32_WS2_SOCK_MASK            0xFF000000ULL
 #define APEX64_FILE_OP_GET_SIZE      0x10ULL
 #define APEX64_FILE_OP_SET_EOF       0x11ULL
 #define APEX64_FILE_OP_FLUSH         0x12ULL
@@ -259,6 +272,67 @@ typedef struct _K32_CRIT_SEC {
     uint32_t          RecursionCount;
     uint32_t          Reserved[7];
 } K32_CRIT_SEC;
+
+typedef struct _K32_OVERLAPPED {
+    uint64_t Internal;
+    uint64_t InternalHigh;
+    uint32_t Offset;
+    uint32_t OffsetHigh;
+    void    *hEvent;
+} K32_OVERLAPPED;
+
+typedef struct _K32_OVERLAPPED_ENTRY {
+    uint64_t        lpCompletionKey;
+    K32_OVERLAPPED *lpOverlapped;
+    uint64_t        Internal;
+    uint32_t        dwNumberOfBytesTransferred;
+    uint32_t        Pad;
+} K32_OVERLAPPED_ENTRY;
+
+typedef struct _K32_M66_IOCP_PACKET {
+    uint64_t CompletionKey;
+    uint64_t OverlappedPtr;
+    uint32_t BytesTransferred;
+    uint32_t Status;
+} K32_M66_IOCP_PACKET;
+
+typedef struct _K32_M66_IOCP_CREATE_REQ {
+    uint64_t FileHandle;
+    uint64_t ExistingPort;
+    uint64_t CompletionKey;
+    uint32_t MaxConcurrent;
+    uint32_t Pad;
+    uint64_t OutPortHandle;
+} K32_M66_IOCP_CREATE_REQ;
+
+typedef struct _K32_M66_IOCP_DEQUEUE_REQ {
+    uint64_t PortHandle;
+    uint64_t EntriesUserPtr;
+    uint32_t MaxCount;
+    uint32_t TimeoutMs;
+    uint32_t OutCount;
+    uint32_t WorkerTid;
+} K32_M66_IOCP_DEQUEUE_REQ;
+
+typedef struct _K32_M66_IOCP_POST_REQ {
+    uint64_t PortHandle;
+    uint64_t CompletionKey;
+    uint64_t OverlappedPtr;
+    uint32_t BytesTransferred;
+    uint32_t Flags;
+} K32_M66_IOCP_POST_REQ;
+
+typedef struct _K32_NET_IO_ARGS {
+    uint32_t SockId;
+    uint32_t FlagsOrTimeoutMs;
+    uint64_t UserBuf;
+    uint32_t LenOrCap;
+    uint32_t DstIp;
+    uint16_t DstPort;
+    uint16_t Reserved;
+    uint64_t OutLenPtr;
+    uint64_t OutPeerPtr;
+} K32_NET_IO_ARGS;
 
 typedef uint32_t (__attribute__((ms_abi)) *K32_THREAD_FN)(void *param);
 typedef struct _K32_THREAD_START {
@@ -1228,18 +1302,57 @@ void *CreateFileA(const char *lpFileName, uint32_t dwDesiredAccess, uint32_t dwS
     return (void *)(uintptr_t)handle;
 }
 
+static void k32_complete_overlapped(uint64_t h, void *lpOverlapped, uint32_t bytes) {
+    if (!lpOverlapped) return;
+    K32_OVERLAPPED *ov = (K32_OVERLAPPED *)lpOverlapped;
+    ov->Internal = 0ULL;
+    ov->InternalHigh = (uint64_t)bytes;
+    uint64_t hev = (uint64_t)(uintptr_t)ov->hEvent;
+    (void)apex_syscall4(SYSCALL64_M66_IOCP_POST_FILE,
+                        h, (uint64_t)(uintptr_t)ov, (uint64_t)bytes, hev);
+}
+
 __attribute__((ms_abi))
 int32_t ReadFile(void *hFile, void *lpBuffer, uint32_t nNumberOfBytesToRead,
                  uint32_t *lpNumberOfBytesRead, void *lpOverlapped) {
-    (void)lpOverlapped;
-    if (!lpNumberOfBytesRead || (nNumberOfBytesToRead > 0U && !lpBuffer)) {
+    if ((!lpNumberOfBytesRead && !lpOverlapped) || (nNumberOfBytesToRead > 0U && !lpBuffer)) {
         k32_set_err(ERROR_INVALID_PARAMETER);
         return 0;
+    }
+    uint64_t h = (uint64_t)(uintptr_t)hFile;
+    if ((h & K32_WS2_SOCK_MASK) == K32_WS2_SOCK_TAG) {
+        uint32_t raw_id = (uint32_t)(h & 0x00FFFFFFULL);
+        if (raw_id == 0U) {
+            if (lpNumberOfBytesRead) *lpNumberOfBytesRead = 0U;
+            k32_set_err(ERROR_INVALID_HANDLE);
+            return 0;
+        }
+        uint32_t got = 0U;
+        K32_NET_IO_ARGS args;
+        args.SockId = raw_id - 1U;
+        args.FlagsOrTimeoutMs = 3000U;
+        args.UserBuf = (uint64_t)(uintptr_t)lpBuffer;
+        args.LenOrCap = nNumberOfBytesToRead;
+        args.DstIp = 0U;
+        args.DstPort = 0U;
+        args.Reserved = 0U;
+        args.OutLenPtr = (uint64_t)(uintptr_t)&got;
+        args.OutPeerPtr = 0ULL;
+        int32_t st = (int32_t)apex_syscall4(SYSCALL64_NET_RECV, (uint64_t)(uintptr_t)&args, 0ULL, 0ULL, 0ULL);
+        if (st < 0) {
+            if (lpNumberOfBytesRead) *lpNumberOfBytesRead = 0U;
+            k32_set_err(ntstatus_to_win32_err(st));
+            return 0;
+        }
+        if (lpNumberOfBytesRead) *lpNumberOfBytesRead = got;
+        k32_complete_overlapped(h, lpOverlapped, got);
+        k32_set_err(ERROR_SUCCESS);
+        return 1;
     }
     for (;;) {
         uint32_t got = 0U;
         int32_t st = (int32_t)apex_syscall4(SYSCALL64_READ_FILE,
-                                            (uint64_t)(uintptr_t)hFile,
+                                            h,
                                             (uint64_t)(uintptr_t)lpBuffer,
                                             (uint64_t)nNumberOfBytesToRead,
                                             (uint64_t)(uintptr_t)&got);
@@ -1248,11 +1361,12 @@ int32_t ReadFile(void *hFile, void *lpBuffer, uint32_t nNumberOfBytesToRead,
             continue;
         }
         if (st < 0) {
-            *lpNumberOfBytesRead = 0U;
+            if (lpNumberOfBytesRead) *lpNumberOfBytesRead = 0U;
             k32_set_err(ntstatus_to_win32_err(st));
             return 0;
         }
-        *lpNumberOfBytesRead = got;
+        if (lpNumberOfBytesRead) *lpNumberOfBytesRead = got;
+        k32_complete_overlapped(h, lpOverlapped, got);
         k32_set_err(ERROR_SUCCESS);
         return 1;
     }
@@ -1261,7 +1375,6 @@ int32_t ReadFile(void *hFile, void *lpBuffer, uint32_t nNumberOfBytesToRead,
 __attribute__((ms_abi))
 int32_t WriteFile(void *hFile, const void *lpBuffer, uint32_t nNumberOfBytesToWrite,
                   uint32_t *lpNumberOfBytesWritten, void *lpOverlapped) {
-    (void)lpOverlapped;
     uint64_t h = (uint64_t)(uintptr_t)hFile;
     if (h == 0xFFFFFFF5ULL || h == 0xFFFFFFF4ULL || h == 1ULL || h == 2ULL) {
         return WriteConsoleA(h, (const char *)lpBuffer, nNumberOfBytesToWrite, lpNumberOfBytesWritten, NULL);
@@ -1270,6 +1383,35 @@ int32_t WriteFile(void *hFile, const void *lpBuffer, uint32_t nNumberOfBytesToWr
         if (lpNumberOfBytesWritten) *lpNumberOfBytesWritten = 0U;
         k32_set_err(ERROR_INVALID_PARAMETER);
         return 0;
+    }
+    if ((h & K32_WS2_SOCK_MASK) == K32_WS2_SOCK_TAG) {
+        uint32_t raw_id = (uint32_t)(h & 0x00FFFFFFULL);
+        if (raw_id == 0U) {
+            if (lpNumberOfBytesWritten) *lpNumberOfBytesWritten = 0U;
+            k32_set_err(ERROR_INVALID_HANDLE);
+            return 0;
+        }
+        uint32_t sent = 0U;
+        K32_NET_IO_ARGS args;
+        args.SockId = raw_id - 1U;
+        args.FlagsOrTimeoutMs = 0U;
+        args.UserBuf = (uint64_t)(uintptr_t)lpBuffer;
+        args.LenOrCap = nNumberOfBytesToWrite;
+        args.DstIp = 0U;
+        args.DstPort = 0U;
+        args.Reserved = 0U;
+        args.OutLenPtr = (uint64_t)(uintptr_t)&sent;
+        args.OutPeerPtr = 0ULL;
+        int32_t st = (int32_t)apex_syscall4(SYSCALL64_NET_SEND, (uint64_t)(uintptr_t)&args, 0ULL, 0ULL, 0ULL);
+        if (st < 0) {
+            if (lpNumberOfBytesWritten) *lpNumberOfBytesWritten = 0U;
+            k32_set_err(ntstatus_to_win32_err(st));
+            return 0;
+        }
+        if (lpNumberOfBytesWritten) *lpNumberOfBytesWritten = sent;
+        k32_complete_overlapped(h, lpOverlapped, sent);
+        k32_set_err(ERROR_SUCCESS);
+        return 1;
     }
     if (h >= 0x500ULL && h < 0x508ULL) {
         uint32_t total = 0U;
@@ -1294,6 +1436,7 @@ int32_t WriteFile(void *hFile, const void *lpBuffer, uint32_t nNumberOfBytesToWr
             total += got_w;
         } while (total < nNumberOfBytesToWrite);
         if (lpNumberOfBytesWritten) *lpNumberOfBytesWritten = total;
+        k32_complete_overlapped(h, lpOverlapped, total);
         k32_set_err(ERROR_SUCCESS);
         return 1;
     }
@@ -1309,6 +1452,7 @@ int32_t WriteFile(void *hFile, const void *lpBuffer, uint32_t nNumberOfBytesToWr
         return 0;
     }
     if (lpNumberOfBytesWritten) *lpNumberOfBytesWritten = written;
+    k32_complete_overlapped(h, lpOverlapped, written);
     k32_set_err(ERROR_SUCCESS);
     return 1;
 }
@@ -1316,6 +1460,20 @@ int32_t WriteFile(void *hFile, const void *lpBuffer, uint32_t nNumberOfBytesToWr
 __attribute__((ms_abi))
 int32_t CloseHandle(void *hObject) {
     uint64_t h = (uint64_t)(uintptr_t)hObject;
+    if (h >= K32_M66_IOCP_HANDLE_BASE && h < K32_M66_IOCP_HANDLE_BASE + K32_M66_MAX_IOCPS) {
+        int32_t ist = (int32_t)apex_syscall4(SYSCALL64_M66_IOCP_CLOSE, h, 0, 0, 0);
+        if (ist < 0) {
+            k32_set_err(ntstatus_to_win32_err(ist));
+            return 0;
+        }
+        k32_set_err(ERROR_SUCCESS);
+        return 1;
+    }
+    if ((h & K32_WS2_SOCK_MASK) == K32_WS2_SOCK_TAG) {
+        /* WinSock sockets must be closed via closesocket(), not CloseHandle(). */
+        k32_set_err(ERROR_INVALID_HANDLE);
+        return 0;
+    }
     if (h >= K32_MM65_SEC_HANDLE_BASE && h < K32_MM65_SEC_HANDLE_BASE + K32_MM65_MAX_SECTIONS) {
         int32_t sst = (int32_t)apex_syscall4(SYSCALL64_MM_CLOSE_SECTION, h, 0, 0, 0);
         if (sst < 0) {
@@ -1375,6 +1533,19 @@ void InitializeCriticalSection(void *lpCriticalSection) {
 }
 
 __attribute__((ms_abi))
+int32_t InitializeCriticalSectionAndSpinCount(void *lpCriticalSection, uint32_t dwSpinCount) {
+    if (!lpCriticalSection) {
+        k32_set_err(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    InitializeCriticalSection(lpCriticalSection);
+    K32_CRIT_SEC *cs = (K32_CRIT_SEC *)lpCriticalSection;
+    cs->Reserved[0] = dwSpinCount & 0x00FFFFFFU;
+    k32_set_err(ERROR_SUCCESS);
+    return 1;
+}
+
+__attribute__((ms_abi))
 void EnterCriticalSection(void *lpCriticalSection) {
     K32_CRIT_SEC *cs = (K32_CRIT_SEC *)lpCriticalSection;
     if (!cs) return;
@@ -1383,9 +1554,26 @@ void EnterCriticalSection(void *lpCriticalSection) {
         cs->RecursionCount++;
         return;
     }
-    k32_spin_lock(&cs->Lock);
-    cs->OwnerTid = tid;
-    cs->RecursionCount = 1U;
+    /* Fast path: pure Ring 3 uncontended atomic CAS (zero syscalls). */
+    if (__sync_bool_compare_and_swap(&cs->Lock, 0U, 1U)) {
+        cs->OwnerTid = tid;
+        cs->RecursionCount = 1U;
+        return;
+    }
+    /* Contended path: spin up to SpinCount with pause, then yield to scheduler. */
+    uint32_t spin_limit = (cs->Reserved[0] != 0U) ? cs->Reserved[0] : 256U;
+    for (;;) {
+        for (uint32_t i = 0; i < spin_limit; ++i) {
+            if (cs->Lock == 0U && __sync_bool_compare_and_swap(&cs->Lock, 0U, 1U)) {
+                cs->OwnerTid = tid;
+                cs->RecursionCount = 1U;
+                return;
+            }
+            __asm__ __volatile__ ("pause" ::: "memory");
+        }
+        __sync_fetch_and_add(&cs->Reserved[1], 1U);
+        (void)apex_syscall4(SYSCALL64_SLEEP, 0ULL, 0ULL, 0ULL, 0ULL);
+    }
 }
 
 __attribute__((ms_abi))
@@ -1400,7 +1588,7 @@ void LeaveCriticalSection(void *lpCriticalSection) {
     }
     cs->RecursionCount = 0U;
     cs->OwnerTid = 0U;
-    k32_spin_unlock(&cs->Lock);
+    __sync_lock_release(&cs->Lock);
 }
 
 __attribute__((ms_abi))
@@ -3901,4 +4089,159 @@ int32_t LCMapStringW(uint32_t locale, uint32_t flags,
     }
     (void)incl_nul;
     return len;
+}
+
+
+/* ============================================================================
+ * Milestone 66 (v0.5.3): IOCP, Overlapped I/O, and CancelSynchronousIo
+ * ============================================================================ */
+
+__attribute__((ms_abi))
+void *CreateIoCompletionPort(void *FileHandle, void *ExistingCompletionPort,
+                             uint64_t CompletionKey, uint32_t NumberOfConcurrentThreads) {
+    K32_M66_IOCP_CREATE_REQ req;
+    req.FileHandle = (uint64_t)(uintptr_t)FileHandle;
+    req.ExistingPort = (uint64_t)(uintptr_t)ExistingCompletionPort;
+    req.CompletionKey = CompletionKey;
+    req.MaxConcurrent = NumberOfConcurrentThreads;
+    req.Pad = 0U;
+    req.OutPortHandle = 0ULL;
+    int32_t st = (int32_t)apex_syscall4(SYSCALL64_M66_IOCP_CREATE,
+                                        (uint64_t)(uintptr_t)&req, 0ULL, 0ULL, 0ULL);
+    if (st < 0 || req.OutPortHandle == 0ULL) {
+        k32_set_err(ntstatus_to_win32_err(st));
+        return NULL;
+    }
+    k32_set_err(ERROR_SUCCESS);
+    return (void *)(uintptr_t)req.OutPortHandle;
+}
+
+__attribute__((ms_abi))
+int32_t PostQueuedCompletionStatus(void *CompletionPort, uint32_t dwNumberOfBytesTransferred,
+                                   uint64_t dwCompletionKey, void *lpOverlapped) {
+    K32_M66_IOCP_POST_REQ req;
+    req.PortHandle = (uint64_t)(uintptr_t)CompletionPort;
+    req.CompletionKey = dwCompletionKey;
+    req.OverlappedPtr = (uint64_t)(uintptr_t)lpOverlapped;
+    req.BytesTransferred = dwNumberOfBytesTransferred;
+    req.Flags = 0U;
+    int32_t st = (int32_t)apex_syscall4(SYSCALL64_M66_IOCP_POST,
+                                        (uint64_t)(uintptr_t)&req, 0ULL, 0ULL, 0ULL);
+    if (st < 0) {
+        k32_set_err(ntstatus_to_win32_err(st));
+        return 0;
+    }
+    k32_set_err(ERROR_SUCCESS);
+    return 1;
+}
+
+__attribute__((ms_abi))
+int32_t GetQueuedCompletionStatusEx(void *CompletionPort, void *lpCompletionPortEntries,
+                                    uint32_t ulCount, uint32_t *ulNumEntriesRemoved,
+                                    uint32_t dwMilliseconds, int32_t fAlertable) {
+    (void)fAlertable;
+    if (!CompletionPort || !lpCompletionPortEntries || ulCount == 0U || !ulNumEntriesRemoved) {
+        k32_set_err(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    uint32_t cap = (ulCount > 16U) ? 16U : ulCount;
+    K32_M66_IOCP_PACKET kpkts[16];
+    uint64_t start_ms = GetTickCount64();
+    uint32_t tid = k32_current_tid();
+
+    for (;;) {
+        K32_M66_IOCP_DEQUEUE_REQ req;
+        req.PortHandle = (uint64_t)(uintptr_t)CompletionPort;
+        req.EntriesUserPtr = (uint64_t)(uintptr_t)kpkts;
+        req.MaxCount = cap;
+        req.TimeoutMs = dwMilliseconds;
+        req.OutCount = 0U;
+        req.WorkerTid = tid;
+        int32_t st = (int32_t)apex_syscall4(SYSCALL64_M66_IOCP_DEQUEUE,
+                                            (uint64_t)(uintptr_t)&req, 0ULL, 0ULL, 0ULL);
+        if (st < 0) {
+            *ulNumEntriesRemoved = 0U;
+            k32_set_err(ntstatus_to_win32_err(st));
+            return 0;
+        }
+        if (req.OutCount > 0U) {
+            K32_OVERLAPPED_ENTRY *out = (K32_OVERLAPPED_ENTRY *)lpCompletionPortEntries;
+            for (uint32_t i = 0; i < req.OutCount; ++i) {
+                out[i].lpCompletionKey = kpkts[i].CompletionKey;
+                out[i].lpOverlapped = (K32_OVERLAPPED *)(uintptr_t)kpkts[i].OverlappedPtr;
+                out[i].Internal = (uint64_t)kpkts[i].Status;
+                out[i].dwNumberOfBytesTransferred = kpkts[i].BytesTransferred;
+                out[i].Pad = 0U;
+            }
+            *ulNumEntriesRemoved = req.OutCount;
+            k32_set_err(ERROR_SUCCESS);
+            return 1;
+        }
+        if (dwMilliseconds == 0U) {
+            *ulNumEntriesRemoved = 0U;
+            k32_set_err(258U); /* WAIT_TIMEOUT */
+            return 0;
+        }
+        if (dwMilliseconds != 0xFFFFFFFFU) {
+            uint64_t now_ms = GetTickCount64();
+            if (now_ms >= start_ms + (uint64_t)dwMilliseconds) {
+                *ulNumEntriesRemoved = 0U;
+                k32_set_err(258U); /* WAIT_TIMEOUT */
+                return 0;
+            }
+        }
+        (void)apex_syscall4(SYSCALL64_SLEEP, 1ULL, 0ULL, 0ULL, 0ULL);
+    }
+}
+
+__attribute__((ms_abi))
+int32_t GetQueuedCompletionStatus(void *CompletionPort, uint32_t *lpNumberOfBytesTransferred,
+                                  uint64_t *lpCompletionKey, void **lpOverlapped,
+                                  uint32_t dwMilliseconds) {
+    if (!lpNumberOfBytesTransferred || !lpCompletionKey || !lpOverlapped) {
+        k32_set_err(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    K32_OVERLAPPED_ENTRY entry;
+    uint32_t removed = 0U;
+    int32_t ok = GetQueuedCompletionStatusEx(CompletionPort, &entry, 1U, &removed, dwMilliseconds, 0);
+    if (!ok || removed == 0U) {
+        *lpOverlapped = NULL;
+        return 0;
+    }
+    *lpNumberOfBytesTransferred = entry.dwNumberOfBytesTransferred;
+    *lpCompletionKey = entry.lpCompletionKey;
+    *lpOverlapped = (void *)entry.lpOverlapped;
+    return 1;
+}
+
+__attribute__((ms_abi))
+int32_t CancelSynchronousIo(void *hThread) {
+    if (!hThread) {
+        k32_set_err(ERROR_INVALID_HANDLE);
+        return 0;
+    }
+    uint32_t tid = (uint32_t)((uint64_t)(uintptr_t)hThread & 0xFFFFFFFFULL);
+    int32_t st = (int32_t)apex_syscall4(SYSCALL64_M66_CANCEL_SYNC_IO, (uint64_t)tid, 0ULL, 0ULL, 0ULL);
+    if (st < 0) {
+        k32_set_err(ntstatus_to_win32_err(st));
+        return 0;
+    }
+    k32_set_err(ERROR_SUCCESS);
+    return 1;
+}
+
+__attribute__((ms_abi))
+int32_t GetOverlappedResult(void *hFile, void *lpOverlapped,
+                            uint32_t *lpNumberOfBytesTransferred, int32_t bWait) {
+    (void)hFile;
+    (void)bWait;
+    if (!lpOverlapped || !lpNumberOfBytesTransferred) {
+        k32_set_err(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    K32_OVERLAPPED *ov = (K32_OVERLAPPED *)lpOverlapped;
+    *lpNumberOfBytesTransferred = (uint32_t)ov->InternalHigh;
+    k32_set_err(ERROR_SUCCESS);
+    return 1;
 }

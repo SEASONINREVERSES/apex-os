@@ -169,7 +169,7 @@ Paragon OS provides two command-line environments:
 
 ### 5.3 Kernel Diagnostic Shell (`apex64-krnl>`) Quick Reference
 Boot with `apex_mode=diag` (or launch from headless QEMU) to access:
-- **System & Memory:** `help`, `version`, `clock`, `mem`, `mm-stats`, `pool-tags`, `sysmon`, `threads`, `kpcr`, `ob`, `io`, `scm`, `eventlog`, `csprng`, `pci`
+- **System & Memory:** `help`, `version`, `clock`, `mem`, `mm-stats`, `pool-tags`, `exec-stats`, `locks`, `m66-selftest`, `sysmon`, `threads`, `kpcr`, `ob`, `io`, `scm`, `eventlog`, `csprng`, `pci`
 - **Storage & Optical:** `disk`, `ls`, `reg`, `lfn-test`, `cd-info`, `cd-ls [path]`, `cd-cat <path>`
 - **USB (xHCI):** `usb-info`, `usb-test-fat32`, `usb-test-ext2`
 - **Networking:** `net-dhcp`, `net-info`, `net-dns <host>`, `net`, `ping`
@@ -199,6 +199,14 @@ Paragon OS tracks per-process virtual address ranges in a kernel Virtual Address
 
 - `mm-stats` — prints 4-state PFN page counts (`Total`, `Free`, `Zeroed`, `Active`, `Standby`, `Reclaimed`), Commit Charge vs. Commit Limit, per-process Working Set / Private Bytes, and Demand-Zero / Guard-Page / Copy-on-Write fault counters plus active VAD and Section counts.
 - `pool-tags` — prints the 4-byte ASCII kernel Pool Tag table (active allocations, frees, bytes in use, and peak bytes per tag).
+
+### Executive Concurrency, IOCP & Lock Diagnostics (`exec-stats`, `locks` & `m66-selftest`, M66+)
+
+Paragon OS provides NT-aligned Ring 3 atomic `CRITICAL_SECTION` synchronization (`InitializeCriticalSectionAndSpinCount`), I/O Completion Ports (`CreateIoCompletionPort`, `PostQueuedCompletionStatus`, `GetQueuedCompletionStatus`, `GetQueuedCompletionStatusEx`, `OVERLAPPED.hEvent` bit-0 bypass, `GetOverlappedResult`, `CancelSynchronousIo`), RDTSC cycle accounting, variable-priority boost/decay, 1-second per-device I/O timers, WDM-style Bus PDO->FDO device lifecycle, ERESOURCE lock-hierarchy validation, opt-in Kernel Verifier (Special Pool, Force IRQL, Low Resource OOM, Disk Integrity), O(1) PE64 Export Hint-Index lookup with app-local (`.local`) DLL probing, and native WinSock2 socket handles (`SO_RCVTIMEO`/`SO_SNDTIMEO`/`SO_SNDBUF` + `ReadFile`/`WriteFile`).
+
+- `exec-stats` — prints RDTSC cycle accounting (interrupt, DPC, and thread cycles), context switches, priority boosts/decays, IOCP packet/bypass counts, cancelled synchronous I/O count, I/O timer expirations, active WDM devices, and PE64 loader hint stats.
+- `locks` — prints active kernel `ERESOURCE` lock holders, lock levels, and waiter counts for deadlock diagnosis.
+- `m66-selftest` — runs the in-kernel M66 verification suite (WDM PDO->FDO lifecycle, 1s I/O timer, removable media, `KeSynchronizeExecution`, lock hierarchy, self-relative IOCTL validation, priority boost/decay, and Kernel Verifier checks).
 
 ## 6. Networking, Internet Connectivity & Web Browser (`APEXWEB.EXE`)
 
