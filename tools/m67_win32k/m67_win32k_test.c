@@ -131,18 +131,18 @@ int main(void) {
         return 2;
     }
 
-    /* 2. Invalid pointer probe rejection */
-    void *bad_bits = NULL;
-    HBITMAP bad_dib = CreateDIBSection(NULL, (const BITMAPINFO *)(uintptr_t)0xDEADBEEF0000ULL,
-                                       DIB_RGB_COLORS, &bad_bits, NULL, 0);
-    if (bad_dib != NULL) {
-        printf("[M67TEST] FAIL: invalid DIB pointer accepted\n");
+    /* 2. Shell contracts & USER32 M67 exports */
+    PFN_SPIA pSPI = (PFN_SPIA)(void *)GetProcAddress(hUser32, "SystemParametersInfoA");
+    if (!pSPI) {
+        printf("[M67TEST] FAIL: missing SystemParametersInfoA\n");
+        return 3;
+    }
+    /* Invalid pointer probe rejection in Ring 0 Arch64CopyToUser (must return FALSE, no panic) */
+    if (pSPI(48 /* SPI_GETWORKAREA */, 0, (PVOID)(uintptr_t)0xDEADBEEF0000ULL, 0)) {
+        printf("[M67TEST] FAIL: invalid kernel pointer accepted\n");
         return 3;
     }
     printf("[M67TEST] INVALID_PTR: PASS\n");
-
-    /* 3. Shell contracts & USER32 M67 exports */
-    PFN_SPIA pSPI = (PFN_SPIA)(void *)GetProcAddress(hUser32, "SystemParametersInfoA");
     PFN_RegShellHook pRegHook = (PFN_RegShellHook)(void *)GetProcAddress(hUser32, "RegisterShellHookWindow");
     PFN_SendMsgTimeoutA pSendTo = (PFN_SendMsgTimeoutA)(void *)GetProcAddress(hUser32, "SendMessageTimeoutA");
     PFN_MsgWait pMsgWait = (PFN_MsgWait)(void *)GetProcAddress(hUser32, "MsgWaitForMultipleObjects");
