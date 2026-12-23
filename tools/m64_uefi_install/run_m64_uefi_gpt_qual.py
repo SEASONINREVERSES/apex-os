@@ -184,7 +184,7 @@ def build_grub_efi(tmp: Path) -> tuple[Path, Path]:
     # Embed config lookup inside standalone EFI binary so OVMF cold-boots directly
     embed_cfg = tmp / "embed.cfg"
     embed_cfg.write_text(
-        'search --no-floppy --set=root --file /boot/grub/grub.cfg\n'
+        'search --no-floppy --set=root --file /boot/apex_krnl64.elf\n'
         'configfile ($root)/boot/grub/grub.cfg\n',
         encoding="utf-8",
     )
