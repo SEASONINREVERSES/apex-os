@@ -1,6 +1,6 @@
-# Apex OS Milestone 27 — Broader Third-Party Utility Compatibility Policy (`v0.3.4-m27`)
+# Paragon OS Milestone 27 — Broader Third-Party Utility Compatibility Policy (`v0.3.4-m27`)
 
-This policy defines the provenance, build rules, runtime bounds, failure semantics, and independent host reference oracle contract for **Milestone 27 (`v0.3.4-m27`)**, expanding Apex OS AMD64 from **1** unmodified upstream C utility (`XXD.EXE`, Milestone 16) to **3** independently verified, unmodified upstream C utilities spanning distinct real-world workloads:
+This policy defines the provenance, build rules, runtime bounds, failure semantics, and independent host reference oracle contract for **Milestone 27 (`v0.3.4-m27`)**, expanding Paragon OS AMD64 from **1** unmodified upstream C utility (`XXD.EXE`, Milestone 16) to **3** independently verified, unmodified upstream C utilities spanning distinct real-world workloads:
 
 1. **Binary hex dump & codec (existing, M16):** `XXD.EXE` (`vim/vim` `v9.1.1616`, commit `eeef7c77436a78cd27047b0f5fa6925d56de3cb0`, `src/xxd/xxd.c`, Vim License).
 2. **RFC 1952 `gzip` / DEFLATE compression (new, M27):** `MINIGZIP.EXE` (`madler/zlib` `v1.3.2`, released 2026-02-17, Zlib License — addresses the 7ASecurity audit including CVE-2026-27171).

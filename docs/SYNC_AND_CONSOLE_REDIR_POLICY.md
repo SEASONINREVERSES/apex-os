@@ -1,7 +1,7 @@
-# Apex OS — Blocking Synchronization & Complete Console Redirection Policy (Milestone 24 / `v0.3.1-m24`)
+# Paragon OS — Blocking Synchronization & Complete Console Redirection Policy (Milestone 24 / `v0.3.1-m24`)
 
 ## 1. Objective & Scope Boundary
-Milestone 24 upgrades Apex OS AMD64 from busy-polling waits and stdout/stderr-only pipes to:
+Milestone 24 upgrades Paragon OS AMD64 from busy-polling waits and stdout/stderr-only pipes to:
 1. A true kernel-level blocking scheduler with `sti; hlt; cli` idle halt when all remaining active threads are timed-blocked (eliminating Ring 3 `pause` spin loops).
 2. Bounded kernel synchronization primitives (**Event**, **Mutex**, **Semaphore**) plus **`WaitForSingleObject`** and **`WaitForMultipleObjects`** (`bWaitAll` and `WaitAny`, finite timeout `dwMilliseconds`, poll `0`, and `INFINITE`).
 3. Complete three-stream console redirection (**`stdin`**, **`stdout`**, and **`stderr`**) across `CreateProcessA` (`STARTF_USESTDHANDLES`), `ReadFile(STD_INPUT_HANDLE)`, `GetFileType`, and `MSVCRT.DLL` buffered stdio (`&_iob[0]`, `&_iob[1]`, `&_iob[2]`, `_read(0, ...)`, `_write(1|2, ...)`).
@@ -10,7 +10,7 @@ Explicitly **out of scope** for M24 (deferred to later milestones):
 - Named cross-process synchronization objects (`lpName != NULL && lpName[0] != '\0'` returns `STATUS_NOT_SUPPORTED` / `ERROR_NOT_SUPPORTED = 50`).
 - Inheritable synchronization handles across `CreateProcessA`.
 - Named pipes, overlapped/asynchronous I/O, I/O completion ports, and waitable timers.
-- SMP / APIC / multi-core lock contention (Apex OS remains uniprocessor AMD64 with IRQ-masked spinlocks).
+- SMP / APIC / multi-core lock contention (Paragon OS remains uniprocessor AMD64 with IRQ-masked spinlocks).
 
 ---
 

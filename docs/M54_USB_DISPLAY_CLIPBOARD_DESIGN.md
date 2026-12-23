@@ -17,5 +17,5 @@
 ## 2. Verification & CI Gates
 - **Host Unit Tests (`tools/m54_usb/host_m54_test.c`)**: xHCI TRB encoding, HID boot keyboard/mouse report decoding, BOT CBW/CSW & SCSI CDB formatting, Win32 clipboard kernel store (text/Unicode/multi-format), and display mode validation (`800x600`, `1024x768`, `1280x720`, invalid rejections).
 - **Live QEMU CI Gate (`.github/workflows/m54-usb-display-clipboard.yml`, `tools/m54_usb/run_m54_qual.py`)**:
-  - Boots Apex OS with `-device qemu-xhci -device usb-kbd -device usb-mouse` + `usb-storage` disks formatted as FAT32 (LFN) and `ext2`, with `apex_res=1024x768` and runtime switch to `1280x720`.
+  - Boots Paragon OS with `-device qemu-xhci -device usb-kbd -device usb-mouse` + `usb-storage` disks formatted as FAT32 (LFN) and `ext2`, with `apex_res=1024x768` and runtime switch to `1280x720`.
   - Runs Ring 3 `M54TEST.EXE` verifying `GetSystemMetrics`, `OpenClipboard`/`EmptyClipboard`/`SetClipboardData`/`GetClipboardData`/`IsClipboardFormatAvailable` (`CF_TEXT` + `CF_UNICODETEXT`), and live USB xHCI enumeration + FAT32 LFN & `ext2` reads.

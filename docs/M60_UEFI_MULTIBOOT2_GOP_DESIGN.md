@@ -5,7 +5,7 @@
 
 ## 1. Objective
 
-Enable Apex OS (`AMD64`) to boot cleanly from a **single hybrid ISO** under both **Legacy BIOS** (Multiboot v1 / GRUB `i386-pc`) and **64-bit UEFI** (Multiboot2 / GRUB `x86_64-efi` / QEMU `OVMF`), without breaking any existing BIOS, BGA, `virtio-gpu` 2D, or `v0.5.1` qualification gates.
+Enable Paragon OS (`AMD64`) to boot cleanly from a **single hybrid ISO** under both **Legacy BIOS** (Multiboot v1 / GRUB `i386-pc`) and **64-bit UEFI** (Multiboot2 / GRUB `x86_64-efi` / QEMU `OVMF`), without breaking any existing BIOS, BGA, `virtio-gpu` 2D, or `v0.5.1` qualification gates.
 
 ## 2. Architecture
 

@@ -2,7 +2,7 @@
 
 ## 1. Purpose
 
-Before expanding into live networking (M53), USB xHCI (M54), File Explorer/Task Manager (M55), and third-party Windows NT binaries / browsers (M56–M57), Apex OS needs two foundational developer and filesystem capabilities:
+Before expanding into live networking (M53), USB xHCI (M54), File Explorer/Task Manager (M55), and third-party Windows NT binaries / browsers (M56–M57), Paragon OS needs two foundational developer and filesystem capabilities:
 
 1. **Win NT PE64 Debugging Suite:** Fast host-side pre-flight auditing and structured in-guest crash/module/stub diagnostics so testing arbitrary Windows NT x64 binaries produces actionable output instead of opaque load failures or silent faults.
 2. **Writable VFAT Long File Names (LFN, `0x0F`):** Upgrading M47's read-only LFN resolver to full read/write LFN creation, subdirectory creation, enumeration, and orphan-free deletion — verified clean by `fsck.fat -n`.
@@ -10,7 +10,7 @@ Before expanding into live networking (M53), USB xHCI (M54), File Explorer/Task 
 ## 2. Win NT Debugging Suite Components
 
 ### 2.1 Host Pre-Flight Import Auditor (`tools/apex_deps.py`)
-- Inspects any PE32+ `.exe` or `.dll` (or directory tree) against Apex Core contracts (`base/subsys/contracts/*.exports.json`), Wine `10.0` DLLs, 15 MIT Tier 2 DLLs, and optional extra search directories.
+- Inspects any PE32+ `.exe` or `.dll` (or directory tree) against Paragon Core contracts (`base/subsys/contracts/*.exports.json`), Wine `10.0` DLLs, 15 MIT Tier 2 DLLs, and optional extra search directories.
 - Reports transitive DLL closure, missing DLLs, missing named/ordinal symbols, delay-load imports, and `.reloc` / `.pdata` / TLS directory presence in both human-readable and `--json` formats.
 - Returns exit code `0` when the import closure is satisfied and `1` when missing DLLs or symbols remain.
 
@@ -40,7 +40,7 @@ Before expanding into live networking (M53), USB xHCI (M54), File Explorer/Task 
 
 ## 4. CI Qualification Gates (`.github/workflows/m52-debug-lfn.yml`)
 
-1. `tools/apex_deps.py --self-test` + live audit of Apex release binaries (`EXTM28.EXE`, `CMD.EXE`).
+1. `tools/apex_deps.py --self-test` + live audit of Paragon release binaries (`EXTM28.EXE`, `CMD.EXE`).
 2. Host C unit test (`tools/m52_debug_lfn/host_m52_lfn_test.c`) exercising LFN file create, read-back, overwrite, collision (`~1`/`~2`), nested LFN `mkdir`, LFN enumeration, and orphan-free LFN delete on a real FAT32 image, verified with `fsck.fat -n`.
 3. Live QEMU qualification (`tools/m52_debug_lfn/run_m52_qual.py`):
    - Boots the built kernel + disk in QEMU diagnostic mode.

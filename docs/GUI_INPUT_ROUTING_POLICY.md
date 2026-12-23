@@ -1,6 +1,6 @@
-# Apex OS External GUI Input & Window Routing Policy (Milestone 23, `v0.3.0`)
+# Paragon OS External GUI Input & Window Routing Policy (Milestone 23, `v0.3.0`)
 
-This document defines the bounded routing, focus, z-order, occlusion-clipping, and failure semantics for interactive external Ring 3 Win64 GUI applications on **Apex OS (`amd64`)**, extending `docs/GUI_AND_QMP_POLICY.md` while keeping the pure Ring 3 message-pump contract (**zero `KeUserModeCallback`**).
+This document defines the bounded routing, focus, z-order, occlusion-clipping, and failure semantics for interactive external Ring 3 Win64 GUI applications on **Paragon OS (`amd64`)**, extending `docs/GUI_AND_QMP_POLICY.md` while keeping the pure Ring 3 message-pump contract (**zero `KeUserModeCallback`**).
 
 ## 1. Architectural Boundaries
 

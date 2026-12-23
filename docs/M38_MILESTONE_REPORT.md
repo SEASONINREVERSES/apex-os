@@ -1,4 +1,4 @@
-> *Historical archive note (2026-12-13 UTC, M44-10): Actual upstream Wine DLL binaries are not bundled in `v0.4.5` and remain deferred to `v0.5.0`. `lib/apex_compat/wine_dll_m38.c`, `apps/ext_compat/shlwapi_m38.c`, and `apps/ext_compat/version_m38.c` are internal Apex-native MIT C11 implementations covering a narrow contract subset; see `docs/M44_CAPABILITY_MATRIX.md`. This historical milestone record is preserved verbatim.*
+> *Historical archive note (2026-12-13 UTC, M44-10): Actual upstream Wine DLL binaries are not bundled in `v0.4.5` and remain deferred to `v0.5.0`. `lib/apex_compat/wine_dll_m38.c`, `apps/ext_compat/shlwapi_m38.c`, and `apps/ext_compat/version_m38.c` are internal Paragon-native MIT C11 implementations covering a narrow contract subset; see `docs/M44_CAPABILITY_MATRIX.md`. This historical milestone record is preserved verbatim.*
 
 # Milestone 38 (`0.4.9`) Qualification Report
 
@@ -26,7 +26,7 @@
 
 ## 3. Reuse & Provenance Decisions
 
-- **`wine-dll-candidates` (`shlwapi.dll`, `version.dll`):** Decision = **`Reference`** (recorded in `third_party/UPSTREAM_MANIFEST.json` and `THIRD_PARTY_LICENSES.md`). Shipped runtime and PE32+ DLLs are **`original`** (Apex OS MIT) with zero Linux runtime dependencies.
+- **`wine-dll-candidates` (`shlwapi.dll`, `version.dll`):** Decision = **`Reference`** (recorded in `third_party/UPSTREAM_MANIFEST.json` and `THIRD_PARTY_LICENSES.md`). Shipped runtime and PE32+ DLLs are **`original`** (Paragon OS MIT) with zero Linux runtime dependencies.
 - **Remaining 14 `[WineSelectiveUpperLayer]` DLLs:** Stay explicitly marked `status=proposed` (`provenance=proposed-upstream`) in `mergedcomponents/wine_tier_manifest.inf`.
 
 ## 4. Known Limitations & Open Items

@@ -1,6 +1,6 @@
 # External Compatibility Target — Historical M11 Record & `v0.4.0` Status
 
-This document preserves the original **Milestone 11** (`v0.2.26`) record of the first independently compiled external PE32+ executable run on **Apex OS** (AMD64), and reconciles its Section 5 historical limitations against **`v0.4.0-rc1` (M29)**.
+This document preserves the original **Milestone 11** (`v0.2.26`) record of the first independently compiled external PE32+ executable run on **Paragon OS** (AMD64), and reconciles its Section 5 historical limitations against **`v0.4.0-rc1` (M29)**.
 
 > **Current Status Summary (`v0.4.0-rc1`):** Many limitations originally listed at Milestone 11 have been superseded by Milestones 12–29. See Section 5 below for the exact side-by-side reconciliation, `docs/STATUS.md` for verified CI evidence, and `docs/PE32_ON_AMD64_COMPATIBILITY_PLAN.md` for the planned (not yet implemented) 32-bit PE32 subsystem.
 

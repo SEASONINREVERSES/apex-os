@@ -2,9 +2,9 @@
 
 Formal 10-point milestone report per the `0.5.0` work order (§3 & §4).
 
-## 1. Actual Apex Commit & Version
+## 1. Actual Paragon Commit & Version
 
-- **Starting verified baseline commit:** `8853b08` (`main`, `v0.4.1` untagged candidate — [CI Run #94](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47659446191), [build-and-boot job](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47659446191/job/146113366360)).
+- **Starting verified baseline commit:** `8853b08` (`main`, `v0.4.1` untagged candidate — [CI Run #94](https://github.com/SEASONINREVERSES/paragon-os/actions/runs/47659446191), [build-and-boot job](https://github.com/SEASONINREVERSES/paragon-os/actions/runs/47659446191/job/146113366360)).
 - **`VERSION` file value:** **`0.4.1`** *(intentionally unchanged in this M31 housekeeping patch — see version policy confirmation below)*.
 - **Proposed work-order checkpoint:** `0.4.2` *(pending maintainer confirmation after deciding whether to tag `v0.4.1` at `8853b08` via `tools/publish_v041_release.sh`)*.
 - **Version policy check (`docs/RELEASE_PROCESS.md` §1.3):** Repository policy bumps `VERSION` on the candidate commit prior to tagging so packaged release bundles carry the final string. Keeping `VERSION` at `0.4.1` here honors the work order rule (*"Confirm them against repository policy before changing version files"*) and avoids breaking `v0.4.1` bundle artifact paths mid-housekeeping.
@@ -12,7 +12,7 @@ Formal 10-point milestone report per the `0.5.0` work order (§3 & §4).
 - **Reproducible known-good recovery path:**
   1. `git checkout 8853b08` (latest live-verified AMD64 baseline, `31/2/0` in CI Run #94).
   2. Download qualified Run #94 bundle: `gh run download 47659446191 -n m30-release-bundle -D "$HOME/apex-v041-bundle"`.
-  3. Frozen standalone i386 recovery: `https://github.com/SEASONINREVERSES/apex-os-i386.git` tag `i386-freeze-v0.2.38c` → `42b154ea93884e05ad7ede6e60aeb91dc2568467` (`M30-T03 PASS`, CI Run #69).
+  3. Frozen standalone i386 recovery: `https://github.com/SEASONINREVERSES/paragon-os-i386.git` tag `i386-freeze-v0.2.38c` → `42b154ea93884e05ad7ede6e60aeb91dc2568467` (`M30-T03 PASS`, CI Run #69).
 
 ## 2. Files Changed and Why (`0` Kernel/Driver C Files Modified)
 
@@ -54,7 +54,7 @@ Formal 10-point milestone report per the `0.5.0` work order (§3 & §4).
 
 ## 6. Commands & Workflows Executed
 
-- **Prior live CI baseline ([Run #94](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47659446191), commit `8853b08`):** `31` passed, `2` skipped, `0` failed (`3m 59s` job / `4m 4s` workflow; `9` artifacts; `apex-os-v0.4.1-amd64.tar.gz` SHA-256 `117cbd3f32d230d5ecda690fdfbe7913457bba7b09674e8a4dd806b4cbede17e`, `.zip` `624fe87a63460eb2fe612906a78ca28480e4cdb25a71634687fb870c58c39bb3`, `.iso` `b838933fff3884bdfff44d1ec92751c66a7f8575c563fc93d2023b18caf20cd4`, disk template `cac4775f15a62f68f2fce8477a01d93c1222ac644c6775120364bc8c86e95b98`).
+- **Prior live CI baseline ([Run #94](https://github.com/SEASONINREVERSES/paragon-os/actions/runs/47659446191), commit `8853b08`):** `31` passed, `2` skipped, `0` failed (`3m 59s` job / `4m 4s` workflow; `9` artifacts; `apex-os-v0.4.1-amd64.tar.gz` SHA-256 `117cbd3f32d230d5ecda690fdfbe7913457bba7b09674e8a4dd806b4cbede17e`, `.zip` `624fe87a63460eb2fe612906a78ca28480e4cdb25a71634687fb870c58c39bb3`, `.iso` `b838933fff3884bdfff44d1ec92751c66a7f8575c563fc93d2023b18caf20cd4`, disk template `cac4775f15a62f68f2fce8477a01d93c1222ac644c6775120364bc8c86e95b98`).
 - **Offline sandbox commands run on `v0.4.1` tree (`2026-12-06`):**
   - `make host-check` → PASS (`7/7` native 64-bit host test binaries + `stage_compat_runtime.py`).
   - `gcc -O1 -fsanitize=address,undefined ... host_pe32test` → PASS.

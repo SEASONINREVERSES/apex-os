@@ -1,4 +1,4 @@
-> *Historical archive note (2026-12-13 UTC, M44-10): Actual upstream Qt libraries and KDE code are not bundled in `v0.4.5` and remain deferred to `v0.5.0`. `lib/apex_compat/qt_widgets_m39.c` (frozen from expansion), `apps/ext_compat/qwindows_m39.c`, and `apps/ext_compat/apexqt_m39.c` are internal Apex-native MIT C11 prototypes, not upstream Qt; see `docs/M44_CAPABILITY_MATRIX.md` and `docs/CREDITS.md`. This historical milestone record is preserved verbatim.*
+> *Historical archive note (2026-12-13 UTC, M44-10): Actual upstream Qt libraries and KDE code are not bundled in `v0.4.5` and remain deferred to `v0.5.0`. `lib/apex_compat/qt_widgets_m39.c` (frozen from expansion), `apps/ext_compat/qwindows_m39.c`, and `apps/ext_compat/apexqt_m39.c` are internal Paragon-native MIT C11 prototypes, not upstream Qt; see `docs/M44_CAPABILITY_MATRIX.md` and `docs/CREDITS.md`. This historical milestone record is preserved verbatim.*
 
 # Milestone 39 (`0.4.10`) Qualification Report
 
@@ -13,7 +13,7 @@
 
 | Test ID | Description | Offline Status | Live CI Status |
 | :--- | :--- | :--- | :--- |
-| `M39-T01` | Reproducible MIT build of `QWINDOWS.DLL` + `APEXQT.EXE` (scoped Apex-native QPA harness; upstream Qt 5.15 deferred) | PASS (descriptor); SKIPPED offline (no `mingw-w64` in sandbox) | Pending push (`--check-pe`) |
+| `M39-T01` | Reproducible MIT build of `QWINDOWS.DLL` + `APEXQT.EXE` (scoped Paragon-native QPA harness; upstream Qt 5.15 deferred) | PASS (descriptor); SKIPPED offline (no `mingw-w64` in sandbox) | Pending push (`--check-pe`) |
 | `M39-T02` | Initializes through recorded `qwindows.dll` platform plugin (`ABI v1`) | PASS | Pending push |
 | `M39-T03` | Menus (`File`/`Edit`), modal dialogs, text input/backspace, scrolling, timers, Tab/Esc/Arrow keyboard navigation | PASS | Pending push |
 | `M39-T04` | Font measurement (`8x16` metrics) & GDI backing-store painting coherent across resize & expose | PASS | Pending push |
@@ -25,7 +25,7 @@
 ## 3. Reuse & Provenance Decisions
 
 - **`qt-widgets-target` (upstream Qt 5.15 LTS LGPL-3.0):** Decision = **`Defer`** (recorded in `third_party/UPSTREAM_MANIFEST.json` and `THIRD_PARTY_LICENSES.md`).
-- **Scoped M39 implementation:** **`original`** (Apex OS MIT) — honestly reported as a scope change exercising the real M33 GDI/USER and M34 `ext2` subsystems, not equivalent proof of running upstream `Qt5Widgets.dll`.
+- **Scoped M39 implementation:** **`original`** (Paragon OS MIT) — honestly reported as a scope change exercising the real M33 GDI/USER and M34 `ext2` subsystems, not equivalent proof of running upstream `Qt5Widgets.dll`.
 
 ## 4. Known Limitations & Open Items
 

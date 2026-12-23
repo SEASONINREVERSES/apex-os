@@ -17,17 +17,17 @@ M48 supersedes the internal C11 M38 prototype (`wine_dll_m38.c`) with **reproduc
 - **Upstream License:** Wine is licensed under **`LGPL-2.1-or-later`** (with select files under compatible permissive licenses).
 - **Mandatory Pre-Import Checklist (`docs/REUSE_POLICY.md`):**
   1. Pin exact upstream Wine release tag + commit SHA + SHA-256 of the source tarball in `third_party/wine/UPSTREAM_PIN.json` and `docs/UPSTREAM_INVENTORY.md`.
-  2. Maintain any Apex-specific patches as discrete, reviewable patch files under `patches/wine/` (zero silent edits to vendored sources).
+  2. Maintain any Paragon-specific patches as discrete, reviewable patch files under `patches/wine/` (zero silent edits to vendored sources).
   3. Build Wine PE64 DLLs inside the hermetic offline WO 7 build container (`--network=none`) using pinned MinGW-w64 cross-compilers so DLL outputs are bit-for-bit reproducible.
   4. Generate and retain the corresponding-source bundle, `LGPL-2.1-or-later` license texts, notices, and build scripts in M48 so M50 can verify exact parity between distributed binaries and corresponding source.
 
 ---
 
-## 3. Apex / Wine Namespace Ownership Boundary (Entry Requirement)
+## 3. Paragon / Wine Namespace Ownership Boundary (Entry Requirement)
 
 Before replacing or augmenting any shipping DLL in `\APEX\`, M48 must freeze explicit ownership per DLL namespace:
-- **Apex Kernel / Native Boundary (`ntdll`-equivalent / syscalls):** Apex kernel owns syscalls, VMM, scheduling, handles, FAT32/ext2 I/O, and `win32k.sys` display/input. A thin, documented Apex-Wine syscall/NT shim bridges upstream Wine PE64 DLLs to Apex's NT kernel contract.
-- **Preservation of Existing Apex ABI:** All `331` locked WO 5 exports (`KERNEL32.DLL`, `MSVCRT.DLL`, `USER32.DLL`, `GDI32.DLL`) and all existing M16–M45 external apps (`XXD.EXE`, `MINIGZIP.EXE`, `MD2HTML.EXE`, `EXTM28.EXE`, `S2POS.EXE`, `W6*.EXE`) must remain 100% passing.
+- **Paragon Kernel / Native Boundary (`ntdll`-equivalent / syscalls):** Paragon kernel owns syscalls, VMM, scheduling, handles, FAT32/ext2 I/O, and `win32k.sys` display/input. A thin, documented Paragon-Wine syscall/NT shim bridges upstream Wine PE64 DLLs to Paragon's NT kernel contract.
+- **Preservation of Existing Paragon ABI:** All `331` locked WO 5 exports (`KERNEL32.DLL`, `MSVCRT.DLL`, `USER32.DLL`, `GDI32.DLL`) and all existing M16–M45 external apps (`XXD.EXE`, `MINIGZIP.EXE`, `MD2HTML.EXE`, `EXTM28.EXE`, `S2POS.EXE`, `W6*.EXE`) must remain 100% passing.
 - **No Fake Success Placeholders:** Unimplemented Wine/Win32 APIs in qualified paths must fail explicitly with accurate NTSTATUS/Win32 error codes (`ERROR_CALL_NOT_IMPLEMENTED` / `STATUS_NOT_IMPLEMENTED`) — never silent `TRUE`/`0` stubs.
 
 ---

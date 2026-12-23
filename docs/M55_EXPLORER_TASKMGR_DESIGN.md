@@ -1,7 +1,7 @@
 # Milestone 55 — Source-Informed File Explorer (`APEXEXP.EXE`), Task Manager (`APEXTMGR.EXE`), & `SHELL32.DLL`
 
 ## 1. Open-Source Reference Analysis (Source-Informed Position)
-Apex OS M55 builds native MIT-licensed Win32 PE64 File Explorer and Task Manager applications from a source-informed study of established open-source Windows NT implementations:
+Paragon OS M55 builds native MIT-licensed Win32 PE64 File Explorer and Task Manager applications from a source-informed study of established open-source Windows NT implementations:
 
 1. **File Explorer References:**
    - **ReactOS `base/shell/explorer` & `dll/win32/shell32` (GPL-2.0 / LGPL-2.1):** Canonical NT shell layout (address bar, navigation/list panes, status bar, `ShellExecuteExW` verb dispatch, `SHGetFolderPathW` CSIDL mapping).
