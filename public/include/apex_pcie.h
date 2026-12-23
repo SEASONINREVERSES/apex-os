@@ -18,6 +18,7 @@ typedef struct _APEX_PCIE_ECAM_SEGMENT {
     uint8_t  Valid;
 } APEX_PCIE_ECAM_SEGMENT;
 
+void     PcieEcamSetAcpiRoot(uint64_t rsdt_or_xsdt_phys, uint8_t acpi_rev);
 NTSTATUS PcieEcamInitialize(void);
 BOOLEAN  PcieEcamIsPresent(void);
 uint32_t PcieEcamGetSegmentCount(void);

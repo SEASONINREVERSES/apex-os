@@ -2351,6 +2351,9 @@ void KiSystemStartup64(uint64_t multiboot_magic, uint64_t mbi_phys, uint64_t ker
     Ke64YieldToNextThread();
 
     BOOLEAN ata_ok  = NT_SUCCESS(AtaDriverEntry());
+    if (g_Mb2Info64.HasAcpiRsdp) {
+        PcieEcamSetAcpiRoot(g_Mb2Info64.AcpiRsdtOrXsdtAddr, g_Mb2Info64.AcpiRevision);
+    }
     (void)PcieEcamInitialize();
     BOOLEAN ahci_ok = NT_SUCCESS(AhciDriverEntry());
     (void)NvmeDriverEntry();

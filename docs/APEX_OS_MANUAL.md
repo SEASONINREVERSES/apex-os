@@ -180,10 +180,13 @@ Boot with `apex_mode=diag` (or launch from headless QEMU) to access:
 
 ### Disk Partitioning & Volume Management (`DISKPART.EXE` & `apex_blk`)
 
-Apex OS routes all storage controllers (ATA PIO, ATAPI CD-ROM, USB xHCI Mass Storage, SATA/AHCI 1.3.1 on `-machine q35` / `ich9-ahci`, and upcoming NVMe/VirtIO-SCSI drivers) through the unified `apex_blk` / `apex_vol` block and volume layer. Use `ahci-info`, `nvme-info`, `vscsi-info` (VirtIO-SCSI 1.0+ PCI targets via unified `scsi_core.c`), and `mcfg-info` in the serial shell to inspect detected AHCI SATA ports (`ahci0..N`), NVMe namespaces (`nvme0..N`, `-machine q35 -device nvme`), and ACPI `MCFG` / PCIe ECAM / MSI-X core-affinity settings.
+Apex OS routes all storage controllers—ATA PIO, ATAPI CD-ROM, USB xHCI Mass Storage, SATA/AHCI 1.3.1 (`-machine q35` / `ich9-ahci`), NVMe 1.4 (`-machine q35 -device nvme`), and VirtIO-SCSI 1.0+ (`-device virtio-scsi-pci`, sharing `drivers/storage/scsi_core.c` with ATAPI and USB MSC)—through the unified `apex_blk` / `apex_vol` block and volume layer. Use `ahci-info`, `nvme-info`, `vscsi-info`, and `mcfg-info` in the serial shell to inspect detected AHCI SATA ports (`ahci0..N`), NVMe namespaces (`nvme0..N`), VirtIO-SCSI targets (`vscsi0..N`), and ACPI `MCFG` / PCIe ECAM / MSI-X core-affinity settings.
 
 - **Kernel serial diagnostic commands:**
-  - `disk-list` — lists all registered block devices (`ata0`, `ata1`, `atapi0`, `usb0`), bus type, sector size, capacity, and partition table scheme (`RAW`, `MBR`, `GPT`, `ISO9660`).
+  - `disk-list` — lists all registered block devices (`ata0`, `ahci0`, `nvme0`, `vscsi0`, `atapi0`, `usb0`), bus type, sector size, capacity, and partition table scheme (`RAW`, `MBR`, `GPT`, `ISO9660`).
+  - `ahci-info` / `nvme-info` / `vscsi-info` / `mcfg-info` — dumps controller BARs, PCIe ECAM/MCFG segments, MSI-X core affinity, and enumerated targets.
+- **UEFI OVMF GPT/ESP ISO-Detached Boot (`-machine q35`):**
+  - GPT disks partitioned and formatted inside Apex OS via `DISKPART.EXE` (FAT32 EFI System Partition + ext2 Root + BIOS Boot) cold-boot directly under 64-bit UEFI OVMF with no ISO/CD-ROM attached on both SATA/AHCI (`ich9-ahci`) and NVMe (`-device nvme`), verified by `tools/m64_uefi_install/run_m64_uefi_gpt_qual.py`.
   - `part-list <disk_id>` — inspects MBR or UEFI GPT partitions (with CRC32 verification) on `<disk_id>`.
   - `vol-list` — rescans and lists detected volumes and drive letters (`C:`, `D:`, `E:`, ...).
 - **Ring 3 `DISKPART.EXE` (`C:\APEX\DISKPART.EXE`):**
