@@ -27,7 +27,7 @@ jobs:
           python3 -B tools/m54_usb/run_m54_qual.py --self-test
           mkdir -p build/host
           gcc -O2 -Wall -Wextra -Werror -Ipublic/include -DAPEX_HOST_BUILD \
-            tools/m54_usb/host_m54_test.c windows/core/clipboard.c drivers/usb/xhci.c \
+            tools/m54_usb/host_m54_test.c windows/core/clipboard.c drivers/usb/xhci.c drivers/storage/scsi_core.c \
             -o build/host/host_m54_test
           ./build/host/host_m54_test
 

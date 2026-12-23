@@ -513,6 +513,11 @@ NTSTATUS VirtioScsiDriverEntry(void) {
     }
 
     PciEnableBusMaster(pci);
+    /* Disable legacy PCI INTx while operating in polling mode */
+    {
+        uint32_t cmd_sts = PciReadConfig32(pci->Bus, pci->Device, pci->Function, 0x04U);
+        PciWriteConfig32(pci->Bus, pci->Device, pci->Function, 0x04U, (cmd_sts & 0xFFFFU) | (1U << 10));
+    }
 
     g_Vscsi.Common = (volatile VSCSI_PCI_COMMON_CFG *)MmMapIoSpace(common_phys, common_len, MmNonCached);
     g_Vscsi.NotifyBase = (volatile uint8_t *)MmMapIoSpace(notify_phys, notify_len, MmNonCached);
@@ -579,6 +584,7 @@ NTSTATUS VirtioScsiDriverEntry(void) {
     vscsi_zero(g_Vscsi.DescVa, PAGE_SIZE);
     vscsi_zero(g_Vscsi.AvailVa, PAGE_SIZE);
     vscsi_zero(g_Vscsi.UsedVa, PAGE_SIZE);
+    g_Vscsi.AvailVa->flags = 1U; /* VIRTQ_AVAIL_F_NO_INTERRUPT (polling mode) */
 
     g_Vscsi.Common->queue_size   = max_q;
     g_Vscsi.Common->queue_desc   = g_Vscsi.DescPhys;
