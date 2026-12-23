@@ -195,7 +195,7 @@ Paragon OS routes all storage controllers—ATA PIO, ATAPI CD-ROM, USB xHCI Mass
 
 ### Memory Management Diagnostics (`mm-stats` & `pool-tags`, M65+)
 
-Apex OS tracks per-process virtual address ranges in a kernel Virtual Address Descriptor (VAD) table with 64 KiB null-guard enforcement, strict W^X, demand-zero `VirtualAlloc` commit, guard-page thread stacks (`STATUS_STACK_OVERFLOW` on exhaustion), dynamic multi-segment `MSVCRT.DLL` and Win32 `Heap*` allocators, 4-state PFN lists (`Free`, `Zeroed`, `Active`, `Standby`), global Commit Charge vs. Commit Limit, 4-byte ASCII kernel Pool Tagging, and kernel Section objects (`CreateFileMappingA/W`, `OpenFileMappingA/W`, `MapViewOfFile` shared & `FILE_MAP_COPY` copy-on-write, `UnmapViewOfFile`).
+Paragon OS tracks per-process virtual address ranges in a kernel Virtual Address Descriptor (VAD) table with 64 KiB null-guard enforcement, strict W^X, demand-zero `VirtualAlloc` commit, guard-page thread stacks (`STATUS_STACK_OVERFLOW` on exhaustion), dynamic multi-segment `MSVCRT.DLL` and Win32 `Heap*` allocators, 4-state PFN lists (`Free`, `Zeroed`, `Active`, `Standby`), global Commit Charge vs. Commit Limit, 4-byte ASCII kernel Pool Tagging, and kernel Section objects (`CreateFileMappingA/W`, `OpenFileMappingA/W`, `MapViewOfFile` shared & `FILE_MAP_COPY` copy-on-write, `UnmapViewOfFile`).
 
 - `mm-stats` — prints 4-state PFN page counts (`Total`, `Free`, `Zeroed`, `Active`, `Standby`, `Reclaimed`), Commit Charge vs. Commit Limit, per-process Working Set / Private Bytes, and Demand-Zero / Guard-Page / Copy-on-Write fault counters plus active VAD and Section counts.
 - `pool-tags` — prints the 4-byte ASCII kernel Pool Tag table (active allocations, frees, bytes in use, and peak bytes per tag).
