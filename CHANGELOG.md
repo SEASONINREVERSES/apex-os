@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.2] - 2026-12-23 (AMD64 — Storage, Volume Management & UEFI GPT Overhaul, M61–M64)
+### Added
+- **M61 — Unified Block/Volume Layer & `DISKPART.EXE`:** Added `apex_blk`/`apex_vol` (`blk_core.c`, `part_mgr.c`), MBR & CRC32-verified UEFI GPT partitioning, FAT32 and multi-group `ext2` formatting, SSDT Table 2 storage syscalls (`0x2030`–`0x2039`), Ring 3 `DISKPART.EXE`, and host `sgdisk`/`fsck.fat`/`e2fsck` QEMU qualification.
+- **M62 — SATA / AHCI 1.3.1 Driver:** Added `drivers/storage/ahci.c` (`ahci0..N`, `ahci-info`) qualified on QEMU `-machine q35` (`ich9-ahci`).
+- **M63 — NVMe 1.4 + ACPI `MCFG` / PCIe ECAM & MSI-X Core Affinity:** Added `drivers/bus/pcie_ecam.c` (`mcfg-info`, `PcieConfigureMsixAffinity()`) and `drivers/storage/nvme.c` (`nvme0..N`, `nvme-info`) qualified on QEMU `-machine q35 -device nvme`.
+- **M64 — Unified SCSI Core, VirtIO-SCSI PCI & ISO-Detached UEFI OVMF GPT/ESP Boot:** Added `drivers/storage/scsi_core.c` (refactored `atapi.c` and USB MSC in `xhci.c`), `drivers/storage/virtio_scsi.c` (`vscsi0..N`, `vscsi-info`), UEFI Multiboot2 ACPI `MCFG` handoff (`PcieEcamSetAcpiRoot()`), `Hal64InitPicAndPit()` `cli` guard, ISO-detached 64-bit UEFI OVMF GPT/ESP cold-boot CI gate on both AHCI and NVMe (`m64-uefi-gpt-install`), and refreshed `docs/APEX_OS_MANUAL.md`.
+
 ## [0.5.1.1] - 2026-12-22
 ### Added
 - **M60 — Dual Legacy BIOS + 64-bit UEFI Boot:** Multiboot2 (`0xE85250D6`) header + `4 GiB` early direct physical map (`boot64.S`), host-tested Multiboot2 tag parser (`base/boot/multiboot2.c`), UEFI GOP linear framebuffer backend (`drivers/video/gop_fb.c`), ACPI RSDP handoff (`drivers/acpi/acpi_pm.c`), `boot-info` diag command, and live Dual BIOS + OVMF UEFI CI gate.

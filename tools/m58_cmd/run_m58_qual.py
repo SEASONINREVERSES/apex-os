@@ -44,7 +44,7 @@ def evaluate_transcript(log: str) -> dict:
 def self_test() -> int:
     sample_pass = "\n".join([
         "[M53_DHCP] status=BOUND ip=10.0.2.15 gw=10.0.2.2 dns=10.0.2.3",
-        "Apex OS [Version 0.5.1.1 / NT 10.0.19045 AMD64]",
+        "Apex OS [Version 0.5.2 / NT 10.0.19045 AMD64]",
         "FirstLine_ApexDOS58",
         "SecondLine_OK",
         "        1 file(s) copied.",
