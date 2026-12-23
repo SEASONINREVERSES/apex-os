@@ -1,10 +1,10 @@
-> *Historical archive note (2026-12-13 UTC, M44-10): Actual upstream Wine DLL binaries are not bundled in `v0.4.5` and remain deferred to `v0.5.0`. `lib/apex_compat/wine_dll_m38.c`, `apps/ext_compat/shlwapi_m38.c`, and `apps/ext_compat/version_m38.c` are internal Apex-native MIT C11 implementations covering a narrow contract subset; see `docs/M44_CAPABILITY_MATRIX.md`. This historical milestone record is preserved verbatim.*
+> *Historical archive note (2026-12-13 UTC, M44-10): Actual upstream Wine DLL binaries are not bundled in `v0.4.5` and remain deferred to `v0.5.0`. `lib/apex_compat/wine_dll_m38.c`, `apps/ext_compat/shlwapi_m38.c`, and `apps/ext_compat/version_m38.c` are internal Paragon-native MIT C11 implementations covering a narrow contract subset; see `docs/M44_CAPABILITY_MATRIX.md`. This historical milestone record is preserved verbatim.*
 
 # Milestone 38 (`0.4.9`): Exercised Wine DLL Integration Design
 
 ## 1. Objective & Scope
 
-Milestone 38 moves Apex OS beyond static manifest listings (`mergedcomponents/wine_tier_manifest.inf`) by genuinely integrating, building, staging, and functionally exercising **two selected Win32/Wine-interface DLLs**:
+Milestone 38 moves Paragon OS beyond static manifest listings (`mergedcomponents/wine_tier_manifest.inf`) by genuinely integrating, building, staging, and functionally exercising **two selected Win32/Wine-interface DLLs**:
 
 1. **`shlwapi.dll`** — Shell Lightweight Utility API (path parsing, canonicalization, wildcard matching, case-insensitive string search, integer parsing).
 2. **`version.dll`** — Win32 PE Version Resource API (`VS_VERSIONINFO` / `VS_FIXEDFILEINFO` binary resource parser, `StringFileInfo` UTF-16LE lookup, `VarFileInfo\Translation`, `VerLanguageNameA`).
@@ -14,7 +14,7 @@ Milestone 38 moves Apex OS beyond static manifest listings (`mergedcomponents/wi
 - **Upstream reference audited:** ReactOS pin `9425bc517909906e8299c99653e2558c618a48bd` (`dll/win32/shlwapi/`, `dll/win32/version/`, upstream Wine LGPL-2.1-or-later).
 - **Dependency-closure finding:** Direct import of upstream Wine C sources pulls in `wine/debug.h`, `wine/unicode.h`, `wineserver` / Unix-lib shims, and Wine's autoconf/widl build tree, violating the M38 zero-Linux-runtime-dependency requirement.
 - **Recorded decision:** **`Reference`** (not imported) in `third_party/UPSTREAM_MANIFEST.json` (`wine-dll-candidates`) and `THIRD_PARTY_LICENSES.md`.
-- **Honest provenance label:** **`original`** (Apex OS MIT license). Both DLLs are implemented in freestanding C11 (`lib/apex_compat/wine_dll_m38.c`, `public/include/apex_wine_m38.h`) and compiled as reproducible standalone PE32+ DLLs (`apps/ext_compat/shlwapi_m38.c` -> `SHLWAPI.DLL`, `apps/ext_compat/version_m38.c` -> `VERSION.DLL`) via `x86_64-w64-mingw32-gcc -O2 -shared -nostdlib -fno-builtin`.
+- **Honest provenance label:** **`original`** (Paragon OS MIT license). Both DLLs are implemented in freestanding C11 (`lib/apex_compat/wine_dll_m38.c`, `public/include/apex_wine_m38.h`) and compiled as reproducible standalone PE32+ DLLs (`apps/ext_compat/shlwapi_m38.c` -> `SHLWAPI.DLL`, `apps/ext_compat/version_m38.c` -> `VERSION.DLL`) via `x86_64-w64-mingw32-gcc -O2 -shared -nostdlib -fno-builtin`.
 
 ## 3. Qualification State Machine (`mergedcomponents/wine_tier_manifest.inf`)
 
@@ -28,7 +28,7 @@ A manifest listing is not integration. `mergedcomponents/wine_tier_manifest.inf`
 | `runtime-qualified` | Genuinely exercised with functional assertions in CI + QEMU |
 
 As of M38:
-- `[ApexNativeCore]` (`6` DLLs): `runtime-qualified`, `original (Apex MIT)`. Never shadowed or overridden by the Wine layer.
+- `[ApexNativeCore]` (`6` DLLs): `runtime-qualified`, `original (Paragon MIT)`. Never shadowed or overridden by the Wine layer.
 - `[WineSelectiveUpperLayer]` (`16` DLLs): **`2` `runtime-qualified`** (`shlwapi.dll`, `version.dll`), **`14` `proposed`** (`msvcrt.dll` through `bcrypt.dll`).
 - `[Qt515Runtime]` (`5` DLLs): **`5` `proposed`** (reserved for M39).
 

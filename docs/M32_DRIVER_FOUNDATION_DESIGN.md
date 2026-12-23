@@ -1,4 +1,4 @@
-# Apex OS Milestone 32 — Shared NT-Oriented Driver Foundation Design & ReactOS Audit
+# Paragon OS Milestone 32 — Shared NT-Oriented Driver Foundation Design & ReactOS Audit
 
 - **Milestone:** M32 (`0.4.3` target; `VERSION` held at `0.4.1` during 0.5.0 work-order development to preserve M30.1 release-bundle checks)
 - **Architecture:** AMD64 primary (`x86_64` freestanding kernel), Option 2 i386 build-only smoke preserved

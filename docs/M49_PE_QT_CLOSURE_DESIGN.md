@@ -1,4 +1,4 @@
-# Apex OS M49 Design — Upstream PE64 Qt Closure (`v0.5.0-m49`)
+# Paragon OS M49 Design — Upstream PE64 Qt Closure (`v0.5.0-m49`)
 
 **Status:** Active Design & Implementation Spec (Branch `m49-pe-qt-closure`, base `main` `988c4b9`, `VERSION=0.4.5`)  
 **Governing Contract:** `docs/WO8_PE_QT_QUALIFICATION_CONTRACT.md` & `docs/ROADMAP.md` (§M49)  
@@ -12,10 +12,10 @@
 
 ## 1. Objective & Acceptance Criteria (WO 8)
 
-Run the genuine unmodified Windows x64/MinGW-w64 PE32+ upstream Qt application (`WO8QT.EXE` built from `tools/m45_wo8/wo8_qt_ref.cpp` + upstream `platforms/qwindows.dll`) end-to-end on Apex OS — **BGA `800x600x32` first, then `virtio-gpu` 2D** — meeting all five pre-declared WO 8 acceptance criteria:
+Run the genuine unmodified Windows x64/MinGW-w64 PE32+ upstream Qt application (`WO8QT.EXE` built from `tools/m45_wo8/wo8_qt_ref.cpp` + upstream `platforms/qwindows.dll`) end-to-end on Paragon OS — **BGA `800x600x32` first, then `virtio-gpu` 2D** — meeting all five pre-declared WO 8 acceptance criteria:
 
 1. **Platform plugin loads:** Upstream `platforms/qwindows.dll` loads from `\QUAL\platforms\qwindows.dll` and initializes (`[WO8_QT] PLATFORM=windows`).
-2. **Visible window renders:** Top-level `360x220` `QWidget` (`"Apex WO8 Qt Reference"`) renders initial `IDLE` solid blue (`#1E50A0`) with `QPushButton` (`"Toggle State [IDLE]"`).
+2. **Visible window renders:** Top-level `360x220` `QWidget` (`"Paragon WO8 Qt Reference"`) renders initial `IDLE` solid blue (`#1E50A0`) with `QPushButton` (`"Toggle State [IDLE]"`).
 3. **Real input triggers semantic visual change:** Real keyboard (`Space`/`Return`) or mouse click transitions to `ACTIVE`, logs `[WO8_QT] STATE_CHANGED=ACTIVE`, and repaints solid green (`#1E963C`) with measurable QMP PPM pixel delta.
 4. **Clean exit:** Real `Escape` / `WM_CLOSE` logs `[WO8_QT] CLEAN_CLOSE` and `[WO8_QT] EXIT rc=0` with exit code `0`.
 5. **Same-boot desktop recovery & WO 6 zero-leak invariant:** Without rebooting (`rebooted=false`), `gui-release` starts cleanly with interactive Start menu response and `0 B` kernel pool delta, `0` PFN delta, and `0` handle leaks (`files=finds=pipes=procs=sync=double_free=tag_mismatch=0`).
@@ -24,7 +24,7 @@ Run the genuine unmodified Windows x64/MinGW-w64 PE32+ upstream Qt application (
 
 ## 2. Machine-Verified Post-M47 / Post-M48 Gap Inventory
 
-Audited directly against the pinned Windows reference bundle from [WO 8 Run `49541592242`](https://github.com/SEASONINREVERSES/apex-os/actions/runs/49541592242) (`WO8QT.EXE` + Qt `5.15.19` MSYS2 MinGW-w64):
+Audited directly against the pinned Windows reference bundle from [WO 8 Run `49541592242`](https://github.com/SEASONINREVERSES/paragon-os/actions/runs/49541592242) (`WO8QT.EXE` + Qt `5.15.19` MSYS2 MinGW-w64):
 
 ### 2.1 Closed by M47 & M48
 
@@ -40,7 +40,7 @@ Audited directly against the pinned Windows reference bundle from [WO 8 Run `495
 1. **`APEX_LDR_MAX_MODULES = 32` (`public/include/apex_ldr.h:7`):** Insufficient for Qt closure (`12`–`28` bundle PEs + `4` core DLLs + `15`–`18` Wine/OS DLLs = `31`–`50` simultaneously loaded modules). Must be raised to **`64`** with `uint64_t` `InUseMask` in `APEX_LDR_SNAPSHOT` and `LdrSnapshotModuleMask`/`LdrRollbackModules`.
 2. **Main thread Ring 3 stack size (`base/ntos/ke/amd64/arch64.c:5296`):** Currently `user_stack_size = 0x4000` (`16 KiB`, `0x7FC000..0x800000`), which is far too shallow for C++ `QApplication`/`QWidget`/`QPainter` call frames. Must be raised to **`256 KiB` (`0x40000`, `0x7C0000..0x800000`)** and `CreateThread` max stack raised to `256 KiB`, with full page reclamation on teardown.
 3. **Absolute & subdirectory DLL paths in `pe64_resolve_dll_disk_path` (`base/ntos/mm/amd64/vmm64.c:703`):** Qt's plugin loader calls `LoadLibraryW` with full paths such as `C:\QUAL\platforms\qwindows.dll` or `\QUAL\platforms\qwindows.dll`. `pe64_resolve_dll_disk_path` must recognize absolute drive/root paths directly (stripping `C:` to `\...` while preserving `\APEX\` anti-shadowing for core OS DLLs by basename) and support subdirectory relative paths cleanly.
-4. **Closure footprint (`ICU-free` vs full MSYS2):** In the MSYS2 bundle (`28` files, `71,287,308 B` = `68.0 MiB`), ICU alone accounts for `38.3 MiB` (`libicudt78.dll` `33.1 MiB` + `libicuin78.dll` `3.2 MiB` + `libicuuc78.dll` `2.0 MiB`), and GLib/HarfBuzz/FreeType/Intl/Iconv/Zstd/Brotli add another `8.4 MiB` plus `3` extra OS DLLs (`DWRITE.DLL`, `USP10.DLL`, `RPCRT4.DLL`) and `13` extra `WS2_32.DLL` imports. Per `docs/ROADMAP.md` §M49 (*"ICU-free Qt bring-up only unless explicitly promoted with new pinned Windows reference"*), M49 targets an **ICU-free, GLib-free upstream Qt 5.15.x closure** (`~12` PE files, `~23.4 MiB`) verified live on `windows-latest` before Apex OS qualification.
+4. **Closure footprint (`ICU-free` vs full MSYS2):** In the MSYS2 bundle (`28` files, `71,287,308 B` = `68.0 MiB`), ICU alone accounts for `38.3 MiB` (`libicudt78.dll` `33.1 MiB` + `libicuin78.dll` `3.2 MiB` + `libicuuc78.dll` `2.0 MiB`), and GLib/HarfBuzz/FreeType/Intl/Iconv/Zstd/Brotli add another `8.4 MiB` plus `3` extra OS DLLs (`DWRITE.DLL`, `USP10.DLL`, `RPCRT4.DLL`) and `13` extra `WS2_32.DLL` imports. Per `docs/ROADMAP.md` §M49 (*"ICU-free Qt bring-up only unless explicitly promoted with new pinned Windows reference"*), M49 targets an **ICU-free, GLib-free upstream Qt 5.15.x closure** (`~12` PE files, `~23.4 MiB`) verified live on `windows-latest` before Paragon OS qualification.
 
 ### 2.3 Remaining Win32 API Gaps (Core Qt 5.15 Subset)
 
@@ -75,7 +75,7 @@ Audited directly against the pinned Windows reference bundle from [WO 8 Run `495
 - **Phase C (M49-C — Upstream Wine 10.0 Tier 2 PE64 DLLs):**
   - Extend `tools/m48_wine/` reproducible offline build pipeline to compile pinned `wine-10.0` Tier 2 DLLs with `Build 1 == Build 2` determinism and full `LGPL-2.1-or-later` corresponding-source packaging.
 - **Phase D (M49-D — Live Upstream Qt Qualification on BGA + `virtio-gpu` 2D):**
-  - Build and verify the pinned ICU-free `WO8QT.EXE` + `platforms/qwindows.dll` reference on `windows-latest`, then qualify the exact SHA-256-verified binary closure live on Apex OS QEMU (BGA `800x600x32` first, then `virtio-gpu` 2D) through all 4 WO 8 stages with `0` leaks and same-boot desktop recovery.
+  - Build and verify the pinned ICU-free `WO8QT.EXE` + `platforms/qwindows.dll` reference on `windows-latest`, then qualify the exact SHA-256-verified binary closure live on Paragon OS QEMU (BGA `800x600x32` first, then `virtio-gpu` 2D) through all 4 WO 8 stages with `0` leaks and same-boot desktop recovery.
 
 ---
 

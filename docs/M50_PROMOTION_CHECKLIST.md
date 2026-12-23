@@ -1,6 +1,6 @@
 # Milestone 50 (`v0.5.0`) Promotion Readiness Checklist
 
-**Status:** Phase 3 Release Candidate Qualification (`VERSION=0.5.0` on `m50-v050-release`; Phases 1 & 2 merged via [PR #7](https://github.com/SEASONINREVERSES/apex-os/pull/7) at `fcd84b4`). Tagging and GitHub Release publication remain gated on a 100% green single-SHA `expected_version=0.5.0` RC run and explicit maintainer approval.
+**Status:** Phase 3 Release Candidate Qualification (`VERSION=0.5.0` on `m50-v050-release`; Phases 1 & 2 merged via [PR #7](https://github.com/SEASONINREVERSES/paragon-os/pull/7) at `fcd84b4`). Tagging and GitHub Release publication remain gated on a 100% green single-SHA `expected_version=0.5.0` RC run and explicit maintainer approval.
 
 ## 1. Unified Exact-Bundle RC Gates (Single Nominated SHA)
 
@@ -19,7 +19,7 @@ All gates below run against the **exact same immutable `rc-release-bundle-v${VER
 
 ## 2. Licensing & Corresponding-Source Audit (`v0.5.0`)
 
-- **Original Apex OS code & 15 M49 Tier 2 DLLs:** MIT License (`LICENSE`). Source-informed components are never labeled clean-room.
+- **Original Paragon OS code & 15 M49 Tier 2 DLLs:** MIT License (`LICENSE`). Source-informed components are never labeled clean-room.
 - **GNU GRUB `2.14` (`GPL-3.0-or-later`):** `COPYING.GPL-3.0` + unmodified `grub-2.14.tar.xz` & `grub-2.14.tar.xz.sig` shipped as GitHub Release assets alongside the bundle.
 - **ReactOS `null.c` (`GPL-2.0-or-later`):** `COPYING.GPL-2.0` + `ros-null-drv-NOTICE.txt` + corresponding-source tarball shipped as GitHub Release assets.
 - **Upstream Wine `10.0` (`LGPL-2.1-or-later`):** `COPYING.LGPL-2.1` + `third_party/wine/UPSTREAM_PIN.json` + `m48-wine-10.0-corresponding-source.tar.gz` (produced offline by `m48-wine-pe64-rc-qual`) shipped alongside any distributed Wine DLLs.

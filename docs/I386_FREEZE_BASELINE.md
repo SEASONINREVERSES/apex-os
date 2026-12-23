@@ -1,8 +1,8 @@
-# Apex OS i386 Frozen Baseline & Archival Preservation (`i386-freeze-v0.2.38c`)
+# Paragon OS i386 Frozen Baseline & Archival Preservation (`i386-freeze-v0.2.38c`)
 
-The **standalone i386 (`x86-32`) kernel is officially deprecated** in the main **Apex OS** repository as of **Milestone 29 (`v0.4.0`)**. **AMD64 (`x86_64`)** is the sole actively developed kernel target.
+The **standalone i386 (`x86-32`) kernel is officially deprecated** in the main **Paragon OS** repository as of **Milestone 29 (`v0.4.0`)**. **AMD64 (`x86_64`)** is the sole actively developed kernel target.
 
-The verified frozen i386 baseline is preserved both inside this repository (`i386-freeze-v0.2.38c` / branch `i386-frozen`) and via a dedicated **archival** standalone preservation repository exported strictly from commit `42b154ea93884e05ad7ede6e60aeb91dc2568467` (`42b154e`). **Zero i386 source files were deleted in `v0.4.0`.** (`M30-D02` / `M30-T03`: external publication and independent clone/fetch verification of `SEASONINREVERSES/apex-os-i386` remains a required release gate before creating the `v0.4.0` Git tag.)
+The verified frozen i386 baseline is preserved both inside this repository (`i386-freeze-v0.2.38c` / branch `i386-frozen`) and via a dedicated **archival** standalone preservation repository exported strictly from commit `42b154ea93884e05ad7ede6e60aeb91dc2568467` (`42b154e`). **Zero i386 source files were deleted in `v0.4.0`.** (`M30-D02` / `M30-T03`: external publication and independent clone/fetch verification of `SEASONINREVERSES/paragon-os-i386` remains a required release gate before creating the `v0.4.0` Git tag.)
 
 ## 1. Designated Preservation References & Maintenance Status
 
@@ -14,9 +14,9 @@ The verified frozen i386 baseline is preserved both inside this repository (`i38
 | Commit subject | `v0.2.38c: Fix worker thread CloseHandle, M21 GUI stats/inject-open bugs, and QMP fail-fast` |
 | Annotated Git tag (main repo & archive) | `i386-freeze-v0.2.38c` (immutable; never force-rewritten) |
 | Preservation branch (main repo) | `i386-frozen` (points to `42b154ea93884e05ad7ede6e60aeb91dc2568467`) |
-| Separate preservation repository | Target `SEASONINREVERSES/apex-os-i386` *(pending publication via `tools/export_i386_preservation_repo.sh --push`; exact live URL recorded prior to final `v0.4.0` tag)* |
+| Separate preservation repository | Target `SEASONINREVERSES/paragon-os-i386` *(pending publication via `tools/export_i386_preservation_repo.sh --push`; exact live URL recorded prior to final `v0.4.0` tag)* |
 | Separate repository maintenance status | **Archival** (read-only historical preservation; no new features, no active pull-request backlog, no AMD64 parity) |
-| Authoritative CI evidence | [GitHub Actions Run #69](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47526285424/job/145693444952) (`17/17` steps succeeded in `2m 57s`) |
+| Authoritative CI evidence | [GitHub Actions Run #69](https://github.com/SEASONINREVERSES/paragon-os/actions/runs/47526285424/job/145693444952) (`17/17` steps succeeded in `2m 57s`) |
 | Clean-checkout verifier | `bash tools/verify_i386_freeze.sh [i386-freeze-v0.2.38c]` |
 | Archival repo export tool | `bash tools/export_i386_preservation_repo.sh [--dry-run | --push]` |
 | Independent `M30-T03` gate verifier | `bash tools/publish_v040_release.sh --verify-archive-only` *(hard gate before tagging `v0.4.0`)* |
@@ -25,8 +25,8 @@ The verified frozen i386 baseline is preserved both inside this repository (`i38
 
 **Do not assume the frozen baseline includes any commit merged to `main` after `42b154e`.**
 
-- **`i386-freeze-v0.2.38c` (`42b154e`)** contains the exact repository history up to and including `v0.2.38c` (verified in [CI Run #69](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47526285424/job/145693444952)). That snapshot predates Milestones 22–29.
-- **Later i386-related changes on `main` (M22–M29)** — such as silencing the harmless serial pipe warning in `tools/build_and_boot.sh`, updating `base/ntos/init/main.c` boot-banner strings (`Apex OS v0.4.0-rc1 (Deprecated i386 Baseline Build)`), compiling shared C files updated for AMD64 (`fat32.c`, `ps2_input.c`, `win32k.c`, `oobe_gui.c`, `shell/desktop.c`), or adding `ShellLaunchExternalApp` returning `STATUS_NOT_SUPPORTED` on i386 — live **only on `main`** for temporary build-only smoke testing (`make ARCH=i386`).
+- **`i386-freeze-v0.2.38c` (`42b154e`)** contains the exact repository history up to and including `v0.2.38c` (verified in [CI Run #69](https://github.com/SEASONINREVERSES/paragon-os/actions/runs/47526285424/job/145693444952)). That snapshot predates Milestones 22–29.
+- **Later i386-related changes on `main` (M22–M29)** — such as silencing the harmless serial pipe warning in `tools/build_and_boot.sh`, updating `base/ntos/init/main.c` boot-banner strings (`Paragon OS v0.4.0-rc1 (Deprecated i386 Baseline Build)`), compiling shared C files updated for AMD64 (`fat32.c`, `ps2_input.c`, `win32k.c`, `oobe_gui.c`, `shell/desktop.c`), or adding `ShellLaunchExternalApp` returning `STATUS_NOT_SUPPORTED` on i386 — live **only on `main`** for temporary build-only smoke testing (`make ARCH=i386`).
 - **Strict ancestry export:** `tools/export_i386_preservation_repo.sh` uses `git bundle create ... i386-freeze-v0.2.38c` so **zero post-freeze commits from `main` leak** into the separate archival repository. By default it adds a single top-level `ARCHIVAL_NOTICE.md` commit on `main` of the exported repository while keeping the annotated tag `i386-freeze-v0.2.38c` pointing **verbatim** to `42b154ea93884e05ad7ede6e60aeb91dc2568467` (pass `--no-archive-doc` to export `42b154e` with no extra commit).
 - **Future 32-bit user-mode apps:** Deprecating the standalone i386 kernel does **not** preclude running 32-bit Windows PE32 applications on the AMD64 kernel later; see `docs/PE32_ON_AMD64_COMPATIBILITY_PLAN.md` and `docs/I386_SHARED_CODE_AUDIT.md`.
 
@@ -117,7 +117,7 @@ Build & boot directly inside a clone of the separate archival repository (or che
 Export and publish the standalone archival preservation repository (dry-run first, then push):
 
     bash tools/export_i386_preservation_repo.sh --dry-run
-    bash tools/export_i386_preservation_repo.sh --push --target SEASONINREVERSES/apex-os-i386
+    bash tools/export_i386_preservation_repo.sh --push --target SEASONINREVERSES/paragon-os-i386
 
 ## 6. Known Issues & Cosmetic Drift at `42b154e`
 
@@ -130,7 +130,7 @@ The frozen commit is preserved verbatim (never force-rewritten). Known non-block
 
 ## 7. Archival Maintenance Policy
 
-- **Status: Archival.** Once published to `SEASONINREVERSES/apex-os-i386`, the standalone repository should be marked read-only (GitHub Archive) and carries no SLA for feature additions, PR reviews, or active maintenance.
+- **Status: Archival.** Once published to `SEASONINREVERSES/paragon-os-i386`, the standalone repository should be marked read-only (GitHub Archive) and carries no SLA for feature additions, PR reviews, or active maintenance.
 - **No new features or parity:** All kernel subsystems, Win32/CRT APIs, filesystem write features, and GUI capabilities target **AMD64 only**.
 - **Community forks:** Anyone wishing to maintain or extend the standalone 32-bit kernel may freely fork `i386-freeze-v0.2.38c` under the MIT License (preserving `THIRD_PARTY_LICENSES.md`).
-- **Mainline preservation references:** `i386-freeze-v0.2.38c` and `i386-frozen` remain retained inside `SEASONINREVERSES/apex-os` permanently.
+- **Mainline preservation references:** `i386-freeze-v0.2.38c` and `i386-frozen` remain retained inside `SEASONINREVERSES/paragon-os` permanently.

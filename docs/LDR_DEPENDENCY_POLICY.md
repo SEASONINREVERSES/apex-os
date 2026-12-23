@@ -1,6 +1,6 @@
-# Apex Loader Dependency & Export Policy
+# Paragon Loader Dependency & Export Policy
 
-This document specifies how the shared Apex PE loader (`lib/apex_ldr/ldr.c`) and the amd64 kernel loader (`base/ntos/mm/amd64/vmm64.c`) handle export edge cases, module lifecycle states, cyclic imports, and failure unwinding.
+This document specifies how the shared Paragon PE loader (`lib/apex_ldr/ldr.c`) and the amd64 kernel loader (`base/ntos/mm/amd64/vmm64.c`) handle export edge cases, module lifecycle states, cyclic imports, and failure unwinding.
 
 ## 1. Zero-RVA Export Slots
 

@@ -1,6 +1,6 @@
-# Apex OS Milestone 29 Release Hardening Policy (`v0.4.0-rc1` — Verified Green)
+# Paragon OS Milestone 29 Release Hardening Policy (`v0.4.0-rc1` — Verified Green)
 
-> **Verified CI Evidence:** Commit `1a9725d` ([CI Run #91](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47635646610) / [job](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47635646610/job/146038055725)) — **`28` passed, `2` skipped, `0` failed** (`3m 35s` job / `3m 40s` workflow):
+> **Verified CI Evidence:** Commit `1a9725d` ([CI Run #91](https://github.com/SEASONINREVERSES/paragon-os/actions/runs/47635646610) / [job](https://github.com/SEASONINREVERSES/paragon-os/actions/runs/47635646610/job/146038055725)) — **`28` passed, `2` skipped, `0` failed** (`3m 35s` job / `3m 40s` workflow):
 > - `[M29_PASS] sentinel=64:978576E4 missing=6 utils=6 pipes=4 bounds=24 leak_rc=7 fault_rc=C0000005 cycles=5/5 leaks=0`
 > - `[M29_PERSIST] PASS sentinel=64:978576E4 temps_absent=7/7 leaks=0`
 > - `[M29_FSCK] PASS (75 files, 457/3828 clusters)` and `[M29_ORACLE] PASS: C:\M29\SENTINEL.TXT verified (64B:978576E4, 7/7 temps absent)`

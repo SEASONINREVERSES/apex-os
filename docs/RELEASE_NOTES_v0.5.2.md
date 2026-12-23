@@ -1,4 +1,4 @@
-# Apex OS v0.5.2 — Storage, Volume Management & UEFI GPT Overhaul
+# Paragon OS v0.5.2 — Storage, Volume Management & UEFI GPT Overhaul
 
 **Release Tag:** `v0.5.2`  
 **Target Architecture:** AMD64 (`x86_64`)  
@@ -18,8 +18,8 @@
 4. **Unified SCSI Core, VirtIO-SCSI PCI Driver & ISO-Detached UEFI OVMF GPT/ESP Boot (`M64`):**
    - Added `drivers/storage/scsi_core.c` (shared CDB builders and sense/inquiry/capacity parsers), refactored `atapi.c` and USB MSC (`xhci.c`) to share it, and implemented `drivers/storage/virtio_scsi.c` (`vscsi0..N`, `vscsi-info`) qualified on QEMU `-machine q35 -device virtio-scsi-pci`.
    - Fixed UEFI Multiboot2 ACPI XSDT/RSDT handoff into `PcieEcamInitialize()` (`PcieEcamSetAcpiRoot()`) and guarded `Hal64InitPicAndPit()` with `cli`/RFLAGS restore.
-   - Added live CI qualification (`m64-uefi-gpt-install`) proving ISO-detached 64-bit UEFI OVMF cold boot on `-machine q35` from Apex-partitioned/formatted GPT/ESP disks on **both** SATA/AHCI and NVMe.
-   - Refreshed `docs/APEX_OS_MANUAL.md` with the complete `v0.5.2` storage stack and UEFI/GPT workflow.
+   - Added live CI qualification (`m64-uefi-gpt-install`) proving ISO-detached 64-bit UEFI OVMF cold boot on `-machine q35` from Paragon-partitioned/formatted GPT/ESP disks on **both** SATA/AHCI and NVMe.
+   - Refreshed `docs/PARAGON_OS_MANUAL.md` with the complete `v0.5.2` storage stack and UEFI/GPT workflow.
 
 ## What's Next (`v0.5.3`)
-`v0.5.3` focuses on **NT Fundamentals (`M65`–`M68`)**: demand-zero `VirtualAlloc`/VAD, guard-page stacks, dynamic `MSVCRT.DLL` heap, Section objects, 4-state PFN lists, Ring 3 `CRITICAL_SECTION`, Overlapped I/O/IOCP, scalable Shadow SSDT64 GDI tables + 32-bpp DIB Engine, and decoupling the desktop into supervised Ring 3 `APEXDESK.EXE`.
+`v0.5.3` focuses on **NT Fundamentals (`M65`–`M68`)**: demand-zero `VirtualAlloc`/VAD, guard-page stacks, dynamic `MSVCRT.DLL` heap, Section objects, 4-state PFN lists, Ring 3 `CRITICAL_SECTION`, Overlapped I/O/IOCP, scalable Shadow SSDT64 GDI tables + 32-bpp DIB Engine, and decoupling the desktop into supervised Ring 3 `PARAGONDESK.EXE`.

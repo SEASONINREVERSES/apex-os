@@ -1,4 +1,4 @@
-# Apex OS Milestone 36: Network Driver Path & Application Sockets Design (`0.4.7`)
+# Paragon OS Milestone 36: Network Driver Path & Application Sockets Design (`0.4.7`)
 
 ## 1. Scope & ReactOS/lwIP Candidate Audit
 Milestone 36 delivers the clean-room MIT 64-bit DMA NIC ring engine, IPv4/ARP/ICMP/DHCPv4/DNS protocol stack, and BSD/Winsock-style UDP/TCP application socket layer (`public/include/apex_net_m36.h`, `net/tcpip/net_stack_m36.c`).

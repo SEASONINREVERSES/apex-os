@@ -1,4 +1,4 @@
-# Apex OS Milestone 34 — Storage Integration & Writable `ext2` (`> 4 GiB`) Design & ReactOS Audit
+# Paragon OS Milestone 34 — Storage Integration & Writable `ext2` (`> 4 GiB`) Design & ReactOS Audit
 
 - **Milestone:** M34 (`0.4.5` target; `VERSION` held at `0.4.1` during 0.5.0 work-order development to preserve M30.1 release-bundle checks)
 - **Architecture:** AMD64 primary (`x86_64` freestanding kernel), Option 2 i386 build-only smoke preserved

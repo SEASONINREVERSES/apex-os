@@ -1,4 +1,4 @@
-# Apex OS / Ape X — Qualification Profiles & Target Matrix (`v0.4.5` Published / Post-M45 & Unreleased M46)
+# Paragon OS — Qualification Profiles & Target Matrix (`v0.4.5` Published / Post-M45 & Unreleased M46)
 
 This document separates the **published `v0.4.5` QEMU qualification profiles** from **post-release M45 container/CI profiles**, **unreleased M46 display profiles (open PR #2)**, and **deferred `v0.5.0` targets**.
 
@@ -12,7 +12,7 @@ This document separates the **published `v0.4.5` QEMU qualification profiles** f
 
 ## 2. Published `v0.4.5` QEMU Qualification Scope
 
-Published **`v0.4.5`** ([Release `v0.4.5`](https://github.com/SEASONINREVERSES/apex-os/releases/tag/v0.4.5)) is qualified strictly within the QEMU profiles below — **not** bare-metal PCs, physical GPUs, live Internet networking, or audio capture.
+Published **`v0.4.5`** ([Release `v0.4.5`](https://github.com/SEASONINREVERSES/paragon-os/releases/tag/v0.4.5)) is qualified strictly within the QEMU profiles below — **not** bare-metal PCs, physical GPUs, live Internet networking, or audio capture.
 
 | Dimension | Qualified `v0.4.5` Configuration | Evidence & Claim Boundary |
 | :--- | :--- | :--- |
@@ -27,9 +27,9 @@ Published **`v0.4.5`** ([Release `v0.4.5`](https://github.com/SEASONINREVERSES/a
 ## 3. Post-Release M45 & Unreleased M46 Profiles
 
 - **M45 WO 6 Mandatory RC Profile (merged on `main` `104667f`):** Runs on the exact immutable RC bundle (`-vga std` BGA `800×600×32`) with disposable `\QUAL\` fixture staging (`W6LIFE.EXE`, `W6CHLD.EXE`, `W6GRND.EXE`, `W6FLT.EXE`; `\APEX\` 14 files untouched), proving 6 steady-state cycles + `#PF` (`CR2=0x1000`) zero-leak teardown (`POOL64_SIZE` `2 MiB`) + same-boot BGA Start-menu delta + independent `\APEX\EXTM28.EXE` clean exit (`docs/WO6_LIFECYCLE_CONTRACT.md`).
-- **M45 WO 8 Scoped PE Qt Profile (merged on `main` `104667f`):** Windows reference (`windows-latest`, MSYS2 MINGW64 Qt `5.15.19`, `WO8QT.EXE` + `qwindows.dll`) passed all 5 criteria; Apex OS probe stopped cleanly at `loader` before entry under strict `\QUAL\` staging (`docs/WO8_PE_QT_QUALIFICATION_CONTRACT.md`).
+- **M45 WO 8 Scoped PE Qt Profile (merged on `main` `104667f`):** Windows reference (`windows-latest`, MSYS2 MINGW64 Qt `5.15.19`, `WO8QT.EXE` + `qwindows.dll`) passed all 5 criteria; Paragon OS probe stopped cleanly at `loader` before entry under strict `\QUAL\` staging (`docs/WO8_PE_QT_QUALIFICATION_CONTRACT.md`).
 - **Unreleased M46 Display Profiles (open PR #2 / `m46-virtio-gpu-2d` only — NOT in published `v0.4.5`):**
-  - **Primary M46 target:** `-device virtio-gpu-pci` (Virtio 1.0 PCI `0x1AF4:0x1050`, 2D-only `800×600×32` `B8G8R8X8_UNORM`, no `VIRGL` 3D, no `EDID`/dynamic resize). Validated in [M46 Run `49866969791`](https://github.com/SEASONINREVERSES/apex-os/actions/runs/49866969791) (`f76d811`) for `M46-T01`–`T05` (`W6LIFE.EXE` + `W6FLT.EXE` + same-boot Start-menu delta `50,466` px; independent post-fault `EXTM28.EXE` launch & clean exit on `virtio-gpu` is **`unverified`**).
+  - **Primary M46 target:** `-device virtio-gpu-pci` (Virtio 1.0 PCI `0x1AF4:0x1050`, 2D-only `800×600×32` `B8G8R8X8_UNORM`, no `VIRGL` 3D, no `EDID`/dynamic resize). Validated in [M46 Run `49866969791`](https://github.com/SEASONINREVERSES/paragon-os/actions/runs/49866969791) (`f76d811`) for `M46-T01`–`T05` (`W6LIFE.EXE` + `W6FLT.EXE` + same-boot Start-menu delta `50,466` px; independent post-fault `EXTM28.EXE` launch & clean exit on `virtio-gpu` is **`unverified`**).
   - **Fallback paths:** `-vga std` without `virtio-gpu-pci` (`M46-T06`, `fallback_reason=no_device`) and `-device virtio-gpu-pci -vga std` with `apex_virtio_gpu=fail` (`M46-T07`, `fallback_reason=init_failed`), both verified in Run `49866969791`.
   - **Explicit exclusions:** No 3D acceleration, no dynamic mode resize, and no physical-GPU qualification.
 

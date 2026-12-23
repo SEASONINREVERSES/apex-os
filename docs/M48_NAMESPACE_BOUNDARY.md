@@ -1,4 +1,4 @@
-# M48 Frozen Apex / Wine Namespace Ownership Boundary & WO 8 Triage
+# M48 Frozen Paragon / Wine Namespace Ownership Boundary & WO 8 Triage
 
 **Status:** Frozen Entry Requirement (`M48`, `2026-12-17`)  
 **Upstream Pin:** `wine-10.0` (`2e9cb99369e5ead9d7fe9836dcd43c05e42890bc`, `LGPL-2.1-or-later`)  
@@ -8,21 +8,21 @@
 
 | DLL / Layer | Owner | Staging Path | License | Boundary Rule |
 | :--- | :--- | :--- | :--- | :--- |
-| Kernel / Syscalls / VMM / FAT32 / `win32k.sys` | **Apex OS Native** | `apex_krnl64.elf` | MIT (+ `ros-null-drv` GPL-2.0+) | Exclusive owner of Ring 0, handles, memory, display, input |
-| `KERNEL32.DLL` (`108` exports, `0x180000000`) | **Apex OS Native (Locked WO 5 ABI)** | `\APEX\KERNEL32.DLL` | MIT | Never shadowed or replaced; fixed-base `RELOCS_STRIPPED` |
-| `MSVCRT.DLL` (`159` exports, `0x184000000`) | **Apex OS Native (Locked WO 5 ABI)** | `\APEX\MSVCRT.DLL` | MIT | Never shadowed or replaced; fixed-base `RELOCS_STRIPPED` |
-| `USER32.DLL` (`42` exports, `0x188000000`) | **Apex OS Native (Locked WO 5 ABI)** | `\APEX\USER32.DLL` | MIT | Never shadowed or replaced; fixed-base `RELOCS_STRIPPED` |
-| `GDI32.DLL` (`22` exports, `0x18A000000`) | **Apex OS Native (Locked WO 5 ABI)** | `\APEX\GDI32.DLL` | MIT | Never shadowed or replaced; fixed-base `RELOCS_STRIPPED` |
-| `SHLWAPI.DLL` (PE32+ relocatable, `.reloc` + `.pdata`) | **Upstream Wine 10.0 + Apex Thin Shim** | `\QUAL\SHLWAPI.DLL` (M48 qual) | `LGPL-2.1-or-later` | Compiled unmodified from `wine-10.0/dlls/kernelbase/{path,string}.c` |
-| `VERSION.DLL` (PE32+ relocatable, `.reloc` + `.pdata`) | **Upstream Wine 10.0 + Apex Thin Shim** | `\QUAL\VERSION.DLL` (M48 qual) | `LGPL-2.1-or-later` | Compiled unmodified from `wine-10.0/dlls/kernelbase/version.c` |
+| Kernel / Syscalls / VMM / FAT32 / `win32k.sys` | **Paragon OS Native** | `apex_krnl64.elf` | MIT (+ `ros-null-drv` GPL-2.0+) | Exclusive owner of Ring 0, handles, memory, display, input |
+| `KERNEL32.DLL` (`108` exports, `0x180000000`) | **Paragon OS Native (Locked WO 5 ABI)** | `\APEX\KERNEL32.DLL` | MIT | Never shadowed or replaced; fixed-base `RELOCS_STRIPPED` |
+| `MSVCRT.DLL` (`159` exports, `0x184000000`) | **Paragon OS Native (Locked WO 5 ABI)** | `\APEX\MSVCRT.DLL` | MIT | Never shadowed or replaced; fixed-base `RELOCS_STRIPPED` |
+| `USER32.DLL` (`42` exports, `0x188000000`) | **Paragon OS Native (Locked WO 5 ABI)** | `\APEX\USER32.DLL` | MIT | Never shadowed or replaced; fixed-base `RELOCS_STRIPPED` |
+| `GDI32.DLL` (`22` exports, `0x18A000000`) | **Paragon OS Native (Locked WO 5 ABI)** | `\APEX\GDI32.DLL` | MIT | Never shadowed or replaced; fixed-base `RELOCS_STRIPPED` |
+| `SHLWAPI.DLL` (PE32+ relocatable, `.reloc` + `.pdata`) | **Upstream Wine 10.0 + Paragon Thin Shim** | `\QUAL\SHLWAPI.DLL` (M48 qual) | `LGPL-2.1-or-later` | Compiled unmodified from `wine-10.0/dlls/kernelbase/{path,string}.c` |
+| `VERSION.DLL` (PE32+ relocatable, `.reloc` + `.pdata`) | **Upstream Wine 10.0 + Paragon Thin Shim** | `\QUAL\VERSION.DLL` (M48 qual) | `LGPL-2.1-or-later` | Compiled unmodified from `wine-10.0/dlls/kernelbase/version.c` |
 
-## 2. Thin Apex-Wine NT Shim Contract (`tools/m48_wine/shim/`)
+## 2. Thin Paragon-Wine NT Shim Contract (`tools/m48_wine/shim/`)
 
-Upstream Wine 10.0 `dlls/kernelbase/{path,string,version}.c` invoke a narrow, auditable set of NT/RTL helpers. The MIT-licensed Apex-Wine shim bridges only those exact helpers directly onto Apex's locked `KERNEL32.DLL` + `MSVCRT.DLL`:
+Upstream Wine 10.0 `dlls/kernelbase/{path,string,version}.c` invoke a narrow, auditable set of NT/RTL helpers. The MIT-licensed Paragon-Wine shim bridges only those exact helpers directly onto Paragon's locked `KERNEL32.DLL` + `MSVCRT.DLL`:
 
 - **Memory / String Conversion:** `RtlCreateUnicodeStringFromAsciiz`, `RtlFreeUnicodeString`, `RtlUnicodeToMultiByteN`, `RtlUnicodeToMultiByteSize`, `RtlDowncaseUnicodeChar`, `RtlMoveMemory` → `HeapAlloc`/`HeapFree`/`MultiByteToWideChar`/`WideCharToMultiByte`/`memmove`.
 - **PE Header / Resource Lookup:** `RtlImageNtHeader`, `LdrFindResource_U` → pure in-memory PE32+ header & `.rsrc` directory tree traversal (zero kernel syscalls required).
-- **OS Version Bridge:** `RtlGetVersion` → delegates to Apex `KERNEL32.DLL!GetVersionExA`.
+- **OS Version Bridge:** `RtlGetVersion` → delegates to Paragon `KERNEL32.DLL!GetVersionExA`.
 - **Honest Fail-Clean Unimplemented Paths (Zero Fake Success Stubs):**
   - `RtlQueryInformationActivationContext` → returns `STATUS_SXS_KEY_NOT_FOUND` (standard NT status when no SxS activation context is active).
   - `RtlGetProductInfo` → returns `FALSE` with `SetLastError(ERROR_CALL_NOT_IMPLEMENTED)`.

@@ -1,14 +1,14 @@
-# Apex OS / Ape X — Operating & Developer Manual (`v0.5.1`)
+# Paragon OS — Operating & Developer Manual (`v0.5.1`)
 
-**Applies to:** Apex OS / Ape X **`v0.5.1`** (`AMD64` / `x86_64`)  
-**Repository:** [`SEASONINREVERSES/apex-os`](https://github.com/SEASONINREVERSES/apex-os)  
+**Applies to:** Paragon OS **`v0.5.1`** (`AMD64` / `x86_64`)  
+**Repository:** [`SEASONINREVERSES/paragon-os`](https://github.com/SEASONINREVERSES/paragon-os)  
 **Maintenance Policy:** Living document — updated alongside every milestone and release.
 
 ---
 
 ## 1. System Requirements
 
-Apex OS `v0.5.1` is qualified for **QEMU (`qemu-system-x86_64`)**. Because the driver stack currently targets QEMU-emulated hardware (BGA / `virtio-gpu` 2D, IDE ATA/ATAPI PIO, PCI xHCI, Realtek RTL8139, and Intel ICH AC'97), **projected bare-metal requirements** (once native AHCI/NVMe, physical GPU, UEFI/GOP, and broader NIC drivers land in `v0.5.2+`) are established first below and used directly to size the **current QEMU VM specifications**.
+Paragon OS `v0.5.1` is qualified for **QEMU (`qemu-system-x86_64`)**. Because the driver stack currently targets QEMU-emulated hardware (BGA / `virtio-gpu` 2D, IDE ATA/ATAPI PIO, PCI xHCI, Realtek RTL8139, and Intel ICH AC'97), **projected bare-metal requirements** (once native AHCI/NVMe, physical GPU, UEFI/GOP, and broader NIC drivers land in `v0.5.2+`) are established first below and used directly to size the **current QEMU VM specifications**.
 
 ### 1.1 Projected Bare-Metal Requirements (Post-Driver-Expansion Baseline)
 
@@ -28,14 +28,14 @@ Based on the AMD64 Long Mode kernel (`< 8 MiB` ELF, `2 MiB` non-paged kernel poo
 
 ### 1.2 Current QEMU VM Specifications (`v0.5.1` — Derived from Bare-Metal Baseline)
 
-Use these settings when running Apex OS `v0.5.1` in `qemu-system-x86_64`:
+Use these settings when running Paragon OS `v0.5.1` in `qemu-system-x86_64`:
 
 | Parameter | QEMU Minimum | QEMU Recommended | Exact QEMU Flag(s) |
 | :--- | :--- | :--- | :--- |
 | **Machine & CPU** | `pc` (i440FX), `qemu64` (1 vCPU) | `pc`, `qemu64,+rdrand` (or `-cpu host` with KVM on Linux) | `-machine pc -cpu qemu64` |
 | **Guest RAM** | **256 MiB** | **512 MiB – 1024 MiB** | `-m 512` (minimum `-m 256`) |
 | **Primary Disk (`C:\`)** | `512 MiB` raw FAT32 image on IDE Primary Master | `512 MiB`–`2 GiB` raw disk on IDE Primary Master (`index=0`) | `-drive file=apex_disk64.img,format=raw,if=ide,index=0,media=disk` |
-| **CD-ROM (`D:\`)** | Bootable Apex OS ISO on IDE Secondary Master (`index=2`) | Same (read-only ISO9660) | `-drive file=apex-os.iso,media=cdrom,if=ide,index=2,readonly=on` |
+| **CD-ROM (`D:\`)** | Bootable Paragon OS ISO on IDE Secondary Master (`index=2`) | Same (read-only ISO9660) | `-drive file=apex-os.iso,media=cdrom,if=ide,index=2,readonly=on` |
 | **Display** | Standard VGA / BGA `800x600x32` | BGA or PCI `virtio-gpu` 2D at `1024x768` or `1280x720` | `-vga std` **or** `-vga none -device virtio-gpu-pci` |
 | **Networking** | Optional | User-mode SLIRP + RTL8139 NIC | `-netdev user,id=net0 -device rtl8139,netdev=net0` |
 | **USB (HID + Storage)** | Optional (PS/2 works by default) | PCI `qemu-xhci` + USB HID + USB Mass Storage | `-device qemu-xhci -device usb-kbd -device usb-mouse` |
@@ -47,7 +47,7 @@ Use these settings when running Apex OS `v0.5.1` in `qemu-system-x86_64`:
 ## 2. Boot-Up, Desktop & Storage Layout
 
 ### 2.1 Boot Modes (GRUB `2.14` Kernel Command Line)
-Apex OS supports **Dual Legacy BIOS (Multiboot v1) and 64-bit UEFI (Multiboot2 + GOP + ACPI RSDP)** boot from a single hybrid ISO via GNU GRUB `2.14`, into one of two modes:
+Paragon OS supports **Dual Legacy BIOS (Multiboot v1) and 64-bit UEFI (Multiboot2 + GOP + ACPI RSDP)** boot from a single hybrid ISO via GNU GRUB `2.14`, into one of two modes:
 - **Release Desktop Mode (Default):** Boots directly into the 32-bpp double-buffered GUI desktop (`APEX DOC STUDIO`, CMOS RTC clock, right-click context menu, taskbar/window chrome).
 - **Diagnostic Shell Mode (`apex_mode=diag`):** Drops to the interactive serial/console kernel diagnostic shell (`apex64-krnl>`), ideal for running `CMD.EXE`, testing PE64 binaries (`run-pe`), inspecting hardware (`pci`, `usb-info`, `cd-info`, `net-info`), or launching `gui-release` / `inst-gui` on demand.
 
@@ -86,7 +86,7 @@ Both the Bochs Graphics Adapter (BGA, `-vga std`) and modern PCI `virtio-gpu` 2D
 
 ## 3. File Manager (`APEXEXP.EXE`)
 
-Apex OS ships a native Ring 3 Win32 PE64 File Explorer (`\APEX\APEXEXP.EXE`) backed by `SHELL32.DLL` (`ShellExecuteExW`, `SHGetFolderPathW`, `CommandLineToArgvW`, `SHFileOperationW`) and writable VFAT LFN.
+Paragon OS ships a native Ring 3 Win32 PE64 File Explorer (`\APEX\APEXEXP.EXE`) backed by `SHELL32.DLL` (`ShellExecuteExW`, `SHGetFolderPathW`, `CommandLineToArgvW`, `SHFileOperationW`) and writable VFAT LFN.
 
 ### Launching File Explorer
 - **From `CMD.EXE`:**
@@ -108,7 +108,7 @@ Apex OS ships a native Ring 3 Win32 PE64 File Explorer (`\APEX\APEXEXP.EXE`) bac
 
 ## 4. Task Manager (`APEXTMGR.EXE`)
 
-Apex OS ships a native Ring 3 Win32 PE64 Task Manager (`\APEX\APEXTMGR.EXE`) backed by immutable kernel telemetry snapshots (`APEX_SYSMON_SNAPSHOT` and `APEX_PROC_ENTRY[]` via SSDT Table 2 syscalls `0x2020..0x2022`).
+Paragon OS ships a native Ring 3 Win32 PE64 Task Manager (`\APEX\APEXTMGR.EXE`) backed by immutable kernel telemetry snapshots (`APEX_SYSMON_SNAPSHOT` and `APEX_PROC_ENTRY[]` via SSDT Table 2 syscalls `0x2020..0x2022`).
 
 ### Launching Task Manager
 - **From `CMD.EXE`:**
@@ -130,7 +130,7 @@ Apex OS ships a native Ring 3 Win32 PE64 Task Manager (`\APEX\APEXTMGR.EXE`) bac
 
 ## 5. Command Line (`CMD.EXE` & Kernel Diagnostic Shell)
 
-Apex OS provides two command-line environments:
+Paragon OS provides two command-line environments:
 1. **Ring 3 `CMD.EXE` (`\APEX\CMD.EXE`)** — Windows-familiar CP/M–DOS command processor, `.bat`/`.cmd` script interpreter, and NT administrative CLI tools.
 2. **Kernel Diagnostic Shell (`apex64-krnl>`)** — Low-level Ring 0 hardware, driver, boot, and test console (entered via GRUB `apex_mode=diag`).
 
@@ -151,7 +151,7 @@ Apex OS provides two command-line environments:
 | | `SET` | `SET [VAR=VALUE]` — Lists environment variables or sets/clears a variable (`%VAR%` expansion supported). |
 | | `PATH` | `PATH [dirs]` — Displays or updates the executable search `PATH`. |
 | | `CLS` | Clears the console screen (ANSI escape). |
-| | `VER` | Prints `Apex OS [Version 0.5.1 / NT 10.0.19045 AMD64]`. |
+| | `VER` | Prints `Paragon OS [Version 0.5.1 / NT 10.0.19045 AMD64]`. |
 | | `START` | `START <exe> [args...]` — Launches a Ring 3 PE64 executable via `SHELL32.DLL!ShellExecuteExW`. |
 | | `HELP` | Prints the built-in command summary. |
 | | `EXIT` | `EXIT [code]` — Exits `CMD.EXE` with optional exit code. |
@@ -180,13 +180,13 @@ Boot with `apex_mode=diag` (or launch from headless QEMU) to access:
 
 ### Disk Partitioning & Volume Management (`DISKPART.EXE` & `apex_blk`)
 
-Apex OS routes all storage controllers—ATA PIO, ATAPI CD-ROM, USB xHCI Mass Storage, SATA/AHCI 1.3.1 (`-machine q35` / `ich9-ahci`), NVMe 1.4 (`-machine q35 -device nvme`), and VirtIO-SCSI 1.0+ (`-device virtio-scsi-pci`, sharing `drivers/storage/scsi_core.c` with ATAPI and USB MSC)—through the unified `apex_blk` / `apex_vol` block and volume layer. Use `ahci-info`, `nvme-info`, `vscsi-info`, and `mcfg-info` in the serial shell to inspect detected AHCI SATA ports (`ahci0..N`), NVMe namespaces (`nvme0..N`), VirtIO-SCSI targets (`vscsi0..N`), and ACPI `MCFG` / PCIe ECAM / MSI-X core-affinity settings.
+Paragon OS routes all storage controllers—ATA PIO, ATAPI CD-ROM, USB xHCI Mass Storage, SATA/AHCI 1.3.1 (`-machine q35` / `ich9-ahci`), NVMe 1.4 (`-machine q35 -device nvme`), and VirtIO-SCSI 1.0+ (`-device virtio-scsi-pci`, sharing `drivers/storage/scsi_core.c` with ATAPI and USB MSC)—through the unified `apex_blk` / `apex_vol` block and volume layer. Use `ahci-info`, `nvme-info`, `vscsi-info`, and `mcfg-info` in the serial shell to inspect detected AHCI SATA ports (`ahci0..N`), NVMe namespaces (`nvme0..N`), VirtIO-SCSI targets (`vscsi0..N`), and ACPI `MCFG` / PCIe ECAM / MSI-X core-affinity settings.
 
 - **Kernel serial diagnostic commands:**
   - `disk-list` — lists all registered block devices (`ata0`, `ahci0`, `nvme0`, `vscsi0`, `atapi0`, `usb0`), bus type, sector size, capacity, and partition table scheme (`RAW`, `MBR`, `GPT`, `ISO9660`).
   - `ahci-info` / `nvme-info` / `vscsi-info` / `mcfg-info` — dumps controller BARs, PCIe ECAM/MCFG segments, MSI-X core affinity, and enumerated targets.
 - **UEFI OVMF GPT/ESP ISO-Detached Boot (`-machine q35`):**
-  - GPT disks partitioned and formatted inside Apex OS via `DISKPART.EXE` (FAT32 EFI System Partition + ext2 Root + BIOS Boot) cold-boot directly under 64-bit UEFI OVMF with no ISO/CD-ROM attached on both SATA/AHCI (`ich9-ahci`) and NVMe (`-device nvme`), verified by `tools/m64_uefi_install/run_m64_uefi_gpt_qual.py`.
+  - GPT disks partitioned and formatted inside Paragon OS via `DISKPART.EXE` (FAT32 EFI System Partition + ext2 Root + BIOS Boot) cold-boot directly under 64-bit UEFI OVMF with no ISO/CD-ROM attached on both SATA/AHCI (`ich9-ahci`) and NVMe (`-device nvme`), verified by `tools/m64_uefi_install/run_m64_uefi_gpt_qual.py`.
   - `part-list <disk_id>` — inspects MBR or UEFI GPT partitions (with CRC32 verification) on `<disk_id>`.
   - `vol-list` — rescans and lists detected volumes and drive letters (`C:`, `D:`, `E:`, ...).
 - **Ring 3 `DISKPART.EXE` (`C:\APEX\DISKPART.EXE`):**
@@ -232,10 +232,10 @@ In QEMU SLIRP mode:
 
 ## 7. Testing & Debugging Native Windows NT (PE32+) Binaries
 
-Apex OS `v0.5.1` includes the M52 **Win NT Debugging Suite** plus M56's expanded DLL surface (`KERNEL32`, `MSVCRT`, `USER32`, `GDI32`, `SHELL32`, `WS2_32`, `IPHLPAPI`, `BCRYPT`, `CRYPT32`, `NTDLL`, `ADVAPI32`, Wine `10.0` `SHLWAPI`/`VERSION`, and `15` MIT Tier 2 DLLs). Follow this workflow to test any 64-bit Windows PE32+ `.exe` or `.dll`:
+Paragon OS `v0.5.1` includes the M52 **Win NT Debugging Suite** plus M56's expanded DLL surface (`KERNEL32`, `MSVCRT`, `USER32`, `GDI32`, `SHELL32`, `WS2_32`, `IPHLPAPI`, `BCRYPT`, `CRYPT32`, `NTDLL`, `ADVAPI32`, Wine `10.0` `SHLWAPI`/`VERSION`, and `15` MIT Tier 2 DLLs). Follow this workflow to test any 64-bit Windows PE32+ `.exe` or `.dll`:
 
 ### Step 1: Pre-Flight Import Audit on the Host (`tools/apex_deps.py`)
-Before booting QEMU, check whether every imported DLL and symbol is satisfied by Apex OS:
+Before booting QEMU, check whether every imported DLL and symbol is satisfied by Paragon OS:
 
 ```bash
 python3 tools/apex_deps.py --repo-root . path/to/MyApp.exe

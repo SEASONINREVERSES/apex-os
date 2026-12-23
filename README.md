@@ -1,8 +1,8 @@
-# Apex OS / Ape X
+# Paragon OS
 
-**Apex OS (Ape X)** is an MIT-licensed **AMD64** NT-oriented operating system written in C and Assembly ([`SEASONINREVERSES/apex-os`](https://github.com/SEASONINREVERSES/apex-os)). At **`v0.5.2`**, it boots in QEMU with a custom AMD64 Long Mode kernel, a `512 MiB` out-of-the-box integrated runtime (ICU-free upstream Qt `5.15.2`, Wine `10.0` PE64 DLLs, and `15` MIT Tier 2 DLLs), a dual-backend BGA + PCI `virtio-gpu` 2D bitmap desktop (`800x600`, `1024x768`, `1280x720`), writable VFAT LFN FAT32, `ext2` root, read-only ATAPI ISO9660 CD-ROM (`D:\`), live SLIRP TCP/IPv4 Internet networking (`WS2_32.DLL` / `IPHLPAPI.DLL`), USB xHCI HID & Mass Storage, Win32 Clipboard, native File Explorer (`APEXEXP.EXE`), Task Manager (`APEXTMGR.EXE`), full Ring 3 CP/M–DOS `CMD.EXE`, a stepping-stone HTTP/HTML browser (`APEXWEB.EXE`), ChaCha20 CSPRNG (`BCRYPT`/`CRYPT32`/`NTDLL`/`ADVAPI32`), and a Win NT PE64 debugging suite.
+**Paragon OS (Paragon)** is an MIT-licensed **AMD64** NT-oriented operating system written in C and Assembly ([`SEASONINREVERSES/paragon-os`](https://github.com/SEASONINREVERSES/paragon-os)). At **`v0.5.2`**, it boots in QEMU with a custom AMD64 Long Mode kernel, a `512 MiB` out-of-the-box integrated runtime (ICU-free upstream Qt `5.15.2`, Wine `10.0` PE64 DLLs, and `15` MIT Tier 2 DLLs), a dual-backend BGA + PCI `virtio-gpu` 2D bitmap desktop (`800x600`, `1024x768`, `1280x720`), writable VFAT LFN FAT32, `ext2` root, read-only ATAPI ISO9660 CD-ROM (`D:\`), live SLIRP TCP/IPv4 Internet networking (`WS2_32.DLL` / `IPHLPAPI.DLL`), USB xHCI HID & Mass Storage, Win32 Clipboard, native File Explorer (`APEXEXP.EXE`), Task Manager (`APEXTMGR.EXE`), full Ring 3 CP/M–DOS `CMD.EXE`, a stepping-stone HTTP/HTML browser (`APEXWEB.EXE`), ChaCha20 CSPRNG (`BCRYPT`/`CRYPT32`/`NTDLL`/`ADVAPI32`), and a Win NT PE64 debugging suite.
 
-Original Apex OS code is MIT-licensed; source-informed components follow repository provenance tracking and are not labeled clean-room. Active copyleft/weak-copyleft components are unmodified GNU GRUB `2.14` (`GPL-3.0-or-later`), unmodified ReactOS `null.c` (`GPL-2.0-or-later`), unmodified upstream Wine `10.0` Ring 3 PE64 DLL sources (`LGPL-2.1-or-later`), upstream ICU-free Qt `5.15.2` (`LGPL-3.0-only`), and MPL-2.0 browser staging notices (`COPYING.MPL-2.0`).
+Original Paragon OS code is MIT-licensed; source-informed components follow repository provenance tracking and are not labeled clean-room. Active copyleft/weak-copyleft components are unmodified GNU GRUB `2.14` (`GPL-3.0-or-later`), unmodified ReactOS `null.c` (`GPL-2.0-or-later`), unmodified upstream Wine `10.0` Ring 3 PE64 DLL sources (`LGPL-2.1-or-later`), upstream ICU-free Qt `5.15.2` (`LGPL-3.0-only`), and MPL-2.0 browser staging notices (`COPYING.MPL-2.0`).
 
 ## Architecture & Verified Capabilities (`v0.5.2`)
 
@@ -26,17 +26,17 @@ Original Apex OS code is MIT-licensed; source-informed components follow reposit
 | Tier | Scope | Boundary |
 | :--- | :--- | :--- |
 | **Supported & Qualified** | AMD64 kernel (`v0.5.1`) | QEMU VM (`x86_64`); BGA + `virtio-gpu` 2D (`800x600`/`1024x768`/`1280x720`), `512 MiB` integrated Qt `5.15.2` + Wine `10.0` + Tier 2 runtime, writable VFAT LFN FAT32 / `ext2` / USB MSC / read-only ATAPI ISO9660 (`D:\`), live SLIRP RTL8139 TCP/DHCP/DNS + `WS2_32.DLL`, `APEXEXP.EXE`, `APEXTMGR.EXE`, `CMD.EXE`, `APEXWEB.EXE`, `BCRYPT`/`CRYPT32`/`NTDLL`/`ADVAPI32`, playback-only AC'97, GRUB `2.14` Legacy BIOS installer. |
-| **Deprecated** | Standalone i386 (`x86-32`) kernel | Frozen at `i386-freeze-v0.2.38c` (mirrored in [`SEASONINREVERSES/apex-os-i386`](https://github.com/SEASONINREVERSES/apex-os-i386)); build-only smoke in CI. |
+| **Deprecated** | Standalone i386 (`x86-32`) kernel | Frozen at `i386-freeze-v0.2.38c` (mirrored in [`SEASONINREVERSES/paragon-os-i386`](https://github.com/SEASONINREVERSES/paragon-os-i386)); build-only smoke in CI. |
 | **Planned (`v0.5.2` & Future)** | Next milestones | Dual Legacy BIOS + UEFI boot (GRUB `2.14` Multiboot2 + GOP + OVMF CI), interactive MBR/GPT disk partitioner & formatter (`DISKPART.EXE` + GUI installer screen), KDE Plasma-inspired/ported modular desktop over Qt `5.15.2` + native `win32k.sys`, native `libqapex` QPA, full-duplex audio, PE32-on-AMD64 apps, Termux on-device build qualification. |
 | **Out of Scope** | Unsupported paths | exFAT (shelved/removed), 32-bit `.sys` drivers, Linux driver shims, unverified bare-metal GPU/hardware guarantees, 3D or arbitrary Windows application compatibility claims. |
 
 ## Quick Start
 
 ### 1. Read the Operating & Developer Manual
-Start with **[`docs/APEX_OS_MANUAL.md`](docs/APEX_OS_MANUAL.md)** for **minimum & recommended system requirements** (projected bare-metal & current QEMU VM specs), File Manager, Task Manager, `CMD.EXE`, networking, testing/debugging native Windows NT PE64 binaries, and QEMU troubleshooting.
+Start with **[`docs/PARAGON_OS_MANUAL.md`](docs/PARAGON_OS_MANUAL.md)** for **minimum & recommended system requirements** (projected bare-metal & current QEMU VM specs), File Manager, Task Manager, `CMD.EXE`, networking, testing/debugging native Windows NT PE64 binaries, and QEMU troubleshooting.
 
 ### 2. Run a Pre-Built QEMU VM Bundle
-Download a release bundle from [GitHub Releases](https://github.com/SEASONINREVERSES/apex-os/releases) and follow [`docs/QUICKSTART.md`](docs/QUICKSTART.md) for SHA-256 verification and launch scripts (`launch-apex-os.sh` / `launch-apex-os.bat`).
+Download a release bundle from [GitHub Releases](https://github.com/SEASONINREVERSES/paragon-os/releases) and follow [`docs/QUICKSTART.md`](docs/QUICKSTART.md) for SHA-256 verification and launch scripts (`launch-apex-os.sh` / `launch-apex-os.bat`).
 
 ### 3. Build & Boot from Source (Ubuntu x86_64)
 AMD64 builds require **GNU Make `4.3+`** (verified on Ubuntu x86_64 in CI; Termux on-device builds are currently `unqualified`).
@@ -64,7 +64,7 @@ Build AMD64 (default), run host suites, and boot in QEMU:
 
 ## Documentation
 
-- **[`docs/APEX_OS_MANUAL.md`](docs/APEX_OS_MANUAL.md)** — **Operating & Developer Manual** (System Requirements, File Manager, Task Manager, `CMD.EXE`, Networking, Debugging Native Windows Binaries, QEMU Troubleshooting)
+- **[`docs/PARAGON_OS_MANUAL.md`](docs/PARAGON_OS_MANUAL.md)** — **Operating & Developer Manual** (System Requirements, File Manager, Task Manager, `CMD.EXE`, Networking, Debugging Native Windows Binaries, QEMU Troubleshooting)
 - [`docs/QUICKSTART.md`](docs/QUICKSTART.md) — Download, verify, boot, and run the QEMU VM bundle
 - [`docs/TROUBLESHOOTING.md`](docs/TROUBLESHOOTING.md) — QEMU setup fixes, disk backup/reset steps, serial logs, and known limitations
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — AMD64 kernel, PE32+ subsystem, FAT32/ext2/ISO9660 storage, BGA + `virtio-gpu` 2D display, and boot modes
@@ -78,4 +78,4 @@ Build AMD64 (default), run host suites, and boot in QEMU:
 
 ## License
 
-Original Apex OS code is licensed under the MIT License ([`LICENSE`](LICENSE)). Active third-party copyleft/weak-copyleft components are ReactOS `null.c` (`GPL-2.0-or-later`), GNU GRUB `2.14` (`GPL-3.0-or-later`), upstream Wine `10.0` selective PE64 DLL sources (`LGPL-2.1-or-later`), upstream ICU-free Qt `5.15.2` (`LGPL-3.0-only`), and UXP browser staging notices (`MPL-2.0`). See [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md), [`docs/CREDITS.md`](docs/CREDITS.md), and [`docs/REUSE_POLICY.md`](docs/REUSE_POLICY.md).
+Original Paragon OS code is licensed under the MIT License ([`LICENSE`](LICENSE)). Active third-party copyleft/weak-copyleft components are ReactOS `null.c` (`GPL-2.0-or-later`), GNU GRUB `2.14` (`GPL-3.0-or-later`), upstream Wine `10.0` selective PE64 DLL sources (`LGPL-2.1-or-later`), upstream ICU-free Qt `5.15.2` (`LGPL-3.0-only`), and UXP browser staging notices (`MPL-2.0`). See [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md), [`docs/CREDITS.md`](docs/CREDITS.md), and [`docs/REUSE_POLICY.md`](docs/REUSE_POLICY.md).

@@ -1,6 +1,6 @@
-# Apex OS `v0.4.5` — Quick Start Guide
+# Paragon OS `v0.4.5` — Quick Start Guide
 
-This guide walks through downloading, verifying, booting, and using the published **[Apex OS `v0.4.5` (AMD64 Developer Preview)](https://github.com/SEASONINREVERSES/apex-os/releases/tag/v0.4.5)** VM release bundle.
+This guide walks through downloading, verifying, booting, and using the published **[Paragon OS `v0.4.5` (AMD64 Developer Preview)](https://github.com/SEASONINREVERSES/paragon-os/releases/tag/v0.4.5)** VM release bundle.
 
 > **Scope note:** `v0.4.5` is a QEMU virtual machine developer preview — **not** a bare-metal PC OS. It has **no persistent user accounts or passwords**, **no live Internet networking or Ring 3 Winsock TCP/DNS/DHCP** (QEMU RTL8139 is qualified only for isolated-peer UDP in CI), **playback-only** Intel ICH AC'97 audio, and **no upstream Wine or Qt runtime**. Keep **ISO preview mode** (this bundle) separate from **disposable VM disk installation & ISO-detached `ext2` boot** (Section 7).
 
@@ -16,7 +16,7 @@ This guide walks through downloading, verifying, booting, and using the publishe
 
 ## 2. Download, Verify & Extract (`v0.4.5`)
 
-Download either `apex-os-v0.4.5-amd64.tar.gz` or `apex-os-v0.4.5-amd64.zip` together with `apex-os-v0.4.5-SHA256SUMS.txt` from [Release `v0.4.5`](https://github.com/SEASONINREVERSES/apex-os/releases/tag/v0.4.5). *(Standalone `apex-os-v0.4.5-amd64.iso`, `apex-os-v0.4.5-disk-template.img`, and GPL corresponding-source archives verified by `apex-os-v0.4.5-SOURCE-AND-PROVENANCE-SHA256SUMS.txt` are also published on the same release page.)*
+Download either `apex-os-v0.4.5-amd64.tar.gz` or `apex-os-v0.4.5-amd64.zip` together with `apex-os-v0.4.5-SHA256SUMS.txt` from [Release `v0.4.5`](https://github.com/SEASONINREVERSES/paragon-os/releases/tag/v0.4.5). *(Standalone `apex-os-v0.4.5-amd64.iso`, `apex-os-v0.4.5-disk-template.img`, and GPL corresponding-source archives verified by `apex-os-v0.4.5-SOURCE-AND-PROVENANCE-SHA256SUMS.txt` are also published on the same release page.)*
 
 1. Verify the downloaded archive:
    ```bash
@@ -57,11 +57,11 @@ Useful launcher options (`./launch-apex-os.sh --help`):
 - `--dry-run` — Prepare/check the working disk and print the exact QEMU command without booting.
 - `--qemu BIN`, `--iso PATH`, `--template PATH`, `--qmp-sock PATH`, `--extra-arg ARG`, `--version`.
 
-At the 3-second GRUB2 menu, leave the default selection (`Apex OS v0.4.5 (AMD64 Developer Preview)`, hotkey `r`, `apex_mode=release`). Apex OS checks the 10 required runtime files under `\APEX\`, displays a brief zero-delay static splash card, and opens the graphical desktop directly — **with no setup wizard, no login password, and no automatic regression test writes**.
+At the 3-second GRUB2 menu, leave the default selection (`Paragon OS v0.4.5 (AMD64 Developer Preview)`, hotkey `r`, `apex_mode=release`). Paragon OS checks the 10 required runtime files under `\APEX\`, displays a brief zero-delay static splash card, and opens the graphical desktop directly — **with no setup wizard, no login password, and no automatic regression test writes**.
 
 ## 4. Featured Application Walkthrough (**APEX DOC STUDIO**)
 
-1. Confirm the bottom-right taskbar badge reads **`APEX OS v0.4.5`** (with clickable UTC CMOS clock chip). Two informational windows open on the desktop: **Welcome** and **System Status** (`10/10 REQUIRED FILES OK`).
+1. Confirm the bottom-right taskbar badge reads **`PARAGON OS v0.4.5`** (with clickable UTC CMOS clock chip). Two informational windows open on the desktop: **Welcome** and **System Status** (`10/10 REQUIRED FILES OK`).
 2. Click **APEX** (bottom-left Start button, or press `Win` / `Ctrl+Esc`) → **About v0.4.5** to confirm version, architecture, license, and bundled component details. Press `Esc` or click `[X]` to close.
 3. Click **APEX** → **Doc Studio (PE64)** (`\APEX\EXTM28.EXE`).
 4. In the preset list, click row 2 (`GFM+ZLIB+XXD`).

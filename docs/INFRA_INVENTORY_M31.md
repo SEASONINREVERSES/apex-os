@@ -1,6 +1,6 @@
-# Apex OS — Existing Kernel & Driver Infrastructure Inventory (`M31.3`)
+# Paragon OS — Existing Kernel & Driver Infrastructure Inventory (`M31.3`)
 
-Audit conducted directly against the Apex OS `v0.4.1` repository tree (starting baseline commit `8853b08`, [CI Run #94](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47659446191)).
+Audit conducted directly against the Paragon OS `v0.4.1` repository tree (starting baseline commit `8853b08`, [CI Run #94](https://github.com/SEASONINREVERSES/paragon-os/actions/runs/47659446191)).
 
 Classification vocabulary (strict per work order §4 M31.3): **`tested`**, **`insufficiently tested`**, **`partial`**, **`absent`**, **`unknown`**.
 

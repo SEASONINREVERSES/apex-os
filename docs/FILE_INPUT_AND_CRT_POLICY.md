@@ -1,4 +1,4 @@
-# Apex OS Milestone 13: File Input and Clean-Room CRT Target Policy (v0.2.28)
+# Paragon OS Milestone 13: File Input and Clean-Room CRT Target Policy (v0.2.28)
 
 This document records the supported Win32 file-input subset, clean-room `MSVCRT.DLL` surface, compiler/linkage choices, and deterministic test fixture for Milestone 13.
 

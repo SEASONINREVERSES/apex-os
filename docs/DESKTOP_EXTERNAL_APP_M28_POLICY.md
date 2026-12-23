@@ -1,4 +1,4 @@
-# Apex OS Milestone 28 Policy: Desktop-Launched External Application Workflow & i386 CI Checkpoint (`v0.3.5-m28`)
+# Paragon OS Milestone 28 Policy: Desktop-Launched External Application Workflow & i386 CI Checkpoint (`v0.3.5-m28`)
 
 This policy specifies the bounded contracts, failure semantics, window-isolation guarantees, independent verification rules, and formal **i386 CI smoke reassessment decision** for **Milestone 28 (`v0.3.5-m28`)**.
 

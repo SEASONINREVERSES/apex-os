@@ -1,6 +1,6 @@
-# Apex OS Bitmap-Backed GUI & Reusable Controls Policy (Milestone 26, `v0.3.3`)
+# Paragon OS Bitmap-Backed GUI & Reusable Controls Policy (Milestone 26, `v0.3.3`)
 
-This document specifies the bounded offscreen surface, DIB, `BitBlt`, clipping, and pure Ring 3 child-control semantics for **Apex OS (`amd64`)**, extending `docs/GUI_AND_QMP_POLICY.md` and `docs/GUI_INPUT_ROUTING_POLICY.md` with **zero `KeUserModeCallback`** kernel-to-user upcalls.
+This document specifies the bounded offscreen surface, DIB, `BitBlt`, clipping, and pure Ring 3 child-control semantics for **Paragon OS (`amd64`)**, extending `docs/GUI_AND_QMP_POLICY.md` and `docs/GUI_INPUT_ROUTING_POLICY.md` with **zero `KeUserModeCallback`** kernel-to-user upcalls.
 
 ## 1. Architectural Boundaries & Non-Goals
 

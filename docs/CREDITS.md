@@ -1,6 +1,6 @@
 # Credits & Acknowledgments
 
-Apex OS / Ape X (`https://github.com/SEASONINREVERSES/apex-os`) is an MIT-licensed AMD64 NT-oriented operating system project that preserves its own independent identity while acknowledging foundational open-source projects, references, and distributed third-party components.
+Paragon OS (`https://github.com/SEASONINREVERSES/paragon-os`) is an MIT-licensed AMD64 NT-oriented operating system project that preserves its own independent identity while acknowledging foundational open-source projects, references, and distributed third-party components.
 
 > **Important compliance note:** Credits and acknowledgments in this document do **not** constitute license compliance. Authoritative provenance, revision pins, SHA-256 digests, and distribution obligations for all active, imported, reference-only, deferred, and shelved components live in `third_party/UPSTREAM_MANIFEST.json`, `THIRD_PARTY_LICENSES.md`, and `COPYING.GPL-3.0`.
 
@@ -8,9 +8,9 @@ Apex OS / Ape X (`https://github.com/SEASONINREVERSES/apex-os`) is an MIT-licens
 
 **Actual upstream Qt libraries and KDE code are NOT included in `v0.4.5`.** They remain deferred to the `v0.5.0` compatibility cycle pending selection of a pinned Qt release, module list, third-party dependency closure, and dynamic-linking distribution model (see `docs/M44_CAPABILITY_MATRIX.md`). Existing internal prototype files (`lib/apex_compat/qt_widgets_m39.c`, frozen from expansion) are not upstream Qt.
 
-In line with the project owner's architectural direction for future upstream Qt adoption (via an Apex Qt Platform Abstraction plugin, `libqapex`):
+In line with the project owner's architectural direction for future upstream Qt adoption (via an Paragon Qt Platform Abstraction plugin, `libqapex`):
 
-> Apex gratefully acknowledges Qt and its contributors, including The Qt Company, for the cross-platform framework targeted for future integration by this project, and recognizes Qt's foundational role in the KDE ecosystem. This acknowledgment does not imply endorsement or partnership.
+> Paragon gratefully acknowledges Qt and its contributors, including The Qt Company, for the cross-platform framework targeted for future integration by this project, and recognizes Qt's foundational role in the KDE ecosystem. This acknowledgment does not imply endorsement or partnership.
 
 When upstream Qt libraries are actually integrated and distributed, exact corresponding license texts (selected from the applicable options for the chosen Qt release and modules—do not assume all modules share identical terms), notices, build provenance, upstream source URLs, and relinking/corresponding-source materials will be added to `THIRD_PARTY_LICENSES.md` and the repository root. KDE code will be listed as a distributed dependency only if actually included.
 

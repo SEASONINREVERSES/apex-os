@@ -50,4 +50,4 @@ M47 retires the exact structural PE64, memory, and storage barriers measured in 
 | **Asynchrony** | Serialized per-process loader lock (`LOADING`/`UNLOADING` invariants from M17 preserved). |
 | **Failure** | Any missing dependency, invalid `.reloc`, `IMAGE_FILE_RELOCS_STRIPPED` conflict, or `DllMain` `FALSE` return triggers deterministic full rollback before entry. |
 | **Teardown** | Reverse-order `DLL_PROCESS_DETACH` + TLS cleanup + full PFN/VMM unmap, audited by `[QUAL64_STATS]` (`0 B` pool delta, `0` PFN/handle leaks). |
-| **Coverage** | Non-Qt stock MinGW-w64 fixtures compiled independently and verified on both Windows NT and Apex OS: LFN lookup, `>2 MiB` & `~34 MiB` dummy/payload DLL mapping, genuine base-conflict relocation, `DllMain` + TLS init/cleanup, cross-DLL C++/SEH throw/catch unwind, and partial-load failure rollback. |
+| **Coverage** | Non-Qt stock MinGW-w64 fixtures compiled independently and verified on both Windows NT and Paragon OS: LFN lookup, `>2 MiB` & `~34 MiB` dummy/payload DLL mapping, genuine base-conflict relocation, `DllMain` + TLS init/cleanup, cross-DLL C++/SEH throw/catch unwind, and partial-load failure rollback. |

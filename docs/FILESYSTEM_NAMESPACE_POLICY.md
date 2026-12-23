@@ -1,6 +1,6 @@
-# Apex OS — Filesystem Namespace & File Operations Policy (Milestone 25 / `v0.3.2-m25`)
+# Paragon OS — Filesystem Namespace & File Operations Policy (Milestone 25 / `v0.3.2-m25`)
 
-This document defines the bounded filesystem namespace, strict 8.3 path rules, per-process current working directory (CWD), file positioning/truncation/append semantics, directory enumeration limits, sharing-violation guards, and failure-rollback guarantees for **Apex OS** `amd64` starting in **`v0.3.2-m25`**.
+This document defines the bounded filesystem namespace, strict 8.3 path rules, per-process current working directory (CWD), file positioning/truncation/append semantics, directory enumeration limits, sharing-violation guards, and failure-rollback guarantees for **Paragon OS** `amd64` starting in **`v0.3.2-m25`**.
 
 It extends `docs/WRITABLE_FAT32_POLICY.md` (Milestone 18, which remains valid for `\APEX\<8.3>` sequential writes and injected-fault rollback).
 
@@ -70,5 +70,5 @@ It extends `docs/WRITABLE_FAT32_POLICY.md` (Milestone 18, which remains valid fo
 - Minimal CRT namespace helpers added: `remove`, `rename`, `_mkdir`, `_rmdir`, `_chdir`, `_getcwd`.
 
 ## 8. exFAT Volume Support (Milestone 40 — Shelved / Removed)
-- **Status (`2026-12-13` UTC / `2026-12-12` PST):** exFAT integration was **shelved indefinitely and removed from the active tree** per owner decision, in favor of integrating `ext3` at an undetermined future date. Active filesystems in Apex OS are **FAT32** (runtime/user partition) and **ext2** (sole supported bootable root partition). The installer rejects any `RootFsType != APEX_INSTALL_FS_EXT2` pre-write with `STATUS_NOT_SUPPORTED` and zero writes.
+- **Status (`2026-12-13` UTC / `2026-12-12` PST):** exFAT integration was **shelved indefinitely and removed from the active tree** per owner decision, in favor of integrating `ext3` at an undetermined future date. Active filesystems in Paragon OS are **FAT32** (runtime/user partition) and **ext2** (sole supported bootable root partition). The installer rejects any `RootFsType != APEX_INSTALL_FS_EXT2` pre-write with `STATUS_NOT_SUPPORTED` and zero writes.
 - **Historical Archive:** See `docs/M40_EXFAT_DESIGN.md` and `docs/M40_MILESTONE_REPORT.md` (preserved verbatim with archive notes).

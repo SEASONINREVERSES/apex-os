@@ -1,7 +1,7 @@
 # Milestone 53 — Live Internet Connectivity & Ring 3 WinSock2 (`m53-live-internet`)
 
 ## Objective
-Promote Apex OS's existing RTL8139 PCI DMA driver (`net/ndis/ndis.c`) and TCP/IPv4 stack (`net/tcpip/net_stack_m36.c`) from an isolated self-test harness into a persistent live kernel networking service accessible to Ring 3 Win32 PE32+ applications via `WS2_32.DLL` and `IPHLPAPI.DLL`, verified end-to-end over QEMU `-netdev user` (SLIRP) with real DHCPv4, ARP, UDP DNS, UDP datagrams, and TCP HTTP traffic.
+Promote Paragon OS's existing RTL8139 PCI DMA driver (`net/ndis/ndis.c`) and TCP/IPv4 stack (`net/tcpip/net_stack_m36.c`) from an isolated self-test harness into a persistent live kernel networking service accessible to Ring 3 Win32 PE32+ applications via `WS2_32.DLL` and `IPHLPAPI.DLL`, verified end-to-end over QEMU `-netdev user` (SLIRP) with real DHCPv4, ARP, UDP DNS, UDP datagrams, and TCP HTTP traffic.
 
 ## Components
 1. **Persistent Live Kernel Network Service (`net/tcpip/net_live.c`, `public/include/apex_net_live.h`)**

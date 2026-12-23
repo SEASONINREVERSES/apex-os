@@ -1,4 +1,4 @@
-# Apex OS Milestone 37 Report (`0.4.8` Target — Basic Full-Duplex Audio)
+# Paragon OS Milestone 37 Report (`0.4.8` Target — Basic Full-Duplex Audio)
 
 ## 1. Summary
 Milestone 37 implements and verifies the clean-room MIT Intel ICH AC'97 full-duplex controller and saturating PCM software mixer (`public/include/apex_audio_m37.h`, `drivers/audio/ac97_audio.c`), kernel-mode self-test (`drivers/audio/m37_selftest.c`), native ASan+UBSan host test suite (`tools/host_m37test.c`), and QEMU serial log verifier (`tools/verify_qemu_log.sh --m37` & `--m37-self-test`). `VERSION` remains held at `0.4.1` so M30.1 release-bundle checks stay green.

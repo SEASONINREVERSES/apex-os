@@ -1,12 +1,12 @@
-# Apex OS / Ape X `v0.5.1` Release Notes
+# Paragon OS `v0.5.1` Release Notes
 
 **Release:** `v0.5.1` (AMD64)  
 **Milestones Included:** `M51` – `M59` (all `17/17` CI qualification gates green)  
-**Manual:** [`docs/APEX_OS_MANUAL.md`](APEX_OS_MANUAL.md)
+**Manual:** [`docs/PARAGON_OS_MANUAL.md`](PARAGON_OS_MANUAL.md)
 
 ## Highlights
 
-Apex OS `v0.5.1` expands the `v0.5.0` AMD64 NT-oriented foundation into a self-contained, networked, multi-application environment with full Win32 debugging, optical media, and a Windows-familiar command line:
+Paragon OS `v0.5.1` expands the `v0.5.0` AMD64 NT-oriented foundation into a self-contained, networked, multi-application environment with full Win32 debugging, optical media, and a Windows-familiar command line:
 
 1. **Out-of-the-Box `512 MiB` Integrated Runtime (`M51`, `b607792`):**
    - Expanded the default FAT32 disk image from `16 MiB` to `512 MiB` (`> 450 MiB` free headroom).
@@ -29,7 +29,7 @@ Apex OS `v0.5.1` expands the `v0.5.0` AMD64 NT-oriented foundation into a self-c
    - Windows-familiar CP/M–DOS command processor (`DIR`, `CD`, `MD`, `RD`, `COPY`, `MOVE`, `REN`, `DEL`, `TYPE`, `ECHO`, `SET`, `PATH`, `CLS`, `VER`, `START`, `HELP`, `EXIT`), `.bat`/`.cmd` scripting (`:LABEL`, `GOTO`, `IF`, `CALL`, `%1..%9`), `>`/`>>` redirection, `%VAR%` expansion, and NT admin commands (`TASKLIST`, `TASKKILL`, `IPCONFIG`, `APEXCTL`).
 9. **ATAPI CD-ROM & Read-Only ISO9660 `D:\` (`M59`, `b59a2eb`):**
    - Native ATAPI PIO CD-ROM driver (`0x170`/`0x1F0`, SCSI `READ(12)`) and read-only ISO9660 filesystem auto-mounted as `D:\` for both the kernel shell (`cd-info`, `cd-ls`, `cd-cat`) and Ring 3 Win32 user space.
-10. **Operating & Developer Manual (`docs/APEX_OS_MANUAL.md`):**
+10. **Operating & Developer Manual (`docs/PARAGON_OS_MANUAL.md`):**
     - Complete user and developer manual covering projected bare-metal & QEMU VM system requirements, File Explorer, Task Manager, `CMD.EXE`, networking, testing/debugging native Windows NT PE64 binaries, and QEMU troubleshooting.
 
 ## Invariants Preserved

@@ -1,4 +1,4 @@
-# Apex OS / Ape X `v0.5.0` Release Notes (PRE-PROMOTION DRAFT)
+# Paragon OS `v0.5.0` Release Notes (PRE-PROMOTION DRAFT)
 
 > **RELEASE CANDIDATE (`VERSION=0.5.0`, NOT YET TAGGED OR PUBLISHED).** Final tagging and GitHub Release publication require a 100% green single-SHA `release-candidate.yml` (`expected_version=0.5.0`) run and explicit maintainer authorization.
 
@@ -20,4 +20,4 @@
 
 ## Corresponding Source & License Notices
 
-Original Apex OS code and the 15 M49 Tier 2 DLLs are MIT-licensed (`LICENSE`). Unmodified copyleft components ship with their full license texts and corresponding source per `THIRD_PARTY_LICENSES.md`: GNU GRUB `2.14` (`GPL-3.0-or-later`), ReactOS `null.c` (`GPL-2.0-or-later`), and upstream Wine `10.0` selective PE64 DLLs (`LGPL-2.1-or-later`).
+Original Paragon OS code and the 15 M49 Tier 2 DLLs are MIT-licensed (`LICENSE`). Unmodified copyleft components ship with their full license texts and corresponding source per `THIRD_PARTY_LICENSES.md`: GNU GRUB `2.14` (`GPL-3.0-or-later`), ReactOS `null.c` (`GPL-2.0-or-later`), and upstream Wine `10.0` selective PE64 DLLs (`LGPL-2.1-or-later`).

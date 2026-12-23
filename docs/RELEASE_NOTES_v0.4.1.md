@@ -1,21 +1,21 @@
-# Apex OS / Ape X `v0.4.1` — Interactive Desktop Polish *(CI-Qualified — Untagged)*
+# Paragon OS `v0.4.1` — Interactive Desktop Polish *(CI-Qualified — Untagged)*
 
-> **Qualification Status:** **`v0.4.1` (Milestone 30.1 — planned roadmap deviation) passed full live CI qualification on commit `8853b08` ([CI Run #94](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47659446191), `31` passed, `2` skipped, `0` failed, `3m 59s` job / `4m 4s` workflow).** **The `v0.4.1` Git tag and GitHub prerelease have NOT been auto-created.** Publish when ready via `tools/publish_v041_release.sh`.
+> **Qualification Status:** **`v0.4.1` (Milestone 30.1 — planned roadmap deviation) passed full live CI qualification on commit `8853b08` ([CI Run #94](https://github.com/SEASONINREVERSES/paragon-os/actions/runs/47659446191), `31` passed, `2` skipped, `0` failed, `3m 59s` job / `4m 4s` workflow).** **The `v0.4.1` Git tag and GitHub prerelease have NOT been auto-created.** Publish when ready via `tools/publish_v041_release.sh`.
 
 ## Release Record
 
 | Field | Value |
 | :--- | :--- |
-| Product & version | **Apex OS `v0.4.1`** (Milestone 30.1 — Planned Roadmap Deviation) |
+| Product & version | **Paragon OS `v0.4.1`** (Milestone 30.1 — Planned Roadmap Deviation) |
 | Release type | **AMD64 Developer Preview** point release (GitHub **prerelease**) |
 | License | MIT (see `LICENSE`, `THIRD_PARTY_LICENSES.md`, `NOTICES.txt`) |
 | Sole actively developed kernel | **AMD64 (`x86_64`)** (`ARCH ?= amd64`) |
-| Preceding qualified `v0.4.0` baseline | Commit `26a8cb7` — [CI Run #93](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47656629110) (`31` passed, `2` skipped, `0` failed; `3m 47s` job / `3m 51s` workflow) |
-| Starting M29 hardening baseline | Tag `v0.4.0-rc1`, commit `1a9725d` — [CI Run #91](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47635646610) (`28` passed, `2` skipped, `0` failed) |
+| Preceding qualified `v0.4.0` baseline | Commit `26a8cb7` — [CI Run #93](https://github.com/SEASONINREVERSES/paragon-os/actions/runs/47656629110) (`31` passed, `2` skipped, `0` failed; `3m 47s` job / `3m 51s` workflow) |
+| Starting M29 hardening baseline | Tag `v0.4.0-rc1`, commit `1a9725d` — [CI Run #91](https://github.com/SEASONINREVERSES/paragon-os/actions/runs/47635646610) (`28` passed, `2` skipped, `0` failed) |
 | Final qualified `v0.4.1` commit SHA | **`8853b08`** (`main`) |
-| Final `v0.4.1` CI qualification run URL | [CI Run #94](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47659446191) ([job `146113366360`](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47659446191/job/146113366360) — **`31/2/0`**, `3m 59s` job / `4m 4s` wf, M30.1 step `23s`, `9` artifacts) |
-| Deprecated i386 frozen baseline | Tag `i386-freeze-v0.2.38c`, commit `42b154ea93884e05ad7ede6e60aeb91dc2568467` ([CI Run #69](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47526285424/job/145693444952), `17/17`, `2m 57s`) |
-| Archival i386 preservation repository | [`https://github.com/SEASONINREVERSES/apex-os-i386`](https://github.com/SEASONINREVERSES/apex-os-i386) (`M30-T03 PASS`, tag object `1f68fac86c64626eccdaf3713d798e5bfa44205f` → `42b154ea93884e05ad7ede6e60aeb91dc2568467`, `68` ancestry commits) |
+| Final `v0.4.1` CI qualification run URL | [CI Run #94](https://github.com/SEASONINREVERSES/paragon-os/actions/runs/47659446191) ([job `146113366360`](https://github.com/SEASONINREVERSES/paragon-os/actions/runs/47659446191/job/146113366360) — **`31/2/0`**, `3m 59s` job / `4m 4s` wf, M30.1 step `23s`, `9` artifacts) |
+| Deprecated i386 frozen baseline | Tag `i386-freeze-v0.2.38c`, commit `42b154ea93884e05ad7ede6e60aeb91dc2568467` ([CI Run #69](https://github.com/SEASONINREVERSES/paragon-os/actions/runs/47526285424/job/145693444952), `17/17`, `2m 57s`) |
+| Archival i386 preservation repository | [`https://github.com/SEASONINREVERSES/paragon-os-i386`](https://github.com/SEASONINREVERSES/paragon-os-i386) (`M30-T03 PASS`, tag object `1f68fac86c64626eccdaf3713d798e5bfa44205f` → `42b154ea93884e05ad7ede6e60aeb91dc2568467`, `68` ancestry commits) |
 | Qualified host environment | Linux `x86_64` with QEMU (`qemu-system-x86_64`, `-machine pc -cpu qemu64 -m 256M -vga std`) |
 | Windows launcher (`launch-apex-os.bat`) | Included for convenience — **untested on a Windows host in automated CI** |
 
@@ -31,7 +31,7 @@
 
 ## Why `v0.4.1` Exists (Roadmap Deviation)
 
-Following manual `M30-T12` interactive QEMU/VNC testing of the `v0.4.0` candidate on Android/AVNC (which also produced the double-buffered rendering & PS/2 IRQ locking fix verified in [CI Run #93](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47656629110)), **Milestone 30.1 (`v0.4.1`)** was inserted before **Milestone 31** to ship core desktop keyboard shortcuts, a right-click context menu, and a live CMOS RTC clock. See `docs/ROADMAP.md` for the full deviation record and the subsequent `0.5.0` work order (`M31`–`M42`).
+Following manual `M30-T12` interactive QEMU/VNC testing of the `v0.4.0` candidate on Android/AVNC (which also produced the double-buffered rendering & PS/2 IRQ locking fix verified in [CI Run #93](https://github.com/SEASONINREVERSES/paragon-os/actions/runs/47656629110)), **Milestone 30.1 (`v0.4.1`)** was inserted before **Milestone 31** to ship core desktop keyboard shortcuts, a right-click context menu, and a live CMOS RTC clock. See `docs/ROADMAP.md` for the full deviation record and the subsequent `0.5.0` work order (`M31`–`M42`).
 
 ## What Changed Since `v0.4.0` (`26a8cb7`)
 

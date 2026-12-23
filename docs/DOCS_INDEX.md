@@ -1,9 +1,9 @@
-# Apex OS / Ape X Documentation Index
+# Paragon OS Documentation Index
 
 Navigation guide for repository documentation in `docs/`, `third_party/`, and the repository root, organized into **current guides**, **publication records**, **qualification evidence & contracts**, **milestone design specs (`M46`–`M59`)**, and **historical snapshots**.
 
 ## 1. Current Guides (Start Here)
-- **[`APEX_OS_MANUAL.md`](APEX_OS_MANUAL.md)** — **Operating & Developer Manual (`v0.5.1`)**: projected bare-metal & QEMU VM system requirements, File Explorer (`APEXEXP.EXE`), Task Manager (`APEXTMGR.EXE`), `CMD.EXE` & kernel shell, networking & `APEXWEB.EXE`, testing/debugging native Windows NT PE64 binaries, and QEMU troubleshooting.
+- **[`PARAGON_OS_MANUAL.md`](PARAGON_OS_MANUAL.md)** — **Operating & Developer Manual (`v0.5.1`)**: projected bare-metal & QEMU VM system requirements, File Explorer (`APEXEXP.EXE`), Task Manager (`APEXTMGR.EXE`), `CMD.EXE` & kernel shell, networking & `APEXWEB.EXE`, testing/debugging native Windows NT PE64 binaries, and QEMU troubleshooting.
 - [`../README.md`](../README.md) — Project overview, `v0.5.1` capabilities, support matrix, GNU Make `4.3+` build prerequisites, and quick commands.
 - [`QUICKSTART.md`](QUICKSTART.md) — Download, verify, boot, and run the QEMU VM bundle, plus ISO preview vs. VM disk installation guidance.
 - [`TROUBLESHOOTING.md`](TROUBLESHOOTING.md) — QEMU setup fixes, disk backup/reset procedures, serial logs, and display diagnostics.
@@ -13,8 +13,8 @@ Navigation guide for repository documentation in `docs/`, `third_party/`, and th
 
 ## 2. Publication Records & Release Management
 - **[`RELEASE_NOTES_v0.5.1.md`](RELEASE_NOTES_v0.5.1.md)** — `v0.5.1` release notes (`M51`–`M59`, `17/17` CI gates green).
-- **[Published `v0.5.0` GitHub Release](https://github.com/SEASONINREVERSES/apex-os/releases/tag/v0.5.0)** & [`RELEASE_NOTES_v0.5.0.md`](RELEASE_NOTES_v0.5.0.md) — `v0.5.0` (`M45`–`M50`) publication record.
-- **[Published `v0.4.5` GitHub Release](https://github.com/SEASONINREVERSES/apex-os/releases/tag/v0.4.5)** — Earlier `v0.4.5` Developer Preview publication record.
+- **[Published `v0.5.0` GitHub Release](https://github.com/SEASONINREVERSES/paragon-os/releases/tag/v0.5.0)** & [`RELEASE_NOTES_v0.5.0.md`](RELEASE_NOTES_v0.5.0.md) — `v0.5.0` (`M45`–`M50`) publication record.
+- **[Published `v0.4.5` GitHub Release](https://github.com/SEASONINREVERSES/paragon-os/releases/tag/v0.4.5)** — Earlier `v0.4.5` Developer Preview publication record.
 - [`RELEASE_PROCESS.md`](RELEASE_PROCESS.md) — RC qualification, immutable-bundle, M30+WO 6, pre/post hash, and re-download parity publication policy.
 - [`../CHANGELOG.md`](../CHANGELOG.md) — Chronological changelog (`v0.5.1`, `v0.5.0`, `v0.4.5`, and historical entries).
 - [`CREDITS.md`](CREDITS.md) — Upstream component attributions and license acknowledgments.
