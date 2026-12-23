@@ -1013,6 +1013,7 @@ void M67DumpStats(void) {
 }
 
 BOOLEAN M67RunKernelSelftest(void) {
+    if (g_Stats.ScreenWidth <= 0 || g_Stats.ScreenHeight <= 0) M67Initialize(1024, 768);
     /* 1. Scalable GDI + Cross-Process Rejection + Process Cleanup */
     uint64_t hdc1 = 0ULL;
     BOOLEAN ok_gdi = NT_SUCCESS(Gdi67CreateObject(901U, M67_GDI_OBJ_DC, &hdc1)) &&

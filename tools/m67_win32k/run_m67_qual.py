@@ -23,14 +23,14 @@ DISK_PATH = os.path.join(REPO_ROOT, "build", "amd64", "apex_disk64.img")
 M67TEST_EXE = os.path.join(REPO_ROOT, "build", "amd64", "M67TEST.EXE")
 
 REQUIRED_MARKERS = [
-    "[M67] selftest: PASS",
+    "[M67_KERNEL_SELFTEST] PASS",
     "[M67TEST] GDI_SCALE: dcs=128/128 dibs=64/64 flush=1",
     "[M67TEST] INVALID_PTR: PASS",
     "[M67TEST] SPI_WORKAREA: PASS",
     "[M67TEST] LAYERED_1000_SSE: PASS",
     "[M67TEST] USER_SYNC_AND_MSGWAIT: PASS",
     "M67TEST_RING3_ALL_PASS",
-    "[M67] win32k-stats:",
+    "[M67_WIN32K] gdi_active=",
 ]
 
 FORBIDDEN_MARKERS = [
@@ -38,7 +38,7 @@ FORBIDDEN_MARKERS = [
     "PAGE FAULT",
     "GENERAL PROTECTION FAULT",
     "DOUBLE FAULT",
-    "[M67] selftest: FAIL",
+    "[M67_KERNEL_SELFTEST] FAIL",
     "[M67TEST] FAIL",
 ]
 
@@ -106,7 +106,7 @@ def run_machine(machine: str, timeout_s: int = 90) -> str:
                         proc.stdin.write(b"m67-selftest\r\n")
                         proc.stdin.flush()
                         stage = 1
-                    elif stage == 1 and "[M67] selftest:" in joined:
+                    elif stage == 1 and "[M67_KERNEL_SELFTEST]" in joined:
                         proc.stdin.write(b"run-pe \\QUAL\\M67TEST.EXE\r\n")
                         proc.stdin.flush()
                         stage = 2
@@ -115,7 +115,7 @@ def run_machine(machine: str, timeout_s: int = 90) -> str:
                         proc.stdin.write(b"win32k-stats\r\n")
                         proc.stdin.flush()
                         stage = 3
-                    elif stage == 3 and "[M67] win32k-stats:" in joined:
+                    elif stage == 3 and "[M67_WIN32K] gdi_active=" in joined:
                         time.sleep(0.5)
                         break
                 if proc.poll() is not None:
