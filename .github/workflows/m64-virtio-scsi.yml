@@ -1,0 +1,47 @@
+name: M64 Unified SCSI Core & VirtIO-SCSI Qualification (QEMU Q35)
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  m64-virtio-scsi:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install toolchain, QEMU, and filesystem verification tools
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            gcc binutils nasm mtools dosfstools e2fsprogs gdisk xorriso \
+            grub-pc-bin grub-efi-amd64-bin grub-common \
+            gcc-mingw-w64-x86-64 binutils-mingw-w64-x86-64 \
+            qemu-system-x86 python3 python3-pil fonts-dejavu-core
+
+      - name: Build Apex OS AMD64 diagnostic ISO, disk image, and DISKPART.EXE
+        run: |
+          make -j$(nproc) ARCH=amd64 all build/amd64/DISKPART.EXE
+          mkdir -p iso_m64/boot/grub
+          cp build/amd64/apex_krnl64.elf iso_m64/boot/apex_krnl64.elf
+          cat > iso_m64/boot/grub/grub.cfg << 'GRUBEOF'
+          serial --unit=0 --speed=115200
+          terminal_output serial
+          set timeout=0
+          set default=0
+          menuentry "Apex OS amd64 M64 Diag" {
+              multiboot /boot/apex_krnl64.elf apex_mode=diag
+              boot
+          }
+          GRUBEOF
+          grub-mkrescue -o build/amd64/apex_os_amd64.iso iso_m64
+
+      - name: Run M64 live QEMU -machine q35 -device virtio-scsi-pci qualification
+        run: |
+          python3 -B tools/m64_scsi/run_m64_qual.py

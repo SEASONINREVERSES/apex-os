@@ -459,6 +459,8 @@ char Hal64ReadSerialChar(void) {
 static uint32_t g_PitHz64 = 100U;
 
 void Hal64InitPicAndPit(ULONG hz) {
+    uint64_t rflags = 0ULL;
+    __asm__ __volatile__ ("pushfq; popq %0; cli" : "=r"(rflags) :: "memory");
     g_PitHz64 = (hz != 0U) ? (uint32_t)hz : 100U;
     outb(0x20, 0x11); outb(0x80, 0);
     outb(0xA0, 0x11); outb(0x80, 0);
@@ -475,6 +477,9 @@ void Hal64InitPicAndPit(ULONG hz) {
     outb(0x43, 0x36);
     outb(0x40, (uint8_t)(div & 0xFFU));
     outb(0x40, (uint8_t)((div >> 8) & 0xFFU));
+    if (rflags & (1ULL << 9)) {
+        __asm__ __volatile__ ("sti" ::: "memory");
+    }
 }
 
 void Hal64EndInterrupt(ULONG irq) {

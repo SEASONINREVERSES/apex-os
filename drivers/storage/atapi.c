@@ -1,6 +1,7 @@
 #include "apex_types.h"
 #include "apex_hal.h"
 #include "apex_atapi.h"
+#include "apex_scsi.h"
 #ifdef __x86_64__
 #include "apex_blk.h"
 #endif
@@ -181,15 +182,9 @@ static NTSTATUS atapi_read_sector_once(uint32_t lba, void *buf2048) {
 
     if (!atapi_wait_drq(io)) return STATUS_IO_DEVICE_ERROR;
 
-    /* SCSI READ(12) command (0xA8), 1 sector */
+    /* SCSI READ(12) command (0xA8), 1 sector via unified scsi_core */
     uint8_t cdb[12];
-    for (ULONG i = 0; i < 12U; ++i) cdb[i] = 0U;
-    cdb[0] = 0xA8U;
-    cdb[2] = (uint8_t)((lba >> 24) & 0xFFU);
-    cdb[3] = (uint8_t)((lba >> 16) & 0xFFU);
-    cdb[4] = (uint8_t)((lba >> 8) & 0xFFU);
-    cdb[5] = (uint8_t)(lba & 0xFFU);
-    cdb[9] = 1U;
+    ScsiBuildRead12(cdb, lba, 1U);
 
     const uint16_t *cdb_w = (const uint16_t *)(const void *)cdb;
     for (ULONG i = 0; i < 6U; ++i) {

@@ -4,6 +4,7 @@
 
 #include "apex_types.h"
 #include "apex_usb.h"
+#include "apex_scsi.h"
 #ifdef __x86_64__
 #include "apex_blk.h"
 #endif
@@ -51,12 +52,6 @@ static uint32_t usb_rd_le32(const uint8_t *p) {
     return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
 }
 
-static void usb_wr_be32(uint8_t *p, uint32_t v) {
-    p[0] = (uint8_t)((v >> 24) & 0xFFU);
-    p[1] = (uint8_t)((v >> 16) & 0xFFU);
-    p[2] = (uint8_t)((v >> 8) & 0xFFU);
-    p[3] = (uint8_t)(v & 0xFFU);
-}
 
 void UsbHidDecodeKbdReport(const uint8_t report[8], uint8_t *out_mods, uint8_t *out_vk, char *out_ascii) {
     if (out_mods)  *out_mods  = 0U;
@@ -135,21 +130,11 @@ BOOLEAN UsbBotValidateCsw(const uint8_t csw[13], uint32_t expected_tag, uint32_t
 }
 
 void UsbScsiBuildRead10(uint8_t cdb[10], uint32_t lba, uint16_t count) {
-    if (!cdb) return;
-    usb_zero(cdb, 10U);
-    cdb[0] = 0x28U; /* READ(10) */
-    usb_wr_be32(cdb + 2, lba);
-    cdb[7] = (uint8_t)((count >> 8) & 0xFFU);
-    cdb[8] = (uint8_t)(count & 0xFFU);
+    ScsiBuildRead10(cdb, lba, count);
 }
 
 void UsbScsiBuildWrite10(uint8_t cdb[10], uint32_t lba, uint16_t count) {
-    if (!cdb) return;
-    usb_zero(cdb, 10U);
-    cdb[0] = 0x2AU; /* WRITE(10) */
-    usb_wr_be32(cdb + 2, lba);
-    cdb[7] = (uint8_t)((count >> 8) & 0xFFU);
-    cdb[8] = (uint8_t)(count & 0xFFU);
+    ScsiBuildWrite10(cdb, lba, count);
 }
 
 #ifndef APEX_HOST_BUILD
@@ -622,35 +607,38 @@ static void xhci_probe_port(uint8_t port_idx) {
         if (xhci_configure_ep(d, sum->EpIn, 2U, sum->EpInMps ? sum->EpInMps : 512U, 0U, &d->EpInRing, &d->EpInDci) &&
             xhci_configure_ep(d, sum->EpOut, 2U, sum->EpOutMps ? sum->EpOutMps : 512U, 0U, &d->EpOutRing, &d->EpOutDci)) {
             d->Active = TRUE;
-            /* SCSI INQUIRY */
-            uint8_t inq_cdb[6] = { 0x12U, 0U, 0U, 0U, 36U, 0U };
+            /* SCSI INQUIRY via unified scsi_core */
+            uint8_t inq_cdb[6];
             uint8_t inq_buf[36];
+            ScsiBuildInquiry(inq_cdb, sizeof(inq_buf));
             usb_zero(inq_buf, sizeof(inq_buf));
             if (xhci_bot_cmd(d, inq_cdb, 6U, inq_buf, 36U, TRUE)) {
-                usb_copy(sum->VendorStr, inq_buf + 8, 8U);
-                sum->VendorStr[8] = '\0';
-                usb_copy(sum->ProductStr, inq_buf + 16, 16U);
-                sum->ProductStr[16] = '\0';
+                APEX_SCSI_INQUIRY inq;
+                if (ScsiParseInquiry(inq_buf, sizeof(inq_buf), &inq)) {
+                    usb_copy(sum->VendorStr, inq.Vendor, 9U);
+                    usb_copy(sum->ProductStr, inq.Product, 17U);
+                }
             }
             /* SCSI TEST UNIT READY (retry for initial Unit Attention) */
-            uint8_t tur_cdb[6] = { 0x00U, 0U, 0U, 0U, 0U, 0U };
+            uint8_t tur_cdb[6];
+            ScsiBuildTestUnitReady(tur_cdb);
             for (uint32_t r = 0U; r < 5U; ++r) {
                 if (xhci_bot_cmd(d, tur_cdb, 6U, NULL, 0U, FALSE)) break;
                 xhci_delay_ms(20U);
             }
-            /* SCSI READ CAPACITY(10) */
+            /* SCSI READ CAPACITY(10) via unified scsi_core */
             uint8_t cap_cdb[10];
-            usb_zero(cap_cdb, sizeof(cap_cdb));
-            cap_cdb[0] = 0x25U;
             uint8_t cap_buf[8];
+            ScsiBuildReadCapacity10(cap_cdb);
             usb_zero(cap_buf, sizeof(cap_buf));
             if (xhci_bot_cmd(d, cap_cdb, 10U, cap_buf, 8U, TRUE)) {
-                uint32_t last_lba = ((uint32_t)cap_buf[0] << 24) | ((uint32_t)cap_buf[1] << 16) |
-                                    ((uint32_t)cap_buf[2] << 8)  | (uint32_t)cap_buf[3];
-                uint32_t blk_sz   = ((uint32_t)cap_buf[4] << 24) | ((uint32_t)cap_buf[5] << 16) |
-                                    ((uint32_t)cap_buf[6] << 8)  | (uint32_t)cap_buf[7];
-                sum->BlockCount = (uint64_t)last_lba + 1ULL;
-                sum->BlockSize  = blk_sz ? blk_sz : 512U;
+                uint64_t sec_cnt = 0ULL;
+                uint32_t blk_sz  = 512U;
+                BOOLEAN overflow = FALSE;
+                if (ScsiParseReadCapacity10(cap_buf, &sec_cnt, &blk_sz, &overflow)) {
+                    sum->BlockCount = sec_cnt;
+                    sum->BlockSize  = blk_sz ? blk_sz : 512U;
+                }
             }
             if (g_UsbInfo.MassStorageCount < APEX_USB_MAX_DRIVES && sum->BlockCount > 0ULL) {
                 uint32_t drv = g_UsbInfo.MassStorageCount++;
