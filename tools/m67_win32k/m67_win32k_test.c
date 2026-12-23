@@ -142,13 +142,13 @@ int main(void) {
     printf("[M67TEST] INVALID_PTR: PASS\n");
 
     /* 3. Shell contracts & USER32 M67 exports */
-    PFN_SPIA pSPI = (PFN_SPIA)GetProcAddress(hUser32, "SystemParametersInfoA");
-    PFN_RegShellHook pRegHook = (PFN_RegShellHook)GetProcAddress(hUser32, "RegisterShellHookWindow");
-    PFN_SendMsgTimeoutA pSendTo = (PFN_SendMsgTimeoutA)GetProcAddress(hUser32, "SendMessageTimeoutA");
-    PFN_MsgWait pMsgWait = (PFN_MsgWait)GetProcAddress(hUser32, "MsgWaitForMultipleObjects");
-    PFN_PostThreadMsgA pPostTid = (PFN_PostThreadMsgA)GetProcAddress(hUser32, "PostThreadMessageA");
-    PFN_BroadcastSysMsgA pBsm = (PFN_BroadcastSysMsgA)GetProcAddress(hUser32, "BroadcastSystemMessageA");
-    PFN_SetLayered pSetLayered = (PFN_SetLayered)GetProcAddress(hUser32, "SetLayeredWindowAttributes");
+    PFN_SPIA pSPI = (PFN_SPIA)(void *)GetProcAddress(hUser32, "SystemParametersInfoA");
+    PFN_RegShellHook pRegHook = (PFN_RegShellHook)(void *)GetProcAddress(hUser32, "RegisterShellHookWindow");
+    PFN_SendMsgTimeoutA pSendTo = (PFN_SendMsgTimeoutA)(void *)GetProcAddress(hUser32, "SendMessageTimeoutA");
+    PFN_MsgWait pMsgWait = (PFN_MsgWait)(void *)GetProcAddress(hUser32, "MsgWaitForMultipleObjects");
+    PFN_PostThreadMsgA pPostTid = (PFN_PostThreadMsgA)(void *)GetProcAddress(hUser32, "PostThreadMessageA");
+    PFN_BroadcastSysMsgA pBsm = (PFN_BroadcastSysMsgA)(void *)GetProcAddress(hUser32, "BroadcastSystemMessageA");
+    PFN_SetLayered pSetLayered = (PFN_SetLayered)(void *)GetProcAddress(hUser32, "SetLayeredWindowAttributes");
 
     if (!pSPI || !pRegHook || !pSendTo || !pMsgWait || !pPostTid || !pBsm || !pSetLayered) {
         printf("[M67TEST] FAIL: missing M67 USER32 exports\n");
@@ -182,8 +182,8 @@ int main(void) {
 
     /* 6. SHELL32 & ADVAPI32 M67 exports */
     if (hShell32) {
-        PFN_SHAppBar pAppBar = (PFN_SHAppBar)GetProcAddress(hShell32, "SHAppBarMessage");
-        PFN_SHGetSpecialFolderPathA pSpecial = (PFN_SHGetSpecialFolderPathA)GetProcAddress(hShell32, "SHGetSpecialFolderPathA");
+        PFN_SHAppBar pAppBar = (PFN_SHAppBar)(void *)GetProcAddress(hShell32, "SHAppBarMessage");
+        PFN_SHGetSpecialFolderPathA pSpecial = (PFN_SHGetSpecialFolderPathA)(void *)GetProcAddress(hShell32, "SHGetSpecialFolderPathA");
         if (!pAppBar || !pSpecial) {
             printf("[M67TEST] FAIL: missing M67 SHELL32 exports\n");
             return 7;
@@ -201,7 +201,7 @@ int main(void) {
     }
 
     if (hAdvapi32) {
-        PFN_RegNotify pRegNot = (PFN_RegNotify)GetProcAddress(hAdvapi32, "RegNotifyChangeKeyValue");
+        PFN_RegNotify pRegNot = (PFN_RegNotify)(void *)GetProcAddress(hAdvapi32, "RegNotifyChangeKeyValue");
         if (!pRegNot) {
             printf("[M67TEST] FAIL: missing RegNotifyChangeKeyValue\n");
             return 8;

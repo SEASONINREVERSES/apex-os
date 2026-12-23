@@ -1042,7 +1042,7 @@ BOOLEAN M67RunKernelSelftest(void) {
     (void)User67CreateWindow(901U, 951U, &wr, &hcap);
     wr.Style = M67_WS_VISIBLE; /* captionless fullscreen */
     (void)User67CreateWindow(901U, 951U, &wr, &hfs);
-    M67_RECT rcap, rfs;
+    M67_RECT rcap = {0, 0, 0, 0}, rfs = {0, 0, 0, 0};
     (void)User67ComputeMaximizedRect(hcap, &rcap);
     (void)User67ComputeMaximizedRect(hfs, &rfs);
     BOOLEAN ok_wa = (rcap.Bottom == g_Stats.ScreenHeight - 40) && (rfs.Bottom == g_Stats.ScreenHeight);
