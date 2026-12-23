@@ -1,8 +1,8 @@
-# Apex OS Release Process (Post-M45 Policy)
+# Paragon OS Release Process (Post-M45 Policy)
 
-This document defines how an Apex OS AMD64 release candidate is built, qualified, and — upon explicit project maintainer authorization — tagged and published as a GitHub pre-release.
+This document defines how an Paragon OS AMD64 release candidate is built, qualified, and — upon explicit project maintainer authorization — tagged and published as a GitHub pre-release.
 
-> **Final Publication Record for `v0.4.5`:** [Release `v0.4.5`](https://github.com/SEASONINREVERSES/apex-os/releases/tag/v0.4.5) (published `2026-12-14T08:21:33Z`, annotated tag `02783a7` → `60093b9`, shipping the designated `3f562b1` / RC Run #5 bundle plus GPL corresponding source).
+> **Final Publication Record for `v0.4.5`:** [Release `v0.4.5`](https://github.com/SEASONINREVERSES/paragon-os/releases/tag/v0.4.5) (published `2026-12-14T08:21:33Z`, annotated tag `02783a7` → `60093b9`, shipping the designated `3f562b1` / RC Run #5 bundle plus GPL corresponding source).
 
 ## 1. Core Principles & Non-Negotiable Rules
 
@@ -51,5 +51,5 @@ Published releases additionally attach corresponding source & provenance archive
 > **Historical notice:** The `v0.4.0` / `v0.4.1` publisher scripts (`tools/publish_v040_release.sh`, `tools/publish_v041_release.sh`) and `M30-T12`/`M30-T14` walkthrough steps below are **historical `v0.4.0`–`v0.4.1` instructions** preserved for provenance. They predate M44 GPL corresponding-source packaging and M45 WO 6/WO 7 RC qualification and **must not** be used verbatim to publish post-M45 releases.
 
 Historically for `v0.4.0`:
-- `bash tools/publish_v040_release.sh --verify-archive-only` verified `M30-T03` (`SEASONINREVERSES/apex-os-i386` tag `i386-freeze-v0.2.38c` → `42b154ea93884e05ad7ede6e60aeb91dc2568467`).
+- `bash tools/publish_v040_release.sh --verify-archive-only` verified `M30-T03` (`SEASONINREVERSES/paragon-os-i386` tag `i386-freeze-v0.2.38c` → `42b154ea93884e05ad7ede6e60aeb91dc2568467`).
 - `bash tools/publish_v040_release.sh --bundle-dir ./dist-v0.4.0 --commit <QUALIFIED_SHA> [--dry-run]` checked clean working tree, `VERSION == 0.4.0`, `SHA256SUMS`, refused overwriting an existing `v0.4.0` tag, published the prerelease, and re-downloaded assets to verify byte-for-byte SHA-256 parity.

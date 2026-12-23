@@ -1,6 +1,6 @@
 # Milestone 21 / 22 — Integrated Application Workflow Policy (`v0.2.39-m22`)
 
-Milestone 21 closed the `M18–M21` roadmap (`docs/ROADMAP_M18_M21.md`) — verified green in [CI Run #69](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47526285424/job/145693444952) (`v0.2.38c`, `42b154e`, `17/17` steps in `2m 57s`, Step 12 `6s`) — by combining **storage (`M18`)**, **dual-CR3 child processes & redirected anonymous stdout pipes (`M19`)**, **preemptive Ring 3 concurrency (`M17`)**, **external Ring 3 GUI (`M20`)**, and **unmodified `XXD.EXE` (`M16`)** inside one repeatable end-to-end workflow.
+Milestone 21 closed the `M18–M21` roadmap (`docs/ROADMAP_M18_M21.md`) — verified green in [CI Run #69](https://github.com/SEASONINREVERSES/paragon-os/actions/runs/47526285424/job/145693444952) (`v0.2.38c`, `42b154e`, `17/17` steps in `2m 57s`, Step 12 `6s`) — by combining **storage (`M18`)**, **dual-CR3 child processes & redirected anonymous stdout pipes (`M19`)**, **preemptive Ring 3 concurrency (`M17`)**, **external Ring 3 GUI (`M20`)**, and **unmodified `XXD.EXE` (`M16`)** inside one repeatable end-to-end workflow.
 
 **Milestone 22 hardenings** strengthen three verification surfaces without altering kernel semantics: deterministic worker/child overlap proof, explicit per-run pipe backpressure assertions, and bit-exact full-frame desktop teardown restoration against a pre-launch `m21_frame0_desktop.ppm` baseline, executed **3x sequentially on fresh disk copies** in CI.
 

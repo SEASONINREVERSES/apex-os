@@ -1,4 +1,4 @@
-# Apex OS PE32-on-AMD64 32-Bit Compatibility Subsystem Plan (`v0.4.0-rc1`)
+# Paragon OS PE32-on-AMD64 32-Bit Compatibility Subsystem Plan (`v0.4.0-rc1`)
 
 This document is the **Milestone 29 architecture and feasibility assessment** for executing **32-bit x86 (`i386` / PE32) user-mode Windows applications on the AMD64 kernel** (a clean-room WOW64-style subsystem).
 
@@ -89,7 +89,7 @@ Two viable delivery architectures exist:
   - Pointer-sized fields (`HANDLE`, `HWND`, `HDC`, `HGDIOBJ`, `SIZE_T`, `PVOID`, `LPARAM`, `WPARAM`): `4 B` in PE32 vs `8 B` in PE32+.
   - `STARTUPINFOA` (`68 B` 32-bit vs `104 B` 64-bit), `PROCESS_INFORMATION` (`16 B` vs `24 B`), `SECURITY_ATTRIBUTES` (`12 B` vs `24 B`), `OVERLAPPED` (`20 B` vs `32 B`).
   - `MSG` (`28 B` vs `48 B`), `WNDCLASSW` (`40 B` vs `72 B`), `PAINTSTRUCT` (`64 B` vs `72 B`).
-  - Handle values: Apex OS AMD64 handles (`0x100..0x10F` files, `0x400..0x507` pipes, `0x600+` sync, `0xFFFFFFF4..0xFFFFFFF6` std handles, and small integer process/window/GDI indices) **already fit in 32 bits** — preserve this invariant so 32-bit `HANDLE` truncation never loses bits! (Standard pseudo-handle `INVALID_HANDLE_VALUE` must be sign-checked as `0xFFFFFFFFU` in 32-bit -> `0xFFFFFFFFFFFFFFFFULL` internally.)
+  - Handle values: Paragon OS AMD64 handles (`0x100..0x10F` files, `0x400..0x507` pipes, `0x600+` sync, `0xFFFFFFF4..0xFFFFFFF6` std handles, and small integer process/window/GDI indices) **already fit in 32 bits** — preserve this invariant so 32-bit `HANDLE` truncation never loses bits! (Standard pseudo-handle `INVALID_HANDLE_VALUE` must be sign-checked as `0xFFFFFFFFU` in 32-bit -> `0xFFFFFFFFFFFFFFFFULL` internally.)
 
 ## 8. Process/Thread Environment, Exceptions & Cleanup
 

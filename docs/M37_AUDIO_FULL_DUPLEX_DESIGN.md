@@ -1,4 +1,4 @@
-# Apex OS Milestone 37: Full-Duplex Audio Design (`0.4.8`)
+# Paragon OS Milestone 37: Full-Duplex Audio Design (`0.4.8`)
 
 ## 1. Scope & ReactOS AC'97 / PortCls Audit
 Milestone 37 delivers a clean-room MIT Intel ICH AC'97 full-duplex audio controller and multi-stream saturating PCM software mixer (`public/include/apex_audio_m37.h`, `drivers/audio/ac97_audio.c`).

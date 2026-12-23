@@ -1,4 +1,4 @@
-# Apex OS v0.5.1.1 — Unified Release Bundle, 11-DLL WO 5 ABI, SPDX Licenses & Dual BIOS/UEFI Boot
+# Paragon OS v0.5.1.1 — Unified Release Bundle, 11-DLL WO 5 ABI, SPDX Licenses & Dual BIOS/UEFI Boot
 
 **Release Tag:** `v0.5.1.1`  
 **Target Architecture:** AMD64 (`x86_64`)  

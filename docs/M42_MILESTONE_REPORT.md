@@ -8,7 +8,7 @@
 ## 1. Deliverables
 
 - `public/include/apex_gui_installer.h` — Original MIT C11 6-page graphical installer wizard API and hit-test geometry.
-- `base/setup/gui_installer.c` — Original MIT C11 GUI installer implementation over M33 `GdiSurf` + `UserWm`, M41 `InstallRun` / `InstallVerifyBootTarget`, and the official `Ape X` logo (`1000427698.jpg` -> `128x128` 2-bit RLE, `FNV1a=0x9C3D7EE6`).
+- `base/setup/gui_installer.c` — Original MIT C11 GUI installer implementation over M33 `GdiSurf` + `UserWm`, M41 `InstallRun` / `InstallVerifyBootTarget`, and the official `Paragon` logo (`1000427698.jpg` -> `128x128` 2-bit RLE, `FNV1a=0x9C3D7EE6`).
 - `base/setup/m42_selftest.c` — Kernel-mode AMD64 self-test using a 1 MiB static `.bss` RAM disk, wired into `base/ntos/init/main64.c` (`m42-test` and `APEX_BOOT_TEST` regression boot).
 - `tools/host_m42test.c` — Host acceptance suite covering `M42-T01`..`M42-T08`, ASan/UBSan clean, external `e2fsck`/`fsck.exfat`, and integrated M38 Wine + M39 Qt + native GUI execution on the installed ext2 volume.
 - `tools/verify_qemu_log.sh` — Added `--m42` and `--m42-self-test` (`6/6`), advancing automated QEMU verification from `250/250` (`241/241` auto) to **`256/256` (`247/247` auto)**.
@@ -27,7 +27,7 @@
 ## 3. Reuse & Provenance Decisions
 
 - **All M42 code (`apex_gui_installer.h`, `gui_installer.c`, `m42_selftest.c`, `host_m42test.c`):** **Original** (MIT, zero upstream code imported).
-- **Branding asset (`apex_installer_logo.h`, `installer_logo.c`):** User-supplied official `Ape X` artwork (`1000427698.jpg`), quantized in M41 (`FNV1a=0x9C3D7EE6`).
+- **Branding asset (`apex_installer_logo.h`, `installer_logo.c`):** User-supplied official `Paragon` artwork (`1000427698.jpg`), quantized in M41 (`FNV1a=0x9C3D7EE6`).
 
 ## 4. Known Limitations & Open Items
 

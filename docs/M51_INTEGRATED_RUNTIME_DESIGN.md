@@ -5,14 +5,14 @@
 
 ## 1. Objective
 
-Transition Apex OS from a minimal `16 MiB` base disk template (where upstream Wine `10.0`, M49 Tier 2 DLLs, and Qt `5.15.2` were staged only during CI qualification) to an **out-of-the-box integrated `512 MiB` FAT32 runtime disk image** that ships all qualified upstream components directly in the release bundle with full `GPL-3.0`, `LGPL-3.0`, and `LGPL-2.1` compliance.
+Transition Paragon OS from a minimal `16 MiB` base disk template (where upstream Wine `10.0`, M49 Tier 2 DLLs, and Qt `5.15.2` were staged only during CI qualification) to an **out-of-the-box integrated `512 MiB` FAT32 runtime disk image** that ships all qualified upstream components directly in the release bundle with full `GPL-3.0`, `LGPL-3.0`, and `LGPL-2.1` compliance.
 
 ## 2. Disk Geometry & Out-of-the-Box Layout
 
 - **Disk Size:** `512 MiB` (`1,048,576` sectors, MBR partition 1 type `0x0C` FAT32 starting at LBA `2048`), formatted deterministically via `mkfs.fat -F 32 --invariant` with `SOURCE_DATE_EPOCH` and verified cleanly by `fsck.fat -n`.
-- **Headroom:** `512 MiB` provides `> 450 MiB` of free space after the integrated runtime so upcoming `v0.5.1` apps (Apex File Explorer, Apex Task Manager, debugging suite, browser code/binaries, and user-tested Windows NT PE64 binaries) fit without re-engineering disk geometry.
+- **Headroom:** `512 MiB` provides `> 450 MiB` of free space after the integrated runtime so upcoming `v0.5.1` apps (Paragon File Explorer, Paragon Task Manager, debugging suite, browser code/binaries, and user-tested Windows NT PE64 binaries) fit without re-engineering disk geometry.
 - **Directory Layout:**
-  - `\APEX\` — Preserves all core Apex OS runtime files verbatim (`NATIVE.EXE`, `SYSTEM.HIV`, `CMD.EXE`, `GUIAPP.EXE`, `KERNEL32.DLL`, `MSVCRT.DLL`, `USER32.DLL`, `GDI32.DLL`, `FONTS.PAK`, `ICONS.PAK`, `EXTM28.EXE`, `XXD.EXE`, `MINIGZIP.EXE`, `MD2HTML.EXE`, `M27DOC.MD`, `README.TXT`). All `331` locked `v0.4.5` core DLL ordinals remain unchanged.
+  - `\APEX\` — Preserves all core Paragon OS runtime files verbatim (`NATIVE.EXE`, `SYSTEM.HIV`, `CMD.EXE`, `GUIAPP.EXE`, `KERNEL32.DLL`, `MSVCRT.DLL`, `USER32.DLL`, `GDI32.DLL`, `FONTS.PAK`, `ICONS.PAK`, `EXTM28.EXE`, `XXD.EXE`, `MINIGZIP.EXE`, `MD2HTML.EXE`, `M27DOC.MD`, `README.TXT`). All `331` locked `v0.4.5` core DLL ordinals remain unchanged.
   - `\APEX\QT5\` — Integrated out-of-the-box PE64 Qt `5.15.2` + Wine `10.0` + Tier 2 runtime directory:
     - Upstream ICU-free Qt `5.15.2` (`Qt5Core.dll`, `Qt5Gui.dll`, `Qt5Widgets.dll`, `platforms\qwindows.dll`) + pinned MinGW-w64 runtime DLLs (`libgcc_s_seh-1.dll`, `libstdc++-6.dll`, `libwinpthread-1.dll`)
     - Reproducibly built offline upstream Wine `10.0` (`SHLWAPI.DLL`, `VERSION.DLL`)
@@ -21,7 +21,7 @@ Transition Apex OS from a minimal `16 MiB` base disk template (where upstream Wi
 
 ## 3. Licensing & Corresponding-Source Compliance
 
-- **MIT License (`LICENSE`):** Original Apex OS code and the `15` M49 Tier 2 DLLs.
+- **MIT License (`LICENSE`):** Original Paragon OS code and the `15` M49 Tier 2 DLLs.
 - **GNU GRUB `2.14` (`GPL-3.0-or-later`):** `COPYING.GPL-3.0` + `grub-2.14.tar.xz` / `.sig`.
 - **ReactOS `null.c` (`GPL-2.0-or-later`):** `COPYING.GPL-2.0` + `ros-null-drv-NOTICE.txt` + repository corresponding source.
 - **Upstream Wine `10.0` (`LGPL-2.1-or-later`):** `COPYING.LGPL-2.1` + `m48-wine-10.0-corresponding-source.tar.gz`.

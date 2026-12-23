@@ -1,9 +1,9 @@
-# Apex OS Milestone 33 — Shared GDI/USER & Software Display Design & ReactOS Audit
+# Paragon OS Milestone 33 — Shared GDI/USER & Software Display Design & ReactOS Audit
 
 - **Milestone:** M33 (`0.4.4` target; `VERSION` held at `0.4.1` during 0.5.0 work-order development to preserve M30.1 release-bundle checks)
 - **Architecture:** AMD64 primary (`x86_64` freestanding kernel), Option 2 i386 build-only smoke preserved
 - **ReactOS Pin:** `9425bc517909906e8299c99653e2558c618a48bd` (`https://github.com/reactos/reactos`)
-- **Reuse Decisions:** `ros-win32ss-gdi` -> `reference` (clean-room MIT in `windows/core/gdi_surf.c`), `ros-freetype` -> `defer` to M38/M39 (Apex OS already ships FOSS DejaVu `FONTS.PAK`)
+- **Reuse Decisions:** `ros-win32ss-gdi` -> `reference` (clean-room MIT in `windows/core/gdi_surf.c`), `ros-freetype` -> `defer` to M38/M39 (Paragon OS already ships FOSS DejaVu `FONTS.PAK`)
 
 ## 1. Shared-Interface Contract (7-Row Architectural Matrix)
 
@@ -26,10 +26,10 @@ Both M33 candidates were audited directly against pinned ReactOS commit `9425bc5
 ### Candidate A: `ros-win32ss-gdi` (`win32ss/gdi/eng/bitblt.c`, `win32ss/gdi/dib/dib.c`, `win32ss/gdi/dib/dib32bppc.c`) — **REFERENCE ONLY (CLEAN-ROOM MIT)**
 1. **Upstream Paths:** `win32ss/gdi/eng/bitblt.c`, `win32ss/gdi/dib/dib.c`, `win32ss/gdi/dib/dib32bppc.c`.
 2. **License:** `GPL-2.0-or-later`.
-3. **Dependency Closure Findings:** ReactOS `win32ss/gdi/eng` and `win32ss/gdi/dib` depend tightly on `win32k.h`, `SURFACE`/`SURFOBJ`, `XLATEOBJ`, `CLIPOBJ`, `BRUSHOBJ`, `PDEVOBJ`, and internal `win32k` GDIOBJ handle-table macros. Importing verbatim would pull dozens of `win32ss` internal headers and duplicate Apex OS's existing Shadow SSDT64 GDI/DIB pool.
+3. **Dependency Closure Findings:** ReactOS `win32ss/gdi/eng` and `win32ss/gdi/dib` depend tightly on `win32k.h`, `SURFACE`/`SURFOBJ`, `XLATEOBJ`, `CLIPOBJ`, `BRUSHOBJ`, `PDEVOBJ`, and internal `win32k` GDIOBJ handle-table macros. Importing verbatim would pull dozens of `win32ss` internal headers and duplicate Paragon OS's existing Shadow SSDT64 GDI/DIB pool.
 4. **Decision:** `reference` (`imported: false`, `license_audit_status: "VERIFIED"`). Used ReactOS's 9 core ROP3 semantics, 4-direction overlapping blit ordering, and clip-band traversal as architectural reference, and implemented the complete software GDI/USER stack clean-room under MIT in `windows/core/gdi_surf.c` and `windows/core/user_wm.c`.
 
 ### Candidate B: `ros-freetype` (`sdk/lib/3rdparty/freetype/`) — **DEFERRED TO M38/M39**
 1. **Upstream Path:** `sdk/lib/3rdparty/freetype/`.
 2. **License:** `FTL OR GPL-2.0-or-later` (FTL includes a documentation credit clause).
-3. **Decision:** `defer` (`imported: false`, `license_audit_status: "VERIFIED"`). Apex OS already ships pre-rasterized FOSS DejaVu glyphs in `FONTS.PAK` for the desktop and built-in/external GUI apps. Full runtime TrueType rasterization is deferred to M38/M39 when Wine DLLs and Qt Widgets require dynamic glyph metrics and scalable font rendering.
+3. **Decision:** `defer` (`imported: false`, `license_audit_status: "VERIFIED"`). Paragon OS already ships pre-rasterized FOSS DejaVu glyphs in `FONTS.PAK` for the desktop and built-in/external GUI apps. Full runtime TrueType rasterization is deferred to M38/M39 when Wine DLLs and Qt Widgets require dynamic glyph metrics and scalable font rendering.

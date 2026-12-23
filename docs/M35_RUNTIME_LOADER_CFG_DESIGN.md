@@ -1,4 +1,4 @@
-# Apex OS Milestone 35: Runtime, Loader & Configuration Contracts Design (`0.4.6`)
+# Paragon OS Milestone 35: Runtime, Loader & Configuration Contracts Design (`0.4.6`)
 
 ## 1. Scope & Architecture
 Milestone 35 establishes the deterministic runtime, dynamic loader, and configuration contracts required before networking (M36), audio (M37), Wine DLL bring-up (M38), and Qt Widgets execution (M39). All components are clean-room MIT implementations in `public/include/apex_rt_cfg.h` and `lib/apex_rt/rt_cfg.c`, integrating directly with the existing API-Set resolver (`LdrResolveApiSet` in `lib/apex_ldr/ldr.c`) and kernel pool/memory accounting (`ExAllocatePoolWithTag`, `ExQueryPoolStats`, `Mm64GetActivePages`).

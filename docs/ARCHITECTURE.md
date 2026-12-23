@@ -1,6 +1,6 @@
-# Apex OS Architecture (`v0.4.5` Published & Post-Release M45 `main` — AMD64 Developer Preview)
+# Paragon OS Architecture (`v0.4.5` Published & Post-Release M45 `main` — AMD64 Developer Preview)
 
-Apex OS is an MIT-licensed (for original Apex OS code; source-informed components follow repository provenance tracking and are not labeled clean-room), Windows NT-oriented 64-bit (`amd64` / `x86-64`) operating system designed and qualified for QEMU. **AMD64 is the sole actively developed kernel target** (`Makefile`: `ARCH ?= amd64`, requiring **GNU Make `4.3+`** post-M45); the standalone i386 (`x86-32`) kernel is formally deprecated and frozen at tag `i386-freeze-v0.2.38c` (commit `42b154ea93884e05ad7ede6e60aeb91dc2568467`).
+Paragon OS is an MIT-licensed (for original Paragon OS code; source-informed components follow repository provenance tracking and are not labeled clean-room), Windows NT-oriented 64-bit (`amd64` / `x86-64`) operating system designed and qualified for QEMU. **AMD64 is the sole actively developed kernel target** (`Makefile`: `ARCH ?= amd64`, requiring **GNU Make `4.3+`** post-M45); the standalone i386 (`x86-32`) kernel is formally deprecated and frozen at tag `i386-freeze-v0.2.38c` (commit `42b154ea93884e05ad7ede6e60aeb91dc2568467`).
 
 ## 1. Boot & Multiboot v1 Modes
 
@@ -20,7 +20,7 @@ Apex OS is an MIT-licensed (for original Apex OS code; source-informed component
 
 ## 3. User-Mode PE32+ Subsystem (`331` Unique Exports)
 
-User-mode applications are standard 64-bit Windows PE32+ images compiled with `x86_64-w64-mingw32-gcc` and dynamically linked against four Apex OS core DLLs (checked statically by `tools/check_pe64_imports.py` and enforced at the ABI contract level separately by M45 WO 5, including `IMAGE_FILE_RELOCS_STRIPPED` fixed-base refusal):
+User-mode applications are standard 64-bit Windows PE32+ images compiled with `x86_64-w64-mingw32-gcc` and dynamically linked against four Paragon OS core DLLs (checked statically by `tools/check_pe64_imports.py` and enforced at the ABI contract level separately by M45 WO 5, including `IMAGE_FILE_RELOCS_STRIPPED` fixed-base refusal):
 
 | DLL | Unique Exports | Key Scope | Structural Invariant |
 |---|---|---|---|
@@ -33,7 +33,7 @@ User-mode applications are standard 64-bit Windows PE32+ images compiled with `x
   - `MD2HTML.EXE` (`mity/md4c` `v0.6.0`, MIT)
   - `MINIGZIP.EXE` (`madler/zlib` `v1.3.2`, zlib)
   - `XXD.EXE` (`vim/vim` `v9.1.1616`, Vim)
-- **Internal Prototypes (Not Upstream Libraries):** `lib/apex_compat/wine_dll_m38.c` and frozen `lib/apex_compat/qt_widgets_m39.c` are internal Apex-native C11 prototypes; genuine upstream Wine PE64 DLLs and upstream Qt are deferred to `v0.5.0` (M48–M49).
+- **Internal Prototypes (Not Upstream Libraries):** `lib/apex_compat/wine_dll_m38.c` and frozen `lib/apex_compat/qt_widgets_m39.c` are internal Paragon-native C11 prototypes; genuine upstream Wine PE64 DLLs and upstream Qt are deferred to `v0.5.0` (M48–M49).
 
 ## 4. Storage, Networking, Audio, Registry & Display
 

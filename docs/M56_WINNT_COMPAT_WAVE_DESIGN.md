@@ -1,7 +1,7 @@
 # Milestone 56: Win NT Binary Compatibility Wave (CSPRNG, BCRYPT, CRYPT32, NTDLL, ADVAPI32)
 
 ## Scope
-Milestone 56 delivers the cryptographic random-number foundation and core Win32/NT DLL surface required for browser TLS handshakes (M57) and broader Windows NT binary compatibility on Apex OS (`v0.5.1`).
+Milestone 56 delivers the cryptographic random-number foundation and core Win32/NT DLL surface required for browser TLS handshakes (M57) and broader Windows NT binary compatibility on Paragon OS (`v0.5.1`).
 
 ## Architecture
 1. **Kernel CSPRNG Service (`public/include/apex_csprng.h`, `base/ntos/ke/amd64/csprng64.c`)**

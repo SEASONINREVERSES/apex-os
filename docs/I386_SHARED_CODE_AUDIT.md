@@ -1,6 +1,6 @@
-# Apex OS Shared-Code & Architecture Dependency Audit (`v0.4.0-rc1`)
+# Paragon OS Shared-Code & Architecture Dependency Audit (`v0.4.0-rc1`)
 
-This refreshed **Milestone 29** audit classifies every kernel module, header, conditional compilation guard, declarative `.spec` table, user-mode component, tool, linker script, and test harness in **Apex OS** against the **`v0.4.0-rc1` (M28/M29)** source tree *before* any standalone i386 kernel code is removed.
+This refreshed **Milestone 29** audit classifies every kernel module, header, conditional compilation guard, declarative `.spec` table, user-mode component, tool, linker script, and test harness in **Paragon OS** against the **`v0.4.0-rc1` (M28/M29)** source tree *before* any standalone i386 kernel code is removed.
 
 > **Milestone 29 Compliance Rule:** **Zero i386 source files have been deleted or disabled in `v0.4.0-rc1`.** Do **not** remove any file solely because it uses 32-bit types, compiles with `-m32`, or originated in the i386 implementation. Every future removal must be submitted as a separately reviewable post-`v0.4.0` PR that passes all retained AMD64, PE32, and host-side tests.
 
@@ -70,7 +70,7 @@ This refreshed **Milestone 29** audit classifies every kernel module, header, co
 | `base/hal/hal_pic.c` | C | **B1** | **Defer** | 8259A PIC driver (AMD64 uses `hal64_bridge.c`/`arch64.c`) |
 | `base/hal/hal_pit.c` | C | **B1** | **Defer** | i386 PIT timer |
 | `base/hal/hal_serial.c` | C | **B1** | **Defer** | i386 COM1 serial driver |
-| `base/ntos/init/main.c` | C | **B1** | **Defer** | Deprecated i386 kernel entry & serial shell (`Apex OS v0.4.0-rc1 (Deprecated i386 Baseline Build)`) |
+| `base/ntos/init/main.c` | C | **B1** | **Defer** | Deprecated i386 kernel entry & serial shell (`Paragon OS v0.4.0-rc1 (Deprecated i386 Baseline Build)`) |
 | `base/ntos/ke/gdt.c` | C | **B1** | **Defer** | 32-bit kernel GDT/TSS setup |
 | `base/ntos/ke/gdt_flush.S` | ASM | **B1** | **Defer** | 32-bit segment register reload |
 | `base/ntos/ke/idt.c` | C | **B1** | **Defer** | 32-bit IDT & `#PF` policy handler |

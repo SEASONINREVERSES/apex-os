@@ -1,4 +1,4 @@
-# Apex OS Milestone 35 Report (`0.4.6` Target — Runtime, Loader & Configuration Contracts)
+# Paragon OS Milestone 35 Report (`0.4.6` Target — Runtime, Loader & Configuration Contracts)
 
 ## 1. Summary
 Milestone 35 implements and verifies the clean-room MIT runtime, loader, and configuration contracts (`public/include/apex_rt_cfg.h`, `lib/apex_rt/rt_cfg.c`), kernel-mode self-test (`lib/apex_rt/m35_selftest.c`), native ASan+UBSan host test suite (`tools/host_m35test.c`), and QEMU serial log verifier (`tools/verify_qemu_log.sh --m35` & `--m35-self-test`). `VERSION` remains held at `0.4.1` so M30.1 release-bundle checks stay green.

@@ -1,6 +1,6 @@
-# Apex OS `v0.4.5` — Troubleshooting & Known Limitations
+# Paragon OS `v0.4.5` — Troubleshooting & Known Limitations
 
-This guide applies to the published **[Apex OS `v0.4.5` (AMD64 Developer Preview)](https://github.com/SEASONINREVERSES/apex-os/releases/tag/v0.4.5)** VM bundle and notes unreleased M46 display diagnostics separately.
+This guide applies to the published **[Paragon OS `v0.4.5` (AMD64 Developer Preview)](https://github.com/SEASONINREVERSES/paragon-os/releases/tag/v0.4.5)** VM bundle and notes unreleased M46 display diagnostics separately.
 
 ## Common Launch & Boot Issues
 
@@ -28,7 +28,7 @@ To prevent accidental loss of saved files in `C:\M28\`, always **identify your t
 
 ### No graphical display window / running over SSH
 - If your Linux desktop lacks GTK/SDL libraries for QEMU, try `./launch-apex-os.sh --display sdl` or `--display gtk`.
-- On a headless server or SSH session, run `./launch-apex-os.sh --headless`. Apex OS detects that no graphical framebuffer is present, prints `[RELEASE64] VIDEO_FALLBACK=headless`, skips the splash and desktop cleanly, and drops straight into the `apex64-krnl>` serial console.
+- On a headless server or SSH session, run `./launch-apex-os.sh --headless`. Paragon OS detects that no graphical framebuffer is present, prints `[RELEASE64] VIDEO_FALLBACK=headless`, skips the splash and desktop cleanly, and drops straight into the `apex64-krnl>` serial console.
 
 ### Boot logs `[RELEASE64] MISSING path=\APEX\...`
 On every release and diagnostic boot, the kernel verifies read-only that all 10 required runtime files exist on the FAT32 working disk (`SYSTEM.HIV`, `KERNEL32.DLL`, `MSVCRT.DLL`, `USER32.DLL`, `GDI32.DLL`, `EXTM28.EXE`, `MD2HTML.EXE`, `MINIGZIP.EXE`, `XXD.EXE`, `M27DOC.MD`). If a file is missing or deleted:
@@ -42,9 +42,9 @@ On every release and diagnostic boot, the kernel verifies read-only that all 10 
 - Confirm `launch-apex-os.sh` printed `Reusing existing working disk (not overwritten)` on the second boot and pointed at the same `apex-os-work.img` path.
 
 ### VNC / Android AVNC pointer drift (two cursors)
-Apex OS uses a relative PS/2 mouse (`IRQ12`) and does not include a USB HID driver for QEMU's `-device usb-tablet`. When connecting over VNC (such as AVNC on Android), absolute touch mode can drift out of sync with the guest arrow, showing both the VNC client's local cursor and Apex OS's smaller inner cursor.
-- Switch your VNC client's input mode to **Touchpad** (relative movement) and follow the smaller Apex OS cursor (hide the client's local cursor if supported).
-- Inside Control Panel, keyboard shortcuts **`1`–`5`** switch tabs (`5` = **About Apex**) and **`Esc`** returns to the desktop.
+Paragon OS uses a relative PS/2 mouse (`IRQ12`) and does not include a USB HID driver for QEMU's `-device usb-tablet`. When connecting over VNC (such as AVNC on Android), absolute touch mode can drift out of sync with the guest arrow, showing both the VNC client's local cursor and Paragon OS's smaller inner cursor.
+- Switch your VNC client's input mode to **Touchpad** (relative movement) and follow the smaller Paragon OS cursor (hide the client's local cursor if supported).
+- Inside Control Panel, keyboard shortcuts **`1`–`5`** switch tabs (`5` = **About Paragon**) and **`Esc`** returns to the desktop.
 
 ### Capturing serial logs for bug reports
 Pass `--serial-log apex-serial.log` to `launch-apex-os.sh` (or redirect terminal output), and press **`d`** at the 3-second GRUB2 menu to inspect the system via `version`, `release-check`, `clock`, `ls`, `mem`, and `disk`.
@@ -62,7 +62,7 @@ Post-M45 `Makefile` uses grouped multi-output targets (`&:`) requiring **GNU Mak
 
 - **VM-only developer preview:** Qualified only in QEMU (`-machine pc -cpu qemu64 -m 256M -vga std`, IDE ATA PIO). Not intended for bare-metal PC installation or physical GPUs.
 - **ISO preview vs. disposable VM disk installation:** The default bundle runs in non-destructive ISO preview mode with a `16 MiB` writable strict-8.3 **FAT32** working disk. The `ext2`-only graphical installer and ISO-detached GNU GRUB `2.14` boot are qualified in CI on disposable VM disk images only; `exFAT` is shelved indefinitely and removed (`exfat=SHELVED_REMOVED`).
-- **No user accounts or authentication:** Apex OS runs as a single-user local live session. Password authentication and persistent user profiles are not implemented in `v0.4.5`.
+- **No user accounts or authentication:** Paragon OS runs as a single-user local live session. Password authentication and persistent user profiles are not implemented in `v0.4.5`.
 - **Session-only visual preferences:** Theme and wallpaper changes in Control Panel apply only to the current boot session and are not persisted back into `SYSTEM.HIV`.
 - **Built-in `(Demo)` / `*` desktop apps:** The in-kernel Explorer, offline HTML viewer, PC speaker audio demo, Notepad, Calculator, Paint, and Games are lightweight static/in-memory demos — only **APEX DOC STUDIO** (`\APEX\EXTM28.EXE`) and the bundled `MD2HTML.EXE`, `MINIGZIP.EXE`, `XXD.EXE` utilities represent the qualified external PE32+ workflow.
 - **Isolated-peer UDP QEMU RTL8139 networking only (no live Internet):** `v0.4.5` qualifies QEMU RTL8139 (`0x10EC:0x8139`, `WRAP=0` 8 KiB RX ring) for **isolated-peer UDP** in CI only. Ring 3 Winsock TCP/DNS/DHCP, hardware `e1000`, on-wire DHCPv4/DNS, and live Internet access are **not** qualified.

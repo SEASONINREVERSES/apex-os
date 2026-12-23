@@ -1,8 +1,8 @@
-# Apex OS Milestone 34 — Milestone Report (Storage Integration & Writable `ext2` `> 4 GiB`)
+# Paragon OS Milestone 34 — Milestone Report (Storage Integration & Writable `ext2` `> 4 GiB`)
 
 - **Milestone:** M34 (`0.4.5` target; `VERSION` held at `0.4.1` so M30.1 release qualification remains green)
 - **Date:** 2026-12-08
-- **Preceding Runs:** M32 CI-verified at `a65c425` ([Job](https://github.com/SEASONINREVERSES/apex-os/actions/runs/47971123435/job/147157193198), `33/2/0`, `4m 15s`); M33 CI submitted at [Job](https://github.com/SEASONINREVERSES/apex-os/actions/runs/48020320580/job/147319498370)
+- **Preceding Runs:** M32 CI-verified at `a65c425` ([Job](https://github.com/SEASONINREVERSES/paragon-os/actions/runs/47971123435/job/147157193198), `33/2/0`, `4m 15s`); M33 CI submitted at [Job](https://github.com/SEASONINREVERSES/paragon-os/actions/runs/48020320580/job/147319498370)
 - **ReactOS Pin:** `9425bc517909906e8299c99653e2558c618a48bd`
 
 ## 1. Objective & Scope

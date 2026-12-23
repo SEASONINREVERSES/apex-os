@@ -1,4 +1,4 @@
-# Apex OS Milestone 36 Report (`0.4.7` Target — Network Driver Path & Application Sockets)
+# Paragon OS Milestone 36 Report (`0.4.7` Target — Network Driver Path & Application Sockets)
 
 ## 1. Summary
 Milestone 36 implements and verifies the clean-room MIT Intel e1000 64-bit DMA ring engine, IPv4/ARP/ICMP/DHCPv4/DNS stack, and UDP/TCP application socket API (`public/include/apex_net_m36.h`, `net/tcpip/net_stack_m36.c`), kernel-mode self-test (`net/tcpip/m36_selftest.c`), native ASan+UBSan host test suite (`tools/host_m36test.c`), and QEMU serial log verifier (`tools/verify_qemu_log.sh --m36` & `--m36-self-test`). `VERSION` remains held at `0.4.1` so M30.1 release-bundle checks stay green.

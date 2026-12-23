@@ -1,4 +1,4 @@
-# Apex OS / Ape X — Upstream Reuse & Licensing Policy (`M31`–`M42`)
+# Paragon OS — Upstream Reuse & Licensing Policy (`M31`–`M42`)
 
 This policy implements the binding reuse, provenance, and licensing controls for Milestone 31 through `v0.5.0`.
 
@@ -25,7 +25,7 @@ Before implementing any substantial subsystem in M32–M40, follow these eight s
 | Decision | Meaning |
 | :--- | :--- |
 | **`import`** | Preserve the upstream implementation substantially intact. |
-| **`adapt`** | Preserve useful upstream implementation behind an explicit Apex integration boundary. |
+| **`adapt`** | Preserve useful upstream implementation behind an explicit Paragon integration boundary. |
 | **`reference`** | Implement independently using documented behavior and reviewed architecture. |
 | **`defer`** | Exclude from the qualified release. |
 
@@ -33,24 +33,24 @@ Before implementing any substantial subsystem in M32–M40, follow these eight s
 
 ## 3. Source Separation & Provenance Rules
 
-To keep upstream code cleanly distinguishable from Apex modifications:
+To keep upstream code cleanly distinguishable from Paragon modifications:
 
 - **Unmodified or adapted upstream files** live exclusively under `third_party/imported/<component-id>/` and must match a declared entry with `"imported": true` in `third_party/UPSTREAM_MANIFEST.json`. Undeclared directories fail `tools/verify_m31_reuse_controls.py`.
 - **Unified diffs / delta records** for any `"modified": true` component are stored under `third_party/patches/<component-id>/` and referenced via `delta_doc`.
 - **Inline modification markers:** Any local edit inside an adapted upstream source file must be bracketed with `/* APEX-MOD-BEGIN: <reason> */` and `/* APEX-MOD-END */`.
-- **Adaptation glue written by Apex** lives in Apex-owned paths (e.g., `base/ntos/`, `drivers/apex_compat/`) rather than silently mixed into unmodified upstream files.
+- **Adaptation glue written by Paragon** lives in Paragon-owned paths (e.g., `base/ntos/`, `drivers/apex_compat/`) rather than silently mixed into unmodified upstream files.
 - **Preserved notices:** Upstream copyright headers, `COPYING` / `LICENSE` files, and provenance notes are never stripped; every distributed release bundle copies full notices into `THIRD_PARTY_LICENSES.md` and `NOTICES.txt`.
 
 ## 4. Licensing & Conflict Matrix (Mandatory Flags Before Implementation)
 
-Apex OS core source files are authored under the **MIT License** (`LICENSE`). Under the work order planning assumption, the project accepts compatible open-source obligations for selected reused components, **subject to flagging conflicts before implementation**:
+Paragon OS core source files are authored under the **MIT License** (`LICENSE`). Under the work order planning assumption, the project accepts compatible open-source obligations for selected reused components, **subject to flagging conflicts before implementation**:
 
-| Component Class | Expected License | Interaction with Apex OS (MIT) | Distribution & Source Obligation | Conflict Flag |
+| Component Class | Expected License | Interaction with Paragon OS (MIT) | Distribution & Source Obligation | Conflict Flag |
 | :--- | :--- | :--- | :--- | :--- |
-| Apex native source (`base/`, `shell/`, `apps/`) | `MIT` | Native baseline | Retain MIT license notice. | None |
+| Paragon native source (`base/`, `shell/`, `apps/`) | `MIT` | Native baseline | Retain MIT license notice. | None |
 | `zlib` (`v1.3.2`), `md4c` (`v0.6.0`), `lwIP` core | `Zlib`, `MIT`, `BSD-3-Clause` | Compatible with both MIT and GPL-2.0+ | Retain copyright & disclaimer notices. | Low — check ReactOS `rosip/` glue headers separately. |
 | `FreeType` | `FTL OR GPL-2.0-or-later` | Dual-licensed; compatible | Credit clause required under FTL, or GPL-2.0+ terms. | Low — verify `LICENSE.TXT` at pinned commit. |
-| ReactOS kernel/driver/win32ss files | `GPL-2.0-or-later` (`COPYING`) | MIT code may be combined into a GPL-2.0+ work | **Combined kernel binary (`apex_krnl64.elf`) acquires GPL-2.0-or-later copyleft** and corresponding-source distribution obligations. | **Flag:** Maintainer must accept GPL-2.0+ terms on distributed kernel images containing imported/adapted ReactOS code (individual Apex `.c` files remain MIT). |
+| ReactOS kernel/driver/win32ss files | `GPL-2.0-or-later` (`COPYING`) | MIT code may be combined into a GPL-2.0+ work | **Combined kernel binary (`apex_krnl64.elf`) acquires GPL-2.0-or-later copyleft** and corresponding-source distribution obligations. | **Flag:** Maintainer must accept GPL-2.0+ terms on distributed kernel images containing imported/adapted ReactOS code (individual Paragon `.c` files remain MIT). |
 | ReactOS `drivers/filesystems/ext2` (`Ext2fsd`) | `GPL-2.0` *(verify `-only` vs `-or-later`!)* | Compatible with MIT & GPL-2.0+; **incompatible with GPL-3.0 / LGPL-3.0 in the same binary if `GPL-2.0-only`** | Corresponding source under GPL-2.0. | **HIGH AUDIT PRIORITY:** Inspect every file header at `9425bc51...` before choosing `import`/`adapt`. |
 | ReactOS `drivers/wdm/audio/drivers/ac97` | **Unverified** *(check WDK sample provenance!)* | Must confirm OSI-compatible open-source terms | **BLOCKED until file-level header audit completes.** | **HIGH AUDIT PRIORITY:** Verify whether files originate from Microsoft WDK samples before reuse; compare against BSD-3-Clause `CMIDriver` or clean C reference driver. |
 | Selective Wine DLLs (`shlwapi.dll`, `version.dll`, etc.) | `LGPL-2.1-or-later` | Separate Ring 3 PE32+ DLLs | Retain notices, source access, and user relinking rights for the DLLs. | Low (separate dynamic DLL boundary). |
@@ -63,7 +63,7 @@ Apex OS core source files are authored under the **MIT License** (`LICENSE`). Un
 The following four claims must always be reported separately — establishing one does **not** establish the others:
 
 1. **ReactOS-derived source runs after adaptation.**
-2. **Apex implements a defined NT driver-contract subset.**
+2. **Paragon implements a defined NT driver-contract subset.**
 3. **A specific unmodified external driver works.**
 4. **A specific Windows application works.**
 

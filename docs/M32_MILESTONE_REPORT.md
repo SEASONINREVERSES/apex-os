@@ -1,4 +1,4 @@
-# Apex OS Milestone 32 — Milestone Report (Shared NT-Oriented Driver Foundation)
+# Paragon OS Milestone 32 — Milestone Report (Shared NT-Oriented Driver Foundation)
 
 - **Milestone:** M32 (`0.4.3` target; `VERSION` held at `0.4.1` so M30.1 release qualification remains green)
 - **Date:** 2026-12-07
