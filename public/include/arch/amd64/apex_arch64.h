@@ -436,6 +436,24 @@ typedef struct _APEX64_CREATE_PROC_OUT {
 #define SYSCALL64_M66_CANCEL_SYNC_IO     0x2055U
 #define SYSCALL64_M66_QUERY_EXEC_STATS   0x2056U
 
+/* Milestone 67: win32k.sys Scaling, GDI Batching, Input Queues & Shell Contracts */
+#define SYSCALL64_M67_GDI_CREATE_OBJ     0x2060U
+#define SYSCALL64_M67_GDI_DELETE_OBJ     0x2061U
+#define SYSCALL64_M67_GDI_CREATE_DIB     0x2062U
+#define SYSCALL64_M67_GDI_FLUSH_BATCH    0x2063U
+#define SYSCALL64_M67_USER_WORKAREA      0x2064U
+#define SYSCALL64_M67_USER_CREATE_WND    0x2065U
+#define SYSCALL64_M67_USER_DESTROY_WND   0x2066U
+#define SYSCALL64_M67_USER_LAYERED       0x2067U
+#define SYSCALL64_M67_USER_SHELL_HOOK    0x2068U
+#define SYSCALL64_M67_USER_ANCESTOR      0x2069U
+#define SYSCALL64_M67_USER_THREAD_INPUT  0x206AU
+#define SYSCALL64_M67_USER_SEND_TIMEOUT  0x206BU
+#define SYSCALL64_M67_USER_THREAD_MSG    0x206CU
+#define SYSCALL64_M67_USER_MAX_RECT      0x206DU
+#define SYSCALL64_M67_REG_NOTIFY         0x206EU
+#define SYSCALL64_M67_QUERY_STATS        0x206FU
+
 /* M66 Modular Syscall Dispatchers & Safe User-Copy Primitives */
 BOOLEAN  Arch64CopyFromUser(uint64_t user_ptr, void *kbuf, SIZE_T len);
 BOOLEAN  Arch64CopyToUser(uint64_t user_ptr, const void *kbuf, SIZE_T len);
@@ -444,6 +462,7 @@ NTSTATUS Sys64DispatchNet(uint64_t ordinal, uint64_t a0, uint64_t a1, uint64_t a
 NTSTATUS Sys64DispatchSysmon(uint64_t ordinal, uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3);
 NTSTATUS Sys64DispatchCrypto(uint64_t ordinal, uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3);
 NTSTATUS Sys64DispatchM66(uint64_t ordinal, uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3);
+NTSTATUS Sys64DispatchM67(uint64_t ordinal, uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3);
 
 #define APEX64_FOCUS_OP_GET_FOCUS        0ULL
 #define APEX64_FOCUS_OP_SET_FOCUS        1ULL

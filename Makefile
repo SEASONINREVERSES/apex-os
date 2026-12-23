@@ -431,6 +431,8 @@ C_SRCS := \
                 base/ntos/ke/amd64/sys_net.c \
                 base/ntos/ke/amd64/sys_sysmon.c \
                 base/ntos/ke/amd64/sys_m66.c \
+                base/ntos/ke/amd64/sys_m67.c \
+                windows/core/m67_win32k.c \
                 base/ntos/init/init_registry64.c \
     base/ntos/ob/ob.c \
     base/ntos/io/io.c \

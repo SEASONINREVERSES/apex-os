@@ -22,6 +22,58 @@
 #define G32_SYSCALL_CLIP_OP            0x101AULL
 #define G32_SYSCALL_TEXT_EXTENT        0x101BULL
 
+#define G32_M67_SYSCALL_CREATE_OBJ   0x2060ULL
+#define G32_M67_SYSCALL_DELETE_OBJ   0x2061ULL
+#define G32_M67_SYSCALL_CREATE_DIB   0x2062ULL
+#define G32_M67_SYSCALL_FLUSH_BATCH  0x2063ULL
+#define G32_M67_HANDLE_MASK          0xFF000000ULL
+#define G32_M67_HANDLE_TAG           0x67000000ULL
+
+typedef struct _G32_M67_BATCH_OP {
+    uint32_t OpCode;
+    uint32_t Pad;
+    uint64_t Hdc;
+    int32_t  P0, P1, P2, P3;
+    uint32_t Color;
+    uint32_t Flags;
+} G32_M67_BATCH_OP;
+
+typedef struct _G32_M67_DIB_REQ {
+    int32_t  Width;
+    int32_t  Height;
+    uint32_t BitCount;
+    uint32_t Flags;
+    uint64_t OutHandle;
+    uint64_t OutBitsPtr;
+    uint32_t OutStride;
+    uint32_t OutSizeBytes;
+} G32_M67_DIB_REQ;
+
+static inline int32_t g32_syscall4(uint64_t ord, uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3);
+
+static void g32_flush_m67_batch(void) {
+    /* Stateless 2-section GDI32.DLL: submit a stack-backed flush fence to M67 win32k */
+    G32_M67_BATCH_OP op;
+    op.OpCode = 0U; op.Pad = 0U; op.Hdc = 0ULL;
+    op.P0 = op.P1 = op.P2 = op.P3 = 0;
+    op.Color = 0U; op.Flags = 0U;
+    uint32_t done = 0U;
+    (void)g32_syscall4(G32_M67_SYSCALL_FLUSH_BATCH,
+                       (uint64_t)(uintptr_t)&op, 1ULL,
+                       (uint64_t)(uintptr_t)&done, 0ULL);
+}
+
+static void g32_enqueue_m67_op(uint32_t op_code, void *hdc, uint32_t color, uint32_t flags) {
+    G32_M67_BATCH_OP op;
+    op.OpCode = op_code; op.Pad = 0U; op.Hdc = (uint64_t)(uintptr_t)hdc;
+    op.P0 = op.P1 = op.P2 = op.P3 = 0;
+    op.Color = color; op.Flags = flags;
+    uint32_t done = 0U;
+    (void)g32_syscall4(G32_M67_SYSCALL_FLUSH_BATCH,
+                       (uint64_t)(uintptr_t)&op, 1ULL,
+                       (uint64_t)(uintptr_t)&done, 0ULL);
+}
+
 #define G32_STOCK_BASE                 0x6F00ULL
 #define G32_PROP_TEXT_COLOR            0ULL
 #define G32_PROP_BK_COLOR              1ULL
@@ -149,6 +201,10 @@ void *CreateSolidBrush(uint32_t crColor) {
 
 __attribute__((ms_abi))
 int32_t DeleteObject(void *hObject) {
+    if (((uint64_t)(uintptr_t)hObject & G32_M67_HANDLE_MASK) == G32_M67_HANDLE_TAG) {
+        g32_flush_m67_batch();
+        return (g32_syscall4(G32_M67_SYSCALL_DELETE_OBJ, (uint64_t)(uintptr_t)hObject, 0ULL, 0ULL, 0ULL) == 0) ? 1 : 0;
+    }
     if (!hObject) return 0;
     int32_t st = g32_syscall4(G32_SYSCALL_DELETE_OBJECT, (uint64_t)(uintptr_t)hObject, 0ULL, 0ULL, 0ULL);
     return (st == 0) ? 1 : 0;
@@ -177,6 +233,10 @@ void *SelectObject(void *hdc, void *hObj) {
 
 __attribute__((ms_abi))
 uint32_t SetTextColor(void *hdc, uint32_t crColor) {
+    if (((uint64_t)(uintptr_t)hdc & G32_M67_HANDLE_MASK) == G32_M67_HANDLE_TAG) {
+        g32_enqueue_m67_op(1U, hdc, crColor, 0U);
+        return crColor;
+    }
     if (!hdc) return 0xFFFFFFFFU;
     uint64_t prev = 0ULL;
     int32_t st = g32_syscall4(G32_SYSCALL_SET_DC_STATE,
@@ -190,6 +250,10 @@ uint32_t SetTextColor(void *hdc, uint32_t crColor) {
 
 __attribute__((ms_abi))
 uint32_t SetBkColor(void *hdc, uint32_t crColor) {
+    if (((uint64_t)(uintptr_t)hdc & G32_M67_HANDLE_MASK) == G32_M67_HANDLE_TAG) {
+        g32_enqueue_m67_op(2U, hdc, crColor, 0U);
+        return crColor;
+    }
     if (!hdc) return 0xFFFFFFFFU;
     uint64_t prev = 0ULL;
     int32_t st = g32_syscall4(G32_SYSCALL_SET_DC_STATE,
@@ -203,6 +267,10 @@ uint32_t SetBkColor(void *hdc, uint32_t crColor) {
 
 __attribute__((ms_abi))
 int32_t SetBkMode(void *hdc, int32_t mode) {
+    if (((uint64_t)(uintptr_t)hdc & G32_M67_HANDLE_MASK) == G32_M67_HANDLE_TAG) {
+        g32_enqueue_m67_op(3U, hdc, 0U, (uint32_t)mode);
+        return mode;
+    }
     if (!hdc || (mode != 1 && mode != 2)) return 0;
     uint64_t prev = 0ULL;
     int32_t st = g32_syscall4(G32_SYSCALL_SET_DC_STATE,
@@ -307,13 +375,20 @@ void *CreateCompatibleDC(void *hdc) {
     int32_t st = g32_syscall4(G32_SYSCALL_CREATE_MEM_DC,
                               (uint64_t)(uintptr_t)hdc,
                               (uint64_t)(uintptr_t)&out_hdc, 0ULL, 0ULL);
-    if (st < 0 || out_hdc == 0ULL) return NULL;
+    if (st < 0 || out_hdc == 0ULL) {
+        int32_t mst = g32_syscall4(G32_M67_SYSCALL_CREATE_OBJ, 1ULL, (uint64_t)(uintptr_t)&out_hdc, 0ULL, 0ULL);
+        if (mst < 0 || out_hdc == 0ULL) return NULL;
+    }
     return (void *)(uintptr_t)out_hdc;
 }
 
 __attribute__((ms_abi))
 int32_t DeleteDC(void *hdc) {
     if (!hdc) return 0;
+    if (((uint64_t)(uintptr_t)hdc & G32_M67_HANDLE_MASK) == G32_M67_HANDLE_TAG) {
+        g32_flush_m67_batch();
+        return (g32_syscall4(G32_M67_SYSCALL_DELETE_OBJ, (uint64_t)(uintptr_t)hdc, 0ULL, 0ULL, 0ULL) == 0) ? 1 : 0;
+    }
     /* a1 = 1ULL requires a memory DC; window DCs must use EndPaint/ReleaseDC */
     int32_t st = g32_syscall4(G32_SYSCALL_END_PAINT,
                               (uint64_t)(uintptr_t)hdc, 1ULL, 0ULL, 0ULL);
@@ -369,7 +444,22 @@ void *CreateDIBSection(void *hdc, const void *pbmi, uint32_t usage,
                               (uint64_t)(uintptr_t)&hbm,
                               (uint64_t)(uintptr_t)&bits_va,
                               (uint64_t)(uintptr_t)hdc);
-    if (st < 0 || hbm == 0ULL || bits_va == 0ULL) return NULL;
+    if (st < 0 || hbm == 0ULL || bits_va == 0ULL) {
+        G32_M67_DIB_REQ dreq;
+        dreq.Width = hdr->biWidth;
+        dreq.Height = hdr->biHeight;
+        dreq.BitCount = hdr->biBitCount;
+        dreq.Flags = 0U;
+        dreq.OutHandle = 0ULL;
+        dreq.OutBitsPtr = 0ULL;
+        dreq.OutStride = 0U;
+        dreq.OutSizeBytes = 0U;
+        int32_t mst = g32_syscall4(G32_M67_SYSCALL_CREATE_DIB,
+                                   (uint64_t)(uintptr_t)&dreq, 0ULL, 0ULL, 0ULL);
+        if (mst < 0 || dreq.OutHandle == 0ULL) return NULL;
+        if (ppvBits) *ppvBits = (void *)(uintptr_t)dreq.OutBitsPtr;
+        return (void *)(uintptr_t)dreq.OutHandle;
+    }
     if (ppvBits) *ppvBits = (void *)(uintptr_t)bits_va;
     return (void *)(uintptr_t)hbm;
 }
@@ -541,7 +631,7 @@ _Static_assert(sizeof(G32_ABCFLOAT) == 12U, "ABCFLOAT size");
 
 __attribute__((ms_abi))
 int32_t GdiFlush(void) {
-    /* Apex GDI commits synchronously per syscall. */
+    g32_flush_m67_batch();
     return 1;
 }
 

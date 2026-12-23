@@ -313,6 +313,50 @@ __declspec(dllexport) int32_t __stdcall SHFileOperationW(SHFILEOPSTRUCTW *lpFile
     }
 }
 
+static int32_t sh32_syscall4(uint64_t ord, uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3) {
+    register uint64_t r10 __asm__("r10") = a0;
+    register uint64_t rdx __asm__("rdx") = a1;
+    register uint64_t r8  __asm__("r8")  = a2;
+    register uint64_t r9  __asm__("r9")  = a3;
+    uint64_t ret;
+    __asm__ __volatile__ ("syscall"
+        : "=a"(ret), "+r"(r10), "+r"(rdx), "+r"(r8), "+r"(r9)
+        : "a"(ord) : "rcx", "r11", "memory");
+    return (int32_t)ret;
+}
+
+typedef struct _SH32_RECT { int32_t left, top, right, bottom; } SH32_RECT;
+typedef struct _SH32_APPBARDATA {
+    DWORD     cbSize;
+    HWND      hWnd;
+    uint32_t  uCallbackMessage;
+    uint32_t  uEdge;
+    SH32_RECT rc;
+    int64_t   lParam;
+} SH32_APPBARDATA;
+
+__declspec(dllexport) uint64_t __stdcall SHAppBarMessage(DWORD dwMessage, SH32_APPBARDATA *pData) {
+    if (!pData) return 0ULL;
+    if (dwMessage == 0U /* ABM_NEW */ || dwMessage == 1U /* ABM_REMOVE */) {
+        return 1ULL;
+    }
+    if (dwMessage == 2U /* ABM_QUERYPOS */ || dwMessage == 3U /* ABM_SETPOS */) {
+        SH32_RECT wa = { 0, 0, 800, 600 };
+        (void)sh32_syscall4(0x2064ULL, 0ULL, (uint64_t)(uintptr_t)&wa, 0ULL, 0ULL);
+        if (dwMessage == 3U && pData->uEdge == 3U /* ABE_BOTTOM */ && pData->rc.top > 0) {
+            wa.bottom = pData->rc.top;
+            (void)sh32_syscall4(0x2064ULL, 1ULL, (uint64_t)(uintptr_t)&wa, 1ULL, 0ULL);
+        }
+        return 1ULL;
+    }
+    return 1ULL;
+}
+
+__declspec(dllexport) BOOL __stdcall SHGetSpecialFolderPathA(HWND hwnd, char *pszPath, int csidl, BOOL fCreate) {
+    (void)fCreate;
+    return (SHGetFolderPathA(hwnd, csidl, (void *)0, 0U, pszPath) == 0) ? TRUE : FALSE;
+}
+
 BOOL __stdcall DllMain(HINSTANCE hinst, DWORD reason, void *reserved) {
     (void)hinst; (void)reason; (void)reserved;
     return TRUE;

@@ -6,7 +6,7 @@
   "image_base": "0x188000000",
   "ordinal_policy": "append_only_never_renumber_never_recycle",
   "ordinal_base": 1,
-  "high_water_mark": 164,
+  "high_water_mark": 172,
   "expected_section_count": 3,
   "expected_sections": [
     ".text",
@@ -851,6 +851,54 @@
       "name": "CountClipboardFormats",
       "kind": "CODE",
       "locked_in": "m54"
+    },
+    {
+      "ordinal": 165,
+      "name": "MsgWaitForMultipleObjects",
+      "kind": "CODE",
+      "locked_in": "m67"
+    },
+    {
+      "ordinal": 166,
+      "name": "SendMessageTimeoutA",
+      "kind": "CODE",
+      "locked_in": "m67"
+    },
+    {
+      "ordinal": 167,
+      "name": "SendMessageTimeoutW",
+      "kind": "CODE",
+      "locked_in": "m67"
+    },
+    {
+      "ordinal": 168,
+      "name": "RegisterShellHookWindow",
+      "kind": "CODE",
+      "locked_in": "m67"
+    },
+    {
+      "ordinal": 169,
+      "name": "SystemParametersInfoA",
+      "kind": "CODE",
+      "locked_in": "m67"
+    },
+    {
+      "ordinal": 170,
+      "name": "GetWindowTextA",
+      "kind": "CODE",
+      "locked_in": "m67"
+    },
+    {
+      "ordinal": 171,
+      "name": "PostThreadMessageA",
+      "kind": "CODE",
+      "locked_in": "m67"
+    },
+    {
+      "ordinal": 172,
+      "name": "BroadcastSystemMessageA",
+      "kind": "CODE",
+      "locked_in": "m67"
     }
   ]
 }

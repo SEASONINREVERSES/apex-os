@@ -26,6 +26,7 @@
 #include "apex_virtio_scsi.h"
 #include "apex_multiboot2.h"
 #include "apex_m66.h"
+#include "apex_m67.h"
 #include "arch/amd64/apex_arch64.h"
 
 extern void Ke64YieldToNextThread(void);
