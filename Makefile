@@ -790,9 +790,10 @@ $(IPHLPAPI_DLL): base/subsys/iphlpapi_pe64.c
 	@mkdir -p $(dir $@)
 	x86_64-w64-mingw32-gcc -O2 -shared -nostdlib -fno-builtin -e DllMain -Wl,--image-base,0x1A5000000,--out-implib,$(BUILD_DIR)/libiphlpapi_apex.a $< -o $@
 
-$(SHELL32_DLL): base/subsys/shell32_pe64.c
+$(SHELL32_DLL): base/subsys/shell32_pe64.c base/subsys/contracts/shell32.exports.json
 	@mkdir -p $(dir $@)
-	x86_64-w64-mingw32-gcc -O2 -shared -nostdlib -fno-builtin -Wl,-e,DllMain -Wl,--image-base,0x1A6000000,--out-implib,$(BUILD_DIR)/libshell32_apex.a $< -lkernel32 -o $@
+	python3 tools/gen_mingw_def.py base/subsys/contracts/shell32.exports.json $(BUILD_DIR)/shell32_m67.def
+	x86_64-w64-mingw32-gcc -O2 -shared -nostdlib -fno-builtin -Wl,-e,DllMain -Wl,--image-base,0x1A6000000,--out-implib,$(BUILD_DIR)/libshell32_apex.a $< $(BUILD_DIR)/shell32_m67.def -lkernel32 -o $@
 
 $(BCRYPT_DLL): base/subsys/bcrypt_pe64.c
 	@mkdir -p $(dir $@)
@@ -806,9 +807,10 @@ $(NTDLL_DLL): base/subsys/ntdll_pe64.c
 	@mkdir -p $(dir $@)
 	x86_64-w64-mingw32-gcc -O2 -shared -nostdlib -fno-builtin -Wl,-e,DllMain -Wl,--image-base,0x1A9000000,--out-implib,$(BUILD_DIR)/libntdll_apex.a $< -lkernel32 -o $@
 
-$(ADVAPI32_DLL): base/subsys/advapi32_pe64.c
+$(ADVAPI32_DLL): base/subsys/advapi32_pe64.c base/subsys/contracts/advapi32.exports.json
 	@mkdir -p $(dir $@)
-	x86_64-w64-mingw32-gcc -O2 -shared -nostdlib -fno-builtin -Wl,-e,DllMain -Wl,--image-base,0x1AA000000,--out-implib,$(BUILD_DIR)/libadvapi32_apex.a $< -o $@
+	python3 tools/gen_mingw_def.py base/subsys/contracts/advapi32.exports.json $(BUILD_DIR)/advapi32_m67.def
+	x86_64-w64-mingw32-gcc -O2 -shared -nostdlib -fno-builtin -Wl,-e,DllMain -Wl,--image-base,0x1AA000000,--out-implib,$(BUILD_DIR)/libadvapi32_apex.a $< $(BUILD_DIR)/advapi32_m67.def -o $@
 
 $(M58_CMD_EXE): apps/cmd/apex_cmd.c $(IPHLPAPI_DLL)
 	@mkdir -p $(dir $@)

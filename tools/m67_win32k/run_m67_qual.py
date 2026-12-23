@@ -45,9 +45,10 @@ FORBIDDEN_MARKERS = [
 
 def stage_test_disk(src_disk: str, dst_disk: str) -> None:
     shutil.copyfile(src_disk, dst_disk)
-    subprocess.run(["mmd", "-i", dst_disk, "::/QUAL"], check=False,
+    part_spec = f"{dst_disk}@@1048576"
+    subprocess.run(["mmd", "-D", "s", "-i", part_spec, "::/QUAL"], check=False,
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    subprocess.run(["mcopy", "-o", "-i", dst_disk, M67TEST_EXE, "::/QUAL/M67TEST.EXE"], check=True)
+    subprocess.run(["mcopy", "-o", "-i", part_spec, M67TEST_EXE, "::/QUAL/M67TEST.EXE"], check=True)
 
 
 def run_machine(machine: str, timeout_s: int = 90) -> str:
