@@ -427,6 +427,11 @@ C_SRCS := \
     base/ntos/ke/amd64/hal64_bridge.c \
     base/ntos/mm/amd64/vmm64.c \
     base/ntos/mm/amd64/mm_vad64.c \
+                base/ntos/ke/amd64/m66_exec.c \
+                base/ntos/ke/amd64/sys_net.c \
+                base/ntos/ke/amd64/sys_sysmon.c \
+                base/ntos/ke/amd64/sys_m66.c \
+                base/ntos/init/init_registry64.c \
     base/ntos/ob/ob.c \
     base/ntos/io/io.c \
     base/ntos/io/io_irq_dpc.c \

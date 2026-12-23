@@ -852,6 +852,111 @@ static NTSTATUS get_export_by_name_depth(const PE_IMAGE_VIEW *v, PCSTR func_name
     return STATUS_UNSUCCESSFUL;
 }
 
+static uint64_t g_LdrHintHits   = 0ULL;
+static uint64_t g_LdrHintMisses = 0ULL;
+
+void LdrGetHintStats(uint64_t *out_hits, uint64_t *out_misses) {
+    if (out_hits)   *out_hits   = g_LdrHintHits;
+    if (out_misses) *out_misses = g_LdrHintMisses;
+}
+
+void LdrResetHintStats(void) {
+    g_LdrHintHits   = 0ULL;
+    g_LdrHintMisses = 0ULL;
+}
+
+NTSTATUS LdrGetExportByNameHintEx(uintptr_t image_base, SIZE_T image_size,
+                                  uint16_t hint, PCSTR func_name,
+                                  uintptr_t *out_va, BOOLEAN *out_hint_hit) {
+    if (out_hint_hit) *out_hint_hit = FALSE;
+    if (!func_name || !out_va || image_base == 0 || image_size == 0) {
+        return STATUS_INVALID_PARAMETER;
+    }
+    PE_IMAGE_VIEW v = { image_base, image_size };
+    uint32_t exp_rva = 0, exp_size = 0;
+    if (pe_get_data_dir(&v, IMAGE_DIRECTORY_ENTRY_EXPORT, NULL, &exp_rva, &exp_size) &&
+        exp_rva != 0 && exp_size >= sizeof(IMAGE_EXPORT_DIRECTORY)) {
+        const IMAGE_EXPORT_DIRECTORY *exp = (const IMAGE_EXPORT_DIRECTORY *)(v.Base + exp_rva);
+        if ((uint32_t)hint < exp->NumberOfNames &&
+            pe_view_table_ok(&v, exp->AddressOfFunctions, exp->NumberOfFunctions, sizeof(uint32_t)) &&
+            pe_view_table_ok(&v, exp->AddressOfNames, exp->NumberOfNames, sizeof(uint32_t)) &&
+            pe_view_table_ok(&v, exp->AddressOfNameOrdinals, exp->NumberOfNames, sizeof(uint16_t))) {
+            const uint32_t *names = (const uint32_t *)(v.Base + exp->AddressOfNames);
+            const uint16_t *ords  = (const uint16_t *)(v.Base + exp->AddressOfNameOrdinals);
+            const uint32_t *funcs = (const uint32_t *)(v.Base + exp->AddressOfFunctions);
+            PCSTR ename = NULL;
+            if (pe_view_cstr_ok(&v, rd_u32(&names[hint]), APEX_LDR_MAX_STR_LEN, &ename) &&
+                str_eq(ename, func_name)) {
+                uint16_t ord_idx = rd_u16(&ords[hint]);
+                if (ord_idx < exp->NumberOfFunctions) {
+                    uint32_t fn_rva = rd_u32(&funcs[ord_idx]);
+                    if (fn_rva != 0U) {
+                        if ((uint64_t)fn_rva >= (uint64_t)exp_rva &&
+                            (uint64_t)fn_rva < (uint64_t)exp_rva + (uint64_t)exp_size) {
+                            g_LdrHintHits++;
+                            if (out_hint_hit) *out_hint_hit = TRUE;
+                            return resolve_forwarder_string(&v, fn_rva, out_va, 0U);
+                        }
+                        if (pe_view_range_ok(&v, fn_rva, 1U)) {
+                            *out_va = v.Base + fn_rva;
+                            g_LdrHintHits++;
+                            if (out_hint_hit) *out_hint_hit = TRUE;
+                            return STATUS_SUCCESS;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    g_LdrHintMisses++;
+    return get_export_by_name_depth(&v, func_name, out_va, 0U);
+}
+
+static void ldr_str_append(char *dst, SIZE_T cap, PCSTR src) {
+    SIZE_T pos = 0U;
+    while (pos < cap && dst[pos]) pos++;
+    if (pos >= cap) return;
+    SIZE_T i = 0U;
+    while (src && src[i] && pos + 1U < cap) {
+        dst[pos++] = src[i++];
+    }
+    dst[pos] = '\0';
+}
+
+/* M66: App-directory-first + <exe>.local private DLL probing order before \APEX\ */
+ULONG LdrBuildAppLocalDllPaths(PCSTR app_exe_path, PCSTR dll_name, char out_paths[3][160]) {
+    if (!dll_name || !dll_name[0] || !out_paths) return 0U;
+    for (ULONG k = 0U; k < 3U; ++k) out_paths[k][0] = '\0';
+    ULONG n = 0U;
+    if (app_exe_path && app_exe_path[0]) {
+        /* 1. <exe>.local\<dll> */
+        ldr_str_append(out_paths[n], 160U, app_exe_path);
+        ldr_str_append(out_paths[n], 160U, ".local\\");
+        ldr_str_append(out_paths[n], 160U, dll_name);
+        n++;
+        /* 2. <app_dir>\<dll> */
+        SIZE_T last_sep = 0U;
+        BOOLEAN has_sep = FALSE;
+        for (SIZE_T i = 0U; app_exe_path[i]; ++i) {
+            if (app_exe_path[i] == '\\' || app_exe_path[i] == '/') {
+                last_sep = i;
+                has_sep = TRUE;
+            }
+        }
+        if (has_sep && last_sep + 1U < 150U) {
+            for (SIZE_T i = 0U; i <= last_sep; ++i) out_paths[n][i] = app_exe_path[i];
+            out_paths[n][last_sep + 1U] = '\0';
+            ldr_str_append(out_paths[n], 160U, dll_name);
+            n++;
+        }
+    }
+    /* 3. System directory fallback: \APEX\<dll> */
+    ldr_str_append(out_paths[n], 160U, "\\APEX\\");
+    ldr_str_append(out_paths[n], 160U, dll_name);
+    n++;
+    return n;
+}
+
 NTSTATUS LdrGetExportByNameEx(uintptr_t image_base, SIZE_T image_size, PCSTR func_name, uintptr_t *out_va) {
     PE_IMAGE_VIEW v = { image_base, image_size };
     return get_export_by_name_depth(&v, func_name, out_va, 0U);
@@ -1005,7 +1110,8 @@ NTSTATUS LdrResolveImportsEx(uintptr_t image_base,
                         !pe_view_cstr_ok(&v, thunk + 2ULL, APEX_LDR_MAX_STR_LEN, &sym_name)) {
                         return STATUS_INVALID_PARAMETER;
                     }
-                    st = LdrGetExportByNameEx(mod->ImageBase, mod->SizeOfImage, sym_name, &fn_va);
+                    uint16_t imp_hint = rd_u16((const void *)(v.Base + (uintptr_t)thunk));
+                    st = LdrGetExportByNameHintEx(mod->ImageBase, mod->SizeOfImage, imp_hint, sym_name, &fn_va, NULL);
                 }
                 if (!NT_SUCCESS(st)) { ldr_record_missing(dll_name, sym_name); return st; }
                 wr_u64((void *)(v.Base + (uintptr_t)out_rva), (uint64_t)fn_va);
@@ -1032,7 +1138,8 @@ NTSTATUS LdrResolveImportsEx(uintptr_t image_base,
                         !pe_view_cstr_ok(&v, thunk + 2ULL, APEX_LDR_MAX_STR_LEN, &sym_name)) {
                         return STATUS_INVALID_PARAMETER;
                     }
-                    st = LdrGetExportByNameEx(mod->ImageBase, mod->SizeOfImage, sym_name, &fn_va);
+                    uint16_t imp_hint = rd_u16((const void *)(v.Base + (uintptr_t)thunk));
+                    st = LdrGetExportByNameHintEx(mod->ImageBase, mod->SizeOfImage, imp_hint, sym_name, &fn_va, NULL);
                 }
                 if (!NT_SUCCESS(st)) return st;
                 wr_u32((void *)(v.Base + (uintptr_t)out_rva), (uint32_t)fn_va);

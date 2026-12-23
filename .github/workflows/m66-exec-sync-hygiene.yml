@@ -1,0 +1,60 @@
+name: M66 Executive Concurrency, Driver Primitives & Kernel Modularization
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  m66-exec-sync-hygiene:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install toolchain, MinGW-w64, and QEMU
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            gcc binutils nasm mtools dosfstools xorriso \
+            grub-pc-bin grub-efi-amd64-bin grub-common \
+            gcc-mingw-w64-x86-64 binutils-mingw-w64-x86-64 \
+            qemu-system-x86 python3 python3-pil fonts-dejavu-core
+
+      - name: Run M66 host unit tests under ASan + UBSan
+        run: |
+          gcc -O2 -g -Wall -Wextra -Werror -fsanitize=address,undefined -DAPEX_HOST_BUILD \
+            -Ipublic/include tools/m66_exec/host_m66_test.c \
+            base/ntos/ke/amd64/m66_exec.c lib/apex_ldr/ldr.c \
+            -o build_host_m66_test
+          ./build_host_m66_test
+          rm -f build_host_m66_test
+          python3 -B tools/m66_exec/run_m66_qual.py --self-test
+
+      - name: Build Paragon OS AMD64, WS2_32.DLL, M66TEST.EXE, and diag ISO
+        run: |
+          make -j$(nproc) ARCH=amd64 all
+          make -j$(nproc) ARCH=amd64 build/amd64/WS2_32.DLL
+          x86_64-w64-mingw32-gcc -O2 -Wall -Wextra -Werror \
+            tools/m66_exec/m66_exec_test.c -o build/amd64/M66TEST.EXE
+          mkdir -p iso_m66/boot/grub
+          cp build/amd64/apex_krnl64.elf iso_m66/boot/apex_krnl64.elf
+          cat > iso_m66/boot/grub/grub.cfg << 'GRUBEOF'
+          serial --unit=0 --speed=115200
+          terminal_output serial
+          set timeout=0
+          set default=0
+          menuentry "Paragon OS amd64 M66 Diag" {
+              multiboot /boot/apex_krnl64.elf apex_mode=diag
+              boot
+          }
+          GRUBEOF
+          grub-mkrescue -o build/amd64/apex_os_amd64.iso iso_m66
+
+      - name: Run M66 live QEMU qualification (pc + q35)
+        run: |
+          python3 -B tools/m66_exec/run_m66_qual.py --machines pc,q35

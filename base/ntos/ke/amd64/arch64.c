@@ -6,6 +6,7 @@
 #include "apex_clipboard.h"
 #include "apex_sysmon.h"
 #include "apex_mm65.h"
+#include "apex_m66.h"
 #include "apex_csprng.h"
 #include "apex_blk.h"
 #include "apex_iso9660.h"
@@ -1479,10 +1480,15 @@ void KiTrapHandler64(PKTRAP_FRAME64 frame) {
     if (frame->Vector >= 34ULL && frame->Vector <= 47ULL) {
         extern BOOLEAN KiDispatchRegisteredIrq(ULONG irq);
         extern ULONG   KiDrainDpcQueue(void);
+        uint64_t t0 = Ke66ReadTsc();
         ULONG irq = (ULONG)(frame->Vector - 32ULL);
         KiDispatchRegisteredIrq(irq);
         Hal64EndInterrupt(irq);
+        uint64_t t1 = Ke66ReadTsc();
+        Ke66AccountInterruptCycles(t1 - t0);
         KiDrainDpcQueue();
+        uint64_t t2 = Ke66ReadTsc();
+        Ke66AccountDpcCycles(t2 - t1);
         return;
     }
     uint64_t cr2 = 0;
@@ -1699,6 +1705,16 @@ static BOOLEAN gui64_copy_to_user(uint64_t user_ptr, const void *ksrc, SIZE_T le
         ok = FALSE;
     } APEX_END;
     return ok;
+}
+
+BOOLEAN Arch64CopyFromUser(uint64_t user_ptr, void *kbuf, SIZE_T len) {
+    return gui64_copy_from_user(user_ptr, kbuf, len);
+}
+BOOLEAN Arch64CopyToUser(uint64_t user_ptr, const void *kbuf, SIZE_T len) {
+    return gui64_copy_to_user(user_ptr, kbuf, len);
+}
+BOOLEAN Arch64CopyUserCstr(uint64_t user_ptr, char *kbuf, SIZE_T kbuf_sz) {
+    return copy_user_cstr64(user_ptr, kbuf, kbuf_sz);
 }
 
 BOOLEAN ApexCopyFromUser64(uint64_t user_va, void *kdst, size_t len) {
@@ -3515,150 +3531,18 @@ static int64_t ki_dispatch_syscall64_impl(uint64_t ordinal, uint64_t a0, uint64_
     /* SSDT Table 2: Milestone 53 Live Networking & CSPRNG (0x2000..0x200A) */
     if (ordinal >= 0x2000ULL && ordinal < 0x3000ULL) {
         switch (ordinal) {
-            case SYSCALL64_NET_SOCKET: {
-                uint32_t sock_id = 0U;
-                NTSTATUS st = NetLiveSockCreate((uint32_t)a0, &sock_id);
-                if (!NT_SUCCESS(st)) return st;
-                if (a1 != 0ULL && !gui64_copy_to_user(a1, &sock_id, sizeof(sock_id))) {
-                    (void)NetLiveSockClose(sock_id);
-                    return STATUS_ACCESS_VIOLATION;
-                }
-                return STATUS_SUCCESS;
-            }
-            case SYSCALL64_NET_BIND: {
-                return NetLiveSockBind((uint32_t)a0, (uint16_t)a1);
-            }
-            case SYSCALL64_NET_CONNECT: {
-                return NetLiveSockConnect((uint32_t)a0, (uint32_t)a1, (uint16_t)a2, (uint32_t)a3);
-            }
-            case SYSCALL64_NET_SEND: {
-                APEX_NET_IO_ARGS args;
-                if (!gui64_copy_from_user(a0, &args, sizeof(args))) return STATUS_ACCESS_VIOLATION;
-                if (args.LenOrCap > 8192U) return STATUS_INVALID_PARAMETER;
-                uint8_t *kbuf = NULL;
-                if (args.LenOrCap > 0U) {
-                    kbuf = (uint8_t *)ExAllocatePoolWithTag(args.LenOrCap, 0x33354D4EU);
-                    if (!kbuf) return STATUS_INSUFFICIENT_RESOURCES;
-                    if (!gui64_copy_from_user(args.UserBuf, kbuf, args.LenOrCap)) {
-                        ExFreePoolWithTag(kbuf, 0x33354D4EU);
-                        return STATUS_ACCESS_VIOLATION;
-                    }
-                }
-                uint32_t sent = 0U;
-                NTSTATUS st = NetLiveSockSend(args.SockId, kbuf, args.LenOrCap, &sent);
-                if (kbuf) ExFreePoolWithTag(kbuf, 0x33354D4EU);
-                if (NT_SUCCESS(st) && args.OutLenPtr != 0ULL) {
-                    if (!gui64_copy_to_user(args.OutLenPtr, &sent, sizeof(sent))) return STATUS_ACCESS_VIOLATION;
-                }
-                return st;
-            }
-            case SYSCALL64_NET_RECV: {
-                APEX_NET_IO_ARGS args;
-                if (!gui64_copy_from_user(a0, &args, sizeof(args))) return STATUS_ACCESS_VIOLATION;
-                uint32_t cap = args.LenOrCap;
-                if (cap == 0U) return STATUS_INVALID_PARAMETER;
-                if (cap > APEX_SOCK_BUF_SIZE) cap = APEX_SOCK_BUF_SIZE;
-                uint8_t *kbuf = (uint8_t *)ExAllocatePoolWithTag(cap, 0x33354D4EU);
-                if (!kbuf) return STATUS_INSUFFICIENT_RESOURCES;
-                uint32_t got = 0U;
-                NTSTATUS st = NetLiveSockRecv(args.SockId, kbuf, cap, args.FlagsOrTimeoutMs, &got);
-                if (NT_SUCCESS(st)) {
-                    if (got > 0U && !gui64_copy_to_user(args.UserBuf, kbuf, got)) {
-                        ExFreePoolWithTag(kbuf, 0x33354D4EU);
-                        return STATUS_ACCESS_VIOLATION;
-                    }
-                    if (args.OutLenPtr != 0ULL && !gui64_copy_to_user(args.OutLenPtr, &got, sizeof(got))) {
-                        ExFreePoolWithTag(kbuf, 0x33354D4EU);
-                        return STATUS_ACCESS_VIOLATION;
-                    }
-                }
-                ExFreePoolWithTag(kbuf, 0x33354D4EU);
-                return st;
-            }
-            case SYSCALL64_NET_SENDTO: {
-                APEX_NET_IO_ARGS args;
-                if (!gui64_copy_from_user(a0, &args, sizeof(args))) return STATUS_ACCESS_VIOLATION;
-                if (args.LenOrCap > 1400U) return STATUS_INVALID_PARAMETER;
-                uint8_t *kbuf = NULL;
-                if (args.LenOrCap > 0U) {
-                    kbuf = (uint8_t *)ExAllocatePoolWithTag(args.LenOrCap, 0x33354D4EU);
-                    if (!kbuf) return STATUS_INSUFFICIENT_RESOURCES;
-                    if (!gui64_copy_from_user(args.UserBuf, kbuf, args.LenOrCap)) {
-                        ExFreePoolWithTag(kbuf, 0x33354D4EU);
-                        return STATUS_ACCESS_VIOLATION;
-                    }
-                }
-                uint32_t sent = 0U;
-                NTSTATUS st = NetLiveSockSendTo(args.SockId, args.DstIp, args.DstPort, kbuf, args.LenOrCap, &sent);
-                if (kbuf) ExFreePoolWithTag(kbuf, 0x33354D4EU);
-                if (NT_SUCCESS(st) && args.OutLenPtr != 0ULL) {
-                    if (!gui64_copy_to_user(args.OutLenPtr, &sent, sizeof(sent))) return STATUS_ACCESS_VIOLATION;
-                }
-                return st;
-            }
-            case SYSCALL64_NET_RECVFROM: {
-                APEX_NET_IO_ARGS args;
-                if (!gui64_copy_from_user(a0, &args, sizeof(args))) return STATUS_ACCESS_VIOLATION;
-                uint32_t cap = args.LenOrCap;
-                if (cap == 0U) return STATUS_INVALID_PARAMETER;
-                if (cap > APEX_UDP_DGRAM_MAX) cap = APEX_UDP_DGRAM_MAX;
-                uint8_t *kbuf = (uint8_t *)ExAllocatePoolWithTag(cap, 0x33354D4EU);
-                if (!kbuf) return STATUS_INSUFFICIENT_RESOURCES;
-                uint32_t got = 0U;
-                APEX_NET_LIVE_PEER peer;
-                peer.IpAddr = 0U; peer.Port = 0U; peer.Reserved = 0U;
-                NTSTATUS st = NetLiveSockRecvFrom(args.SockId, kbuf, cap, args.FlagsOrTimeoutMs, &got, &peer);
-                if (NT_SUCCESS(st)) {
-                    if (got > 0U && !gui64_copy_to_user(args.UserBuf, kbuf, got)) {
-                        ExFreePoolWithTag(kbuf, 0x33354D4EU);
-                        return STATUS_ACCESS_VIOLATION;
-                    }
-                    if (args.OutLenPtr != 0ULL && !gui64_copy_to_user(args.OutLenPtr, &got, sizeof(got))) {
-                        ExFreePoolWithTag(kbuf, 0x33354D4EU);
-                        return STATUS_ACCESS_VIOLATION;
-                    }
-                    if (args.OutPeerPtr != 0ULL && !gui64_copy_to_user(args.OutPeerPtr, &peer, sizeof(peer))) {
-                        ExFreePoolWithTag(kbuf, 0x33354D4EU);
-                        return STATUS_ACCESS_VIOLATION;
-                    }
-                }
-                ExFreePoolWithTag(kbuf, 0x33354D4EU);
-                return st;
-            }
-            case SYSCALL64_NET_CLOSE: {
-                return NetLiveSockClose((uint32_t)a0);
-            }
-            case SYSCALL64_NET_DNS_RESOLVE: {
-                char khost[128];
-                if (!copy_user_cstr64(a0, khost, sizeof(khost))) return STATUS_ACCESS_VIOLATION;
-                uint32_t ip = 0U;
-                NTSTATUS st = NetLiveDnsResolve(khost, &ip, (uint32_t)(a2 ? a2 : 3000ULL));
-                if (!NT_SUCCESS(st)) return st;
-                if (a1 != 0ULL && !gui64_copy_to_user(a1, &ip, sizeof(ip))) return STATUS_ACCESS_VIOLATION;
-                return STATUS_SUCCESS;
-            }
-            case SYSCALL64_NET_GET_INFO: {
-                APEX_NET_LIVE_INFO info;
-                NTSTATUS st = NetLiveGetInfo(&info);
-                if (!NT_SUCCESS(st)) return st;
-                if (a0 == 0ULL || a1 < sizeof(info)) return STATUS_BUFFER_TOO_SMALL;
-                if (!gui64_copy_to_user(a0, &info, sizeof(info))) return STATUS_ACCESS_VIOLATION;
-                return STATUS_SUCCESS;
-            }
-            case SYSCALL64_NET_RANDOM: {
-                uint32_t rlen = (uint32_t)a1;
-                if (rlen == 0U) return STATUS_SUCCESS;
-                if (rlen > 4096U) return STATUS_INVALID_PARAMETER;
-                uint8_t *kbuf = (uint8_t *)ExAllocatePoolWithTag(rlen, 0x33354D4EU);
-                if (!kbuf) return STATUS_INSUFFICIENT_RESOURCES;
-                NTSTATUS st = NetLiveGetRandomBytes(kbuf, rlen);
-                if (NT_SUCCESS(st) && !gui64_copy_to_user(a0, kbuf, rlen)) {
-                    ExFreePoolWithTag(kbuf, 0x33354D4EU);
-                    return STATUS_ACCESS_VIOLATION;
-                }
-                ExFreePoolWithTag(kbuf, 0x33354D4EU);
-                return st;
-            }
+            case SYSCALL64_NET_SOCKET:
+            case SYSCALL64_NET_BIND:
+            case SYSCALL64_NET_CONNECT:
+            case SYSCALL64_NET_SEND:
+            case SYSCALL64_NET_RECV:
+            case SYSCALL64_NET_SENDTO:
+            case SYSCALL64_NET_RECVFROM:
+            case SYSCALL64_NET_CLOSE:
+            case SYSCALL64_NET_DNS_RESOLVE:
+            case SYSCALL64_NET_GET_INFO:
+            case SYSCALL64_NET_RANDOM:
+                return Sys64DispatchNet(ordinal, a0, a1, a2, a3);
             case SYSCALL64_CLIP_OPEN: {
                 uint32_t pid = gui64_cur_proc_idx() + 1U;
                 return ClipOpen(a0, pid);
@@ -3726,72 +3610,14 @@ static int64_t ki_dispatch_syscall64_impl(uint64_t ordinal, uint64_t a0, uint64_
             case SYSCALL64_DISP_SET_MODE: {
                 return VideoSetMode((ULONG)a0, (ULONG)a1);
             }
-            case SYSCALL64_SYSMON_SNAPSHOT: {
-                APEX_SYSMON_SNAPSHOT snap;
-                if (a0 == 0ULL) return STATUS_INVALID_PARAMETER;
-                NTSTATUS st = SysmonGetSnapshot(&snap);
-                if (!NT_SUCCESS(st)) return st;
-                return gui64_copy_to_user(a0, &snap, sizeof(snap)) ? STATUS_SUCCESS : STATUS_ACCESS_VIOLATION;
-            }
-            case SYSCALL64_SYSMON_ENUM_PROCS: {
-                APEX_PROC_ENTRY ents[APEX_SYSMON_MAX_PROCS];
-                uint32_t max_e = (uint32_t)a1;
-                if (max_e > APEX_SYSMON_MAX_PROCS) max_e = APEX_SYSMON_MAX_PROCS;
-                uint32_t cnt = 0U;
-                NTSTATUS st = SysmonEnumProcesses(ents, max_e, &cnt);
-                if (!NT_SUCCESS(st)) return st;
-                if (a0 != 0ULL && cnt > 0U) {
-                    if (!gui64_copy_to_user(a0, ents, (size_t)cnt * sizeof(APEX_PROC_ENTRY))) {
-                        return STATUS_ACCESS_VIOLATION;
-                    }
-                }
-                if (a2 != 0ULL) {
-                    if (!gui64_copy_to_user(a2, &cnt, sizeof(cnt))) {
-                        return STATUS_ACCESS_VIOLATION;
-                    }
-                }
-                return STATUS_SUCCESS;
-            }
-            case SYSCALL64_SYSMON_TERMINATE: {
-                return SysmonTerminateProcess((uint32_t)a0);
-            }
-            case SYSCALL64_SHELL_EXEC: {
-                char kpath[128];
-                ULONG attr = 0U;
-                (void)a1;
-                if (!copy_user_cstr64(a0, kpath, sizeof(kpath))) return STATUS_ACCESS_VIOLATION;
-                if (kpath[0] == '\0') return STATUS_INVALID_PARAMETER;
-                if (!NT_SUCCESS(Fat32GetAttributes(kpath, &attr, NULL))) {
-                    return STATUS_OBJECT_NAME_NOT_FOUND;
-                }
-                return SysmonRecordShellExec(kpath);
-            }
-            case SYSCALL64_CSPRNG_GEN: {
-                uint8_t kbuf[256];
-                size_t req = (size_t)a1;
-                if (a0 == 0ULL || req == 0U || req > APEX_CSPRNG_MAX_REQUEST) {
-                    return STATUS_INVALID_PARAMETER;
-                }
-                size_t off = 0U;
-                while (off < req) {
-                    size_t chunk = req - off;
-                    if (chunk > sizeof(kbuf)) chunk = sizeof(kbuf);
-                    NTSTATUS st = CsprngGenerateBytes(kbuf, chunk);
-                    if (!NT_SUCCESS(st)) return st;
-                    if (!gui64_copy_to_user(a0 + (uint64_t)off, kbuf, chunk)) {
-                        return STATUS_ACCESS_VIOLATION;
-                    }
-                    off += chunk;
-                }
-                return STATUS_SUCCESS;
-            }
-            case SYSCALL64_CSPRNG_INFO: {
-                APEX_CSPRNG_INFO info;
-                if (a0 == 0ULL) return STATUS_INVALID_PARAMETER;
-                NTSTATUS st = CsprngGetInfo(&info);
-                if (!NT_SUCCESS(st)) return st;
-                return gui64_copy_to_user(a0, &info, sizeof(info)) ? STATUS_SUCCESS : STATUS_ACCESS_VIOLATION;
-            }
+            case SYSCALL64_SYSMON_SNAPSHOT:
+            case SYSCALL64_SYSMON_ENUM_PROCS:
+            case SYSCALL64_SYSMON_TERMINATE:
+            case SYSCALL64_SHELL_EXEC:
+                return Sys64DispatchSysmon(ordinal, a0, a1, a2, a3);
+            case SYSCALL64_CSPRNG_GEN:
+            case SYSCALL64_CSPRNG_INFO:
+                return Sys64DispatchCrypto(ordinal, a0, a1, a2, a3);
             case SYSCALL64_BLK_LIST_DISKS:
             case SYSCALL64_BLK_LIST_PARTS:
             case SYSCALL64_BLK_LIST_VOLS:
@@ -3924,6 +3750,14 @@ static int64_t ki_dispatch_syscall64_impl(uint64_t ordinal, uint64_t a0, uint64_
                 Mm65GetStats(cur_cr3 & ~0xFFFULL, &st_out);
                 return gui64_copy_to_user(a0, &st_out, sizeof(st_out)) ? STATUS_SUCCESS : STATUS_ACCESS_VIOLATION;
             }
+            case SYSCALL64_M66_IOCP_CREATE:
+            case SYSCALL64_M66_IOCP_POST:
+            case SYSCALL64_M66_IOCP_DEQUEUE:
+            case SYSCALL64_M66_IOCP_CLOSE:
+            case SYSCALL64_M66_IOCP_POST_FILE:
+            case SYSCALL64_M66_CANCEL_SYNC_IO:
+            case SYSCALL64_M66_QUERY_EXEC_STATS:
+                return Sys64DispatchM66(ordinal, a0, a1, a2, a3);
             default:
                 return STATUS_INVALID_SYSTEM_SERVICE;
         }
