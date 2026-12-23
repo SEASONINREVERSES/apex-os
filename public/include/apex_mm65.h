@@ -176,6 +176,7 @@ NTSTATUS Mm65CreateSection(uint64_t cr3_phys, APEX_MM_SECTION_CREATE_REQ *req, c
 NTSTATUS Mm65OpenSection(const char *name, uint64_t *out_handle);
 NTSTATUS Mm65MapViewOfSection(uint64_t cr3_phys, APEX_MM_SECTION_MAP_REQ *req);
 NTSTATUS Mm65UnmapViewOfSection(uint64_t cr3_phys, uint64_t base_va);
+NTSTATUS Mm65WriteSectionBytes(uint64_t section_handle, uint64_t offset, const uint8_t *src, SIZE_T len);
 NTSTATUS Mm65CloseSection(uint64_t section_handle);
 BOOLEAN  MmFlushImageSection(const char *file_path, uint32_t flush_type);
 BOOLEAN  MmCanFileBeTruncated(const char *file_path, uint64_t new_file_size);

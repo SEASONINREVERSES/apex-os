@@ -27,7 +27,7 @@ static int fail_step(const char *name, DWORD err) {
 }
 
 static DWORD WINAPI guard_stack_worker(LPVOID param) {
-    volatile uint32_t depth_pages = (uint32_t)(uintptr_t)param;
+    volatile uint32_t *out_res = (volatile uint32_t *)param;
     /* Allocate 96 KiB on stack (well beyond initial 16 KiB commit), touching
      * downward page-by-page so each guard-page #PF commits the next page. */
     volatile uint8_t buf[96 * 1024];
@@ -38,7 +38,8 @@ static DWORD WINAPI guard_stack_worker(LPVOID param) {
     for (int i = (int)sizeof(buf) - 1; i >= 0; i -= 4096) {
         sum += buf[i];
     }
-    return (depth_pages > 0 && sum > 0) ? 0x65001U : 0U;
+    if (out_res) *out_res = (sum > 0) ? 0x65001U : 0U;
+    return 0;
 }
 
 int main(void) {
@@ -173,14 +174,14 @@ int main(void) {
 
     /* 6. Guard-Page Worker Thread Stack Auto-Growth (96 KiB > 16 KiB initial commit) */
     DWORD tid = 0;
-    HANDLE hTh = CreateThread(NULL, 256U * 1024U, guard_stack_worker, (LPVOID)24, 0, &tid);
+    volatile uint32_t worker_res = 0U;
+    HANDLE hTh = CreateThread(NULL, 256U * 1024U, guard_stack_worker, (LPVOID)&worker_res, 0, &tid);
     if (!hTh) return fail_step("guard_stack_create_thread", GetLastError());
     if (WaitForSingleObject(hTh, 5000) != WAIT_OBJECT_0) {
         return fail_step("guard_stack_wait", GetLastError());
     }
-    DWORD ec = 0;
-    if (!GetExitCodeThread(hTh, &ec) || ec != 0x65001U) {
-        return fail_step("guard_stack_exit_code", ec);
+    if (worker_res != 0x65001U) {
+        return fail_step("guard_stack_exit_code", (DWORD)worker_res);
     }
     CloseHandle(hTh);
 

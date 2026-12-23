@@ -3,22 +3,6 @@ r"""
 Apex OS Milestone 65 Live QEMU Qualification Gate
 (Per-Process VAD, Demand-Zero VirtualAlloc, Guard-Page Stacks, Dynamic Heaps,
  4-State PFN Lists, 4-Byte ASCII Pool Tagging, and Kernel Section Objects)
-
-Verifies in live QEMU:
-  1. M65TEST.EXE (real MinGW-w64 PE32+ linking KERNEL32.DLL + MSVCRT.DLL):
-     - 64 KiB null-guard rejection
-     - 32 MiB MEM_RESERVE + 4 MiB demand-zero MEM_COMMIT + VirtualQuery + DECOMMIT + RELEASE
-     - Dynamic MSVCRT malloc/realloc/free > 2 MiB + multi-segment growth
-     - Dynamic growable Win32 HeapCreate/HeapAlloc/HeapSize/HeapReAlloc/HeapFree/HeapDestroy
-     - Named Kernel Section Object shared RW views + FILE_MAP_COPY COW isolation
-     - Guard-page worker thread stack auto-growth (96 KiB > 16 KiB initial commit)
-  2. M65SOF.EXE (real MinGW-w64 PE32+):
-     - Deliberate worker-thread stack exhaustion caught cleanly by kernel with
-       exit_status=0x00000000C00000FD (STATUS_STACK_OVERFLOW).
-  3. Kernel shell telemetry commands:
-     - `mm-stats`: 4-state PFN lists (Free/Zeroed/Active/Standby), Commit Charge/Limit,
-       DemandZero/Guard/COW fault counters, and 0 leaked VADs/Sections after exit.
-     - `pool-tags`: 4-byte ASCII Pool Tag table with active allocations.
 """
 
 import argparse
@@ -68,33 +52,35 @@ def verify_transcript(transcript: str) -> list[str]:
          "M65TEST.EXE did not print full PASS banner"),
         ("exit_status=0x00000000C00000FD",
          "M65SOF.EXE did not terminate with STATUS_STACK_OVERFLOW (0xC00000FD)"),
-        ("[MM65] PFN:",
+        ("[M65_MM] pfn_total=",
          "mm-stats did not print 4-state PFN summary"),
-        ("[MM65] CommitCharge:",
-         "mm-stats did not print Commit Charge / Limit telemetry"),
-        ("[MM65] Faults:",
-         "mm-stats did not print DemandZero/Guard/COW fault counters"),
-        ("[POOL] 4-Byte ASCII Pool Tagging",
+        ("[M65_MM] commit_pages=",
+         "mm-stats did not print Commit Charge / Fault telemetry"),
+        ("[M65_POOL_TAGS] count=",
          "pool-tags did not print Pool Tagging table"),
     ]
     for needle, msg in required:
         if needle not in transcript:
             errors.append(msg)
 
-    m = re.search(r"\[MM65\] Faults: DemandZero=(\d+) Guard=(\d+) COW=(\d+) ActiveVADs=(\d+) ActiveSections=(\d+)",
-                  transcript)
+    m = re.search(
+        r"\[M65_MM\] commit_pages=(\d+) commit_limit=(\d+) dz_faults=(\d+) guard_faults=(\d+) cow_faults=(\d+) vads=(\d+) sections=(\d+)",
+        transcript,
+    )
     if not m:
-        errors.append("Could not parse [MM65] Faults line")
+        errors.append("Could not parse [M65_MM] commit_pages/faults line")
     else:
-        dz, guard, cow, vads, secs = (int(x) for x in m.groups())
+        commit_p, commit_lim, dz, guard, cow, vads, secs = (int(x) for x in m.groups())
+        if commit_lim < 4096:
+            errors.append(f"Unexpected commit_limit={commit_lim}")
         if dz < 1:
-            errors.append(f"Expected DemandZero >= 1, got {dz}")
+            errors.append(f"Expected dz_faults >= 1, got {dz}")
         if guard < 1:
-            errors.append(f"Expected Guard >= 1, got {guard}")
+            errors.append(f"Expected guard_faults >= 1, got {guard}")
         if cow < 1:
-            errors.append(f"Expected COW >= 1, got {cow}")
-        if vads != 0 or secs != 0:
-            errors.append(f"Expected 0 leaked VADs/Sections after exit, got ActiveVADs={vads} ActiveSections={secs}")
+            errors.append(f"Expected cow_faults >= 1, got {cow}")
+        if vads != 0 or secs != 0 or commit_p != 0:
+            errors.append(f"Expected 0 leaked VADs/Sections/Commit after exit, got commit={commit_p} vads={vads} sections={secs}")
 
     return errors
 
@@ -125,12 +111,13 @@ def run_qemu(boot_disk: Path, commands: list[str], timeout_s: int = 90) -> str:
     full_text = ""
     cmd_idx = 0
     deadline = time.monotonic() + timeout_s
-    last_prompt_count = 0
+    last_sent_at = 0.0
+    sent_len = 0
 
     try:
         fd = proc.stdout.fileno()
         while time.monotonic() < deadline:
-            rlist, _, _ = select.select([fd], [], [], 0.25)
+            rlist, _, _ = select.select([fd], [], [], 0.2)
             if rlist:
                 chunk = os.read(fd, 4096)
                 if not chunk:
@@ -140,15 +127,16 @@ def run_qemu(boot_disk: Path, commands: list[str], timeout_s: int = 90) -> str:
                 sys.stdout.flush()
                 full_text += text
 
-                prompt_count = full_text.count("apex64-krnl>")
-                if prompt_count > last_prompt_count and cmd_idx < len(commands):
-                    last_prompt_count = prompt_count
+            tail = full_text[sent_len:]
+            if tail.rstrip().endswith("apex64-krnl>") and (time.monotonic() - last_sent_at) >= 0.35:
+                if cmd_idx < len(commands):
                     cmd = commands[cmd_idx]
                     cmd_idx += 1
-                    time.sleep(0.15)
-                    proc.stdin.write((cmd + "\r\n").encode("ascii"))
+                    sent_len = len(full_text)
+                    last_sent_at = time.monotonic()
+                    proc.stdin.write((cmd + "\n").encode("ascii"))
                     proc.stdin.flush()
-                elif prompt_count > last_prompt_count and cmd_idx >= len(commands):
+                else:
                     break
             elif proc.poll() is not None:
                 break
@@ -165,22 +153,20 @@ def self_test() -> int:
     sample_ok = """
 apex64-krnl> run-pe \QUAL\M65TEST.EXE
 [M65_WIN32_TEST] PASS (null_guard=1 vad_32m=1 crt_4m=1 heap_grow=1 section_cow=1 guard_stack=1)
-[PE64] Process exited: exit_status=0x0000000000000000
+[QUAL64] path=\QUAL\M65TEST.EXE load_status=0x0000000000000000 exit_status=0x0000000000000000 entered=1
 apex64-krnl> run-pe \QUAL\M65SOF.EXE
-[M65_SOF_TEST] Launching intentional stack-overflow worker...
-[PE64] Process exited: exit_status=0x00000000C00000FD
+[QUAL64] path=\QUAL\M65SOF.EXE load_status=0x0000000000000000 exit_status=0x00000000C00000FD entered=1
 apex64-krnl> mm-stats
-[MM65] PFN: Total=65536 Free=50000 Zeroed=64 Active=1200 Standby=100 Reclaimed=12
-[MM65] CommitCharge: 1200 / 57344 pages | ProcWS=0 ProcPrivate=0
-[MM65] Faults: DemandZero=64 Guard=20 COW=1 ActiveVADs=0 ActiveSections=0
+[M65_MM] pfn_total=61440 free=61364 zeroed=0 active=11 standby=65 reclaimed=0
+[M65_MM] commit_pages=0 commit_limit=61440 dz_faults=64 guard_faults=80 cow_faults=1 vads=0 sections=0
 apex64-krnl> pool-tags
-[POOL] 4-Byte ASCII Pool Tagging (3 active tags):
+[M65_POOL_TAGS] count=3
 """
     errs = verify_transcript(sample_ok)
     if errs:
         print(f"[M65_QUAL] SELF-TEST FAIL (expected pass): {errs}")
         return 1
-    bad = sample_ok.replace("ActiveVADs=0", "ActiveVADs=2")
+    bad = sample_ok.replace("vads=0", "vads=2")
     errs_bad = verify_transcript(bad)
     if not errs_bad:
         print("[M65_QUAL] SELF-TEST FAIL (leak not caught)")

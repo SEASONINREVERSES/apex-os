@@ -3858,8 +3858,38 @@ static int64_t ki_dispatch_syscall64_impl(uint64_t ordinal, uint64_t a0, uint64_
                         }
                     }
                 }
+                BOOLEAN is_stream_file = FALSE;
+                uint32_t stream_fslot = 0U;
+                if (req.FileHandle >= 0x100ULL && req.FileHandle < (0x100ULL + APEX64_MAX_FILE_HANDLES)) {
+                    uint32_t fs = (uint32_t)(req.FileHandle - 0x100ULL);
+                    if (g_UserProcs64[pidx].FileHandles[fs].InUse && g_UserProcs64[pidx].FileHandles[fs].IsStream) {
+                        is_stream_file = TRUE;
+                        stream_fslot = fs;
+                    }
+                }
                 NTSTATUS st = Mm65CreateSection(cur_cr3 & ~0xFFFULL, &req, fdata, flen);
                 if (!NT_SUCCESS(st)) return st;
+                if (is_stream_file && flen > 0U) {
+                    uint8_t kchunk[2048];
+                    SIZE_T done = 0U;
+                    SIZE_T target_len = (req.MaxSize > 0ULL && req.MaxSize < (uint64_t)flen)
+                                      ? (SIZE_T)req.MaxSize : flen;
+                    while (done < target_len) {
+                        ULONG chunk = ((target_len - done) > sizeof(kchunk))
+                                    ? (ULONG)sizeof(kchunk) : (ULONG)(target_len - done);
+                        ULONG got_r = 0U;
+                        NTSTATUS rst = Fat32ReadFileRange(
+                            &g_UserProcs64[pidx].FileHandles[stream_fslot].StreamHandle,
+                            (ULONG)done, kchunk, chunk, &got_r);
+                        if (!NT_SUCCESS(rst) || got_r == 0U) break;
+                        NTSTATUS wst = Mm65WriteSectionBytes(req.OutHandle, (uint64_t)done, kchunk, (SIZE_T)got_r);
+                        if (!NT_SUCCESS(wst)) {
+                            (void)Mm65CloseSection(req.OutHandle);
+                            return wst;
+                        }
+                        done += (SIZE_T)got_r;
+                    }
+                }
                 return gui64_copy_to_user(a0, &req, sizeof(req)) ? STATUS_SUCCESS : STATUS_ACCESS_VIOLATION;
             }
             case SYSCALL64_MM_OPEN_SECTION: {

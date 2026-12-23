@@ -198,6 +198,14 @@ static void *ExAllocatePoolWithTag(SIZE_T sz, ULONG tag) { (void)tag; return cal
 static void  ExFreePoolWithTag(void *p, ULONG tag)       { (void)tag; free(p); }
 #endif /* APEX_HOST_BUILD */
 
+static inline void mm65_invlpg(uint64_t va) {
+#ifndef APEX_HOST_BUILD
+    __asm__ __volatile__ ("invlpg (%0)" :: "r"(va) : "memory");
+#else
+    (void)va;
+#endif
+}
+
 static void mm65_zero(void *dst, SIZE_T n) {
     uint8_t *p = (uint8_t *)dst;
     for (SIZE_T i = 0U; i < n; ++i) p[i] = 0U;
@@ -688,6 +696,7 @@ NTSTATUS Mm65ProtectVad(uint64_t cr3_phys, uint64_t base_va, uint64_t size, uint
             if ((new_prot & MM65_PAGE_GUARD) || (new_prot & 0xFFU) == MM65_PAGE_NOACCESS) {
                 /* Unmap present PTE so next touch triggers #PF for guard/noaccess check */
                 uint64_t old_p = Mm64UnmapPageInSpaceKeepPhys(cr3_phys, va);
+                mm65_invlpg(va);
                 if (old_p != 0ULL) {
                     Mm64FreePhysPageToStandby(old_p);
                     if (sp->WorkingSetPages > 0ULL) sp->WorkingSetPages--;
@@ -695,6 +704,7 @@ NTSTATUS Mm65ProtectVad(uint64_t cr3_phys, uint64_t base_va, uint64_t size, uint
                 }
             } else {
                 (void)Mm64MapPageInSpace(cr3_phys, va, phys, new_pte);
+                mm65_invlpg(va);
             }
         }
     }
@@ -1169,6 +1179,46 @@ NTSTATUS Mm65CreateSection(uint64_t cr3_phys, APEX_MM_SECTION_CREATE_REQ *req,
     }
 
     req->OutHandle = MM65_SECTION_HANDLE_BASE + (uint64_t)slot;
+    MM65_UNLOCK();
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS Mm65WriteSectionBytes(uint64_t section_handle, uint64_t offset,
+                               const uint8_t *src, SIZE_T len) {
+    if (!src || len == 0U) return STATUS_SUCCESS;
+    if (section_handle < MM65_SECTION_HANDLE_BASE ||
+        section_handle >= MM65_SECTION_HANDLE_BASE + MM65_MAX_SECTIONS) {
+        return STATUS_INVALID_HANDLE;
+    }
+    uint32_t sid = (uint32_t)(section_handle - MM65_SECTION_HANDLE_BASE);
+
+    MM65_LOCK_DECLARE();
+    MM65_LOCK();
+    MM65_SECTION *sec = &g_Sections[sid];
+    if (!sec->InUse || !sec->PhysPages) {
+        MM65_UNLOCK();
+        return STATUS_INVALID_HANDLE;
+    }
+    uint64_t max_bytes = sec->PageCount << PAGE_SHIFT;
+    SIZE_T done = 0U;
+    while (done < len && (offset + done) < max_bytes) {
+        uint64_t cur_off = offset + done;
+        uint64_t pg_idx  = cur_off >> PAGE_SHIFT;
+        SIZE_T   pg_off  = (SIZE_T)(cur_off & (PAGE_SIZE - 1ULL));
+        SIZE_T   chunk   = PAGE_SIZE - pg_off;
+        if (chunk > (len - done)) chunk = len - done;
+        if (sec->PhysPages[pg_idx] == 0ULL) {
+            uint64_t phys = Mm64AllocZeroedPhysPage();
+            if (phys == 0ULL) {
+                MM65_UNLOCK();
+                return STATUS_NO_MEMORY;
+            }
+            sec->PhysPages[pg_idx] = phys;
+        }
+        uint8_t *dst = (uint8_t *)mm65_phys_to_virt(sec->PhysPages[pg_idx]) + pg_off;
+        mm65_copy(dst, src + done, chunk);
+        done += chunk;
+    }
     MM65_UNLOCK();
     return STATUS_SUCCESS;
 }
