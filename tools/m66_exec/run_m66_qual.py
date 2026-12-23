@@ -49,13 +49,13 @@ def stage_boot_disk(dst_img: Path):
 def verify_transcript(transcript: str) -> list[str]:
     errors = []
     required = [
-        ("[M66_SELFTEST] PASS",
+        ("[M66_KERNEL_SELFTEST] PASS",
          "m66-selftest did not report PASS"),
         ("[M66_WIN32_TEST] PASS (cs_4t=1 wfmo=1 iocp=1 ov_bypass=1 cancel_io=1 ws2_opt=1)",
          "M66TEST.EXE did not print full PASS banner"),
         ("[M66_EXEC] tsc=",
          "exec-stats did not print RDTSC summary"),
-        ("[M66_EXEC] iocp_active=",
+        ("[M66_EXEC] iocps=",
          "exec-stats did not print IOCP telemetry"),
         ("[M66_LOCKS] active=",
          "locks command did not print ERESOURCE table"),
@@ -172,12 +172,12 @@ def run_qemu_for_machine(machine: str, timeout_s: float = 90.0) -> str:
 def self_test() -> int:
     good = (
         "apex64-krnl> m66-selftest\n"
-        "[M66_SELFTEST] PASS (iocp=1 cancel=1 prio=1 wdm=1 locks=1 verifier=1)\n"
+        "[M66_KERNEL_SELFTEST] PASS (iocp=1 cancel=1 prio=1 wdm=1 locks=1 verifier=1)\n"
         "apex64-krnl> run-pe \\QUAL\\M66TEST.EXE\n"
         "[M66_WIN32_TEST] PASS (cs_4t=1 wfmo=1 iocp=1 ov_bypass=1 cancel_io=1 ws2_opt=1)\n"
         "apex64-krnl> exec-stats\n"
         "[M66_EXEC] tsc=12345 intr=100 dpc=200 thr=300 csw=10 boost=2 decay=1\n"
-        "[M66_EXEC] iocp_active=0 posted=5 dequeued=5 bypassed=1 cancelled=1 timers=1 wdm=0\n"
+        "[M66_EXEC] iocps=0 posted=5 dequeued=5 bypassed=1 cancelled=1 timers=1 wdm=0\n"
         "apex64-krnl> locks\n"
         "[M66_LOCKS] active=0 tracked=0\n"
     )
