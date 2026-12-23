@@ -18,6 +18,12 @@
 #define SYSCALL64_SLEEP              0x0022ULL
 #define SYSCALL64_SEEK_FILE          0x0023ULL
 #define SYSCALL64_FS_OP              0x0024ULL
+#define SYSCALL64_MM_ALLOC_VAD       0x2040ULL
+#define SYSCALL64_MM_FREE_VAD        0x2041ULL
+#define CRT_MEM_COMMIT               0x00001000U
+#define CRT_MEM_RESERVE              0x00002000U
+#define CRT_MEM_RELEASE              0x00008000U
+#define CRT_PAGE_READWRITE           0x00000004U
 #define CRT_FILE_OP_GET_SIZE         0x10ULL
 #define CRT_FS_OP_CREATE_DIR         2ULL
 #define CRT_FS_OP_REMOVE_DIR         3ULL
@@ -138,9 +144,18 @@ typedef int  (__attribute__((ms_abi)) *CRT_INIT_E_FN)(void);
 static CRT_ATEXIT_FN g_atexit_tbl[32];
 static uint32_t      g_atexit_cnt = 0U;
 
-/* Internal 2 MiB lazy CRT heap arena (reclaimed on process exit) */
-#define CRT_HEAP_ARENA_SZ (2048U * 1024U)
+/* M65 Dynamic multi-segment + large-block VAD-backed CRT heap (zero external imports) */
+#define CRT_HEAP_SEG_SZ   (2048U * 1024U)
+#define CRT_LARGE_THRESH  (256U * 1024U)
 #define CRT_BLK_MAGIC     0x4D535643U
+#define CRT_LARGE_MAGIC   0x4D53564CU
+
+typedef struct _CRT_VAD_ALLOC_REQ {
+    uint64_t BaseAddress;
+    uint64_t Size;
+    uint32_t AllocationType;
+    uint32_t Protect;
+} CRT_VAD_ALLOC_REQ;
 
 typedef struct _CRT_BLK {
     uint32_t        Magic;
@@ -149,7 +164,24 @@ typedef struct _CRT_BLK {
     struct _CRT_BLK *Next;
 } CRT_BLK;
 
-static CRT_BLK *g_crt_heap_head = NULL;
+typedef struct _CRT_SEG {
+    struct _CRT_SEG *NextSeg;
+    uint64_t         SegSize;
+    CRT_BLK         *Head;
+} CRT_SEG;
+
+static CRT_SEG *g_crt_seg_head = NULL;
+static volatile uint32_t g_crt_heap_lock = 0U;
+
+static inline void crt_heap_lock(void) {
+    while (__sync_lock_test_and_set(&g_crt_heap_lock, 1U) != 0U) {
+        __asm__ __volatile__ ("pause" ::: "memory");
+    }
+}
+
+static inline void crt_heap_unlock(void) {
+    __sync_lock_release(&g_crt_heap_lock);
+}
 
 static inline int64_t crt_syscall4(uint64_t ord, uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3) {
     int64_t ret;
@@ -316,21 +348,42 @@ static size_t crt_write_disk(CRT_STREAM *s, const uint8_t *data, size_t len) {
     return len;
 }
 
-static void crt_ensure_heap(void) {
-    if (g_crt_heap_head) return;
-    uint64_t base = 0ULL;
-    int32_t st = (int32_t)crt_syscall4(SYSCALL64_ALLOC_VM_EX,
-                                       0ULL,
-                                       CRT_HEAP_ARENA_SZ,
-                                       PAGE64_USER | PAGE64_RW | PAGE64_NX,
-                                       (uint64_t)(uintptr_t)&base);
-    if (st < 0 || base == 0ULL) return;
-    CRT_BLK *blk = (CRT_BLK *)(uintptr_t)base;
+static void *crt_vad_alloc(uint64_t sz) {
+    CRT_VAD_ALLOC_REQ req;
+    req.BaseAddress    = 0ULL;
+    req.Size           = (sz + 4095ULL) & ~4095ULL;
+    req.AllocationType = CRT_MEM_RESERVE | CRT_MEM_COMMIT;
+    req.Protect        = CRT_PAGE_READWRITE;
+    int32_t st = (int32_t)crt_syscall4(SYSCALL64_MM_ALLOC_VAD,
+                                       (uint64_t)(uintptr_t)&req, 0ULL, 0ULL, 0ULL);
+    if (st < 0 || req.BaseAddress == 0ULL) return NULL;
+    return (void *)(uintptr_t)req.BaseAddress;
+}
+
+static void crt_vad_free(void *base) {
+    if (!base) return;
+    (void)crt_syscall4(SYSCALL64_MM_FREE_VAD,
+                       (uint64_t)(uintptr_t)base, 0ULL, CRT_MEM_RELEASE, 0ULL);
+}
+
+static CRT_SEG *crt_add_segment_locked(uint64_t min_bytes) {
+    uint64_t seg_sz = CRT_HEAP_SEG_SZ;
+    uint64_t min_need = ((min_bytes + sizeof(CRT_SEG) + sizeof(CRT_BLK) + 4095ULL) & ~4095ULL);
+    if (min_need > seg_sz) seg_sz = min_need;
+    void *mem = crt_vad_alloc(seg_sz);
+    if (!mem) return NULL;
+    CRT_SEG *seg = (CRT_SEG *)mem;
+    uint64_t hdr_off = (sizeof(CRT_SEG) + 15ULL) & ~15ULL;
+    CRT_BLK *blk = (CRT_BLK *)((uint8_t *)mem + hdr_off);
     blk->Magic = CRT_BLK_MAGIC;
     blk->InUse = 0U;
-    blk->Size  = CRT_HEAP_ARENA_SZ - sizeof(CRT_BLK);
+    blk->Size  = seg_sz - hdr_off - sizeof(CRT_BLK);
     blk->Next  = NULL;
-    g_crt_heap_head = blk;
+    seg->SegSize = seg_sz;
+    seg->Head    = blk;
+    seg->NextSeg = g_crt_seg_head;
+    g_crt_seg_head = seg;
+    return seg;
 }
 
 __attribute__((ms_abi, section(".text.entry")))
@@ -508,26 +561,50 @@ int32_t *_errno(void) { return &g_errno_val; }
  * ========================================================================= */
 __attribute__((ms_abi))
 void *malloc(size_t sz) {
-    crt_ensure_heap();
-    if (!g_crt_heap_head || sz > CRT_HEAP_ARENA_SZ) return NULL;
     uint64_t need = (sz == 0) ? 16ULL : (((uint64_t)sz + 15ULL) & ~15ULL);
-    CRT_BLK *cur = g_crt_heap_head;
-    while (cur) {
-        if (!cur->InUse && cur->Size >= need) {
-            if (cur->Size >= need + sizeof(CRT_BLK) + 16ULL) {
-                CRT_BLK *sp = (CRT_BLK *)((uint8_t *)cur + sizeof(CRT_BLK) + need);
-                sp->Magic = CRT_BLK_MAGIC;
-                sp->InUse = 0U;
-                sp->Size  = cur->Size - need - sizeof(CRT_BLK);
-                sp->Next  = cur->Next;
-                cur->Size = need;
-                cur->Next = sp;
-            }
-            cur->InUse = 1U;
-            return (uint8_t *)cur + sizeof(CRT_BLK);
-        }
-        cur = cur->Next;
+    if (need >= CRT_LARGE_THRESH) {
+        uint64_t total = (sizeof(CRT_BLK) + need + 4095ULL) & ~4095ULL;
+        void *mem = crt_vad_alloc(total);
+        if (!mem) return NULL;
+        CRT_BLK *blk = (CRT_BLK *)mem;
+        blk->Magic = CRT_LARGE_MAGIC;
+        blk->InUse = 1U;
+        blk->Size  = need;
+        blk->Next  = NULL;
+        return (uint8_t *)blk + sizeof(CRT_BLK);
     }
+
+    crt_heap_lock();
+    if (!g_crt_seg_head) {
+        (void)crt_add_segment_locked(need);
+    }
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        CRT_SEG *seg = g_crt_seg_head;
+        while (seg) {
+            CRT_BLK *cur = seg->Head;
+            while (cur) {
+                if (cur->Magic != CRT_BLK_MAGIC) break;
+                if (!cur->InUse && cur->Size >= need) {
+                    if (cur->Size >= need + sizeof(CRT_BLK) + 16ULL) {
+                        CRT_BLK *sp = (CRT_BLK *)((uint8_t *)cur + sizeof(CRT_BLK) + need);
+                        sp->Magic = CRT_BLK_MAGIC;
+                        sp->InUse = 0U;
+                        sp->Size  = cur->Size - need - sizeof(CRT_BLK);
+                        sp->Next  = cur->Next;
+                        cur->Size = need;
+                        cur->Next = sp;
+                    }
+                    cur->InUse = 1U;
+                    crt_heap_unlock();
+                    return (uint8_t *)cur + sizeof(CRT_BLK);
+                }
+                cur = cur->Next;
+            }
+            seg = seg->NextSeg;
+        }
+        if (attempt == 0 && !crt_add_segment_locked(need)) break;
+    }
+    crt_heap_unlock();
     return NULL;
 }
 
@@ -545,24 +622,44 @@ __attribute__((ms_abi))
 void free(void *ptr) {
     if (!ptr) return;
     CRT_BLK *blk = (CRT_BLK *)((uint8_t *)ptr - sizeof(CRT_BLK));
-    if (blk->Magic != CRT_BLK_MAGIC || !blk->InUse) return;
-    blk->InUse = 0U;
-    CRT_BLK *cur = g_crt_heap_head;
-    while (cur && cur->Next) {
-        if (!cur->InUse && !cur->Next->InUse) {
-            cur->Size += sizeof(CRT_BLK) + cur->Next->Size;
-            cur->Next  = cur->Next->Next;
-        } else {
-            cur = cur->Next;
-        }
+    if (blk->Magic == CRT_LARGE_MAGIC && blk->InUse) {
+        blk->Magic = 0U;
+        blk->InUse = 0U;
+        crt_vad_free(blk);
+        return;
     }
+    if (blk->Magic != CRT_BLK_MAGIC || !blk->InUse) return;
+    crt_heap_lock();
+    blk->InUse = 0U;
+    CRT_SEG *seg = g_crt_seg_head;
+    while (seg) {
+        uint64_t lo = (uint64_t)(uintptr_t)seg;
+        uint64_t hi = lo + seg->SegSize;
+        uint64_t p  = (uint64_t)(uintptr_t)blk;
+        if (p >= lo && p < hi) {
+            CRT_BLK *cur = seg->Head;
+            while (cur && cur->Next) {
+                if (!cur->InUse && !cur->Next->InUse &&
+                    (uint8_t *)cur + sizeof(CRT_BLK) + cur->Size == (uint8_t *)cur->Next) {
+                    cur->Size += sizeof(CRT_BLK) + cur->Next->Size;
+                    cur->Next  = cur->Next->Next;
+                } else {
+                    cur = cur->Next;
+                }
+            }
+            break;
+        }
+        seg = seg->NextSeg;
+    }
+    crt_heap_unlock();
 }
 
 __attribute__((ms_abi))
 void *realloc(void *ptr, size_t sz) {
     if (!ptr) return malloc(sz);
+    if (sz == 0U) { free(ptr); return NULL; }
     CRT_BLK *old = (CRT_BLK *)((uint8_t *)ptr - sizeof(CRT_BLK));
-    if (old->Magic != CRT_BLK_MAGIC) return NULL;
+    if ((old->Magic != CRT_BLK_MAGIC && old->Magic != CRT_LARGE_MAGIC) || !old->InUse) return NULL;
     void *n = malloc(sz);
     if (!n) return NULL;
     size_t cp = (sz < (size_t)old->Size) ? sz : (size_t)old->Size;

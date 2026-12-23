@@ -29,6 +29,7 @@
 #include "apex_net_live.h"
 #include "apex_clipboard.h"
 #include "apex_sysmon.h"
+#include "apex_mm65.h"
 #include "apex_csprng.h"
 #include "apex_atapi.h"
 #include "apex_iso9660.h"
@@ -2051,8 +2052,10 @@ static void run_prompt64(void) {
             Win32kDumpState();
         } else if (str_eq(line, "scm")) {
             ScmDumpServices();
-        } else if (str_eq(line, "mem")) {
+        } else if (str_eq(line, "mem") || str_eq(line, "mm-stats")) {
             Mm64DumpStats();
+        } else if (str_eq(line, "pool-tags")) {
+            ExDumpPoolTags();
         } else if (str_eq(line, "kpcr")) {
             PKPCR64 pcr = KeGetPcr64();
             Hal64Puts("KPCR64 (IA32_GS_BASE): Self="); Hal64PrintHex(pcr->Self);

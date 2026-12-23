@@ -5,6 +5,7 @@
 #include "apex_net_live.h"
 #include "apex_clipboard.h"
 #include "apex_sysmon.h"
+#include "apex_mm65.h"
 #include "apex_csprng.h"
 #include "apex_blk.h"
 #include "apex_iso9660.h"
@@ -1485,7 +1486,23 @@ void KiTrapHandler64(PKTRAP_FRAME64 frame) {
         return;
     }
     uint64_t cr2 = 0;
-    if (frame->Vector == 14ULL) __asm__ __volatile__ ("movq %%cr2, %0" : "=r"(cr2));
+    NTSTATUS m65_pf_st = STATUS_ACCESS_VIOLATION;
+    if (frame->Vector == 14ULL) {
+        __asm__ __volatile__ ("movq %%cr2, %0" : "=r"(cr2));
+        if (g_InUser64 && cr2 >= MM65_NULL_GUARD_LIMIT && cr2 < MM_USER_PROBE_ADDRESS64) {
+            uint64_t cur_cr3 = 0ULL;
+            __asm__ __volatile__ ("movq %%cr3, %0" : "=r"(cur_cr3));
+            cur_cr3 &= ~0xFFFULL;
+            uint64_t new_lim = 0ULL, teb_va = 0ULL;
+            m65_pf_st = Mm65HandlePageFault(cur_cr3, cr2, frame->ErrCode, &new_lim, &teb_va);
+            if (m65_pf_st == STATUS_SUCCESS) {
+                if (new_lim != 0ULL && teb_va != 0ULL) {
+                    ((PTEB64)(uintptr_t)teb_va)->StackLimit = new_lim;
+                }
+                return; /* Demand-zero / guard-stack / COW fault resolved transparently */
+            }
+        }
+    }
 
     /* Phase 16B: Contain Ring 3 user-mode exceptions to the faulting process */
     if ((frame->Cs & 0x3ULL) == 3ULL && g_InUser64) {
@@ -1495,7 +1512,10 @@ void KiTrapHandler64(PKTRAP_FRAME64 frame) {
         g_LastUserFault64.Rip     = frame->Rip;
         g_LastUserFault64.Cr2     = cr2;
         NTSTATUS fault_st = STATUS_UNSUCCESSFUL;
-        if (frame->Vector == 14ULL)      fault_st = STATUS_ACCESS_VIOLATION;
+        if (frame->Vector == 14ULL) {
+            fault_st = (m65_pf_st == STATUS_STACK_OVERFLOW || m65_pf_st == STATUS_GUARD_PAGE_VIOLATION)
+                       ? m65_pf_st : STATUS_ACCESS_VIOLATION;
+        }
         else if (frame->Vector == 0ULL)  fault_st = (NTSTATUS)0xC0000094L; /* STATUS_INTEGER_DIVIDE_BY_ZERO */
         else if (frame->Vector == 6ULL)  fault_st = (NTSTATUS)0xC000001DL; /* STATUS_ILLEGAL_INSTRUCTION */
         Hal64Puts("[PS64] User-mode exception caught (Vec=");
@@ -3783,6 +3803,97 @@ static int64_t ki_dispatch_syscall64_impl(uint64_t ordinal, uint64_t a0, uint64_
             case SYSCALL64_BLK_FORMAT_PART:
             case SYSCALL64_BLK_RESCAN:
                 return ApexDispatchBlkSyscall64(ordinal, a0, a1, a2, a3);
+            case SYSCALL64_MM_ALLOC_VAD: {
+                APEX_MM_VAD_ALLOC_REQ req;
+                if (a0 == 0ULL || !gui64_copy_from_user(a0, &req, sizeof(req))) return STATUS_ACCESS_VIOLATION;
+                uint64_t cur_cr3 = 0ULL;
+                __asm__ __volatile__ ("movq %%cr3, %0" : "=r"(cur_cr3));
+                NTSTATUS st = Mm65AllocVad(cur_cr3 & ~0xFFFULL, &req);
+                if (!NT_SUCCESS(st)) return st;
+                return gui64_copy_to_user(a0, &req, sizeof(req)) ? STATUS_SUCCESS : STATUS_ACCESS_VIOLATION;
+            }
+            case SYSCALL64_MM_FREE_VAD: {
+                uint64_t cur_cr3 = 0ULL;
+                __asm__ __volatile__ ("movq %%cr3, %0" : "=r"(cur_cr3));
+                return Mm65FreeVad(cur_cr3 & ~0xFFFULL, a0, a1, (uint32_t)a2);
+            }
+            case SYSCALL64_MM_PROTECT_VAD: {
+                uint64_t cur_cr3 = 0ULL;
+                __asm__ __volatile__ ("movq %%cr3, %0" : "=r"(cur_cr3));
+                uint32_t old_prot = 0U;
+                NTSTATUS st = Mm65ProtectVad(cur_cr3 & ~0xFFFULL, a0, a1, (uint32_t)a2, &old_prot);
+                if (!NT_SUCCESS(st)) return st;
+                if (a3 != 0ULL && !gui64_copy_to_user(a3, &old_prot, sizeof(old_prot))) return STATUS_ACCESS_VIOLATION;
+                return STATUS_SUCCESS;
+            }
+            case SYSCALL64_MM_QUERY_VAD: {
+                APEX_MM_VAD_QUERY_OUT mbi;
+                if (a1 == 0ULL) return STATUS_INVALID_PARAMETER;
+                uint64_t cur_cr3 = 0ULL;
+                __asm__ __volatile__ ("movq %%cr3, %0" : "=r"(cur_cr3));
+                NTSTATUS st = Mm65QueryVad(cur_cr3 & ~0xFFFULL, a0, &mbi);
+                if (!NT_SUCCESS(st)) return st;
+                return gui64_copy_to_user(a1, &mbi, sizeof(mbi)) ? STATUS_SUCCESS : STATUS_ACCESS_VIOLATION;
+            }
+            case SYSCALL64_MM_CREATE_SECTION: {
+                APEX_MM_SECTION_CREATE_REQ req;
+                if (a0 == 0ULL || !gui64_copy_from_user(a0, &req, sizeof(req))) return STATUS_ACCESS_VIOLATION;
+                req.Name[MM65_SECTION_NAME_LEN - 1U] = '\0';
+                req.FilePath[MM65_SECTION_PATH_LEN - 1U] = '\0';
+                uint64_t cur_cr3 = 0ULL;
+                __asm__ __volatile__ ("movq %%cr3, %0" : "=r"(cur_cr3));
+                const uint8_t *fdata = NULL;
+                SIZE_T flen = 0U;
+                uint32_t pidx = ps64_current_proc_idx();
+                if (req.FileHandle >= 0x100ULL && req.FileHandle < (0x100ULL + APEX64_MAX_FILE_HANDLES)) {
+                    uint32_t fslot = (uint32_t)(req.FileHandle - 0x100ULL);
+                    if (g_UserProcs64[pidx].FileHandles[fslot].InUse) {
+                        fdata = g_UserProcs64[pidx].FileHandles[fslot].Buffer;
+                        flen  = g_UserProcs64[pidx].FileHandles[fslot].Size;
+                        if (req.FilePath[0] == '\0') {
+                            SIZE_T k = 0U;
+                            const char *fp = g_UserProcs64[pidx].FileHandles[fslot].NormPath;
+                            while (fp[k] && k + 1U < MM65_SECTION_PATH_LEN) { req.FilePath[k] = fp[k]; k++; }
+                            req.FilePath[k] = '\0';
+                        }
+                    }
+                }
+                NTSTATUS st = Mm65CreateSection(cur_cr3 & ~0xFFFULL, &req, fdata, flen);
+                if (!NT_SUCCESS(st)) return st;
+                return gui64_copy_to_user(a0, &req, sizeof(req)) ? STATUS_SUCCESS : STATUS_ACCESS_VIOLATION;
+            }
+            case SYSCALL64_MM_OPEN_SECTION: {
+                char name_k[MM65_SECTION_NAME_LEN];
+                if (a0 == 0ULL || a1 == 0ULL || !copy_user_cstr64(a0, name_k, sizeof(name_k))) return STATUS_ACCESS_VIOLATION;
+                uint64_t h = 0ULL;
+                NTSTATUS st = Mm65OpenSection(name_k, &h);
+                if (!NT_SUCCESS(st)) return st;
+                return gui64_copy_to_user(a1, &h, sizeof(h)) ? STATUS_SUCCESS : STATUS_ACCESS_VIOLATION;
+            }
+            case SYSCALL64_MM_MAP_SECTION: {
+                APEX_MM_SECTION_MAP_REQ req;
+                if (a0 == 0ULL || !gui64_copy_from_user(a0, &req, sizeof(req))) return STATUS_ACCESS_VIOLATION;
+                uint64_t cur_cr3 = 0ULL;
+                __asm__ __volatile__ ("movq %%cr3, %0" : "=r"(cur_cr3));
+                NTSTATUS st = Mm65MapViewOfSection(cur_cr3 & ~0xFFFULL, &req);
+                if (!NT_SUCCESS(st)) return st;
+                return gui64_copy_to_user(a0, &req, sizeof(req)) ? STATUS_SUCCESS : STATUS_ACCESS_VIOLATION;
+            }
+            case SYSCALL64_MM_UNMAP_SECTION: {
+                uint64_t cur_cr3 = 0ULL;
+                __asm__ __volatile__ ("movq %%cr3, %0" : "=r"(cur_cr3));
+                return Mm65UnmapViewOfSection(cur_cr3 & ~0xFFFULL, a0);
+            }
+            case SYSCALL64_MM_CLOSE_SECTION:
+                return Mm65CloseSection(a0);
+            case SYSCALL64_MM_QUERY_STATS: {
+                if (a0 == 0ULL) return STATUS_INVALID_PARAMETER;
+                uint64_t cur_cr3 = 0ULL;
+                __asm__ __volatile__ ("movq %%cr3, %0" : "=r"(cur_cr3));
+                APEX_MM_PFN_STATS st_out;
+                Mm65GetStats(cur_cr3 & ~0xFFFULL, &st_out);
+                return gui64_copy_to_user(a0, &st_out, sizeof(st_out)) ? STATUS_SUCCESS : STATUS_ACCESS_VIOLATION;
+            }
             default:
                 return STATUS_INVALID_SYSTEM_SERVICE;
         }
@@ -4532,7 +4643,7 @@ static int64_t ki_dispatch_syscall64_impl(uint64_t ordinal, uint64_t a0, uint64_
                     ps64_refresh_preempt_flag_locked();
                 }
                 Ke64ReleaseSpinLockIrqRestore(&g_SchedLock64, &ls);
-                if (s_base != 0ULL && s_size > 0ULL) Mm64FreeUserRegion(s_base, s_size);
+                if (s_base != 0ULL && s_size > 0ULL) { (void)Mm65UnregisterGuardStack(cur_pr->Cr3Phys, s_base); Mm64FreeUserRegion(s_base, s_size); }
                 if (t_va != 0ULL) Mm64FreeUserRegion(t_va, PAGE_SIZE);
                 return STATUS_SUCCESS;
             }
@@ -5285,7 +5396,7 @@ static int64_t ki_dispatch_syscall64_impl(uint64_t ordinal, uint64_t a0, uint64_
                 }
                 Ke64ReleaseSpinLockIrqRestore(&g_SchedLock64, &ls);
                 if (rb == 0ULL && rt == 0ULL) break;
-                if (rb != 0ULL && rs > 0ULL) Mm64FreeUserRegion(rb, rs);
+                if (rb != 0ULL && rs > 0ULL) { (void)Mm65UnregisterGuardStack(g_UserProcs64[cur_pidx].Cr3Phys, rb); Mm64FreeUserRegion(rb, rs); }
                 if (rt != 0ULL) Mm64FreeUserRegion(rt, PAGE_SIZE);
             }
             Ke64AcquireSpinLockIrqSave(&g_SchedLock64, DISPATCH_LEVEL, &ls);
@@ -5307,7 +5418,8 @@ static int64_t ki_dispatch_syscall64_impl(uint64_t ordinal, uint64_t a0, uint64_
             uint64_t w_stack_lo  = 0x0000000000900000ULL + ((uint64_t)slot * 0x00040000ULL);
             uint64_t w_stack_top = w_stack_lo + req_stack;
             uint64_t w_teb_va    = 0x000000007FFDF000ULL - ((uint64_t)slot * 0x2000ULL);
-            NTSTATUS st1 = Mm64AllocUserRegion(w_stack_lo, req_stack, PAGE64_USER | PAGE64_RW | PAGE64_NX);
+            uint64_t w_init_commit = (req_stack >= 32768ULL) ? 16384ULL : 8192ULL;
+            NTSTATUS st1 = Mm65RegisterGuardStack(g_UserProcs64[cur_pidx].Cr3Phys, w_stack_lo, req_stack, w_init_commit, w_teb_va);
             if (!NT_SUCCESS(st1)) {
                 Ke64AcquireSpinLockIrqSave(&g_SchedLock64, DISPATCH_LEVEL, &ls);
                 g_UserThreads64[slot].Active = FALSE;
@@ -5317,7 +5429,7 @@ static int64_t ki_dispatch_syscall64_impl(uint64_t ordinal, uint64_t a0, uint64_
             }
             NTSTATUS st2 = Mm64AllocUserRegion(w_teb_va, PAGE_SIZE, PAGE64_USER | PAGE64_RW | PAGE64_NX);
             if (!NT_SUCCESS(st2)) {
-                Mm64FreeUserRegion(w_stack_lo, req_stack);
+                (void)Mm65UnregisterGuardStack(g_UserProcs64[cur_pidx].Cr3Phys, w_stack_lo);
                 Ke64AcquireSpinLockIrqSave(&g_SchedLock64, DISPATCH_LEVEL, &ls);
                 g_UserThreads64[slot].Active = FALSE;
                 g_UserThreads64[slot].Exited = FALSE;
@@ -5329,7 +5441,7 @@ static int64_t ki_dispatch_syscall64_impl(uint64_t ordinal, uint64_t a0, uint64_
             PTEB64 w_teb = (PTEB64)(uintptr_t)w_teb_va;
             w_teb->ExceptionList           = 0xFFFFFFFFFFFFFFFFULL;
             w_teb->StackBase               = w_stack_top;
-            w_teb->StackLimit              = w_stack_lo;
+            w_teb->StackLimit              = w_stack_top - w_init_commit;
             w_teb->Self                    = w_teb_va;
             w_teb->UniqueProcess           = g_UserProcs64[cur_pidx].Pid ? g_UserProcs64[cur_pidx].Pid : 8ULL;
             w_teb->UniqueThread            = w_tid;
@@ -5408,7 +5520,7 @@ static int64_t ki_dispatch_syscall64_impl(uint64_t ordinal, uint64_t a0, uint64_
             if (!any_worker) g_PreemptMode64 = FALSE;
             Ke64ReleaseSpinLockIrqRestore(&g_SchedLock64, &ls);
 
-            if (s_base != 0ULL && s_size > 0ULL) Mm64FreeUserRegion(s_base, s_size);
+            if (s_base != 0ULL && s_size > 0ULL) { (void)Mm65UnregisterGuardStack(g_UserProcs64[cur_pidx].Cr3Phys, s_base); Mm64FreeUserRegion(s_base, s_size); }
             if (t_va != 0ULL) Mm64FreeUserRegion(t_va, PAGE_SIZE);
             if (a1 != 0ULL) {
                 volatile NTSTATUS cp_st = STATUS_SUCCESS;

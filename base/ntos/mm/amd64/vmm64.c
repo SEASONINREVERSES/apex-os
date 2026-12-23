@@ -2,14 +2,21 @@
 #include "apex_ldr.h"
 #include "apex_io.h"
 #include "apex_ke.h"
+#include "apex_mm65.h"
 
 extern uint64_t boot64_pml4[512];
 
-static uint64_t  g_NextFreePhys   = 0x01000000ULL;
-static uint64_t  g_MaxPhysRam     = 0x10000000ULL;
-static uint64_t  g_PagesAllocated = 0;
-static uint64_t  g_PagesFreed     = 0;
-static uint64_t  g_FreePhysHead   = 0; /* Intrusive physical frame free-list */
+static uint64_t  g_NextFreePhys    = 0x01000000ULL;
+static uint64_t  g_MaxPhysRam      = 0x10000000ULL;
+static uint64_t  g_PagesAllocated  = 0;
+static uint64_t  g_PagesFreed      = 0;
+static uint64_t  g_FreePhysHead    = 0; /* M65 4-State PFN: Free list (unzeroed) */
+static uint64_t  g_FreePhysCount   = 0;
+static uint64_t  g_ZeroedPhysHead  = 0; /* M65 4-State PFN: Zeroed list */
+static uint64_t  g_ZeroedPhysCount = 0;
+static uint64_t  g_StandbyPhysHead = 0; /* M65 4-State PFN: Standby list */
+static uint64_t  g_StandbyPhysCount = 0;
+static uint64_t  g_StandbyReclaimed = 0;
 static uint8_t         g_PhysUsedBitmap[32768]; /* 1 bit per 4 KiB frame up to 1 GiB */
 static MM64_FAIL_STAGE g_InjectStage     = MM64_FAIL_NONE;
 static uint32_t        g_InjectCountdown = 0;
@@ -66,6 +73,11 @@ static KSPIN_LOCK64 g_PfnLock64 = { 0U, 0U };
 static KSPIN_LOCK64 g_VmmLock64 = { 0U, 0U };
 static KSPIN_LOCK64 g_LdrLock64 = { 0U, 0U };
 
+uint64_t Mm64GetTotalRamPages(void) {
+    if (g_MaxPhysRam <= 0x01000000ULL) return 0ULL;
+    return (g_MaxPhysRam - 0x01000000ULL) >> PAGE_SHIFT;
+}
+
 void Mm64Initialize(uint64_t total_ram_bytes) {
     if (total_ram_bytes >= 0x01000000ULL) {
         g_MaxPhysRam = total_ram_bytes;
@@ -73,14 +85,32 @@ void Mm64Initialize(uint64_t total_ram_bytes) {
     if (g_MaxPhysRam > 0x40000000ULL) {
         g_MaxPhysRam = 0x40000000ULL;
     }
-    g_NextFreePhys   = 0x01000000ULL;
-    g_PagesAllocated = 0;
-    g_PagesFreed     = 0;
-    g_FreePhysHead   = 0;
+    g_NextFreePhys     = 0x01000000ULL;
+    g_PagesAllocated   = 0;
+    g_PagesFreed       = 0;
+    g_FreePhysHead     = 0;
+    g_FreePhysCount    = 0;
+    g_ZeroedPhysHead   = 0;
+    g_ZeroedPhysCount  = 0;
+    g_StandbyPhysHead  = 0;
+    g_StandbyPhysCount = 0;
+    g_StandbyReclaimed = 0;
     for (SIZE_T i = 0; i < sizeof(g_PhysUsedBitmap); ++i) g_PhysUsedBitmap[i] = 0;
+
+    /* Pre-seed 64 pages into the Zeroed PFN list for instant demand-zero fault-in */
+    for (uint32_t i = 0U; i < 64U && g_NextFreePhys + PAGE_SIZE <= g_MaxPhysRam; ++i) {
+        uint64_t phys = g_NextFreePhys;
+        g_NextFreePhys += PAGE_SIZE;
+        uint8_t *p = (uint8_t *)phys_to_virt(phys);
+        for (SIZE_T b = 0; b < PAGE_SIZE; ++b) p[b] = 0U;
+        *(uint64_t *)p = g_ZeroedPhysHead;
+        g_ZeroedPhysHead = phys;
+        g_ZeroedPhysCount++;
+    }
+    Mm65Initialize(Mm64GetTotalRamPages());
 }
 
-uint64_t Mm64AllocPhysPage(void) {
+static uint64_t mm64_alloc_phys_internal(BOOLEAN prefer_zeroed) {
     KLOCK_STATE64 ls;
     Ke64AcquireSpinLockIrqSave(&g_PfnLock64, DISPATCH_LEVEL, &ls);
     if (mm64_should_fail(MM64_FAIL_ALLOC)) {
@@ -88,26 +118,62 @@ uint64_t Mm64AllocPhysPage(void) {
         return 0;
     }
     uint64_t phys = 0;
-    if (g_FreePhysHead != 0) {
+    BOOLEAN already_zero = FALSE;
+
+    if (prefer_zeroed && g_ZeroedPhysHead != 0ULL) {
+        phys = g_ZeroedPhysHead;
+        uint64_t *slot = (uint64_t *)phys_to_virt(phys);
+        g_ZeroedPhysHead = *slot;
+        *slot = 0ULL;
+        if (g_ZeroedPhysCount > 0ULL) g_ZeroedPhysCount--;
+        already_zero = TRUE;
+        g_PagesAllocated++;
+    } else if (g_FreePhysHead != 0ULL) {
         phys = g_FreePhysHead;
         uint64_t *slot = (uint64_t *)phys_to_virt(phys);
         g_FreePhysHead = *slot;
+        if (g_FreePhysCount > 0ULL) g_FreePhysCount--;
         g_PagesAllocated++;
-    } else {
-        if (g_NextFreePhys + PAGE_SIZE > g_MaxPhysRam) {
-            Ke64ReleaseSpinLockIrqRestore(&g_PfnLock64, &ls);
-            return 0;
-        }
+    } else if (!prefer_zeroed && g_ZeroedPhysHead != 0ULL) {
+        phys = g_ZeroedPhysHead;
+        uint64_t *slot = (uint64_t *)phys_to_virt(phys);
+        g_ZeroedPhysHead = *slot;
+        *slot = 0ULL;
+        if (g_ZeroedPhysCount > 0ULL) g_ZeroedPhysCount--;
+        already_zero = TRUE;
+        g_PagesAllocated++;
+    } else if (g_NextFreePhys + PAGE_SIZE <= g_MaxPhysRam) {
         phys = g_NextFreePhys;
         g_NextFreePhys += PAGE_SIZE;
         g_PagesAllocated++;
+    } else if (g_StandbyPhysHead != 0ULL) {
+        /* Reclaim from Standby list under memory pressure */
+        phys = g_StandbyPhysHead;
+        uint64_t *slot = (uint64_t *)phys_to_virt(phys);
+        g_StandbyPhysHead = *slot;
+        if (g_StandbyPhysCount > 0ULL) g_StandbyPhysCount--;
+        g_StandbyReclaimed++;
+        g_PagesAllocated++;
+    } else {
+        Ke64ReleaseSpinLockIrqRestore(&g_PfnLock64, &ls);
+        return 0;
     }
 
     phys_bmp_set(phys);
-    uint8_t *p = (uint8_t *)phys_to_virt(phys);
-    for (SIZE_T i = 0; i < PAGE_SIZE; ++i) p[i] = 0;
+    if (!already_zero) {
+        uint8_t *p = (uint8_t *)phys_to_virt(phys);
+        for (SIZE_T i = 0; i < PAGE_SIZE; ++i) p[i] = 0;
+    }
     Ke64ReleaseSpinLockIrqRestore(&g_PfnLock64, &ls);
     return phys;
+}
+
+uint64_t Mm64AllocPhysPage(void) {
+    return mm64_alloc_phys_internal(FALSE);
+}
+
+uint64_t Mm64AllocZeroedPhysPage(void) {
+    return mm64_alloc_phys_internal(TRUE);
 }
 
 void Mm64FreePhysPage(uint64_t phys) {
@@ -122,8 +188,46 @@ void Mm64FreePhysPage(uint64_t phys) {
     uint64_t *slot = (uint64_t *)phys_to_virt(phys);
     *slot = g_FreePhysHead;
     g_FreePhysHead = phys;
+    g_FreePhysCount++;
     g_PagesFreed++;
     Ke64ReleaseSpinLockIrqRestore(&g_PfnLock64, &ls);
+}
+
+void Mm64FreePhysPageToStandby(uint64_t phys) {
+    KLOCK_STATE64 ls;
+    Ke64AcquireSpinLockIrqSave(&g_PfnLock64, DISPATCH_LEVEL, &ls);
+    phys &= ~0xFFFULL;
+    if (phys < 0x01000000ULL || phys >= g_MaxPhysRam || !phys_bmp_test(phys)) {
+        Ke64ReleaseSpinLockIrqRestore(&g_PfnLock64, &ls);
+        return;
+    }
+    phys_bmp_clear(phys);
+    uint64_t *slot = (uint64_t *)phys_to_virt(phys);
+    *slot = g_StandbyPhysHead;
+    g_StandbyPhysHead = phys;
+    g_StandbyPhysCount++;
+    g_PagesFreed++;
+    Ke64ReleaseSpinLockIrqRestore(&g_PfnLock64, &ls);
+}
+
+uint32_t Mm64ScrubFreePages(uint32_t max_pages) {
+    uint32_t scrubbed = 0U;
+    KLOCK_STATE64 ls;
+    Ke64AcquireSpinLockIrqSave(&g_PfnLock64, DISPATCH_LEVEL, &ls);
+    while (scrubbed < max_pages && g_FreePhysHead != 0ULL) {
+        uint64_t phys = g_FreePhysHead;
+        uint64_t *slot = (uint64_t *)phys_to_virt(phys);
+        g_FreePhysHead = *slot;
+        if (g_FreePhysCount > 0ULL) g_FreePhysCount--;
+        uint8_t *p = (uint8_t *)phys_to_virt(phys);
+        for (SIZE_T i = 0; i < PAGE_SIZE; ++i) p[i] = 0U;
+        *(uint64_t *)p = g_ZeroedPhysHead;
+        g_ZeroedPhysHead = phys;
+        g_ZeroedPhysCount++;
+        scrubbed++;
+    }
+    Ke64ReleaseSpinLockIrqRestore(&g_PfnLock64, &ls);
+    return scrubbed;
 }
 
 uint64_t Mm64GetActivePages(void) {
@@ -132,6 +236,66 @@ uint64_t Mm64GetActivePages(void) {
     uint64_t active = (g_PagesAllocated >= g_PagesFreed) ? (g_PagesAllocated - g_PagesFreed) : 0ULL;
     Ke64ReleaseSpinLockIrqRestore(&g_PfnLock64, &ls);
     return active;
+}
+
+void Mm64GetPfnStats(APEX_MM_PFN_STATS *out_stats) {
+    if (!out_stats) return;
+    KLOCK_STATE64 ls;
+    Ke64AcquireSpinLockIrqSave(&g_PfnLock64, DISPATCH_LEVEL, &ls);
+    uint64_t total  = Mm64GetTotalRamPages();
+    uint64_t active = (g_PagesAllocated >= g_PagesFreed) ? (g_PagesAllocated - g_PagesFreed) : 0ULL;
+    uint64_t bump_rem = (g_MaxPhysRam > g_NextFreePhys) ? ((g_MaxPhysRam - g_NextFreePhys) >> PAGE_SHIFT) : 0ULL;
+    out_stats->TotalPages       = total;
+    out_stats->FreePages        = g_FreePhysCount + bump_rem;
+    out_stats->ZeroedPages      = g_ZeroedPhysCount;
+    out_stats->ActivePages      = active;
+    out_stats->StandbyPages     = g_StandbyPhysCount;
+    out_stats->AllocatedTotal   = g_PagesAllocated;
+    out_stats->FreedTotal       = g_PagesFreed;
+    out_stats->StandbyReclaimed = g_StandbyReclaimed;
+    Ke64ReleaseSpinLockIrqRestore(&g_PfnLock64, &ls);
+}
+
+BOOLEAN Mm64QueryPageInSpace(uint64_t cr3_phys, uint64_t va, uint64_t *out_phys, uint64_t *out_flags) {
+    uint64_t root = cr3_phys & ~0xFFFULL;
+    if (root == 0ULL) return FALSE;
+    uint64_t *pml4 = (uint64_t *)phys_to_virt(root);
+    uint64_t pml4e = pml4[(va >> 39) & 0x1FFULL];
+    if (!(pml4e & PAGE64_PRESENT)) return FALSE;
+    uint64_t *pdpt = (uint64_t *)phys_to_virt(pml4e & 0x000FFFFFFFFFF000ULL);
+    uint64_t pdpte = pdpt[(va >> 30) & 0x1FFULL];
+    if (!(pdpte & PAGE64_PRESENT) || (pdpte & 0x80ULL)) return FALSE;
+    uint64_t *pd = (uint64_t *)phys_to_virt(pdpte & 0x000FFFFFFFFFF000ULL);
+    uint64_t pde = pd[(va >> 21) & 0x1FFULL];
+    if (!(pde & PAGE64_PRESENT) || (pde & 0x80ULL)) return FALSE;
+    uint64_t *pt = (uint64_t *)phys_to_virt(pde & 0x000FFFFFFFFFF000ULL);
+    uint64_t pte = pt[(va >> 12) & 0x1FFULL];
+    if (!(pte & PAGE64_PRESENT)) return FALSE;
+    if (out_phys)  *out_phys  = pte & 0x000FFFFFFFFFF000ULL;
+    if (out_flags) *out_flags = pte & (0xFFFULL | PAGE64_NX);
+    return TRUE;
+}
+
+uint64_t Mm64UnmapPageInSpaceKeepPhys(uint64_t cr3_phys, uint64_t va) {
+    uint64_t root = cr3_phys & ~0xFFFULL;
+    if (root == 0ULL) return 0ULL;
+    uint64_t *pml4 = (uint64_t *)phys_to_virt(root);
+    uint64_t pml4e = pml4[(va >> 39) & 0x1FFULL];
+    if (!(pml4e & PAGE64_PRESENT)) return 0ULL;
+    uint64_t *pdpt = (uint64_t *)phys_to_virt(pml4e & 0x000FFFFFFFFFF000ULL);
+    uint64_t pdpte = pdpt[(va >> 30) & 0x1FFULL];
+    if (!(pdpte & PAGE64_PRESENT) || (pdpte & 0x80ULL)) return 0ULL;
+    uint64_t *pd = (uint64_t *)phys_to_virt(pdpte & 0x000FFFFFFFFFF000ULL);
+    uint64_t pde = pd[(va >> 21) & 0x1FFULL];
+    if (!(pde & PAGE64_PRESENT) || (pde & 0x80ULL)) return 0ULL;
+    uint64_t *pt = (uint64_t *)phys_to_virt(pde & 0x000FFFFFFFFFF000ULL);
+    uint64_t idx = (va >> 12) & 0x1FFULL;
+    uint64_t pte = pt[idx];
+    if (!(pte & PAGE64_PRESENT)) return 0ULL;
+    uint64_t phys = pte & 0x000FFFFFFFFFF000ULL;
+    pt[idx] = 0ULL;
+    if (root == read_cr3_64()) invlpg64(va);
+    return phys;
 }
 
 static uint64_t *ensure_table(uint64_t *parent, uint64_t idx, uint64_t flags) {
@@ -458,6 +622,7 @@ void Mm64DumpStats(void) {
     Hal64Puts("  Direct Physical Window : "); Hal64PrintHex(DIRECT_PHYS_MAP_BASE); Hal64Puts("\n");
     Hal64Puts("  Pages Active / Freed   : "); Hal64PrintDec(Mm64GetActivePages());
     Hal64Puts(" / "); Hal64PrintDec(g_PagesFreed); Hal64Puts(" (4 KiB frames)\n");
+    Mm65DumpStats(read_cr3_64());
 }
 
 /* =========================================================================

@@ -47,6 +47,16 @@
 #define SYSCALL64_FIND_FIRST         0x0025ULL
 #define SYSCALL64_FIND_NEXT          0x0026ULL
 #define SYSCALL64_FIND_CLOSE         0x0027ULL
+#define SYSCALL64_MM_ALLOC_VAD       0x2040ULL
+#define SYSCALL64_MM_FREE_VAD        0x2041ULL
+#define SYSCALL64_MM_PROTECT_VAD     0x2042ULL
+#define SYSCALL64_MM_QUERY_VAD       0x2043ULL
+#define SYSCALL64_MM_CREATE_SECTION  0x2044ULL
+#define SYSCALL64_MM_OPEN_SECTION    0x2045ULL
+#define SYSCALL64_MM_MAP_SECTION     0x2046ULL
+#define SYSCALL64_MM_UNMAP_SECTION   0x2047ULL
+#define SYSCALL64_MM_CLOSE_SECTION   0x2048ULL
+#define SYSCALL64_MM_QUERY_STATS     0x2049ULL
 #define APEX64_FILE_OP_GET_SIZE      0x10ULL
 #define APEX64_FILE_OP_SET_EOF       0x11ULL
 #define APEX64_FILE_OP_FLUSH         0x12ULL
@@ -123,12 +133,24 @@
 
 #define MEM_COMMIT                   0x00001000U
 #define MEM_RESERVE                  0x00002000U
+#define MEM_DECOMMIT                 0x00004000U
 #define MEM_RELEASE                  0x00008000U
+#define MEM_FREE                     0x00010000U
+#define MEM_PRIVATE                  0x00020000U
+#define MEM_MAPPED                   0x00040000U
 
+#define PAGE_NOACCESS                0x01U
 #define PAGE_READONLY                0x02U
 #define PAGE_READWRITE               0x04U
+#define PAGE_WRITECOPY               0x08U
 #define PAGE_EXECUTE_READ            0x20U
 #define PAGE_EXECUTE_READWRITE       0x40U
+#define PAGE_GUARD                   0x100U
+
+#define K32_MM65_SEC_HANDLE_BASE     0x00006000ULL
+#define K32_MM65_MAX_SECTIONS        32U
+#define K32_MM65_SEC_NAME_LEN        64U
+#define K32_MM65_SEC_PATH_LEN        128U
 
 #define HEAP_ZERO_MEMORY             0x00000008U
 
@@ -153,8 +175,37 @@
 #define K32_MAX_VM_REGIONS           64U
 #define K32_HEAP_MAGIC               0x41505848U
 #define K32_BLK_MAGIC                0x4150424BU
+#define K32_LARGE_BLK_MAGIC          0x41504C42U
 #define K32_DEFAULT_HEAP_SIZE        (256U * 1024U)
-#define K32_MAX_HEAP_SIZE            (1024U * 1024U)
+#define K32_HEAP_GROW_SEG_SIZE       (512U * 1024U)
+#define K32_HEAP_LARGE_THRESH        (256U * 1024U)
+#define K32_MAX_HEAP_SIZE            (256U * 1024U * 1024U)
+
+typedef struct _K32_MM_VAD_ALLOC_REQ {
+    uint64_t BaseAddress;
+    uint64_t Size;
+    uint32_t AllocationType;
+    uint32_t Protect;
+} K32_MM_VAD_ALLOC_REQ;
+
+typedef struct _K32_MM_SECTION_CREATE_REQ {
+    uint64_t FileHandle;
+    uint64_t MaxSize;
+    uint32_t Protect;
+    uint32_t Flags;
+    uint64_t OutHandle;
+    char     Name[K32_MM65_SEC_NAME_LEN];
+    char     FilePath[K32_MM65_SEC_PATH_LEN];
+} K32_MM_SECTION_CREATE_REQ;
+
+typedef struct _K32_MM_SECTION_MAP_REQ {
+    uint64_t SectionHandle;
+    uint64_t FileOffset;
+    uint64_t ViewSize;
+    uint64_t BaseAddress;
+    uint32_t DesiredAccess;
+    uint32_t Pad;
+} K32_MM_SECTION_MAP_REQ;
 
 typedef struct _K32_VM_ENTRY {
     uint64_t Base;
@@ -177,13 +228,29 @@ typedef struct _K32_HEAP_BLOCK {
     struct _K32_HEAP_BLOCK *Next;
 } K32_HEAP_BLOCK;
 
+typedef struct _K32_HEAP_SEG {
+    struct _K32_HEAP_SEG *NextSeg;
+    uint64_t              SegSize;
+    K32_HEAP_BLOCK       *Head;
+} K32_HEAP_SEG;
+
+typedef struct _K32_HEAP_LARGE {
+    uint32_t               Magic;
+    uint32_t               InUse;
+    uint64_t               Size;
+    struct _K32_HEAP_LARGE *Next;
+} K32_HEAP_LARGE;
+
 typedef struct _K32_HEAP_HEADER {
     uint32_t          Magic;
     uint32_t          IsProcessHeap;
     volatile uint32_t Lock;
-    uint32_t          Pad;
+    uint32_t          Growable;
     uint64_t          TotalSize;
+    uint64_t          MaxSize;
     K32_HEAP_BLOCK   *Head;
+    K32_HEAP_SEG     *ExtraSegs;
+    K32_HEAP_LARGE   *LargeList;
 } K32_HEAP_HEADER;
 
 typedef struct _K32_CRIT_SEC {
@@ -393,11 +460,11 @@ void ExitProcess(uint32_t exit_code) {
 }
 
 /* =========================================================================
- * Milestone 12: Virtual Memory APIs (VirtualAlloc / VirtualFree / VirtualProtect)
+ * Milestone 12 / 65: Virtual Memory APIs (VAD-backed Demand-Zero VirtualAlloc / VirtualFree / VirtualProtect)
  * ========================================================================= */
 __attribute__((ms_abi))
 void *VirtualAlloc(void *lpAddress, size_t dwSize, uint32_t flAllocationType, uint32_t flProtect) {
-    if (dwSize == 0 || dwSize > (16U * 1024U * 1024U)) {
+    if (dwSize == 0 || dwSize > (256U * 1024U * 1024U)) {
         k32_set_err(ERROR_INVALID_PARAMETER);
         return NULL;
     }
@@ -406,74 +473,60 @@ void *VirtualAlloc(void *lpAddress, size_t dwSize, uint32_t flAllocationType, ui
         k32_set_err(ERROR_INVALID_PARAMETER);
         return NULL;
     }
-    uint64_t pte_flags = 0ULL;
-    if (!win32_prot_to_pte(flProtect, &pte_flags)) {
-        k32_set_err(ERROR_INVALID_PARAMETER);
-        return NULL;
-    }
-
-    K32_PROC_STATE *st_tbl = k32_get_state();
-    k32_spin_lock(&st_tbl->VmLock);
-    uint32_t free_slot = K32_MAX_VM_REGIONS;
-    for (uint32_t i = 0; i < K32_MAX_VM_REGIONS; ++i) {
-        if (st_tbl->VmRegions[i].Base == 0ULL) {
-            free_slot = i;
-            break;
-        }
-    }
-    if (free_slot == K32_MAX_VM_REGIONS) {
-        k32_spin_unlock(&st_tbl->VmLock);
-        k32_set_err(ERROR_NOT_ENOUGH_MEMORY);
-        return NULL;
-    }
-
-    uint64_t aligned_sz = ((uint64_t)dwSize + 4095ULL) & ~4095ULL;
-    uint64_t base = 0ULL;
-    int32_t st = (int32_t)apex_syscall4(SYSCALL64_ALLOC_VM_EX,
-                                        (uint64_t)(uintptr_t)lpAddress,
-                                        aligned_sz,
-                                        pte_flags,
-                                        (uint64_t)(uintptr_t)&base);
-    if (st < 0 || base == 0ULL) {
-        k32_spin_unlock(&st_tbl->VmLock);
+    K32_MM_VAD_ALLOC_REQ req;
+    req.BaseAddress    = (uint64_t)(uintptr_t)lpAddress;
+    req.Size           = (uint64_t)dwSize;
+    req.AllocationType = flAllocationType;
+    req.Protect        = flProtect;
+    int32_t st = (int32_t)apex_syscall4(SYSCALL64_MM_ALLOC_VAD,
+                                        (uint64_t)(uintptr_t)&req, 0ULL, 0ULL, 0ULL);
+    if (st < 0 || req.BaseAddress == 0ULL) {
         k32_set_err(ntstatus_to_win32_err(st));
         return NULL;
     }
-
-    st_tbl->VmRegions[free_slot].Base = base;
-    st_tbl->VmRegions[free_slot].Size = aligned_sz;
-    k32_spin_unlock(&st_tbl->VmLock);
     k32_set_err(ERROR_SUCCESS);
-    return (void *)(uintptr_t)base;
+    return (void *)(uintptr_t)req.BaseAddress;
 }
 
 __attribute__((ms_abi))
 int32_t VirtualFree(void *lpAddress, size_t dwSize, uint32_t dwFreeType) {
-    if (!lpAddress || dwFreeType != MEM_RELEASE || dwSize != 0) {
+    if (!lpAddress || (dwFreeType != MEM_RELEASE && dwFreeType != MEM_DECOMMIT)) {
+        k32_set_err(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    if (dwFreeType == MEM_RELEASE && dwSize != 0U) {
         k32_set_err(ERROR_INVALID_PARAMETER);
         return 0;
     }
     uint64_t base = (uint64_t)(uintptr_t)lpAddress;
-    K32_PROC_STATE *st_tbl = k32_get_state();
-    k32_spin_lock(&st_tbl->VmLock);
-    for (uint32_t i = 0; i < K32_MAX_VM_REGIONS; ++i) {
-        if (st_tbl->VmRegions[i].Base == base && st_tbl->VmRegions[i].Size > 0ULL) {
-            uint64_t sz = st_tbl->VmRegions[i].Size;
-            int32_t st = (int32_t)apex_syscall4(SYSCALL64_FREE_VM, base, sz, 0, 0);
-            if (st < 0) {
-                k32_spin_unlock(&st_tbl->VmLock);
-                k32_set_err(ntstatus_to_win32_err(st));
-                return 0;
-            }
-            st_tbl->VmRegions[i].Base = 0ULL;
-            st_tbl->VmRegions[i].Size = 0ULL;
-            k32_spin_unlock(&st_tbl->VmLock);
-            k32_set_err(ERROR_SUCCESS);
-            return 1;
-        }
+    int32_t vst = (int32_t)apex_syscall4(SYSCALL64_MM_FREE_VAD,
+                                         base, (uint64_t)dwSize, (uint64_t)dwFreeType, 0ULL);
+    if (vst >= 0) {
+        k32_set_err(ERROR_SUCCESS);
+        return 1;
     }
-    k32_spin_unlock(&st_tbl->VmLock);
-    k32_set_err(ERROR_INVALID_PARAMETER);
+    if (dwFreeType == MEM_RELEASE) {
+        K32_PROC_STATE *st_tbl = k32_get_state();
+        k32_spin_lock(&st_tbl->VmLock);
+        for (uint32_t i = 0; i < K32_MAX_VM_REGIONS; ++i) {
+            if (st_tbl->VmRegions[i].Base == base && st_tbl->VmRegions[i].Size > 0ULL) {
+                uint64_t sz = st_tbl->VmRegions[i].Size;
+                int32_t st = (int32_t)apex_syscall4(SYSCALL64_FREE_VM, base, sz, 0, 0);
+                if (st < 0) {
+                    k32_spin_unlock(&st_tbl->VmLock);
+                    k32_set_err(ntstatus_to_win32_err(st));
+                    return 0;
+                }
+                st_tbl->VmRegions[i].Base = 0ULL;
+                st_tbl->VmRegions[i].Size = 0ULL;
+                k32_spin_unlock(&st_tbl->VmLock);
+                k32_set_err(ERROR_SUCCESS);
+                return 1;
+            }
+        }
+        k32_spin_unlock(&st_tbl->VmLock);
+    }
+    k32_set_err(ntstatus_to_win32_err(vst));
     return 0;
 }
 
@@ -483,20 +536,30 @@ int32_t VirtualProtect(void *lpAddress, size_t dwSize, uint32_t flNewProtect, ui
         k32_set_err(ERROR_INVALID_PARAMETER);
         return 0;
     }
+    uint32_t vad_old = 0U;
+    int32_t vst = (int32_t)apex_syscall4(SYSCALL64_MM_PROTECT_VAD,
+                                         (uint64_t)(uintptr_t)lpAddress,
+                                         (uint64_t)dwSize,
+                                         (uint64_t)flNewProtect,
+                                         (uint64_t)(uintptr_t)&vad_old);
+    if (vst >= 0) {
+        *lpflOldProtect = vad_old;
+        k32_set_err(ERROR_SUCCESS);
+        return 1;
+    }
+    /* Fallback for non-VAD regions (e.g. PE image sections / pseudo-reloc) */
     uint64_t old_pte = 0ULL;
     int32_t qst = (int32_t)apex_syscall4(SYSCALL64_QUERY_VM_PROT,
                                          (uint64_t)(uintptr_t)lpAddress,
                                          (uint64_t)(uintptr_t)&old_pte, 0, 0);
     if (qst < 0) {
-        k32_set_err(ntstatus_to_win32_err(qst));
+        k32_set_err(ntstatus_to_win32_err(vst));
         return 0;
     }
     uint64_t new_pte = 0ULL;
     uint32_t base_prot = flNewProtect & 0xFFU;
     if ((base_prot == PAGE_EXECUTE_READWRITE || base_prot == 0x80U /* PAGE_EXECUTE_WRITECOPY */) &&
         (old_pte & PAGE64_NX) != 0ULL && (old_pte & PAGE64_RW) == 0ULL) {
-        /* MinGW-w64 pseudo-reloc requests PAGE_EXECUTE_READWRITE on NX .rdata sections;
-         * preserve strict W^X by granting RW+NX on already non-executable pages. */
         new_pte = PAGE64_USER | PAGE64_RW | PAGE64_NX;
     } else if (!win32_prot_to_pte(flNewProtect, &new_pte)) {
         k32_set_err(ERROR_INVALID_PARAMETER);
@@ -516,26 +579,52 @@ int32_t VirtualProtect(void *lpAddress, size_t dwSize, uint32_t flNewProtect, ui
 }
 
 /* =========================================================================
- * Milestone 12: Win32 Process Heap APIs (GetProcessHeap / HeapCreate / HeapAlloc / HeapReAlloc / HeapFree / HeapDestroy)
+ * Milestone 12 / 65: Dynamic Win32 Process Heap APIs (Multi-Segment + Large VAD Blocks)
  * ========================================================================= */
-static void *k32_init_heap_arena(size_t arena_size, uint32_t is_proc_heap) {
+static void *k32_init_heap_arena(size_t arena_size, size_t max_size, uint32_t is_proc_heap) {
     if (arena_size < 65536U) arena_size = 65536U;
     if (arena_size > K32_MAX_HEAP_SIZE) arena_size = K32_MAX_HEAP_SIZE;
     void *mem = VirtualAlloc(NULL, arena_size, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     if (!mem) return NULL;
+    uint64_t aligned = ((uint64_t)arena_size + 4095ULL) & ~4095ULL;
     K32_HEAP_HEADER *hdr = (K32_HEAP_HEADER *)mem;
     hdr->Magic         = K32_HEAP_MAGIC;
     hdr->IsProcessHeap = is_proc_heap;
     hdr->Lock          = 0U;
-    hdr->Pad           = 0U;
-    hdr->TotalSize     = (uint64_t)((arena_size + 4095U) & ~4095U);
-    K32_HEAP_BLOCK *first = (K32_HEAP_BLOCK *)((uint8_t *)mem + sizeof(K32_HEAP_HEADER));
+    hdr->Growable      = (max_size == 0U) ? 1U : 0U;
+    hdr->TotalSize     = aligned;
+    hdr->MaxSize       = (uint64_t)max_size;
+    hdr->ExtraSegs     = NULL;
+    hdr->LargeList     = NULL;
+    uint64_t hdr_off   = (sizeof(K32_HEAP_HEADER) + 15ULL) & ~15ULL;
+    K32_HEAP_BLOCK *first = (K32_HEAP_BLOCK *)((uint8_t *)mem + hdr_off);
     first->Magic = K32_BLK_MAGIC;
     first->InUse = 0U;
-    first->Size  = hdr->TotalSize - sizeof(K32_HEAP_HEADER) - sizeof(K32_HEAP_BLOCK);
+    first->Size  = aligned - hdr_off - sizeof(K32_HEAP_BLOCK);
     first->Next  = NULL;
     hdr->Head    = first;
     return mem;
+}
+
+static K32_HEAP_SEG *k32_heap_add_seg_locked(K32_HEAP_HEADER *hdr, uint64_t min_bytes) {
+    if (!hdr->Growable) return NULL;
+    uint64_t seg_sz = K32_HEAP_GROW_SEG_SIZE;
+    uint64_t min_need = ((min_bytes + sizeof(K32_HEAP_SEG) + sizeof(K32_HEAP_BLOCK) + 4095ULL) & ~4095ULL);
+    if (min_need > seg_sz) seg_sz = min_need;
+    void *mem = VirtualAlloc(NULL, (size_t)seg_sz, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    if (!mem) return NULL;
+    K32_HEAP_SEG *seg = (K32_HEAP_SEG *)mem;
+    uint64_t off = (sizeof(K32_HEAP_SEG) + 15ULL) & ~15ULL;
+    K32_HEAP_BLOCK *first = (K32_HEAP_BLOCK *)((uint8_t *)mem + off);
+    first->Magic = K32_BLK_MAGIC;
+    first->InUse = 0U;
+    first->Size  = seg_sz - off - sizeof(K32_HEAP_BLOCK);
+    first->Next  = NULL;
+    seg->SegSize   = seg_sz;
+    seg->Head      = first;
+    seg->NextSeg   = hdr->ExtraSegs;
+    hdr->ExtraSegs = seg;
+    return seg;
 }
 
 __attribute__((ms_abi))
@@ -550,7 +639,7 @@ void *GetProcessHeap(void) {
     k32_spin_lock(&st_tbl->ProcHeapInitLock);
     existing = *peb_heap;
     if (existing == 0ULL) {
-        void *h = k32_init_heap_arena(K32_DEFAULT_HEAP_SIZE, 1U);
+        void *h = k32_init_heap_arena(K32_DEFAULT_HEAP_SIZE, 0U, 1U);
         if (!h) {
             k32_spin_unlock(&st_tbl->ProcHeapInitLock);
             return NULL;
@@ -566,12 +655,13 @@ void *GetProcessHeap(void) {
 __attribute__((ms_abi))
 void *HeapCreate(uint32_t flOptions, size_t dwInitialSize, size_t dwMaximumSize) {
     (void)flOptions;
-    size_t sz = (dwMaximumSize > 0) ? dwMaximumSize : ((dwInitialSize > 0) ? dwInitialSize : 65536U);
-    if (sz > K32_MAX_HEAP_SIZE) {
+    size_t init_sz = (dwInitialSize > 0U) ? dwInitialSize : ((dwMaximumSize > 0U) ? dwMaximumSize : 65536U);
+    if (dwMaximumSize > 0U && init_sz > dwMaximumSize) init_sz = dwMaximumSize;
+    if (init_sz > K32_MAX_HEAP_SIZE) {
         k32_set_err(ERROR_NOT_ENOUGH_MEMORY);
         return NULL;
     }
-    return k32_init_heap_arena(sz, 0U);
+    return k32_init_heap_arena(init_sz, dwMaximumSize, 0U);
 }
 
 __attribute__((ms_abi))
@@ -587,23 +677,31 @@ int32_t HeapDestroy(void *hHeap) {
         k32_set_err(ERROR_INVALID_HANDLE);
         return 0;
     }
+    K32_HEAP_SEG *seg = hdr->ExtraSegs;
+    K32_HEAP_LARGE *lrg = hdr->LargeList;
+    hdr->ExtraSegs = NULL;
+    hdr->LargeList = NULL;
     hdr->Magic = 0U;
     k32_spin_unlock(&hdr->Lock);
-    return VirtualFree(hHeap, 0, MEM_RELEASE);
+
+    while (lrg) {
+        K32_HEAP_LARGE *next = lrg->Next;
+        lrg->Magic = 0U;
+        (void)VirtualFree(lrg, 0U, MEM_RELEASE);
+        lrg = next;
+    }
+    while (seg) {
+        K32_HEAP_SEG *next = seg->NextSeg;
+        (void)VirtualFree(seg, 0U, MEM_RELEASE);
+        seg = next;
+    }
+    return VirtualFree(hHeap, 0U, MEM_RELEASE);
 }
 
-static void *k32_heap_alloc_locked(K32_HEAP_HEADER *hdr, uint32_t dwFlags, size_t dwBytes, uint32_t *out_err) {
-    if (dwBytes > K32_MAX_HEAP_SIZE) {
-        *out_err = ERROR_NOT_ENOUGH_MEMORY;
-        return NULL;
-    }
-    uint64_t need = (dwBytes == 0) ? 16ULL : (((uint64_t)dwBytes + 15ULL) & ~15ULL);
-    K32_HEAP_BLOCK *cur = hdr->Head;
+static void *k32_heap_try_list_alloc(K32_HEAP_BLOCK *head, uint64_t need, uint32_t dwFlags) {
+    K32_HEAP_BLOCK *cur = head;
     while (cur) {
-        if (cur->Magic != K32_BLK_MAGIC) {
-            *out_err = ERROR_INVALID_HANDLE;
-            return NULL;
-        }
+        if (cur->Magic != K32_BLK_MAGIC) return NULL;
         if (!cur->InUse && cur->Size >= need) {
             if (cur->Size >= need + sizeof(K32_HEAP_BLOCK) + 16ULL) {
                 K32_HEAP_BLOCK *split = (K32_HEAP_BLOCK *)((uint8_t *)cur + sizeof(K32_HEAP_BLOCK) + need);
@@ -619,13 +717,68 @@ static void *k32_heap_alloc_locked(K32_HEAP_HEADER *hdr, uint32_t dwFlags, size_
             if (dwFlags & HEAP_ZERO_MEMORY) {
                 for (uint64_t i = 0; i < need; ++i) payload[i] = 0U;
             }
-            *out_err = ERROR_SUCCESS;
             return payload;
         }
         cur = cur->Next;
     }
+    return NULL;
+}
+
+static void *k32_heap_alloc_locked(K32_HEAP_HEADER *hdr, uint32_t dwFlags, size_t dwBytes, uint32_t *out_err) {
+    if (dwBytes > K32_MAX_HEAP_SIZE) {
+        *out_err = ERROR_NOT_ENOUGH_MEMORY;
+        return NULL;
+    }
+    uint64_t need = (dwBytes == 0) ? 16ULL : (((uint64_t)dwBytes + 15ULL) & ~15ULL);
+    if (hdr->Growable && need >= K32_HEAP_LARGE_THRESH) {
+        uint64_t total = (sizeof(K32_HEAP_LARGE) + need + 4095ULL) & ~4095ULL;
+        void *mem = VirtualAlloc(NULL, (size_t)total, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+        if (!mem) {
+            *out_err = ERROR_NOT_ENOUGH_MEMORY;
+            return NULL;
+        }
+        K32_HEAP_LARGE *lrg = (K32_HEAP_LARGE *)mem;
+        lrg->Magic = K32_LARGE_BLK_MAGIC;
+        lrg->InUse = 1U;
+        lrg->Size  = need;
+        lrg->Next  = hdr->LargeList;
+        hdr->LargeList = lrg;
+        *out_err = ERROR_SUCCESS;
+        return (uint8_t *)lrg + sizeof(K32_HEAP_LARGE);
+    }
+
+    void *p = k32_heap_try_list_alloc(hdr->Head, need, dwFlags);
+    if (p) { *out_err = ERROR_SUCCESS; return p; }
+
+    K32_HEAP_SEG *seg = hdr->ExtraSegs;
+    while (seg) {
+        p = k32_heap_try_list_alloc(seg->Head, need, dwFlags);
+        if (p) { *out_err = ERROR_SUCCESS; return p; }
+        seg = seg->NextSeg;
+    }
+
+    if (hdr->Growable) {
+        K32_HEAP_SEG *nseg = k32_heap_add_seg_locked(hdr, need);
+        if (nseg) {
+            p = k32_heap_try_list_alloc(nseg->Head, need, dwFlags);
+            if (p) { *out_err = ERROR_SUCCESS; return p; }
+        }
+    }
     *out_err = ERROR_NOT_ENOUGH_MEMORY;
     return NULL;
+}
+
+static void k32_heap_coalesce(K32_HEAP_BLOCK *head) {
+    K32_HEAP_BLOCK *cur = head;
+    while (cur && cur->Next) {
+        if (!cur->InUse && !cur->Next->InUse &&
+            (uint8_t *)cur + sizeof(K32_HEAP_BLOCK) + cur->Size == (uint8_t *)cur->Next) {
+            cur->Size += sizeof(K32_HEAP_BLOCK) + cur->Next->Size;
+            cur->Next  = cur->Next->Next;
+        } else {
+            cur = cur->Next;
+        }
+    }
 }
 
 static int32_t k32_heap_free_locked(K32_HEAP_HEADER *hdr, void *lpMem, uint32_t *out_err) {
@@ -633,10 +786,40 @@ static int32_t k32_heap_free_locked(K32_HEAP_HEADER *hdr, void *lpMem, uint32_t 
         *out_err = ERROR_SUCCESS;
         return 1;
     }
-    uint64_t arena_lo = (uint64_t)(uintptr_t)hdr + sizeof(K32_HEAP_HEADER) + sizeof(K32_HEAP_BLOCK);
-    uint64_t arena_hi = (uint64_t)(uintptr_t)hdr + hdr->TotalSize;
+    /* Check large VAD-backed blocks first */
+    K32_HEAP_LARGE **lpp = &hdr->LargeList;
+    while (*lpp) {
+        K32_HEAP_LARGE *cur = *lpp;
+        if ((uint8_t *)cur + sizeof(K32_HEAP_LARGE) == (uint8_t *)lpMem) {
+            *lpp = cur->Next;
+            cur->Magic = 0U;
+            cur->InUse = 0U;
+            (void)VirtualFree(cur, 0U, MEM_RELEASE);
+            *out_err = ERROR_SUCCESS;
+            return 1;
+        }
+        lpp = &cur->Next;
+    }
+
     uint64_t p = (uint64_t)(uintptr_t)lpMem;
-    if (p < arena_lo || p >= arena_hi) {
+    uint64_t lo = (uint64_t)(uintptr_t)hdr;
+    uint64_t hi = lo + hdr->TotalSize;
+    K32_HEAP_BLOCK *seg_head = NULL;
+    if (p >= lo + sizeof(K32_HEAP_HEADER) && p < hi) {
+        seg_head = hdr->Head;
+    } else {
+        K32_HEAP_SEG *seg = hdr->ExtraSegs;
+        while (seg) {
+            uint64_t slo = (uint64_t)(uintptr_t)seg;
+            uint64_t shi = slo + seg->SegSize;
+            if (p >= slo + sizeof(K32_HEAP_SEG) && p < shi) {
+                seg_head = seg->Head;
+                break;
+            }
+            seg = seg->NextSeg;
+        }
+    }
+    if (!seg_head) {
         *out_err = ERROR_INVALID_PARAMETER;
         return 0;
     }
@@ -646,17 +829,27 @@ static int32_t k32_heap_free_locked(K32_HEAP_HEADER *hdr, void *lpMem, uint32_t 
         return 0;
     }
     blk->InUse = 0U;
-    K32_HEAP_BLOCK *cur = hdr->Head;
-    while (cur && cur->Next) {
-        if (!cur->InUse && !cur->Next->InUse) {
-            cur->Size += sizeof(K32_HEAP_BLOCK) + cur->Next->Size;
-            cur->Next  = cur->Next->Next;
-        } else {
-            cur = cur->Next;
-        }
-    }
+    k32_heap_coalesce(seg_head);
     *out_err = ERROR_SUCCESS;
     return 1;
+}
+
+static int32_t k32_heap_block_size_locked(K32_HEAP_HEADER *hdr, const void *lpMem, uint64_t *out_sz) {
+    if (!lpMem || !out_sz) return 0;
+    K32_HEAP_LARGE *lrg = hdr->LargeList;
+    while (lrg) {
+        if ((const uint8_t *)lrg + sizeof(K32_HEAP_LARGE) == (const uint8_t *)lpMem) {
+            *out_sz = lrg->Size;
+            return 1;
+        }
+        lrg = lrg->Next;
+    }
+    const K32_HEAP_BLOCK *blk = (const K32_HEAP_BLOCK *)((const uint8_t *)lpMem - sizeof(K32_HEAP_BLOCK));
+    if (blk->Magic == K32_BLK_MAGIC && blk->InUse) {
+        *out_sz = blk->Size;
+        return 1;
+    }
+    return 0;
 }
 
 __attribute__((ms_abi))
@@ -701,6 +894,26 @@ int32_t HeapFree(void *hHeap, uint32_t dwFlags, void *lpMem) {
 }
 
 __attribute__((ms_abi))
+size_t HeapSize(void *hHeap, uint32_t dwFlags, const void *lpMem) {
+    (void)dwFlags;
+    K32_HEAP_HEADER *hdr = (K32_HEAP_HEADER *)hHeap;
+    if (!hdr || hdr->Magic != K32_HEAP_MAGIC || !lpMem) {
+        k32_set_err(ERROR_INVALID_HANDLE);
+        return (size_t)-1;
+    }
+    k32_spin_lock(&hdr->Lock);
+    uint64_t sz = 0ULL;
+    int32_t ok = (hdr->Magic == K32_HEAP_MAGIC) ? k32_heap_block_size_locked(hdr, lpMem, &sz) : 0;
+    k32_spin_unlock(&hdr->Lock);
+    if (!ok) {
+        k32_set_err(ERROR_INVALID_PARAMETER);
+        return (size_t)-1;
+    }
+    k32_set_err(ERROR_SUCCESS);
+    return (size_t)sz;
+}
+
+__attribute__((ms_abi))
 void *HeapReAlloc(void *hHeap, uint32_t dwFlags, void *lpMem, size_t dwBytes) {
     K32_HEAP_HEADER *hdr = (K32_HEAP_HEADER *)hHeap;
     if (!hdr || hdr->Magic != K32_HEAP_MAGIC) {
@@ -709,18 +922,12 @@ void *HeapReAlloc(void *hHeap, uint32_t dwFlags, void *lpMem, size_t dwBytes) {
     }
     if (!lpMem) return HeapAlloc(hHeap, dwFlags, dwBytes);
     k32_spin_lock(&hdr->Lock);
-    if (hdr->Magic != K32_HEAP_MAGIC) {
-        k32_spin_unlock(&hdr->Lock);
-        k32_set_err(ERROR_INVALID_HANDLE);
-        return NULL;
-    }
-    K32_HEAP_BLOCK *old_blk = (K32_HEAP_BLOCK *)((uint8_t *)lpMem - sizeof(K32_HEAP_BLOCK));
-    if (old_blk->Magic != K32_BLK_MAGIC || !old_blk->InUse) {
+    uint64_t old_sz = 0ULL;
+    if (hdr->Magic != K32_HEAP_MAGIC || !k32_heap_block_size_locked(hdr, lpMem, &old_sz)) {
         k32_spin_unlock(&hdr->Lock);
         k32_set_err(ERROR_INVALID_PARAMETER);
         return NULL;
     }
-    uint64_t old_sz = old_blk->Size;
     uint32_t err = ERROR_SUCCESS;
     void *new_mem = k32_heap_alloc_locked(hdr, dwFlags, dwBytes, &err);
     if (!new_mem) {
@@ -1108,8 +1315,18 @@ int32_t WriteFile(void *hFile, const void *lpBuffer, uint32_t nNumberOfBytesToWr
 
 __attribute__((ms_abi))
 int32_t CloseHandle(void *hObject) {
+    uint64_t h = (uint64_t)(uintptr_t)hObject;
+    if (h >= K32_MM65_SEC_HANDLE_BASE && h < K32_MM65_SEC_HANDLE_BASE + K32_MM65_MAX_SECTIONS) {
+        int32_t sst = (int32_t)apex_syscall4(SYSCALL64_MM_CLOSE_SECTION, h, 0, 0, 0);
+        if (sst < 0) {
+            k32_set_err(ntstatus_to_win32_err(sst));
+            return 0;
+        }
+        k32_set_err(ERROR_SUCCESS);
+        return 1;
+    }
     int32_t st = (int32_t)apex_syscall4(SYSCALL64_CLOSE_HANDLE,
-                                        (uint64_t)(uintptr_t)hObject, 0, 0, 0);
+                                        h, 0, 0, 0);
     if (st < 0) {
         k32_set_err(ntstatus_to_win32_err(st));
         return 0;
@@ -1382,6 +1599,15 @@ size_t VirtualQuery(const void *lpAddress, void *lpBuffer, size_t dwLength) {
     if (!lpBuffer || dwLength < sizeof(K32_MBI)) {
         k32_set_err(ERROR_INVALID_PARAMETER);
         return 0;
+    }
+    K32_MBI vad_mbi;
+    int32_t vst = (int32_t)apex_syscall4(SYSCALL64_MM_QUERY_VAD,
+                                         (uint64_t)(uintptr_t)lpAddress,
+                                         (uint64_t)(uintptr_t)&vad_mbi, 0ULL, 0ULL);
+    if (vst >= 0 && vad_mbi.State != MEM_FREE) {
+        *(K32_MBI *)lpBuffer = vad_mbi;
+        k32_set_err(ERROR_SUCCESS);
+        return sizeof(K32_MBI);
     }
     uint64_t pte = 0ULL;
     int32_t st = (int32_t)apex_syscall4(SYSCALL64_QUERY_VM_PROT,
@@ -2555,16 +2781,7 @@ typedef struct _K32_GLOBAL_HDR {
 
 #define K32_GLOBAL_MAGIC 0x41504558474C4F42ULL
 
-typedef struct _K32_FILE_MAP_SLOT {
-    uint32_t InUse;
-    uint32_t _pad;
-    void    *hFile;
-    uint64_t MaxSize;
-} K32_FILE_MAP_SLOT;
-
-#define K32_MAX_FILE_MAPS 16U
-#define K32_FILE_MAP_HANDLE_BASE 0x4D415000ULL
-static K32_FILE_MAP_SLOT g_file_maps[K32_MAX_FILE_MAPS];
+/* M65: File mappings are backed by Ring 0 kernel Section objects (0x6000..0x601F) */
 static uint32_t g_error_mode = 0U;
 
 static int32_t k32_w2a(const uint16_t *w, char *out, uint32_t out_sz) {
@@ -2925,66 +3142,129 @@ size_t GlobalSize(void *hMem) {
     return (hdr->Magic == K32_GLOBAL_MAGIC) ? (size_t)hdr->Size : 0U;
 }
 
-/* --- File Mapping (VirtualAlloc-backed read-only view, zero-leak UnmapViewOfFile) --- */
+/* --- M65 Kernel Section Objects (CreateFileMappingA/W, OpenFileMappingA/W, MapViewOfFile, UnmapViewOfFile) --- */
+static void *k32_create_section_common(void *hFile, uint32_t flProtect,
+                                       uint32_t dwMaxSizeHigh, uint32_t dwMaxSizeLow,
+                                       const char *ascii_name) {
+    K32_MM_SECTION_CREATE_REQ req;
+    uint8_t *rp = (uint8_t *)&req;
+    for (size_t i = 0U; i < sizeof(req); ++i) rp[i] = 0U;
+    req.FileHandle = (uint64_t)(uintptr_t)hFile;
+    req.MaxSize    = ((uint64_t)dwMaxSizeHigh << 32) | (uint64_t)dwMaxSizeLow;
+    req.Protect    = flProtect & 0xFFFFU;
+    req.Flags      = flProtect & 0xFFFF0000U;
+    if (ascii_name && ascii_name[0] != '\0') {
+        size_t i = 0U;
+        while (i + 1U < K32_MM65_SEC_NAME_LEN && ascii_name[i] != '\0') {
+            req.Name[i] = ascii_name[i];
+            i++;
+        }
+        req.Name[i] = '\0';
+    }
+    int32_t st = (int32_t)apex_syscall4(SYSCALL64_MM_CREATE_SECTION,
+                                        (uint64_t)(uintptr_t)&req, 0ULL, 0ULL, 0ULL);
+    if (st < 0 || req.OutHandle == 0ULL) {
+        k32_set_err(ntstatus_to_win32_err(st));
+        return NULL;
+    }
+    k32_set_err((st == STATUS_OBJECT_NAME_EXISTS) ? ERROR_ALREADY_EXISTS : ERROR_SUCCESS);
+    return (void *)(uintptr_t)req.OutHandle;
+}
+
+__attribute__((ms_abi))
+void *CreateFileMappingA(void *hFile, void *lpAttr, uint32_t flProtect,
+                         uint32_t dwMaxSizeHigh, uint32_t dwMaxSizeLow, const char *lpName) {
+    (void)lpAttr;
+    return k32_create_section_common(hFile, flProtect, dwMaxSizeHigh, dwMaxSizeLow, lpName);
+}
+
 __attribute__((ms_abi))
 void *CreateFileMappingW(void *hFile, void *lpAttr, uint32_t flProtect,
                          uint32_t dwMaxSizeHigh, uint32_t dwMaxSizeLow, const uint16_t *lpName) {
-    (void)lpAttr; (void)flProtect; (void)lpName;
-    for (uint32_t i = 0U; i < K32_MAX_FILE_MAPS; ++i) {
-        if (!g_file_maps[i].InUse) {
-            g_file_maps[i].InUse   = 1U;
-            g_file_maps[i].hFile   = hFile;
-            g_file_maps[i].MaxSize = ((uint64_t)dwMaxSizeHigh << 32) | (uint64_t)dwMaxSizeLow;
-            return (void *)(uintptr_t)(K32_FILE_MAP_HANDLE_BASE + i);
+    (void)lpAttr;
+    char name_buf[K32_MM65_SEC_NAME_LEN];
+    name_buf[0] = '\0';
+    if (lpName) {
+        size_t i = 0U;
+        while (i + 1U < K32_MM65_SEC_NAME_LEN && lpName[i] != 0U) {
+            name_buf[i] = (lpName[i] < 128U) ? (char)lpName[i] : '?';
+            i++;
         }
+        name_buf[i] = '\0';
     }
-    k32_set_err(K32_ERROR_NOT_ENOUGH_MEMORY);
-    return NULL;
+    return k32_create_section_common(hFile, flProtect, dwMaxSizeHigh, dwMaxSizeLow,
+                                     (name_buf[0] != '\0') ? name_buf : NULL);
+}
+
+__attribute__((ms_abi))
+void *OpenFileMappingA(uint32_t dwDesiredAccess, int32_t bInheritHandle, const char *lpName) {
+    (void)dwDesiredAccess; (void)bInheritHandle;
+    if (!lpName || lpName[0] == '\0') {
+        k32_set_err(ERROR_INVALID_PARAMETER);
+        return NULL;
+    }
+    uint64_t h = 0ULL;
+    int32_t st = (int32_t)apex_syscall4(SYSCALL64_MM_OPEN_SECTION,
+                                        (uint64_t)(uintptr_t)lpName,
+                                        (uint64_t)(uintptr_t)&h, 0ULL, 0ULL);
+    if (st < 0 || h == 0ULL) {
+        k32_set_err(ntstatus_to_win32_err(st));
+        return NULL;
+    }
+    k32_set_err(ERROR_SUCCESS);
+    return (void *)(uintptr_t)h;
 }
 
 __attribute__((ms_abi))
 void *OpenFileMappingW(uint32_t dwDesiredAccess, int32_t bInheritHandle, const uint16_t *lpName) {
-    (void)dwDesiredAccess; (void)bInheritHandle; (void)lpName;
-    k32_set_err(K32_ERROR_FILE_NOT_FOUND);
-    return NULL;
+    if (!lpName || lpName[0] == 0U) {
+        k32_set_err(ERROR_INVALID_PARAMETER);
+        return NULL;
+    }
+    char name_buf[K32_MM65_SEC_NAME_LEN];
+    size_t i = 0U;
+    while (i + 1U < K32_MM65_SEC_NAME_LEN && lpName[i] != 0U) {
+        name_buf[i] = (lpName[i] < 128U) ? (char)lpName[i] : '?';
+        i++;
+    }
+    name_buf[i] = '\0';
+    return OpenFileMappingA(dwDesiredAccess, bInheritHandle, name_buf);
 }
 
 __attribute__((ms_abi))
 void *MapViewOfFile(void *hFileMappingObject, uint32_t dwDesiredAccess,
                     uint32_t dwFileOffsetHigh, uint32_t dwFileOffsetLow, size_t dwNumberOfBytesToMap) {
-    (void)dwDesiredAccess;
-    uint64_t hv = (uint64_t)(uintptr_t)hFileMappingObject;
-    if (hv < K32_FILE_MAP_HANDLE_BASE || hv >= K32_FILE_MAP_HANDLE_BASE + K32_MAX_FILE_MAPS) {
-        k32_set_err(K32_ERROR_INVALID_HANDLE);
+    K32_MM_SECTION_MAP_REQ req;
+    req.SectionHandle = (uint64_t)(uintptr_t)hFileMappingObject;
+    req.FileOffset    = ((uint64_t)dwFileOffsetHigh << 32) | (uint64_t)dwFileOffsetLow;
+    req.ViewSize      = (uint64_t)dwNumberOfBytesToMap;
+    req.BaseAddress   = 0ULL;
+    req.DesiredAccess = dwDesiredAccess;
+    req.Pad           = 0U;
+    int32_t st = (int32_t)apex_syscall4(SYSCALL64_MM_MAP_SECTION,
+                                        (uint64_t)(uintptr_t)&req, 0ULL, 0ULL, 0ULL);
+    if (st < 0 || req.BaseAddress == 0ULL) {
+        k32_set_err(ntstatus_to_win32_err(st));
         return NULL;
     }
-    K32_FILE_MAP_SLOT *slot = &g_file_maps[hv - K32_FILE_MAP_HANDLE_BASE];
-    if (!slot->InUse) { k32_set_err(K32_ERROR_INVALID_HANDLE); return NULL; }
-    uint64_t off = ((uint64_t)dwFileOffsetHigh << 32) | (uint64_t)dwFileOffsetLow;
-    size_t sz = dwNumberOfBytesToMap;
-    if (sz == 0U && slot->hFile != K32_INVALID_HANDLE && slot->hFile != NULL) {
-        uint32_t hi = 0U;
-        uint32_t lo = GetFileSize(slot->hFile, &hi);
-        uint64_t fsz = ((uint64_t)hi << 32) | (uint64_t)lo;
-        sz = (fsz > off) ? (size_t)(fsz - off) : 0U;
-    }
-    if (sz == 0U) sz = (size_t)slot->MaxSize;
-    if (sz == 0U) { k32_set_err(ERROR_INVALID_PARAMETER); return NULL; }
-    void *view = VirtualAlloc(NULL, sz, 0x3000U, 0x04U);
-    if (!view) return NULL;
-    if (slot->hFile != K32_INVALID_HANDLE && slot->hFile != NULL) {
-        int32_t hi = (int32_t)(off >> 32);
-        SetFilePointer(slot->hFile, (int32_t)(off & 0xFFFFFFFFU), &hi, 0U);
-        uint32_t nr = 0U;
-        ReadFile(slot->hFile, view, (uint32_t)sz, &nr, NULL);
-    }
-    return view;
+    k32_set_err(ERROR_SUCCESS);
+    return (void *)(uintptr_t)req.BaseAddress;
 }
 
 __attribute__((ms_abi))
 int32_t UnmapViewOfFile(const void *lpBaseAddress) {
-    if (!lpBaseAddress) return 0;
-    return VirtualFree((void *)(uintptr_t)lpBaseAddress, 0U, 0x8000U);
+    if (!lpBaseAddress) {
+        k32_set_err(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    int32_t st = (int32_t)apex_syscall4(SYSCALL64_MM_UNMAP_SECTION,
+                                        (uint64_t)(uintptr_t)lpBaseAddress, 0ULL, 0ULL, 0ULL);
+    if (st < 0) {
+        k32_set_err(ntstatus_to_win32_err(st));
+        return 0;
+    }
+    k32_set_err(ERROR_SUCCESS);
+    return 1;
 }
 
 /* --- Time / QPC / Timezone --- */
