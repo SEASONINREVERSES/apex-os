@@ -27,6 +27,7 @@
 #include "apex_multiboot2.h"
 #include "apex_m66.h"
 #include "apex_m67.h"
+#include "apex_m68.h"
 #include "arch/amd64/apex_arch64.h"
 
 extern void Ke64YieldToNextThread(void);
@@ -50,6 +51,7 @@ static const INIT64_SUBSYS_DESC g_ExecSubsysRegistry[] = {
     { "IrqDpcSubsys",   KiInitializeInterruptAndDpcSubsystem, FALSE },
     { "M66ExecSync",    M66Initialize,                        FALSE },
     { "M67Win32k",      init64_m67_wrap,                      FALSE },
+    { "M68Winlogon",    M68Initialize,                        FALSE },
     { "CmRegistry",     CmInitializeRegistry,                 FALSE },
     { "LpcSubsys",      LpcInitialize,                        FALSE },
     { "EventLog",       EventLogInitialize,                   FALSE },

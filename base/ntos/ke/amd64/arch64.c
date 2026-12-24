@@ -7,6 +7,7 @@
 #include "apex_sysmon.h"
 #include "apex_mm65.h"
 #include "apex_m66.h"
+#include "apex_m68.h"
 #include "apex_csprng.h"
 #include "apex_blk.h"
 #include "apex_iso9660.h"
@@ -1530,6 +1531,44 @@ void KiTrapHandler64(PKTRAP_FRAME64 frame) {
         Hal64Puts(" CR2="); Hal64PrintHex(cr2);
         Hal64Puts(") — terminating faulting process safely.\n");
         __asm__ __volatile__ ("swapgs" ::: "memory");
+        /* M68 Out-of-Process Crash Capture (runs in Ring 0 even if user stack is trashed) */
+        {
+            M68_EXCEPTION_RECORD m68_rec;
+            M68_CONTEXT          m68_ctx;
+            uint64_t             raw_stk[M68_RAW_STACK_WORDS];
+            uint32_t             raw_cnt = 0U;
+            BOOLEAN              stk_trashed = FALSE;
+            for (SIZE_T zi = 0; zi < sizeof(m68_rec); ++zi) ((uint8_t *)&m68_rec)[zi] = 0U;
+            for (SIZE_T zi = 0; zi < sizeof(m68_ctx); ++zi) ((uint8_t *)&m68_ctx)[zi] = 0U;
+            for (uint32_t zi = 0; zi < M68_RAW_STACK_WORDS; ++zi) raw_stk[zi] = 0ULL;
+            m68_rec.ExceptionCode         = (uint32_t)fault_st;
+            m68_rec.ExceptionAddress      = frame->Rip;
+            m68_rec.NumberParameters      = 2U;
+            m68_rec.ExceptionInformation[0] = frame->ErrCode;
+            m68_rec.ExceptionInformation[1] = cr2;
+            m68_ctx.Rip                   = frame->Rip;
+            m68_ctx.Rsp                   = frame->Rsp;
+            m68_ctx.Rbp                   = frame->Rbp;
+            m68_ctx.Rax                   = frame->Rax;
+            m68_ctx.Rcx                   = frame->Rcx;
+            m68_ctx.Rdx                   = frame->Rdx;
+            m68_ctx.Rflags                = frame->Rflags;
+            m68_ctx.Cr2                   = cr2;
+            m68_ctx.Vector                = (uint32_t)frame->Vector;
+            m68_ctx.ErrorCode             = (uint32_t)frame->ErrCode;
+            if (frame->Rsp < 0x10000ULL || frame->Rsp >= MM_USER_PROBE_ADDRESS64 ||
+                (frame->Rsp & 0x7ULL) != 0ULL) {
+                stk_trashed = TRUE;
+            } else {
+                if (Arch64CopyFromUser(frame->Rsp, raw_stk, sizeof(raw_stk))) {
+                    raw_cnt = M68_RAW_STACK_WORDS;
+                } else {
+                    stk_trashed = TRUE;
+                }
+            }
+            M68CrashCollectOutOfProcess(0U, "RING3_USER", &m68_rec, &m68_ctx,
+                                        raw_stk, raw_cnt, stk_trashed);
+        }
         Pe64DbgDumpCrashBacktrace(frame->Vector, frame->ErrCode,
                                   frame->Rip, frame->Rsp, frame->Rbp, cr2);
         Ps64TerminateCurrentNative(fault_st);
@@ -3775,6 +3814,15 @@ static int64_t ki_dispatch_syscall64_impl(uint64_t ordinal, uint64_t a0, uint64_
             case SYSCALL64_M67_REG_NOTIFY:
             case SYSCALL64_M67_QUERY_STATS:
                 return Sys64DispatchM67(ordinal, a0, a1, a2, a3);
+            case SYSCALL64_M68_GET_SHELL_PATH:
+            case SYSCALL64_M68_SET_SHELL_PATH:
+            case SYSCALL64_M68_REPORT_SHELL_EXIT:
+            case SYSCALL64_M68_MARK_BOOT_OK:
+            case SYSCALL64_M68_QUERY_CRASH_LOG:
+            case SYSCALL64_M68_REPORT_CRASH:
+            case SYSCALL64_M68_QUERY_STATS:
+            case SYSCALL64_M68_TRIGGER_ROLLBACK:
+                return Sys64DispatchM68(ordinal, a0, a1, a2, a3);
             default:
                 return STATUS_INVALID_SYSTEM_SERVICE;
         }
