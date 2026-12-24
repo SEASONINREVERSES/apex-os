@@ -32,6 +32,7 @@
 #include "apex_mm65.h"
 #include "apex_m66.h"
 #include "apex_m67.h"
+#include "apex_m68.h"
 #include "apex_csprng.h"
 #include "apex_atapi.h"
 #include "apex_iso9660.h"
@@ -2072,6 +2073,12 @@ static void run_prompt64(void) {
         } else if (str_eq(line, "m67-selftest")) {
             if (!M67RunKernelSelftest()) {
                 Hal64Puts("[M67_KERNEL_SELFTEST] FAIL\n");
+            }
+        } else if (str_eq(line, "winlogon-stats")) {
+            M68DumpStats();
+        } else if (str_eq(line, "m68-selftest")) {
+            if (!M68RunKernelSelftest()) {
+                Hal64Puts("[M68_KERNEL_SELFTEST] FAIL\n");
             }
         } else if (str_eq(line, "kpcr")) {
             PKPCR64 pcr = KeGetPcr64();

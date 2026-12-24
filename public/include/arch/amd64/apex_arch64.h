@@ -454,6 +454,16 @@ typedef struct _APEX64_CREATE_PROC_OUT {
 #define SYSCALL64_M67_REG_NOTIFY         0x206EU
 #define SYSCALL64_M67_QUERY_STATS        0x206FU
 
+/* Milestone 68: Ring 3 Shell Decoupling (Winlogon + PARAGONDESK), SEH & Out-of-Process Crash Capture */
+#define SYSCALL64_M68_GET_SHELL_PATH     0x2070U
+#define SYSCALL64_M68_SET_SHELL_PATH     0x2071U
+#define SYSCALL64_M68_REPORT_SHELL_EXIT  0x2072U
+#define SYSCALL64_M68_MARK_BOOT_OK       0x2073U
+#define SYSCALL64_M68_QUERY_CRASH_LOG    0x2074U
+#define SYSCALL64_M68_REPORT_CRASH       0x2075U
+#define SYSCALL64_M68_QUERY_STATS        0x2076U
+#define SYSCALL64_M68_TRIGGER_ROLLBACK   0x2077U
+
 /* M66 Modular Syscall Dispatchers & Safe User-Copy Primitives */
 BOOLEAN  Arch64CopyFromUser(uint64_t user_ptr, void *kbuf, SIZE_T len);
 BOOLEAN  Arch64CopyToUser(uint64_t user_ptr, const void *kbuf, SIZE_T len);
@@ -463,6 +473,7 @@ NTSTATUS Sys64DispatchSysmon(uint64_t ordinal, uint64_t a0, uint64_t a1, uint64_
 NTSTATUS Sys64DispatchCrypto(uint64_t ordinal, uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3);
 NTSTATUS Sys64DispatchM66(uint64_t ordinal, uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3);
 NTSTATUS Sys64DispatchM67(uint64_t ordinal, uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3);
+NTSTATUS Sys64DispatchM68(uint64_t ordinal, uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3);
 
 #define APEX64_FOCUS_OP_GET_FOCUS        0ULL
 #define APEX64_FOCUS_OP_SET_FOCUS        1ULL

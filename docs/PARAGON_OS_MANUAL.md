@@ -169,7 +169,7 @@ Paragon OS provides two command-line environments:
 
 ### 5.3 Kernel Diagnostic Shell (`apex64-krnl>`) Quick Reference
 Boot with `apex_mode=diag` (or launch from headless QEMU) to access:
-- **System & Memory:** `help`, `version`, `clock`, `mem`, `mm-stats`, `pool-tags`, `exec-stats`, `locks`, `m66-selftest`, `win32k-stats`, `m67-selftest`, `sysmon`, `threads`, `kpcr`, `ob`, `io`, `scm`, `eventlog`, `csprng`, `pci`
+- **System & Memory:** `help`, `version`, `clock`, `mem`, `mm-stats`, `pool-tags`, `exec-stats`, `locks`, `m66-selftest`, `win32k-stats`, `m67-selftest`, `winlogon-stats`, `m68-selftest`, `sysmon`, `threads`, `kpcr`, `ob`, `io`, `scm`, `eventlog`, `csprng`, `pci`
 - **Storage & Optical:** `disk`, `ls`, `reg`, `lfn-test`, `cd-info`, `cd-ls [path]`, `cd-cat <path>`
 - **USB (xHCI):** `usb-info`, `usb-test-fat32`, `usb-test-ext2`
 - **Networking:** `net-dhcp`, `net-info`, `net-dns <host>`, `net`, `ping`
@@ -212,6 +212,13 @@ Paragon OS provides NT-aligned Ring 3 atomic `CRITICAL_SECTION` synchronization 
 
 - `win32k-stats` — prints M67 Shadow GDI handle utilization (active/peak out of 1,024 slots, active DIB sections, cross-process denials, batch flushes/ops), active windows, registered shell hooks, layered ARGB composites vs. opaque fast-path blits, input queue drops vs. preserved key-up/button-up headroom events, frosted hung windows, display/device broadcasts, registry notify wakeups, current work area, and `CurrentControlSet`/`LastKnownGood` IDs.
 - `m67-selftest` — runs the in-kernel M67 verification suite (512+ scalable GDI handles, cross-process handle isolation, zero-copy DIBs, GDI batching, GIQ integer line & top-left rect rasterizers, fixed-point ARGB compositing, input queue key-up headroom, hung-window frosting + `SendMessageTimeout`, `SPI_SETWORKAREA` clamping vs. fullscreen, Z-order bands, `RegisterShellHookWindow`, and `RegNotifyChangeKeyValue` + `LastKnownGood` rollback).
+
+### Ring 3 Shell Decoupling, SEH & Out-of-Process Crash Diagnostics (`winlogon-stats` & `m68-selftest`, M68+)
+
+- `WINLOGON.EXE` — Ring 3 session supervisor (`\APEX\WINLOGON.EXE`) enforcing crash-only respawn (clean exits `0` / `STATUS_CONTROL_C_EXIT` stop without respawn; abnormal crashes respawn up to 2x with deterministic GDI/window teardown; >=3 crashes fall back to `\APEX\CMD.EXE`) and swappable `Shell=` values with `LastKnownGood` rollback.
+- `PRGNDESK.EXE` — decoupled Ring 3 desktop shell (`\APEX\PRGNDESK.EXE`) consuming M67 `USER32`/`SHELL32` contracts (`SPI_SETWORKAREA`, `SHAppBarMessage`, `RegisterShellHookWindow`, `SetLayeredWindowAttributes`) and signaling boot health to Winlogon.
+- `winlogon-stats` — prints active/LKG `Shell=` paths, boot health flag, shell respawns, CMD fallbacks, clean exits, LKG rollbacks, Lucovsky 1st/2nd-chance SEH counters, out-of-process crash captures, and 128 KiB `'MDMP'` minidump readiness.
+- `m68-selftest` — runs the in-kernel M68 verification suite (Winlogon crash-only respawn + 3x CMD fallback, swappable `Shell=` + LKG rollback, Lucovsky SEH filter-before-unwind + `AbnormalTermination()`, and stack-trash out-of-process crash capture + 128 KiB `'MDMP'` header).
 
 ## 6. Networking, Internet Connectivity & Web Browser (`APEXWEB.EXE`)
 

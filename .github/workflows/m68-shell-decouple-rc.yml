@@ -1,0 +1,63 @@
+name: M68 Ring 3 Shell Decoupling, SEH & v0.5.3 RC Qualification
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  m68-shell-decouple-rc:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install toolchain, MinGW-w64, and QEMU
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            gcc binutils nasm mtools dosfstools xorriso \
+            grub-pc-bin grub-efi-amd64-bin grub-common \
+            gcc-mingw-w64-x86-64 binutils-mingw-w64-x86-64 \
+            qemu-system-x86 python3 python3-pil fonts-dejavu-core
+
+      - name: Run M68 host ASan/UBSan & WinSE 500-cycle soak gate
+        run: |
+          gcc -O2 -g -Wall -Wextra -Werror -fsanitize=address,undefined -DAPEX_HOST_BUILD \
+            -Ipublic/include \
+            tools/m68_shell_rc/host_m68_test.c \
+            base/ntos/ke/amd64/m68_seh_winlogon.c \
+            windows/core/m67_win32k.c \
+            -o build_host_m68_test
+          ./build_host_m68_test
+          rm -f build_host_m68_test
+          python3 -B tools/m68_shell_rc/run_m68_qual.py --self-test
+
+      - name: Build Paragon OS AMD64, WINLOGON.EXE, PRGNDESK.EXE, M68CRASH.EXE, M68TEST.EXE & diag ISO
+        run: |
+          make -j$(nproc) ARCH=amd64 all
+          x86_64-w64-mingw32-gcc -O2 -Wall -Wextra -Werror \
+            tools/m68_shell_rc/m68_crash_test.c -o build/amd64/M68CRASH.EXE
+          x86_64-w64-mingw32-gcc -O2 -Wall -Wextra -Werror \
+            tools/m68_shell_rc/m68_seh_shell_test.c -o build/amd64/M68TEST.EXE
+          mkdir -p iso_m68/boot/grub
+          cp build/amd64/apex_krnl64.elf iso_m68/boot/apex_krnl64.elf
+          cat > iso_m68/boot/grub/grub.cfg << 'GRUBEOF'
+          serial --unit=0 --speed=115200
+          terminal_output serial
+          set timeout=0
+          set default=0
+          menuentry "Paragon OS amd64 M68 Diag" {
+              multiboot /boot/apex_krnl64.elf apex_mode=diag
+              boot
+          }
+          GRUBEOF
+          grub-mkrescue -o build/amd64/apex_os_amd64.iso iso_m68
+
+      - name: Run M68 live QEMU qualification (pc BGA + q35 virtio-gpu)
+        run: |
+          python3 -B tools/m68_shell_rc/run_m68_qual.py --machines pc,q35
