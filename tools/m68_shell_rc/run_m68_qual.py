@@ -5,7 +5,7 @@ Paragon OS Milestone 68 — Live QEMU Qualification Harness (WO-M68)
 Runs both pc (BGA) and q35 (virtio-gpu 2D) chipsets with apex_mode=diag and
 verifies:
   1. m68-selftest (kernel Winlogon + LKG + Lucovsky SEH + stack-trash capture)
-  2. run-pe \\APEX\\PARAGONDESK.EXE (Ring 3 decoupled desktop shell + M67 contracts)
+  2. run-pe \\APEX\\PRGNDESK.EXE (Ring 3 decoupled desktop shell + M67 contracts)
   3. run-pe \\APEX\\WINLOGON.EXE (Ring 3 session supervisor + crash-only respawn + LKG)
   4. run-pe \\QUAL\\M68CRASH.EXE (live Ring 3 0xC0000005 containment + OOP crash capture)
   5. run-pe \\QUAL\\M68TEST.EXE (live OOP crash readback + invalid-ptr rejection + stats)
@@ -37,7 +37,7 @@ REQUIRED_MARKERS = [
     "[M68TEST] INVALID_PTR: PASS",
     "[M68TEST] SUPERVISOR_STATS: PASS",
     "[M68TEST] ALL_PASS",
-    "[M68_WINLOGON] shell=\\APEX\\PARAGONDESK.EXE",
+    "[M68_WINLOGON] shell=\\APEX\\PRGNDESK.EXE",
     "[M68_SEH] first_chance=",
 ]
 
@@ -120,7 +120,7 @@ def run_machine(machine: str, timeout_s: int = 90) -> str:
         stage = 0
         # Stage progression:
         # 0 -> wait for prompt -> send m68-selftest
-        # 1 -> wait for M68_KERNEL_SELFTEST -> send run-pe \APEX\PARAGONDESK.EXE
+        # 1 -> wait for M68_KERNEL_SELFTEST -> send run-pe \APEX\PRGNDESK.EXE
         # 2 -> wait for PARAGONDESK READY -> send run-pe \APEX\WINLOGON.EXE
         # 3 -> wait for WINLOGON SUPERVISION_PASS -> send run-pe \QUAL\M68CRASH.EXE
         # 4 -> wait for User-mode exception caught -> send run-pe \QUAL\M68TEST.EXE
@@ -147,7 +147,7 @@ def run_machine(machine: str, timeout_s: int = 90) -> str:
                             send_cmd("m68-selftest")
                             stage = 1
                         elif stage == 1 and ("[M68_KERNEL_SELFTEST] PASS" in joined or "[M68_KERNEL_SELFTEST] FAIL" in joined):
-                            send_cmd(r"run-pe \APEX\PARAGONDESK.EXE")
+                            send_cmd(r"run-pe \APEX\PRGNDESK.EXE")
                             stage = 2
                         elif stage == 2 and ("[PARAGONDESK] READY" in joined or "[PARAGONDESK] INIT_FAIL" in joined):
                             send_cmd(r"run-pe \APEX\WINLOGON.EXE")

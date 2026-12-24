@@ -2,7 +2,7 @@
  * Paragon OS Milestone 68 — WINLOGON.EXE (Ring 3 Session Supervisor)
  *
  * Manages the Ring 3 desktop shell lifecycle via M68 kernel contracts:
- *   - Reads HKLM\...\Winlogon\Shell (default: \APEX\PARAGONDESK.EXE)
+ *   - Reads HKLM\...\Winlogon\Shell (default: \APEX\PRGNDESK.EXE)
  *   - Enforces crash-only respawn (clean exit 0 / STATUS_CONTROL_C_EXIT -> STOP;
  *     abnormal exit 0xC0000005 -> RESPAWN_SHELL up to 2x; >=3x -> FALLBACK_CMD)
  *   - Supports swappable Shell= values with LastKnownGood (LKG) rollback
@@ -87,11 +87,11 @@ void mainCRTStartup(void) {
 
     wlog_puts(hOut, "[WINLOGON] Starting Ring 3 session supervisor...\r\n");
 
-    /* 1. Verify default Shell= path is \APEX\PARAGONDESK.EXE */
+    /* 1. Verify default Shell= path is \APEX\PRGNDESK.EXE */
     wlog_zero(shell_path, sizeof(shell_path));
     if (sys64_call(SYSCALL64_M68_GET_SHELL_PATH, (uint64_t)(uintptr_t)shell_path,
                    sizeof(shell_path), 0, 0) != STATUS_SUCCESS ||
-        !wlog_streq(shell_path, "\\APEX\\PARAGONDESK.EXE")) {
+        !wlog_streq(shell_path, "\\APEX\\PRGNDESK.EXE")) {
         wlog_puts(hOut, "[WINLOGON] FAIL: default Shell= mismatch\r\n");
         fails++;
     }
@@ -136,7 +136,7 @@ void mainCRTStartup(void) {
         }
     }
 
-    /* 5. Swappable Shell= (\APEX\WO8QT.EXE) + LKG rollback -> \APEX\PARAGONDESK.EXE */
+    /* 5. Swappable Shell= (\APEX\WO8QT.EXE) + LKG rollback -> \APEX\PRGNDESK.EXE */
     const char *alt_shell = "\\APEX\\WO8QT.EXE";
     if (sys64_call(SYSCALL64_M68_SET_SHELL_PATH, (uint64_t)(uintptr_t)alt_shell,
                    0ULL, 0, 0) != STATUS_SUCCESS) {
@@ -157,8 +157,8 @@ void mainCRTStartup(void) {
     wlog_zero(shell_path, sizeof(shell_path));
     if (sys64_call(SYSCALL64_M68_GET_SHELL_PATH, (uint64_t)(uintptr_t)shell_path,
                    sizeof(shell_path), 0, 0) != STATUS_SUCCESS ||
-        !wlog_streq(shell_path, "\\APEX\\PARAGONDESK.EXE")) {
-        wlog_puts(hOut, "[WINLOGON] FAIL: LKG rollback did not restore PARAGONDESK.EXE\r\n");
+        !wlog_streq(shell_path, "\\APEX\\PRGNDESK.EXE")) {
+        wlog_puts(hOut, "[WINLOGON] FAIL: LKG rollback did not restore PRGNDESK.EXE\r\n");
         fails++;
     }
 

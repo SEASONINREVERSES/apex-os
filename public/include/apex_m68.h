@@ -5,13 +5,13 @@
 
 /* ============================================================================
  * Paragon OS Milestone 68 (v0.5.3 NT Fundamentals — WO-M68)
- * Ring 3 Shell Decoupling (Winlogon Session Supervisor + PARAGONDESK.EXE),
+ * Ring 3 Shell Decoupling (Winlogon Session Supervisor + PRGNDESK.EXE),
  * Lucovsky First-Chance / Second-Chance SEH Dispatch Alignment, Out-of-Process
  * Crash Capture & 128 KiB Minidump Header, and WinSE Stress/Soak Telemetry.
  * ============================================================================ */
 
 #define M68_SHELL_PATH_MAX            128U
-#define M68_DEFAULT_SHELL_PATH        "\\APEX\\PARAGONDESK.EXE"
+#define M68_DEFAULT_SHELL_PATH        "\\APEX\\PRGNDESK.EXE"
 #define M68_FALLBACK_SHELL_PATH       "\\APEX\\CMD.EXE"
 #define M68_MAX_RESPAWN_BEFORE_SAFE   2U
 #define M68_CRASH_LOG_CAP             8U

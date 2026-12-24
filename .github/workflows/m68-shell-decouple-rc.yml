@@ -37,7 +37,7 @@ jobs:
           rm -f build_host_m68_test
           python3 -B tools/m68_shell_rc/run_m68_qual.py --self-test
 
-      - name: Build Paragon OS AMD64, WINLOGON.EXE, PARAGONDESK.EXE, M68CRASH.EXE, M68TEST.EXE & diag ISO
+      - name: Build Paragon OS AMD64, WINLOGON.EXE, PRGNDESK.EXE, M68CRASH.EXE, M68TEST.EXE & diag ISO
         run: |
           make -j$(nproc) ARCH=amd64 all
           x86_64-w64-mingw32-gcc -O2 -Wall -Wextra -Werror \
