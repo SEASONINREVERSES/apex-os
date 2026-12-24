@@ -6,7 +6,7 @@ on:
       expected_version:
         description: 'Expected contents of VERSION file (workflow never creates Git tags)'
         required: true
-        default: '0.5.2'
+        default: '0.5.3'
         type: string
       timeout_seconds:
         description: 'Per-boot QEMU timeout in seconds for exact-media qualification'
