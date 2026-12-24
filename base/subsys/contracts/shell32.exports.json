@@ -6,7 +6,7 @@
   "require_fixed_flags": false,
   "ordinal_policy": "append_only_never_renumber_never_recycle",
   "ordinal_base": 1,
-  "high_water_mark": 8,
+  "high_water_mark": 10,
   "forbidden_imports": [],
   "retired_ordinals": [],
   "exports": [
@@ -49,6 +49,18 @@
       "ordinal": 8,
       "name": "ShellExecuteW",
       "kind": "CODE"
+    },
+    {
+      "ordinal": 9,
+      "name": "SHAppBarMessage",
+      "kind": "CODE",
+      "locked_in": "m67"
+    },
+    {
+      "ordinal": 10,
+      "name": "SHGetSpecialFolderPathA",
+      "kind": "CODE",
+      "locked_in": "m67"
     }
   ]
 }

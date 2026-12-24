@@ -1,0 +1,59 @@
+name: M67 win32k Scaling, Per-Thread Input Queues & Shell Contracts
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  m67-win32k-shell-contracts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install toolchain, MinGW-w64, and QEMU
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            gcc binutils nasm mtools dosfstools xorriso \
+            grub-pc-bin grub-efi-amd64-bin grub-common \
+            gcc-mingw-w64-x86-64 binutils-mingw-w64-x86-64 \
+            qemu-system-x86 python3 python3-pil fonts-dejavu-core
+
+      - name: Run M67 host unit tests under ASan + UBSan
+        run: |
+          gcc -O2 -g -Wall -Wextra -Werror -fsanitize=address,undefined -DAPEX_HOST_BUILD \
+            -Ipublic/include tools/m67_win32k/host_m67_test.c \
+            windows/core/m67_win32k.c \
+            -o build_host_m67_test
+          ./build_host_m67_test
+          rm -f build_host_m67_test
+          python3 -B tools/m67_win32k/run_m67_qual.py --self-test
+
+      - name: Build Paragon OS AMD64, M67TEST.EXE, and diag ISO
+        run: |
+          make -j$(nproc) ARCH=amd64 all
+          x86_64-w64-mingw32-gcc -O2 -Wall -Wextra -Werror \
+            tools/m67_win32k/m67_win32k_test.c -lgdi32 -luser32 -o build/amd64/M67TEST.EXE
+          mkdir -p iso_m67/boot/grub
+          cp build/amd64/apex_krnl64.elf iso_m67/boot/apex_krnl64.elf
+          cat > iso_m67/boot/grub/grub.cfg << 'GRUBEOF'
+          serial --unit=0 --speed=115200
+          terminal_output serial
+          set timeout=0
+          set default=0
+          menuentry "Paragon OS amd64 M67 Diag" {
+              multiboot /boot/apex_krnl64.elf apex_mode=diag
+              boot
+          }
+          GRUBEOF
+          grub-mkrescue -o build/amd64/apex_os_amd64.iso iso_m67
+
+      - name: Run M67 live QEMU qualification (pc BGA + q35 virtio-gpu)
+        run: |
+          python3 -B tools/m67_win32k/run_m67_qual.py --machines pc,q35

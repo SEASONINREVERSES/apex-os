@@ -3758,6 +3758,23 @@ static int64_t ki_dispatch_syscall64_impl(uint64_t ordinal, uint64_t a0, uint64_
             case SYSCALL64_M66_CANCEL_SYNC_IO:
             case SYSCALL64_M66_QUERY_EXEC_STATS:
                 return Sys64DispatchM66(ordinal, a0, a1, a2, a3);
+            case SYSCALL64_M67_GDI_CREATE_OBJ:
+            case SYSCALL64_M67_GDI_DELETE_OBJ:
+            case SYSCALL64_M67_GDI_CREATE_DIB:
+            case SYSCALL64_M67_GDI_FLUSH_BATCH:
+            case SYSCALL64_M67_USER_WORKAREA:
+            case SYSCALL64_M67_USER_CREATE_WND:
+            case SYSCALL64_M67_USER_DESTROY_WND:
+            case SYSCALL64_M67_USER_LAYERED:
+            case SYSCALL64_M67_USER_SHELL_HOOK:
+            case SYSCALL64_M67_USER_ANCESTOR:
+            case SYSCALL64_M67_USER_THREAD_INPUT:
+            case SYSCALL64_M67_USER_SEND_TIMEOUT:
+            case SYSCALL64_M67_USER_THREAD_MSG:
+            case SYSCALL64_M67_USER_MAX_RECT:
+            case SYSCALL64_M67_REG_NOTIFY:
+            case SYSCALL64_M67_QUERY_STATS:
+                return Sys64DispatchM67(ordinal, a0, a1, a2, a3);
             default:
                 return STATUS_INVALID_SYSTEM_SERVICE;
         }

@@ -9,6 +9,16 @@
 #include <stddef.h>
 
 /* Shadow SSDT64 ordinals */
+#define U32_M67_SYSCALL_WORKAREA     0x2064ULL
+#define U32_M67_SYSCALL_CREATE_WND   0x2065ULL
+#define U32_M67_SYSCALL_DESTROY_WND  0x2066ULL
+#define U32_M67_SYSCALL_LAYERED      0x2067ULL
+#define U32_M67_SYSCALL_SHELL_HOOK   0x2068ULL
+#define U32_M67_SYSCALL_ANCESTOR     0x2069ULL
+#define U32_M67_SYSCALL_THREAD_INPUT 0x206AULL
+#define U32_M67_SYSCALL_SEND_TIMEOUT 0x206BULL
+#define U32_M67_SYSCALL_THREAD_MSG   0x206CULL
+#define U32_M67_SYSCALL_MAX_RECT     0x206DULL
 #define U32_SYSCALL_CREATE_WND_EX      0x1006ULL
 #define U32_SYSCALL_DESTROY_WND        0x1007ULL
 #define U32_SYSCALL_GET_CLIENT_RECT    0x1008ULL
@@ -2865,7 +2875,17 @@ void *GetSysColorBrush(int32_t nIndex) {
 __attribute__((ms_abi))
 int32_t SystemParametersInfoW(uint32_t uiAction, uint32_t uiParam, void *pvParam, uint32_t fWinIni) {
     (void)uiParam; (void)fWinIni;
+    if (uiAction == 0x002FU && pvParam) { /* SPI_SETWORKAREA */
+        int32_t st = u32_syscall4(U32_M67_SYSCALL_WORKAREA, 1ULL,
+                                  (uint64_t)(uintptr_t)pvParam,
+                                  (fWinIni & 2U) ? 1ULL : 0ULL, 0ULL);
+        return (st >= 0) ? 1 : 0;
+    }
     if (uiAction == 0x0030U && pvParam) { /* SPI_GETWORKAREA */
+        int32_t st = u32_syscall4(U32_M67_SYSCALL_WORKAREA, 0ULL,
+                                  (uint64_t)(uintptr_t)pvParam, 0ULL, 0ULL);
+        if (st >= 0) return 1;
+        if ((uint32_t)st == 0xC0000005U) return 0;
         int32_t sw = 800, sh = 600;
         u32_get_screen_wh(&sw, &sh);
         RECT64 *rc = (RECT64 *)pvParam;
@@ -3147,7 +3167,10 @@ __attribute__((ms_abi)) int32_t ShowCaret(void *a) { (void)a; return 1; }
 __attribute__((ms_abi)) int32_t HideCaret(void *a) { (void)a; return 1; }
 __attribute__((ms_abi)) int32_t SetCaretPos(int32_t x, int32_t y) { (void)x; (void)y; return 1; }
 __attribute__((ms_abi)) int32_t TrackMouseEvent(void *lpEventTrack) { return lpEventTrack ? 1 : 0; }
-__attribute__((ms_abi)) int32_t AttachThreadInput(uint32_t a, uint32_t b, int32_t c) { (void)a; (void)b; (void)c; return 1; }
+__attribute__((ms_abi)) int32_t AttachThreadInput(uint32_t idAttach, uint32_t idAttachTo, int32_t fAttach) {
+    int32_t st = u32_syscall4(U32_M67_SYSCALL_THREAD_INPUT, (uint64_t)idAttach, (uint64_t)idAttachTo, fAttach ? 1ULL : 0ULL, 0ULL);
+    return (st >= 0) ? 1 : 0;
+}
 __attribute__((ms_abi)) int32_t MessageBeep(uint32_t uType) { (void)uType; return 1; }
 __attribute__((ms_abi)) int32_t FlashWindowEx(void *pfwi) { (void)pfwi; return 0; }
 __attribute__((ms_abi)) int32_t ChangeWindowMessageFilterEx(void *a, uint32_t b, uint32_t c, void *d) { (void)a; (void)b; (void)c; (void)d; return 0; }
@@ -3176,8 +3199,41 @@ __attribute__((ms_abi)) int32_t SetMenuItemInfoW(void *a, uint32_t b, int32_t c,
 __attribute__((ms_abi)) int32_t TrackPopupMenu(void *a, uint32_t b, int32_t c, int32_t d, int32_t e, void *f, const void *g) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; return 0; }
 __attribute__((ms_abi)) int32_t TrackPopupMenuEx(void *a, uint32_t b, int32_t c, int32_t d, void *e, void *f) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; return 0; }
 __attribute__((ms_abi)) int32_t MessageBoxW(void *a, const uint16_t *b, const uint16_t *c, uint32_t d) { (void)a; (void)b; (void)c; (void)d; return 1; }
-__attribute__((ms_abi)) int32_t SetLayeredWindowAttributes(void *a, uint32_t b, uint8_t c, uint32_t d) { (void)a; (void)b; (void)c; (void)d; return 0; }
-__attribute__((ms_abi)) int32_t UpdateLayeredWindow(void *a, void *b, void *c, void *d, void *e, void *f, uint32_t g, void *h, uint32_t i) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; (void)h; (void)i; return 0; }
+typedef struct _U32_M67_LAYERED_REQ {
+    uint64_t Hwnd;
+    uint32_t ColorKey;
+    uint8_t  Alpha, BlendOp, AlphaFormat, Reserved;
+    uint32_t Flags, SrcStride;
+    uint64_t SrcArgbPtr;
+    int32_t  Width, Height;
+} U32_M67_LAYERED_REQ;
+
+__attribute__((ms_abi)) int32_t SetLayeredWindowAttributes(void *hwnd, uint32_t crKey, uint8_t bAlpha, uint32_t dwFlags) {
+    U32_M67_LAYERED_REQ req;
+    req.Hwnd = (uint64_t)(uintptr_t)hwnd;
+    req.ColorKey = crKey; req.Alpha = bAlpha; req.BlendOp = 0U; req.AlphaFormat = 0U; req.Reserved = 0U;
+    req.Flags = dwFlags; req.SrcStride = 0U; req.SrcArgbPtr = 0ULL; req.Width = 0; req.Height = 0;
+    int32_t st = u32_syscall4(U32_M67_SYSCALL_LAYERED, (uint64_t)(uintptr_t)&req, 0ULL, 0ULL, 0ULL);
+    return (st >= 0) ? 1 : 0;
+}
+__attribute__((ms_abi)) int32_t UpdateLayeredWindow(void *hwnd, void *hdcDst, void *pptDst, void *psize,
+                                                    void *hdcSrc, void *pptSrc, uint32_t crKey,
+                                                    void *pblend, uint32_t dwFlags) {
+    (void)hdcDst; (void)pptDst; (void)hdcSrc; (void)pptSrc;
+    U32_M67_LAYERED_REQ req;
+    req.Hwnd = (uint64_t)(uintptr_t)hwnd;
+    req.ColorKey = crKey;
+    req.Alpha = 255U; req.BlendOp = 0U; req.AlphaFormat = 0U; req.Reserved = 0U;
+    if (pblend) {
+        const uint8_t *bf = (const uint8_t *)pblend;
+        req.BlendOp = bf[0]; req.Alpha = bf[2]; req.AlphaFormat = bf[3];
+    }
+    req.Flags = dwFlags; req.SrcStride = 0U; req.SrcArgbPtr = 0ULL;
+    req.Width = psize ? ((const int32_t *)psize)[0] : 0;
+    req.Height = psize ? ((const int32_t *)psize)[1] : 0;
+    int32_t st = u32_syscall4(U32_M67_SYSCALL_LAYERED, (uint64_t)(uintptr_t)&req, 1ULL, 0ULL, 0ULL);
+    return (st >= 0) ? 1 : 0;
+}
 __attribute__((ms_abi)) int32_t UpdateLayeredWindowIndirect(void *a, const void *b) { (void)a; (void)b; return 0; }
 __attribute__((ms_abi)) int32_t SetWindowRgn(void *a, void *b, int32_t c) { (void)a; (void)b; (void)c; return 0; }
 __attribute__((ms_abi)) int32_t RegisterTouchWindow(void *a, uint32_t b) { (void)a; (void)b; return 0; }
@@ -3368,4 +3424,87 @@ int32_t CountClipboardFormats(void) {
     uint32_t cnt = 0U;
     int64_t rc = u32_syscall4(U32_SYSCALL_CLIP_ENUM_FMT, 0, 0, (uint64_t)(uintptr_t)&cnt, 0);
     return (rc >= 0) ? (int32_t)cnt : 0;
+}
+
+
+/* ============================================================================
+ * Milestone 67 (v0.5.3): Shell Contracts & Per-Thread Input Queue Exports
+ * ============================================================================ */
+
+__attribute__((ms_abi))
+int32_t SystemParametersInfoA(uint32_t uiAction, uint32_t uiParam, void *pvParam, uint32_t fWinIni) {
+    return SystemParametersInfoW(uiAction, uiParam, pvParam, fWinIni);
+}
+
+__attribute__((ms_abi))
+int32_t RegisterShellHookWindow(void *hwnd) {
+    int32_t st = u32_syscall4(U32_M67_SYSCALL_SHELL_HOOK, (uint64_t)(uintptr_t)hwnd, 1ULL, 0ULL, 0ULL);
+    return (st >= 0) ? 1 : 0;
+}
+
+__attribute__((ms_abi))
+int64_t SendMessageTimeoutA(void *hwnd, uint32_t Msg, uint64_t wParam, int64_t lParam,
+                            uint32_t fuFlags, uint32_t uTimeout, uint64_t *lpdwResult) {
+    (void)fuFlags;
+    typedef struct {
+        uint64_t Hwnd; uint32_t Message; uint32_t TimeoutMs;
+        uint64_t WParam; uint64_t LParam; uint64_t OutResult;
+    } U32_M67_SMT;
+    U32_M67_SMT req;
+    req.Hwnd = (uint64_t)(uintptr_t)hwnd;
+    req.Message = Msg; req.TimeoutMs = uTimeout;
+    req.WParam = wParam; req.LParam = (uint64_t)lParam; req.OutResult = 0ULL;
+    int32_t st = u32_syscall4(U32_M67_SYSCALL_SEND_TIMEOUT, (uint64_t)(uintptr_t)&req, 0ULL, 0ULL, 0ULL);
+    if (lpdwResult) *lpdwResult = req.OutResult;
+    return (st == 0) ? 1 : 0;
+}
+
+__attribute__((ms_abi))
+int64_t SendMessageTimeoutW(void *hwnd, uint32_t Msg, uint64_t wParam, int64_t lParam,
+                            uint32_t fuFlags, uint32_t uTimeout, uint64_t *lpdwResult) {
+    return SendMessageTimeoutA(hwnd, Msg, wParam, lParam, fuFlags, uTimeout, lpdwResult);
+}
+
+__attribute__((ms_abi))
+uint32_t MsgWaitForMultipleObjects(uint32_t nCount, const void *const *pHandles,
+                                   int32_t fWaitAll, uint32_t dwMilliseconds, uint32_t dwWakeMask) {
+    (void)fWaitAll; (void)dwMilliseconds;
+    if (dwWakeMask != 0U) {
+        typedef struct { uint64_t Hwnd; uint32_t Message; uint32_t Pad; uint64_t WParam; uint64_t LParam; } U32_M67_MSG;
+        U32_M67_MSG m;
+        uint64_t tid = 0ULL;
+        __asm__ __volatile__ ("movq %%gs:0x48, %0" : "=r"(tid));
+        if (u32_syscall4(U32_M67_SYSCALL_THREAD_MSG, tid ? tid : 1ULL, (uint64_t)(uintptr_t)&m, 1ULL, 0ULL) == 0) {
+            return nCount; /* WAIT_OBJECT_0 + nCount => message available! */
+        }
+    }
+    if (nCount > 0U && pHandles && pHandles[0]) {
+        return 0U; /* WAIT_OBJECT_0 */
+    }
+    return 0x00000102U; /* WAIT_TIMEOUT */
+}
+
+__attribute__((ms_abi))
+int32_t GetWindowTextA(void *hwnd, char *lpString, int32_t nMaxCount) {
+    if (!lpString || nMaxCount <= 0) return 0;
+    uint16_t wbuf[128];
+    int32_t cap = (nMaxCount < 128) ? nMaxCount : 128;
+    int32_t n = GetWindowTextW(hwnd, wbuf, cap);
+    for (int32_t i = 0; i < n; ++i) lpString[i] = (char)(wbuf[i] & 0x7FU);
+    lpString[n] = '\0';
+    return n;
+}
+
+__attribute__((ms_abi))
+int32_t PostThreadMessageA(uint32_t idThread, uint32_t Msg, uint64_t wParam, int64_t lParam) {
+    typedef struct { uint64_t Hwnd; uint32_t Message; uint32_t Pad; uint64_t WParam; uint64_t LParam; } U32_M67_MSG;
+    U32_M67_MSG m = { 0ULL, Msg, 0U, wParam, (uint64_t)lParam };
+    int32_t st = u32_syscall4(U32_M67_SYSCALL_THREAD_MSG, (uint64_t)idThread, (uint64_t)(uintptr_t)&m, 0ULL, 0ULL);
+    return (st >= 0) ? 1 : 0;
+}
+
+__attribute__((ms_abi))
+int32_t BroadcastSystemMessageA(uint32_t flags, uint32_t *lpInfo, uint32_t Msg, uint64_t wParam, int64_t lParam) {
+    (void)flags; (void)lpInfo; (void)Msg; (void)wParam; (void)lParam;
+    return 1;
 }

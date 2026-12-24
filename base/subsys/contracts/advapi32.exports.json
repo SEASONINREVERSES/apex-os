@@ -6,7 +6,7 @@
   "require_fixed_flags": false,
   "ordinal_policy": "append_only_never_renumber_never_recycle",
   "ordinal_base": 1,
-  "high_water_mark": 12,
+  "high_water_mark": 13,
   "forbidden_imports": [],
   "retired_ordinals": [],
   "exports": [
@@ -69,6 +69,12 @@
       "ordinal": 12,
       "name": "SystemFunction036",
       "kind": "CODE"
+    },
+    {
+      "ordinal": 13,
+      "name": "RegNotifyChangeKeyValue",
+      "kind": "CODE",
+      "locked_in": "m67"
     }
   ]
 }

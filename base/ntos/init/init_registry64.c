@@ -26,11 +26,13 @@
 #include "apex_virtio_scsi.h"
 #include "apex_multiboot2.h"
 #include "apex_m66.h"
+#include "apex_m67.h"
 #include "arch/amd64/apex_arch64.h"
 
 extern void Ke64YieldToNextThread(void);
 static void init64_ndis_wrap(void)  { (void)NdisInitialize(); }
 static void init64_tcpip_wrap(void) { (void)TcpIpInitialize(); }
+static void init64_m67_wrap(void)   { M67Initialize(1024, 768); }
 
 typedef void (*INIT64_VOID_FN)(void);
 
@@ -47,6 +49,7 @@ static const INIT64_SUBSYS_DESC g_ExecSubsysRegistry[] = {
     { "IoManager",      IoInitializeManager,                  FALSE },
     { "IrqDpcSubsys",   KiInitializeInterruptAndDpcSubsystem, FALSE },
     { "M66ExecSync",    M66Initialize,                        FALSE },
+    { "M67Win32k",      init64_m67_wrap,                      FALSE },
     { "CmRegistry",     CmInitializeRegistry,                 FALSE },
     { "LpcSubsys",      LpcInitialize,                        FALSE },
     { "EventLog",       EventLogInitialize,                   FALSE },
