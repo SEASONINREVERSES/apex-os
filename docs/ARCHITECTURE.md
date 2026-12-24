@@ -1,54 +1,61 @@
-# Paragon OS Architecture (`v0.4.5` Published & Post-Release M45 `main` — AMD64 Developer Preview)
+# Paragon OS Architecture (`v0.5.3` — AMD64 NT-Oriented OS)
 
-Paragon OS is an MIT-licensed (for original Paragon OS code; source-informed components follow repository provenance tracking and are not labeled clean-room), Windows NT-oriented 64-bit (`amd64` / `x86-64`) operating system designed and qualified for QEMU. **AMD64 is the sole actively developed kernel target** (`Makefile`: `ARCH ?= amd64`, requiring **GNU Make `4.3+`** post-M45); the standalone i386 (`x86-32`) kernel is formally deprecated and frozen at tag `i386-freeze-v0.2.38c` (commit `42b154ea93884e05ad7ede6e60aeb91dc2568467`).
+Paragon OS is an MIT-licensed (for original Paragon OS code; source-informed components follow repository provenance tracking and are not labeled clean-room), Windows NT-oriented 64-bit (`amd64` / `x86-64`) operating system designed and qualified for QEMU (`-machine pc` Legacy BIOS and `-machine q35` 64-bit UEFI OVMF). **AMD64 is the sole actively developed kernel target** (`Makefile`: `ARCH ?= amd64`, requiring **GNU Make `4.3+`**); the standalone i386 (`x86-32`) kernel is formally deprecated and frozen at tag `i386-freeze-v0.2.38c` (`42b154e`).
 
-## 1. Boot & Multiboot v1 Modes
+## 1. Dual Legacy BIOS & 64-Bit UEFI Boot (`M60`–`M64`)
 
-- **Bootstrap (`base/boot/amd64/boot64.S`):** Loaded by GRUB2 via Multiboot v1 (`0x2BADB002`). Initializes 4-level paging (`PML4`) with a 1 GiB identity mapping (`PML4[0]`), a 1 GiB direct physical map at `0xFFFF800000000000` (`PML4[256]`), and the higher-half kernel image at `0xFFFFFFFF80000000` (`PML4[511]`). Enables `PAE`, `LME`, `NXE`, `SCE`, `WP`, and transitions to 64-bit long mode before calling `KiSystemStartup64(magic, mbi_phys, stack_top)`.
-- **Independent ISO-Detached Installed Boot:** In addition to ISO preview boot, `v0.4.5` supports independent `i386-pc` installed boot via unmodified GNU GRUB `2.14` (`GPL-3.0-or-later`, SHA-256 + OpenPGP primary-key verified) onto a disposable VM disk containing Partition 1 (FAT32 boot/GRUB) and Partition 2 (**`ext2`**, sole supported bootable root filesystem).
-- **Kernel Command-Line Modes (`base/ntos/init/main64.c`):** Parses the Multiboot v1 command line via the direct physical map before mounting storage:
-  - `apex_mode=release` *(default GRUB entry `0`, hotkey `r`)*: Non-destructive boot. Mounts ATA PIO + FAT32 + `\APEX\SYSTEM.HIV`, performs a read-only check of 10 required runtime files under `\APEX\`, renders a zero-delay static splash card when a graphical framebuffer is present, and enters the interactive desktop directly (**skipping prototype OOBE and Winlogon**). Falls back to the serial console (`apex64-krnl>`) if booted headless or when the user exits the desktop.
-  - `apex_mode=diag` *(GRUB entry `1`, hotkey `d`)*: Non-destructive boot. Runs the same read-only hive mount and 10-file runtime check, then drops directly to the `apex64-krnl>` diagnostic serial shell (`version`, `release-check`, `clock`, `ls`, `mem`, `disk`, `gui-release`, `shutdown`). Zero FAT32 writes occur unless explicit qualification commands are run.
-  - `apex_mode=test` *(GRUB entry `2`, hotkey `t`, or empty command line)*: Internal regression boot path used by the CI test suite against the separate regression disk image (`apex_disk64.img`).
+- **Bootstrap (`base/boot/amd64/boot64.S`, `base/boot/multiboot2.c`):** Loaded by GNU GRUB `2.14` via **Multiboot v1** (`0x2BADB002`, Legacy BIOS `i386-pc`) or **Multiboot2** (`0xE85250D6`, 64-bit UEFI `x86_64-efi` with GOP framebuffer and ACPI RSDP handoff). Initializes 4-level paging (`PML4`) with a **4 GiB early direct physical map** at `0xFFFF800000000000` (`PML4[256]`) and the higher-half kernel image at `0xFFFFFFFF80000000` (`PML4[511]`). Enables `PAE`, `LME`, `NXE`, `SCE`, `WP`, and transitions to 64-bit Long Mode before calling `KiSystemStartup64`.
+- **Independent ISO-Detached Installed Boot:** Supports both Legacy BIOS MBR (`i386-pc`) and **64-bit UEFI OVMF GPT/ESP** (`x86_64-efi` `\EFI\BOOT\BOOTX64.EFI` + BIOS Boot Partition) installed-disk boot via unmodified GNU GRUB `2.14` (`GPL-3.0-or-later`, SHA-256 + OpenPGP primary-key verified) onto SATA/AHCI (`ich9-ahci`) and NVMe (`-device nvme`) disks with FAT32 ESP/boot and **`ext2`** root.
+- **Kernel Command-Line Modes (`base/ntos/init/main64.c`):**
+  - `apex_mode=release` *(default GRUB entry `0`, hotkey `r`)*: Non-destructive boot mounting storage + `\APEX\SYSTEM.HIV`, verifying required runtime files, and launching the graphical desktop (with headless serial fallback to `apex64-krnl>`).
+  - `apex_mode=diag` *(GRUB entry `1`, hotkey `d`)*: Drops directly to the `apex64-krnl>` diagnostic serial shell (`boot-info`, `mm-stats`, `pool-tags`, `exec-stats`, `locks`, `win32k-stats`, `winlogon-stats`, `disk-list`, `ahci-info`, `nvme-info`, `vscsi-info`, `mcfg-info`, `net-dhcp`, `usb-info`, `cd-info`, `cmd`, `run-pe`, `gui-release`, `inst-gui`, `shutdown`).
+  - `apex_mode=test` *(GRUB entry `2`, hotkey `t`)*: Internal regression boot path used by automated CI suites.
 
-## 2. Executive, Memory Protection & Lifecycle
+## 2. Executive, Memory Manager & NT Fundamentals (`M65`–`M68`)
 
-- **Virtual Memory & Kernel Pool (`base/ntos/mm/amd64/vmm64.c`, `base/ntos/ke/amd64/hal64_bridge.c`):** Strict **W^X** and hardware **NX** enforcement on user mappings (`Mm64AllocUserRegion` rejects RWX requests). Per-process 4-level CR3 address spaces are created, executed, and reclaimed with exact active-page accounting (`Mm64GetActivePages()`). The coalescing tagged kernel pool (`g_Pool64`, `POOL64_SIZE`) is **`2 MiB` (`2,097,152` B)**, with post-teardown live-byte vs. in-cycle peak accounting (`[QUAL64_STATS]`).
-- **Fault Containment & Syscalls (`base/ntos/ke/amd64/arch64.c`, `arch64_asm.S`):** Fast `SYSCALL`/`SYSRET` ABI, Ring 3 hardware exception containment (NULL/RO/NX `#PF` cleanly terminates only the faulting process with `STATUS_ACCESS_VIOLATION` / `0xC0000005` instead of crashing the kernel), explicit `STATUS_ACCESS_VIOLATION` (`998`) vs `STATUS_INVALID_PARAMETER` (`87`) pointer validation at syscall boundaries, IRQ restoration on Ring 3 session unwind (M45 WO 6), and **zero `KeUserModeCallback` upcalls**.
-- **Preemptive Scheduler (`base/ntos/ke/amd64/sched64.c`, `ctx64.S`):** Round-robin preemptive multitasking driven by PIT IRQ0 (`200 Hz` in desktop/interactive operation) with SSE/FXSAVE state tracking.
-- **Resource Lifecycle Reclamation (`docs/WO6_LIFECYCLE_CONTRACT.md`):** Closing or faulting processes deterministically reclaim windows, GDI brushes, DCs, bitmaps, regions, open file handles, find handles, anonymous pipe ends, child process records, synchronization objects, pool allocations, and page frames — verified with zero leaks across steady-state cycles and same-boot post-fault BGA desktop recovery in M45 WO 6.
+- **Memory Manager (`base/ntos/mm/amd64/vmm64.c`, `M65`):**
+  - Strict **W^X** (zero `RWE` `LOAD` segments in `apex_krnl64.elf`, `756 KiB` / `elf_phys_end=0x00997544 < 8 MiB`), zero Ring 0 FP/SSE instructions, and hardware **NX** (`EFER.NXE`).
+  - Per-process **Virtual Address Descriptor (VAD)** table with 64 KiB null-guard enforcement, demand-zero `VirtualAlloc` commit, guard-page thread stacks (`STATUS_STACK_OVERFLOW`), dynamic multi-segment `Heap*`/`MSVCRT` allocators, **4-state PFN** (`Free`, `Zeroed`, `Active`, `Standby`) with global Commit Charge vs. Commit Limit, kernel **Section Objects** (`CreateFileMapping`/`MapViewOfFile` shared & `FILE_MAP_COPY` COW), and 4-byte ASCII kernel **Pool Tagging** (`mm-stats`, `pool-tags`).
+- **Executive Concurrency, IOCP, WDM & Verifier (`M66`):**
+  - Preemptive blocking scheduler (`base/ntos/ke/amd64/sched64.c`, `ctx64.S`, `FXSAVE`/`FXRSTOR`, `TEB64`, RDTSC cycle accounting, variable-priority boost/decay).
+  - Ring 3 atomic spin `CRITICAL_SECTION` (`InitializeCriticalSectionAndSpinCount`), **I/O Completion Ports** (`CreateIoCompletionPort`, `PostQueuedCompletionStatus`, `GetQueuedCompletionStatus(Ex)`, `OVERLAPPED.hEvent` bit-0 bypass, `CancelSynchronousIo`), **`ERESOURCE`** reader/writer locks with hierarchy checks (`locks`), 1-second per-device I/O timers, WDM Bus **PDO→FDO** device lifecycle, opt-in **Kernel Verifier** (Special Pool, Force IRQL, Low Resource OOM, Disk Integrity), and `O(1)` PE64 Export Hint-Index lookup with `.local` probing.
+- **Fault Containment, Lucovsky SEH & Out-of-Process Crash Capture (`base/ntos/ke/amd64/arch64.c`, `m68_seh_winlogon.c`, `sys_m68.c`, `M68`):**
+  - Fast `SYSCALL`/`SYSRET` ABI, **zero `KeUserModeCallback` upcalls** (`ke_cb=0`), explicit `ProbeForRead`/`ProbeForWrite`, Lucovsky 1st/2nd-chance SEH (filter-before-unwind + `AbnormalTermination()`), `.pdata`/`UNWIND_INFO` stack traces (`[DBG_CRASH]`/`[DBG_FRAME]`), and Ring 0 out-of-process crash capture emitting a 128 KiB `'MDMP'` minidump header while reclaiming all pages, handles, and pool allocations with zero leaks (`docs/WO6_LIFECYCLE_CONTRACT.md`).
 
-## 3. User-Mode PE32+ Subsystem (`331` Unique Exports)
+## 3. User-Mode PE32+ Subsystem (`11` Locked DLLs / `782` Exports)
 
-User-mode applications are standard 64-bit Windows PE32+ images compiled with `x86_64-w64-mingw32-gcc` and dynamically linked against four Paragon OS core DLLs (checked statically by `tools/check_pe64_imports.py` and enforced at the ABI contract level separately by M45 WO 5, including `IMAGE_FILE_RELOCS_STRIPPED` fixed-base refusal):
+User-mode applications are standard 64-bit Windows PE32+ images compiled with `x86_64-w64-mingw32-gcc` (requiring `.reloc`; fixed-base loading is refused). All `11` Paragon OS PE64 DLLs are enforced append-only by **WO 5** (`0` retired ordinals, preserving all `331` `v0.4.5` core ordinals):
 
-| DLL | Unique Exports | Key Scope | Structural Invariant |
-|---|---|---|---|
-| `KERNEL32.DLL` | `108` | Files, directories, FindFirst/Next, anonymous pipes, `CreateProcessA`, wait/sync, heap/VM, console I/O | Locked WO 5 ABI contract |
-| `MSVCRT.DLL` | `159` | Buffered `stdio`, memory, strings, `qsort`/`bsearch`, error/exit/process helpers | Supports unmodified upstream C apps (`2 MiB` heap arena) |
-| `USER32.DLL` | `42` | Window classes, message loop, hit-testing, controls, keyboard/mouse input | Zero cross-import on `GDI32.DLL` |
-| `GDI32.DLL` | `22` | Device contexts, brushes, text, clipping regions, DIB/bitmap blits | Strictly **2 PE sections** (`.text` + `.edata`) |
+| DLL | Locked Exports | Key Scope |
+| :--- | ---: | :--- |
+| `KERNEL32.DLL` | `234` | Files/VFAT LFN, pipes, processes/threads, VAD/Heap/Sections, IOCP, sync, console I/O, `[ODS]` |
+| `MSVCRT.DLL` | `238` | Buffered `stdio`, dynamic slab heap, strings, `qsort`/`bsearch`, process/CRT helpers |
+| `USER32.DLL` | `172` | Window classes, per-thread input queues, controls, Win32 Clipboard, layered windows, shell contracts (zero cross-import on `GDI32.DLL`) |
+| `GDI32.DLL` | `53` | 1,024-slot Shadow GDI handles, zero-copy DIBs, batching, GIQ rasterizer, ARGB compositing (strictly 2 PE sections: `.text` + `.edata`) |
+| `WS2_32.DLL` | `27` | WinSock2 TCP/UDP/DNS, `select`, socket timeouts & native `ReadFile`/`WriteFile` handles |
+| `ADVAPI32.DLL` | `13` | Registry access, `RegNotifyChangeKeyValue`, `LastKnownGood`, service/crypto helpers |
+| `CRYPT32.DLL` | `13` | Certificate store, Base64, DPAPI envelope |
+| `NTDLL.DLL` | `11` | Native NT runtime helpers, SEH/unwind, CSPRNG bridge |
+| `SHELL32.DLL` | `10` | `ShellExecuteExW`, `SHAppBarMessage`, `SHGetFolderPathW`, `CommandLineToArgvW`, `SHFileOperationW` |
+| `BCRYPT.DLL` | `8` | ChaCha20 CSPRNG (`RDRAND` + `RDTSC`) + FIPS 180-4 SHA-256 |
+| `IPHLPAPI.DLL` | `3` | `GetAdaptersInfo`, `GetNetworkParams`, `GetBestInterface` |
 
-- **Featured Application (`\APEX\EXTM28.EXE` — APEX DOC STUDIO):** Desktop-launched PE32+ GUI app with reusable controls, bitmap swatches, and blocking anonymous stdin/stdout/stderr pipe orchestration over three unmodified pinned upstream C utilities:
-  - `MD2HTML.EXE` (`mity/md4c` `v0.6.0`, MIT)
-  - `MINIGZIP.EXE` (`madler/zlib` `v1.3.2`, zlib)
-  - `XXD.EXE` (`vim/vim` `v9.1.1616`, Vim)
-- **Internal Prototypes (Not Upstream Libraries):** `lib/apex_compat/wine_dll_m38.c` and frozen `lib/apex_compat/qt_widgets_m39.c` are internal Paragon-native C11 prototypes; genuine upstream Wine PE64 DLLs and upstream Qt are deferred to `v0.5.0` (M48–M49).
+- **Bundled Upstream Runtimes (`\APEX\QT5\`):** Unmodified upstream **Wine `10.0`** (`LGPL-2.1-or-later`) `SHLWAPI.DLL` & `VERSION.DLL`, upstream ICU-free **Qt `5.15.2`** (`LGPL-3.0-only`: `Qt5Core`, `Qt5Gui`, `Qt5Widgets`, `platforms\qwindows.dll`, `WO8QT.EXE`), `15` MIT Tier 2 DLLs, and MinGW runtime DLLs.
+- **Ring 3 Shell & Applications (`\APEX\`):** **`WINLOGON.EXE`** (crash-only supervisor, swappable `Shell=` + LKG rollback, 3x crash `CMD.EXE` fallback), **`PRGNDESK.EXE`** (decoupled Ring 3 desktop shell), **`APEXEXP.EXE`** (File Explorer), **`APEXTMGR.EXE`** (Task Manager), **`DISKPART.EXE`** (MBR/GPT partitioner & formatter), **`CMD.EXE`** (CP/M–DOS shell & `.bat` engine), **`APEXWEB.EXE`** (HTTP/1.1 browser + UXP `MPL-2.0` staging), **`EXTM28.EXE`** (APEX DOC STUDIO), and pinned unmodified `MD2HTML.EXE`, `MINIGZIP.EXE`, `XXD.EXE`.
 
-## 4. Storage, Networking, Audio, Registry & Display
+## 4. Storage, Networking, Audio, Display & `win32k`
 
-- **Storage (`drivers/storage/ata_pio.c`, `drivers/fs/fat32.c`, `drivers/fs/ext2.c`):**
-  - **FAT32 runtime/user volume:** IDE ATA PIO driver backed by a `16 MiB` MBR-partitioned FAT32 image (`partition 1` at LBA `2048`, 1 MiB offset, 4 KiB clusters, **strict 8.3 filenames**; depth `<= 8`, dual `FAT1`/`FAT2` + rollback, FSInfo sync). Verified against rootless `fsck.fat -n` and `mtools`.
-  - **`ext2` installed root volume:** Writable `ext2` revision 1 driver (`drivers/fs/ext2.c`) serving as the **sole supported bootable root filesystem** for the M41/M42 `ext2`-only installation engine & graphical installer wizard, verified with `e2fsck -fn`. **exFAT (M40) is shelved indefinitely and removed (`exfat=SHELVED_REMOVED`).**
-- **Networking & Audio (`net/ndis/ndis.c`, `net/tcpip/net_stack_m36.c`, `drivers/audio/ac97_audio.c`, `drivers/audio/ac97_hw_m44.c`):**
-  - **Networking:** QEMU RTL8139 (`0x10EC:0x8139`, `RCR=0x0000000F` `WRAP=0` modulo-8192 RX ring) qualified in CI for **isolated-peer UDP only** (no Ring 3 Winsock TCP/DNS/DHCP, hardware `e1000`, on-wire DHCPv4/DNS, or live Internet qualification).
-  - **Audio:** QEMU Intel ICH AC'97 (`0x8086:0x2415`) qualified for **playback-only** 48 kHz stereo `S16_LE` PCM output; capture / full-duplex audio is deferred.
-- **Registry (`base/ntos/cm/cm.c`, `lib/apex_cmlib/cmlib.c`):** Read-only mount of binary `APXH v1` hive `\APEX\SYSTEM.HIV` on release boot (with transactional registry primitives tested in M35).
-- **Graphics & Input (`drivers/video/bga_fb.c`, `drivers/input/ps2_input.c`, `windows/core/win32k.c`, `shell/desktop.c`, `apps/clock_app.c`):**
-  - **Published `v0.4.5` & M45 `main` display:** Bochs/QEMU BGA `800x600x32` double-buffered linear framebuffer mapped at `0xFFFF900000000000`, PS/2 keyboard (IRQ1, modifiers/chords/`F1`–`F12`) and relative PS/2 mouse (IRQ12) with IRQ locking, CMOS RTC Clock (`apps/clock_app.c`), compiled DejaVu glyph pack (`font.c`), and GNOME Adwaita ARGB icon pack (`icon.c`).
-  - **Unreleased M46 display modes (open PR #2 / `m46-virtio-gpu-2d` only):** Adds PCI `virtio-gpu-pci` 2D (`800x600x32`, `B8G8R8X8_UNORM`, 2D-only) scanout (`drivers/video/virtio_gpu.c`) with automatic fallback to BGA on missing device (`no_device`) or forced init failure (`apex_virtio_gpu=fail`, or `apex_virtio_gpu=off`). No 3D acceleration, dynamic mode resize, or physical-GPU display support is qualified.
-- **Driver Foundation (`base/ntos/io/`, `third_party/imported/ros-null-drv/null.c`):** M32 NT-oriented driver primitives plus unmodified ReactOS `null.c` (`GPL-2.0-or-later`) proof port.
+- **Unified Storage (`drivers/storage/apex_blk.c`, `apex_vol.c`, `M59` & `M61`–`M64`):**
+  - Uniform block/volume layer hosting **SATA/AHCI 1.3.1** (`drivers/storage/ahci.c`), **NVMe 1.4** (`drivers/storage/nvme.c` + ACPI `MCFG` / PCIe ECAM / MSI-X affinity), **VirtIO-SCSI 1.0+** (`drivers/storage/virtio_scsi.c` sharing `scsi_core.c` with ATAPI & USB MSC), **IDE ATA PIO** (`ata_pio.c`), **ATAPI CD-ROM** (`atapi.c`), and **USB xHCI Mass Storage** (`drivers/usb/xhci.c`).
+  - Filesystems: `512 MiB` writable **FAT32 with full VFAT LFN** (`C:\`, `fsck.fat -n -v` clean), writable **`ext2`** bootable root (`e2fsck -fn` clean), and read-only **ISO9660** (`D:\`). **exFAT (M40) is shelved indefinitely and removed (`exfat=SHELVED_REMOVED`).**
+- **Networking & Audio:**
+  - **Networking (`M53`, `M66`):** Persistent QEMU RTL8139 (`0x10EC:0x8139`) TCP/IPv4 stack with DHCPv4, ARP, RFC 1035 DNS, and Ring 3 WinSock2 over QEMU SLIRP (`-netdev user`).
+  - **Audio (`M37` / `M44-09`):** Playback-only Intel ICH AC'97 (`0x8086:0x2415`, 48 kHz stereo `S16_LE`); capture / full-duplex audio is deferred.
+- **Display, Input & `win32k` (`drivers/video/`, `windows/core/win32k.c`, `M46`, `M54`, `M60`, `M67`):**
+  - Automatic triple-backend display priority: **PCI `virtio-gpu` 2D** -> **UEFI GOP Linear Framebuffer** -> **Bochs BGA** (`800x600`, `1024x768`, `1280x720` at 32-bpp, double-buffered).
+  - PS/2 + PCI USB xHCI 1.1 HID keyboard/mouse, kernel-backed Win32 Clipboard, 1,024-slot per-process Shadow GDI table, zero-copy DIBs, GDI batching, GIQ integer rasterizer, fixed-point ARGB compositing, per-thread input queues with key-up headroom, frosted hung windows, and standard Win32 shell contracts (`SPI_SETWORKAREA`, `SHAppBarMessage`, Z-order bands, `RegisterShellHookWindow`).
+- **Driver Foundation (`base/ntos/io/`, `third_party/imported/ros-null-drv/null.c`):** M32/M66 NT-oriented driver primitives plus unmodified ReactOS `null.c` (`GPL-2.0-or-later`).
 
 ## 5. Retained Shared & PE32 Compatibility Infrastructure
 
-Although the standalone i386 kernel is deprecated, zero i386 source files have been deleted. Shared definitions (`public/include/apex_pe.h`), the PE32 loader (`base/ntos/mm/pe.c`), and 32-bit host tests/fuzzers (`tools/host_pe32test.c`, `tools/host_ldrtest.c`, `tools/host_ldrfuzz.c`) remain actively maintained and required in CI to support future PE32-on-AMD64 (`WoW64`-style) work. See `docs/I386_SHARED_CODE_AUDIT.md` and `docs/PE32_ON_AMD64_COMPATIBILITY_PLAN.md`.
+Zero i386 source files have been deleted. Shared definitions (`public/include/apex_pe.h`), the PE32 loader (`base/ntos/mm/pe.c`), and 32-bit host tests/fuzzers (`tools/host_pe32test.c`, `tools/host_ldrtest.c`, `tools/host_ldrfuzz.c`) remain actively maintained and required in CI to support future PE32-on-AMD64 (`WoW64`-style) work. See `docs/I386_SHARED_CODE_AUDIT.md` and `docs/PE32_ON_AMD64_COMPATIBILITY_PLAN.md`.

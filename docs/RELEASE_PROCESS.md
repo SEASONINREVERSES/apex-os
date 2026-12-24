@@ -1,8 +1,8 @@
 # Paragon OS Release Process (Post-M45 Policy)
 
-This document defines how an Paragon OS AMD64 release candidate is built, qualified, and — upon explicit project maintainer authorization — tagged and published as a GitHub pre-release.
+This document defines how a Paragon OS AMD64 release candidate is built, qualified, and — upon explicit project maintainer authorization — tagged and published as a GitHub pre-release.
 
-> **Final Publication Record for `v0.4.5`:** [Release `v0.4.5`](https://github.com/SEASONINREVERSES/paragon-os/releases/tag/v0.4.5) (published `2026-12-14T08:21:33Z`, annotated tag `02783a7` → `60093b9`, shipping the designated `3f562b1` / RC Run #5 bundle plus GPL corresponding source).
+> **Latest Published Release (`v0.5.3`):** [Release `v0.5.3`](https://github.com/SEASONINREVERSES/paragon-os/releases/tag/v0.5.3) (published `2026-12-24T18:58:17Z`, `832d217` / PR #33, `28/28` CI gates green). Earlier baselines (`v0.5.2`, `v0.5.1.1`, `v0.5.1`, `v0.5.0`, `v0.4.5`) are indexed in [`docs/HISTORY.md`](HISTORY.md).
 
 ## 1. Core Principles & Non-Negotiable Rules
 
@@ -12,7 +12,7 @@ This document defines how an Paragon OS AMD64 release candidate is built, qualif
 4. **Verify pre- and post-qualification hashes:** Record and verify SHA-256 digests of the immutable RC bundle (`iso` and `disk-template.img`) **before** qualification and **after** qualification (proving zero mutation of the immutable inputs), plus full `SHA256SUMS` verification.
 5. **Re-download parity verification after upload:** After uploading release assets to GitHub Releases, re-download every published asset into a clean temporary directory and assert byte-for-byte SHA-256 parity against the uploaded files.
 6. **Never auto-tag or silently replace published assets:** Workflows never create Git tags. Tagging and publication require explicit maintainer authorization. Once published, never overwrite release tags or binaries in place; any follow-up fix requires a new version/tag.
-7. **Corresponding-source & license compliance:** Any release distributing copyleft binaries (such as unmodified GNU GRUB `2.14` `GPL-3.0-or-later` and unmodified ReactOS `null.c` `GPL-2.0-or-later`, plus future `LGPL` Wine/Qt binaries) must ship matching corresponding source, license texts (`COPYING.GPL-2.0`, `COPYING.GPL-3.0`, notices), and a signed/hashed provenance manifest.
+7. **Corresponding-source & license compliance:** Any release distributing copyleft binaries (such as unmodified GNU GRUB `2.14` `GPL-3.0-or-later` and unmodified ReactOS `null.c` `GPL-2.0-or-later`, upstream Wine `10.0` `LGPL-2.1-or-later`, ICU-free Qt `5.15.2` `LGPL-3.0-only`, and UXP `MPL-2.0` notices) must ship matching corresponding source, verbatim SPDX license texts (`COPYING.GPL-2.0`, `COPYING.GPL-3.0`, `COPYING.LGPL-3.0`, `COPYING.MPL-2.0`), and a hashed provenance manifest.
 
 ## 2. Standard Release Bundle Assets
 
