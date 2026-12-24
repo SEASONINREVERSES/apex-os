@@ -64,6 +64,9 @@ typedef struct _M67_WND_CREATE_REQ {
     int32_t  Y;
     int32_t  Width;
     int32_t  Height;
+    uint32_t OwnerTid;
+    uint32_t Pad;
+    char     Title[64];
     uint64_t OutHwnd;
 } M67_WND_CREATE_REQ;
 

@@ -69,6 +69,8 @@ NTSTATUS M68WinlogonSetShellPath(const char *path, BOOLEAN commit_lkg) {
     m68_copy_str(g_M68Stats.ActiveShell, path, M68_SHELL_PATH_MAX);
     if (commit_lkg) {
         m68_copy_str(g_M68Stats.LkgShell, path, M68_SHELL_PATH_MAX);
+    } else {
+        g_M68Stats.BootOk = 0U;
     }
     return STATUS_SUCCESS;
 }

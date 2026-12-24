@@ -162,6 +162,9 @@ void mainCRTStartup(void) {
         fails++;
     }
 
+    /* Restore boot_ok=1 after LKG rollback verification */
+    (void)sys64_call(SYSCALL64_M68_MARK_BOOT_OK, 0, 0, 0, 0);
+
     if (fails == 0) {
         wlog_puts(hOut, "[WINLOGON] SUPERVISION_PASS\r\n");
         ExitProcess(0);
