@@ -2885,6 +2885,7 @@ int32_t SystemParametersInfoW(uint32_t uiAction, uint32_t uiParam, void *pvParam
         int32_t st = u32_syscall4(U32_M67_SYSCALL_WORKAREA, 0ULL,
                                   (uint64_t)(uintptr_t)pvParam, 0ULL, 0ULL);
         if (st >= 0) return 1;
+        if ((uint32_t)st == 0xC0000005U) return 0;
         int32_t sw = 800, sh = 600;
         u32_get_screen_wh(&sw, &sh);
         RECT64 *rc = (RECT64 *)pvParam;
