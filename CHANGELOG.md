@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.3] - 2026-12-24 (AMD64 — NT Fundamentals Overhaul, M65–M68)
+### Added
+- **M65 — Memory Manager Overhaul:** Per-process VAD tree (`mm_vad64.c`), 4-state PFN lifecycle, slab-backed Process Heap, shared Section Objects with COW & demand-zero guard-stack growth, mandatory 4-byte pool tags, `mm-stats`, and `pool-tags`.
+- **M66 — Executive Concurrency, Driver Primitives & Kernel Modularization:** `ERESOURCE` reader/writer locks with lock-hierarchy diagnostics (`locks`), `KeSynchronizeExecution`, RDTSC cycle accounting, priority boost/decay, IOCP, `CancelSynchronousIo`, WDM PDO→FDO lifecycle, 1s I/O timers, Kernel Verifier, modular `sys_net.c`/`sys_sysmon.c`/`sys_m66.c`, `exec-stats`, and `m66-selftest`.
+- **M67 — `win32k.sys` Scaling, Input Queues & Shell Contracts:** 1,024-slot Shadow GDI table (`m67_win32k.c`, `sys_m67.c`), cross-process handle isolation, zero-copy DIBs, GDI batching, GIQ integer rasterizers & fixed-point ARGB compositing, per-thread input queues with 16-slot key-up headroom, hung-window frosting + `SendMessageTimeout`, `AttachThreadInput`, `SPI_SETWORKAREA`, 3-tier Z-order bands, `RegisterShellHookWindow`, `RegNotifyChangeKeyValue` + `LastKnownGood` rollback, `tools/gen_mingw_def.py`, `win32k-stats`, and `m67-selftest`.
+- **M68 — Ring 3 Shell Decoupling, Lucovsky SEH & Out-of-Process Crash Capture:** Ring 3 `WINLOGON.EXE` crash-only session supervisor + `PRGNDESK.EXE` decoupled desktop shell, Lucovsky 1st/2nd-chance SEH dispatcher (`m68_seh_winlogon.c`, `sys_m68.c`), Ring 0 out-of-process crash capture resilient to trashed user `RSP` with 128 KiB `'MDMP'` headers & NMI dump telemetry, WinSE 500-cycle soak gate, `winlogon-stats`, and `m68-selftest`.
+
 ## [0.5.2] - 2026-12-23 (AMD64 — Storage, Volume Management & UEFI GPT Overhaul, M61–M64)
 ### Added
 - **M61 — Unified Block/Volume Layer & `DISKPART.EXE`:** Added `apex_blk`/`apex_vol` (`blk_core.c`, `part_mgr.c`), MBR & CRC32-verified UEFI GPT partitioning, FAT32 and multi-group `ext2` formatting, SSDT Table 2 storage syscalls (`0x2030`–`0x2039`), Ring 3 `DISKPART.EXE`, and host `sgdisk`/`fsck.fat`/`e2fsck` QEMU qualification.
