@@ -143,7 +143,7 @@ def run_machine(machine: str, timeout_s: int = 90) -> str:
                     if data:
                         out_chunks.append(data.decode("utf-8", errors="replace"))
                         joined = "".join(out_chunks)
-                        if stage == 0 and ("apex64>" in joined or "paragon64>" in joined or "Diag Shell" in joined):
+                        if stage == 0 and ("apex64-krnl>" in joined or "paragon64-krnl>" in joined):
                             send_cmd("m68-selftest")
                             stage = 1
                         elif stage == 1 and ("[M68_KERNEL_SELFTEST] PASS" in joined or "[M68_KERNEL_SELFTEST] FAIL" in joined):
