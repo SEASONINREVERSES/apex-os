@@ -24,6 +24,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 ISO_PATH = ROOT / "build" / "amd64" / "apex_os_amd64.iso"
 DISK_PATH = ROOT / "build" / "amd64" / "apex_disk64.img"
+PRGNDESK_EXE = ROOT / "build" / "amd64" / "PRGNDESK.EXE"
+WINLOGON_EXE = ROOT / "build" / "amd64" / "WINLOGON.EXE"
 CRASH_EXE = ROOT / "build" / "amd64" / "M68CRASH.EXE"
 TEST_EXE = ROOT / "build" / "amd64" / "M68TEST.EXE"
 
@@ -58,7 +60,7 @@ FORBIDDEN_MARKERS = [
 def stage_qual_binaries(disk_copy: Path) -> None:
     part_img = f"{disk_copy}@@1048576"
     subprocess.run(["mmd", "-D", "s", "-i", part_img, "::/QUAL"], check=False)
-    for exe in (CRASH_EXE, TEST_EXE):
+    for exe in (PRGNDESK_EXE, WINLOGON_EXE, CRASH_EXE, TEST_EXE):
         if not exe.exists():
             raise FileNotFoundError(f"Missing M68 qualification binary: {exe}")
         subprocess.run(
@@ -147,10 +149,10 @@ def run_machine(machine: str, timeout_s: int = 90) -> str:
                             send_cmd("m68-selftest")
                             stage = 1
                         elif stage == 1 and ("[M68_KERNEL_SELFTEST] PASS" in joined or "[M68_KERNEL_SELFTEST] FAIL" in joined):
-                            send_cmd(r"run-pe \APEX\PRGNDESK.EXE")
+                            send_cmd(r"run-pe \QUAL\PRGNDESK.EXE")
                             stage = 2
                         elif stage == 2 and ("[PARAGONDESK] READY" in joined or "[PARAGONDESK] INIT_FAIL" in joined):
-                            send_cmd(r"run-pe \APEX\WINLOGON.EXE")
+                            send_cmd(r"run-pe \QUAL\WINLOGON.EXE")
                             stage = 3
                         elif stage == 3 and ("[WINLOGON] SUPERVISION_PASS" in joined or "[WINLOGON] SUPERVISION_FAIL" in joined):
                             send_cmd(r"run-pe \QUAL\M68CRASH.EXE")
