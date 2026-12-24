@@ -12,8 +12,14 @@
 int main(void) {
     printf("[M68CRASH] Triggering deliberate Ring 3 0xC0000005 fault at 0x42...\n");
     fflush(stdout);
-    volatile uint64_t *bad = (volatile uint64_t *)(uintptr_t)0x0000000000000042ULL;
-    *bad = 0xDEADBEEFCAFEBABEULL;
+    uint64_t addr = 0x0000000000000042ULL;
+    uint64_t val  = 0xDEADBEEFCAFEBABEULL;
+    __asm__ __volatile__ (
+        "movq %0, (%1)"
+        :
+        : "r"(val), "r"(addr)
+        : "memory"
+    );
     printf("[M68CRASH] FAIL: fault did not trap!\n");
     return 1;
 }
