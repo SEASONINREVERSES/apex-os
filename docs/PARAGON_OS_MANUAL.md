@@ -1,6 +1,6 @@
-# Paragon OS — Operating & Developer Manual (`v0.5.1`)
+# Paragon OS — Operating & Developer Manual (`v0.5.3`)
 
-**Applies to:** Paragon OS **`v0.5.1`** (`AMD64` / `x86_64`)  
+**Applies to:** Paragon OS **`v0.5.3`** (`AMD64` / `x86_64`)  
 **Repository:** [`SEASONINREVERSES/paragon-os`](https://github.com/SEASONINREVERSES/paragon-os)  
 **Maintenance Policy:** Living document — updated alongside every milestone and release.
 
@@ -8,7 +8,7 @@
 
 ## 1. System Requirements
 
-Paragon OS `v0.5.1` is qualified for **QEMU (`qemu-system-x86_64`)**. Because the driver stack currently targets QEMU-emulated hardware (BGA / `virtio-gpu` 2D, IDE ATA/ATAPI PIO, PCI xHCI, Realtek RTL8139, and Intel ICH AC'97), **projected bare-metal requirements** (once native AHCI/NVMe, physical GPU, UEFI/GOP, and broader NIC drivers land in `v0.5.2+`) are established first below and used directly to size the **current QEMU VM specifications**.
+Paragon OS `v0.5.3` is qualified for **QEMU (`qemu-system-x86_64`)** on both Legacy BIOS (`-machine pc`) and 64-bit UEFI OVMF (`-machine q35`). Because the driver stack targets QEMU-emulated hardware (PCI `virtio-gpu` 2D / UEFI GOP / BGA, SATA/AHCI 1.3.1, NVMe 1.4, VirtIO-SCSI 1.0+, IDE ATA/ATAPI, PCI xHCI, Realtek RTL8139, and Intel ICH AC'97), **projected bare-metal requirements** (for future physical GPU and broader NIC/audio drivers) are established first below and used directly to size the **current QEMU VM specifications**.
 
 ### 1.1 Projected Bare-Metal Requirements (Post-Driver-Expansion Baseline)
 
@@ -17,22 +17,22 @@ Based on the AMD64 Long Mode kernel (`< 8 MiB` ELF, `2 MiB` non-paged kernel poo
 | Resource | Bare-Metal Minimum (Projected) | Bare-Metal Recommended (Projected) | Engineering Basis |
 | :--- | :--- | :--- | :--- |
 | **CPU** | 64-bit `x86_64` (AMD64 / Intel 64) with Long Mode, `NX`/`XD` (`EFER.NXE`), `SSE2`, `FXSAVE`/`FXRSTOR`, `RDTSC` | Multi-core `x86_64` (`>= 2.0 GHz`) with `RDRAND` (hardware entropy seeding for ChaCha20 CSPRNG) | Kernel enforces `EFER.NXE` strict W^X and `FXSAVE`/`FXRSTOR`; `csprng64.c` mixes `RDRAND` when CPUID leaf 1 ECX bit 30 is present. |
-| **RAM** | **256 MiB** | **1 GiB – 2 GiB** (4 GiB once UEFI/GOP 4 GiB direct map lands in `v0.5.2`) | Core kernel + desktop + Win32 apps run comfortably in 256 MiB; Qt `5.15.2` (`Qt5Core`/`Gui`/`Widgets`), browser workloads, and multi-DLL Windows PE64 apps benefit from 1 GiB+. |
-| **Storage** | **1 GiB** local disk (`512 MiB` minimum image + free space for `ext2` root / FAT32 data) | **4 GiB – 16 GiB** SSD/HDD (AHCI/NVMe in future milestones) | Integrated `512 MiB` FAT32 runtime leaves `> 450 MiB` free; bare-metal installs with browsers, user binaries, and logs need 4 GiB+ headroom. |
-| **Graphics** | VESA VBE / linear 32-bpp framebuffer (`800x600x32`) | UEFI GOP or native 2D/3D display at `1280x720x32` or `1920x1080x32` | Current compositor supports `800x600`, `1024x768`, and `1280x720` at 32-bpp; `v0.5.2` adds UEFI GOP linear framebuffer. |
-| **Firmware** | Legacy BIOS (Multiboot v1 + GRUB `2.14` `i386-pc`) | Legacy BIOS or 64-bit UEFI (hybrid Multiboot2 + GRUB `2.14` `x86_64-efi`, planned `v0.5.2`) | `v0.5.1` boots via Legacy BIOS MBR; `v0.5.2` adds Dual Legacy BIOS + UEFI GPT/ESP boot. |
+| **RAM** | **256 MiB** | **1 GiB – 4 GiB** (`4 GiB` early direct physical map active since `M60`) | Core kernel + desktop + Win32 apps run comfortably in 256 MiB; Qt `5.15.2` (`Qt5Core`/`Gui`/`Widgets`), browser workloads, and multi-DLL Windows PE64 apps benefit from 1 GiB+. |
+| **Storage** | **1 GiB** local disk (`512 MiB` minimum image + free space for `ext2` root / FAT32 data) | **4 GiB – 16 GiB** SSD/HDD (SATA/AHCI, NVMe 1.4, or VirtIO-SCSI) | Integrated `512 MiB` FAT32 runtime leaves `> 450 MiB` free; `apex_blk` supports AHCI, NVMe, VirtIO-SCSI, ATA/ATAPI, USB MSC, and MBR/GPT (`DISKPART.EXE`). |
+| **Graphics** | VESA VBE / UEFI GOP / linear 32-bpp framebuffer (`800x600x32`) | UEFI GOP or PCI `virtio-gpu` 2D at `1280x720x32` | Current compositor supports `virtio-gpu` 2D, UEFI GOP, and BGA at `800x600`, `1024x768`, and `1280x720` (32-bpp, 2D-only in `v0.5.3`). |
+| **Firmware** | Legacy BIOS (Multiboot v1 + GRUB `2.14` `i386-pc`) | Legacy BIOS or 64-bit UEFI (hybrid Multiboot2 + GRUB `2.14` `x86_64-efi`, GPT/ESP) | Dual Legacy BIOS MBR + 64-bit UEFI OVMF GPT/ESP boot is live and CI-qualified on AHCI & NVMe. |
 | **Input & USB** | PS/2 keyboard & mouse, or USB xHCI 1.1 controller + boot-protocol HID keyboard/mouse | USB xHCI 1.1+ with HID keyboard/mouse and USB Mass Storage (FAT32 LFN / `ext2`) | Both PS/2 and PCI xHCI (`0x0C:0x03:0x30`) HID + BOT/SCSI MSC are implemented. |
-| **Optical / Install Media** | ATAPI CD/DVD-ROM (ISO9660) or bootable USB | ATAPI / SATA optical drive or USB flash install media | ATAPI PIO (`0x170`/`0x1F0`) + read-only ISO9660 (`D:\`) is live in `v0.5.1`. |
+| **Optical / Install Media** | ATAPI CD/DVD-ROM (ISO9660) or bootable USB | ATAPI / SATA optical drive or USB flash install media | ATAPI PIO (`0x170`/`0x1F0`) + read-only ISO9660 (`D:\`) is live via `scsi_core.c`. |
 | **Networking** | Realtek RTL8139 PCI (`0x10EC:0x8139`) Ethernet | Gigabit PCIe Ethernet / `virtio-net` (future milestones) with DHCPv4 + DNS | Persistent TCP/IPv4, DHCPv4, ARP, DNS, and `WS2_32.DLL` currently run over RTL8139. |
 | **Audio** | Optional (Intel ICH AC'97 compatible, 48 kHz stereo `S16_LE` playback) | AC'97 / Intel HDA (future milestones) | Playback-only AC'97 (`0x8086:0x2415`) is currently qualified. |
 
-### 1.2 Current QEMU VM Specifications (`v0.5.1` — Derived from Bare-Metal Baseline)
+### 1.2 Current QEMU VM Specifications (`v0.5.3` — Derived from Bare-Metal Baseline)
 
-Use these settings when running Paragon OS `v0.5.1` in `qemu-system-x86_64`:
+Use these settings when running Paragon OS `v0.5.3` in `qemu-system-x86_64` (Legacy BIOS `-machine pc` or 64-bit UEFI OVMF `-machine q35`):
 
 | Parameter | QEMU Minimum | QEMU Recommended | Exact QEMU Flag(s) |
 | :--- | :--- | :--- | :--- |
-| **Machine & CPU** | `pc` (i440FX), `qemu64` (1 vCPU) | `pc`, `qemu64,+rdrand` (or `-cpu host` with KVM on Linux) | `-machine pc -cpu qemu64` |
+| **Machine & CPU** | `pc` (i440FX) or `q35`, `qemu64` (1 vCPU) | `q35` + OVMF (UEFI) or `pc` (BIOS), `qemu64,+rdrand` (or `-cpu host` with KVM on x86_64 Linux) | `-machine pc -cpu qemu64` or `-machine q35 -cpu qemu64` |
 | **Guest RAM** | **256 MiB** | **512 MiB – 1024 MiB** | `-m 512` (minimum `-m 256`) |
 | **Primary Disk (`C:\`)** | `512 MiB` raw FAT32 image on IDE Primary Master | `512 MiB`–`2 GiB` raw disk on IDE Primary Master (`index=0`) | `-drive file=apex_disk64.img,format=raw,if=ide,index=0,media=disk` |
 | **CD-ROM (`D:\`)** | Bootable Paragon OS ISO on IDE Secondary Master (`index=2`) | Same (read-only ISO9660) | `-drive file=apex-os.iso,media=cdrom,if=ide,index=2,readonly=on` |
@@ -70,7 +70,7 @@ Both the Bochs Graphics Adapter (BGA, `-vga std`) and modern PCI `virtio-gpu` 2D
 
 ### 2.3 Drive Letters & Directory Layout
 - **`C:\` (Primary Master IDE — Writable FAT32 with Full VFAT LFN):**
-  - `\APEX\` — Core runtime (`KERNEL32.DLL`, `MSVCRT.DLL`, `USER32.DLL`, `GDI32.DLL`, `SHELL32.DLL`, `WS2_32.DLL`, `IPHLPAPI.DLL`, `BCRYPT.DLL`, `CRYPT32.DLL`, `NTDLL.DLL`, `ADVAPI32.DLL`), `CMD.EXE`, `APEXEXP.EXE`, `APEXTMGR.EXE`, `APEXWEB.EXE`, `EXTM28.EXE` (APEX DOC STUDIO), `SYSTEM.HIV`, `FONTS.PAK`, `ICONS.PAK`, and upstream tools (`XXD.EXE`, `MINIGZIP.EXE`, `MD2HTML.EXE`).
+  - `\APEX\` — Core runtime (11 locked DLLs: `KERNEL32.DLL`, `MSVCRT.DLL`, `USER32.DLL`, `GDI32.DLL`, `SHELL32.DLL`, `WS2_32.DLL`, `IPHLPAPI.DLL`, `BCRYPT.DLL`, `CRYPT32.DLL`, `NTDLL.DLL`, `ADVAPI32.DLL`), Ring 3 shell & apps (`WINLOGON.EXE`, `PRGNDESK.EXE`, `CMD.EXE`, `DISKPART.EXE`, `APEXEXP.EXE`, `APEXTMGR.EXE`, `APEXWEB.EXE`, `EXTM28.EXE`), `SYSTEM.HIV`, `FONTS.PAK`, `ICONS.PAK`, and upstream tools (`XXD.EXE`, `MINIGZIP.EXE`, `MD2HTML.EXE`).
   - `\APEX\QT5\` — Integrated ICU-free Qt `5.15.2` (`Qt5Core.dll`, `Qt5Gui.dll`, `Qt5Widgets.dll`, `platforms\qwindows.dll`), Wine `10.0` (`SHLWAPI.DLL`, `VERSION.DLL`), `15` MIT Tier 2 DLLs, MinGW runtime DLLs, and `WO8QT.EXE`.
   - `\APEX\BROWSER\` — `APEXWEB.EXE` HTML cache (`Apex_Web_Cache.html`) and reserved `\APEX\BROWSER\UXP\` staging directory.
 - **`D:\` (ATAPI CD-ROM — Read-Only ISO9660):**
@@ -151,7 +151,7 @@ Paragon OS provides two command-line environments:
 | | `SET` | `SET [VAR=VALUE]` — Lists environment variables or sets/clears a variable (`%VAR%` expansion supported). |
 | | `PATH` | `PATH [dirs]` — Displays or updates the executable search `PATH`. |
 | | `CLS` | Clears the console screen (ANSI escape). |
-| | `VER` | Prints `Paragon OS [Version 0.5.1 / NT 10.0.19045 AMD64]`. |
+| | `VER` | Prints `Paragon OS [Version 0.5.3 / NT 10.0.19045 AMD64]`. |
 | | `START` | `START <exe> [args...]` — Launches a Ring 3 PE64 executable via `SHELL32.DLL!ShellExecuteExW`. |
 | | `HELP` | Prints the built-in command summary. |
 | | `EXIT` | `EXIT [code]` — Exits `CMD.EXE` with optional exit code. |
@@ -259,7 +259,7 @@ In QEMU SLIRP mode:
 
 ## 7. Testing & Debugging Native Windows NT (PE32+) Binaries
 
-Paragon OS `v0.5.1` includes the M52 **Win NT Debugging Suite** plus M56's expanded DLL surface (`KERNEL32`, `MSVCRT`, `USER32`, `GDI32`, `SHELL32`, `WS2_32`, `IPHLPAPI`, `BCRYPT`, `CRYPT32`, `NTDLL`, `ADVAPI32`, Wine `10.0` `SHLWAPI`/`VERSION`, and `15` MIT Tier 2 DLLs). Follow this workflow to test any 64-bit Windows PE32+ `.exe` or `.dll`:
+Paragon OS `v0.5.3` includes the M52 **Win NT Debugging Suite**, M68 **Lucovsky SEH & Out-of-Process `'MDMP'` Crash Capture**, and the locked 11-DLL surface (`KERNEL32`, `MSVCRT`, `USER32`, `GDI32`, `SHELL32`, `WS2_32`, `IPHLPAPI`, `BCRYPT`, `CRYPT32`, `NTDLL`, `ADVAPI32`, Wine `10.0` `SHLWAPI`/`VERSION`, and `15` MIT Tier 2 DLLs). Follow this workflow to test any 64-bit Windows PE32+ `.exe` or `.dll`:
 
 ### Step 1: Pre-Flight Import Audit on the Host (`tools/apex_deps.py`)
 Before booting QEMU, check whether every imported DLL and symbol is satisfied by Paragon OS:
@@ -346,7 +346,7 @@ qemu-system-x86_64 \
 | **Write/mkdir on `D:\` fails with Access Denied** | ISO9660 (`D:\`) is strictly read-only by design. | Copy files to `C:\` first (`COPY D:\FILE.TXT C:\APEX\FILE.TXT`) before modifying them. |
 | **Black screen under `virtio-gpu-pci`** | Host QEMU lacks `virtio-gpu-pci` or display backend issue. | Switch to `-vga std` (BGA), or pass `apex_virtio_gpu=fail` on the GRUB kernel command line to force BGA fallback. |
 | **Networking / `APEXWEB.EXE` fails to connect** | No RTL8139 NIC attached, or DHCP lease not yet acquired. | Ensure `-netdev user,id=net0 -device rtl8139,netdev=net0` is present and run `net-dhcp` in `apex64-krnl>` (then verify with `net-info` or `IPCONFIG`). |
-| **PE64 binary fails to load immediately** | Missing DLL/symbol import, missing `.reloc` section, or 32-bit PE32 binary. | Run `python3 tools/apex_deps.py --repo-root . <app.exe>`. Note that 32-bit PE32 binaries are not supported on AMD64 (`v0.5.1` is PE32+ x64 only). |
-| **`Makefile` errors out with GNU Make version error** | Grouped multi-output targets (`&:`) require **GNU Make `4.3+`**. | Upgrade `make` (`sudo apt-get install make` on Ubuntu 22.04+, or `pkg upgrade make` on Termux). |
+| **PE64 binary fails to load immediately** | Missing DLL/symbol import, missing `.reloc` section, or 32-bit PE32 binary. | Run `python3 tools/apex_deps.py --repo-root . <app.exe>`. Note that 32-bit PE32 binaries are not supported on AMD64 (`v0.5.3` is PE32+ x64 only). |
+| **`Makefile` errors out with GNU Make version error** | Grouped multi-output targets (`&:`) require **GNU Make `4.3+`**. | Upgrade `make` (`sudo apt-get install make` on Ubuntu 22.04+ / Debian 12+ x86_64). |
 | **Disk image corrupted after forced VM power-off** | Interrupted FAT32 write before clean `shutdown` / `reboot`. | Run `fsck.fat -n apex_disk64.img` on the host to inspect; restore from a clean backup or run `launch-apex-os.sh --reset-disk --force`. |
 | **Need full boot logs for a bug report** | Default QEMU console scrolls past early boot diagnostics. | Add `-serial file:apex-serial.log` to QEMU and inspect `[DBG_LOAD]`, `[STUB_HIT]`, `[DBG_CRASH]`, `[ATAPI]`, `[ISO9660]`, and `[RELEASE64]` lines. |
